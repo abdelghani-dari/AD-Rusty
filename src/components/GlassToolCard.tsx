@@ -3,8 +3,10 @@ import {
   Activity,
   Clipboard,
   Fingerprint,
-  Images,
+  FolderOpen,
+  GripVertical,
   LayoutGrid,
+  MoveDiagonal2,
   PictureInPicture2,
   Pointer,
   Settings,
@@ -20,11 +22,10 @@ export interface ToolCardSpec {
   id: ToolCardId;
   label: string;
   subtitle: string;
-  artwork?: string;
+  artwork: string;
   artworkPosition?: string;
   glassGradient: string;
   ambientOrb: string;
-  badgeClass: string;
   icon: React.FC<{ className?: string; strokeWidth?: number }>;
 }
 
@@ -35,31 +36,28 @@ export const TOOL_CARD_SPECS: Record<ToolCardId, ToolCardSpec> = {
     subtitle: 'Encrypted chat & media',
     artwork: '/src/assets/images/art_messages_rust_1797972792678.jpg',
     artworkPosition: 'object-center',
-    glassGradient: 'from-[#EA580C]/28 via-[#3B180C]/62 to-[#101018]/92',
-    ambientOrb: 'bg-[#EA580C]/25',
-    badgeClass: 'bg-[#EA580C]/25 text-[#FDBA74]',
+    glassGradient: 'from-[#EA580C]/26 via-[#31160D]/72 to-[#101016]/94',
+    ambientOrb: 'bg-[#EA580C]/24',
     icon: MessagesChatIcon,
   },
   mirror: {
     id: 'mirror',
     label: 'Mirror',
-    subtitle: 'Live screen & touch',
+    subtitle: 'Live screen & rotate',
     artwork: '/src/assets/images/art_mirror_screen_1797972790767.jpg',
     artworkPosition: 'object-right',
-    glassGradient: 'from-[#4F46E5]/26 via-[#1B1D42]/62 to-[#0F111A]/92',
-    ambientOrb: 'bg-[#6366F1]/25',
-    badgeClass: 'bg-[#6366F1]/26 text-[#C7D2FE]',
+    glassGradient: 'from-[#4F46E5]/24 via-[#1A1C3C]/72 to-[#0F1118]/94',
+    ambientOrb: 'bg-[#6366F1]/22',
     icon: Smartphone,
   },
   clipboard: {
     id: 'clipboard',
     label: 'Clipboard',
-    subtitle: 'Live PC paste sync',
+    subtitle: 'Live paste sync',
     artwork: '/src/assets/images/art_clipboard_sync_1797972793591.jpg',
     artworkPosition: 'object-right',
-    glassGradient: 'from-[#0D9488]/26 via-[#10383C]/60 to-[#0E1318]/92',
-    ambientOrb: 'bg-[#14B8A6]/24',
-    badgeClass: 'bg-[#14B8A6]/24 text-[#99F6E4]',
+    glassGradient: 'from-[#0D9488]/24 via-[#103237]/72 to-[#0E1318]/94',
+    ambientOrb: 'bg-[#14B8A6]/22',
     icon: Clipboard,
   },
   touchpad: {
@@ -68,76 +66,78 @@ export const TOOL_CARD_SPECS: Record<ToolCardId, ToolCardSpec> = {
     subtitle: 'Wireless mouse & keys',
     artwork: '/src/assets/images/art_touchpad_deck_1797972792592.jpg',
     artworkPosition: 'object-right',
-    glassGradient: 'from-[#D97706]/24 via-[#2B1F14]/60 to-[#111117]/92',
+    glassGradient: 'from-[#D97706]/24 via-[#2B1F14]/72 to-[#111117]/94',
     ambientOrb: 'bg-[#F59E0B]/22',
-    badgeClass: 'bg-[#F59E0B]/24 text-[#FDE68A]',
     icon: Pointer,
   },
   audio: {
     id: 'audio',
     label: 'Audio',
-    subtitle: 'Per-app volume mixer',
+    subtitle: 'Per-app volume mix',
     artwork: '/src/assets/images/art_audio_waves_1797972793110.jpg',
     artworkPosition: 'object-right',
-    glassGradient: 'from-[#059669]/26 via-[#0C332C]/62 to-[#0E1416]/92',
-    ambientOrb: 'bg-[#10B981]/24',
-    badgeClass: 'bg-[#10B981]/24 text-[#A7F3D0]',
+    glassGradient: 'from-[#059669]/24 via-[#0D2E28]/72 to-[#0E1416]/94',
+    ambientOrb: 'bg-[#10B981]/22',
     icon: SlidersHorizontal,
   },
   gallery: {
     id: 'gallery',
-    label: 'Gallery',
-    subtitle: 'PC & phone rolls',
+    label: 'Files & Gallery',
+    subtitle: 'Remote folders & roll',
     artwork: '/src/assets/images/art_gallery_frames_1797972794625.jpg',
     artworkPosition: 'object-top',
-    glassGradient: 'from-[#0284C7]/28 via-[#10304B]/60 to-[#0F131C]/92',
-    ambientOrb: 'bg-[#38BDF8]/25',
-    badgeClass: 'bg-[#38BDF8]/24 text-[#BAE6FD]',
-    icon: Images,
+    glassGradient: 'from-[#0284C7]/24 via-[#112B44]/72 to-[#0F131C]/94',
+    ambientOrb: 'bg-[#38BDF8]/22',
+    icon: FolderOpen,
   },
   apps: {
     id: 'apps',
     label: 'Apps',
     subtitle: 'Launch PC shortcuts',
-    glassGradient: 'from-[#C2410C]/26 via-[#2C1814]/65 to-[#13121A]/90',
-    ambientOrb: 'bg-[#F97316]/24',
-    badgeClass: 'bg-[#F97316]/24 text-[#FED7AA]',
+    artwork: '/src/assets/images/art_apps_launcher_1797975144043.jpg',
+    artworkPosition: 'object-center',
+    glassGradient: 'from-[#C2410C]/24 via-[#2A1812]/72 to-[#121218]/94',
+    ambientOrb: 'bg-[#F97316]/22',
     icon: LayoutGrid,
   },
   processes: {
     id: 'processes',
     label: 'Processes',
     subtitle: 'CPU & task kill',
-    glassGradient: 'from-[#BE123C]/24 via-[#2F1521]/65 to-[#131119]/90',
-    ambientOrb: 'bg-[#F43F5E]/22',
-    badgeClass: 'bg-[#F43F5E]/22 text-[#FECDD3]',
+    artwork: '/src/assets/images/art_processes_pulse_1797975145665.jpg',
+    artworkPosition: 'object-center',
+    glassGradient: 'from-[#BE123C]/22 via-[#2B151F]/72 to-[#121118]/94',
+    ambientOrb: 'bg-[#F43F5E]/20',
     icon: Activity,
   },
   pip: {
     id: 'pip',
     label: 'Video PiP',
     subtitle: 'Floating PC video',
-    glassGradient: 'from-[#6D28D9]/26 via-[#23183E]/65 to-[#12111C]/90',
-    ambientOrb: 'bg-[#8B5CF6]/24',
-    badgeClass: 'bg-[#8B5CF6]/24 text-[#DDD6FE]',
+    artwork: '/src/assets/images/art_video_pip_1797975146479.jpg',
+    artworkPosition: 'object-center',
+    glassGradient: 'from-[#6D28D9]/24 via-[#211738]/72 to-[#11111B]/94',
+    ambientOrb: 'bg-[#8B5CF6]/22',
     icon: PictureInPicture2,
   },
   lock: {
     id: 'lock',
     label: 'Lock',
     subtitle: 'Auto proximity lock',
-    glassGradient: 'from-[#B45309]/24 via-[#291C12]/65 to-[#131218]/90',
-    ambientOrb: 'bg-[#D97706]/24',
-    badgeClass: 'bg-[#D97706]/24 text-[#FDE68A]',
+    artwork: '/src/assets/images/art_proximity_lock_1797975146680.jpg',
+    artworkPosition: 'object-center',
+    glassGradient: 'from-[#B45309]/22 via-[#251B12]/72 to-[#121117]/94',
+    ambientOrb: 'bg-[#D97706]/20',
     icon: Fingerprint,
   },
   settings: {
     id: 'settings',
     label: 'Settings',
-    subtitle: 'PIN & sync rules',
-    glassGradient: 'from-[#475569]/26 via-[#1D2332]/65 to-[#11131B]/90',
-    ambientOrb: 'bg-[#94A3B8]/20',
-    badgeClass: 'bg-[#94A3B8]/22 text-[#E2E8F0]',
+    subtitle: 'Themes, PIN & sync',
+    artwork: '/src/assets/images/art_settings_dials_1797975147031.jpg',
+    artworkPosition: 'object-center',
+    glassGradient: 'from-[#475569]/24 via-[#1C212E]/72 to-[#101218]/94',
+    ambientOrb: 'bg-[#94A3B8]/18',
     icon: Settings,
   },
 };
@@ -165,15 +165,15 @@ export const AmbientGlowBackdrop: React.FC = () => (
     aria-hidden="true"
   >
     <div
-      className="absolute -top-24 -left-20 w-[320px] h-[320px] md:w-[520px] md:h-[520px] rounded-full blur-[110px] opacity-[0.15]"
+      className="absolute -top-24 -left-20 w-[300px] h-[300px] md:w-[500px] md:h-[500px] rounded-full blur-[120px] opacity-[0.12]"
       style={{ background: 'radial-gradient(circle, #EA580C 0%, transparent 72%)' }}
     />
     <div
-      className="absolute top-[28%] -right-24 w-[300px] h-[300px] md:w-[480px] md:h-[480px] rounded-full blur-[120px] opacity-[0.14]"
+      className="absolute top-[28%] -right-24 w-[280px] h-[280px] md:w-[460px] md:h-[460px] rounded-full blur-[125px] opacity-[0.11]"
       style={{ background: 'radial-gradient(circle, #4F46E5 0%, transparent 72%)' }}
     />
     <div
-      className="absolute -bottom-24 left-[12%] w-[280px] h-[280px] md:w-[440px] md:h-[440px] rounded-full blur-[115px] opacity-[0.11]"
+      className="absolute -bottom-24 left-[12%] w-[260px] h-[260px] md:w-[420px] md:h-[420px] rounded-full blur-[120px] opacity-[0.09]"
       style={{ background: 'radial-gradient(circle, #0D9488 0%, transparent 72%)' }}
     />
   </div>
@@ -184,25 +184,112 @@ interface GlassToolCardProps {
   variant: 'tall' | 'compact' | 'wide' | 'grid' | 'list';
   onClick: () => void;
   className?: string;
+  editMode?: boolean;
+  isDragging?: boolean;
+  isDropTarget?: boolean;
+  colSpan?: 1 | 2;
+  rowSpan?: 1 | 2;
+  onStartResize?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  onCycleSize?: () => void;
 }
+
+/**
+ * Neutral frosted-glass icon badge: crisp white icon on subtle neutral frosted surface
+ * (eliminates colored-icon-on-matching-colored-square look).
+ */
+const FrostedIconGlyph: React.FC<{
+  Icon: React.FC<{ className?: string; strokeWidth?: number }>;
+  size?: 'sm' | 'md';
+}> = ({ Icon, size = 'sm' }) => (
+  <span
+    className={`${
+      size === 'md' ? 'w-9 h-9 rounded-[11px]' : 'w-8 h-8 rounded-[10px]'
+    } bg-white/[0.11] text-white backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] flex items-center justify-center shrink-0`}
+  >
+    <Icon className={size === 'md' ? 'w-[17px] h-[17px]' : 'w-[15.5px] h-[15.5px]'} strokeWidth={1.9} />
+  </span>
+);
 
 export const GlassToolCard: React.FC<GlassToolCardProps> = ({
   toolId,
   variant,
   onClick,
   className = '',
+  editMode = false,
+  isDragging = false,
+  isDropTarget = false,
+  colSpan,
+  rowSpan,
+  onStartResize,
+  onCycleSize,
 }) => {
   const spec = TOOL_CARD_SPECS[toolId];
   const Icon = spec.icon;
   const [imgFailed, setImgFailed] = useState(false);
   const showArtwork = Boolean(spec.artwork && !imgFailed);
 
+  const editFrameClass = editMode
+    ? isDragging
+      ? 'opacity-50 scale-[0.96] ring-2 ring-[#EA580C]'
+      : isDropTarget
+        ? 'ring-2 ring-white/80 scale-[1.015]'
+        : 'animate-os-jiggle ring-1 ring-white/25'
+    : '';
+
+  const renderEditOverlays = () => {
+    if (!editMode) return null;
+    return (
+      <>
+        {/* Top-right drag indicator */}
+        <span
+          aria-hidden="true"
+          className="absolute top-2 right-2 z-20 w-6 h-6 rounded-full bg-black/55 backdrop-blur-md text-white/85 flex items-center justify-center pointer-events-none"
+        >
+          <GripVertical className="w-3.5 h-3.5" />
+        </span>
+
+        {/* Interactive bottom-right resize handle (Bento mode) */}
+        {onStartResize && (
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label={`Resize ${spec.label} card (${colSpan}x${rowSpan})`}
+            title="Drag or tap to resize"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onStartResize(e);
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onCycleSize?.();
+            }}
+            className="absolute bottom-1.5 right-1.5 z-30 h-7 px-2 rounded-full bg-[#EA580C] text-white text-[10px] font-mono font-semibold flex items-center gap-1 shadow-lg touch-none cursor-nwse-resize active:scale-95"
+          >
+            <span>
+              {colSpan}×{rowSpan}
+            </span>
+            <MoveDiagonal2 className="w-3 h-3" />
+          </div>
+        )}
+      </>
+    );
+  };
+
   if (variant === 'tall') {
     return (
-      <button
-        type="button"
-        onClick={onClick}
-        className={`group relative overflow-hidden rounded-[13px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3.5 flex flex-col justify-between text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${className}`}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => {
+          if (!editMode) onClick();
+        }}
+        onKeyDown={(e) => {
+          if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            onClick();
+          }
+        }}
+        className={`group relative overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3.5 flex flex-col justify-between text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${editFrameClass} ${className}`}
       >
         {showArtwork ? (
           <>
@@ -211,40 +298,47 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
               alt={spec.label}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className={`absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} opacity-[0.54] group-hover:opacity-[0.66] group-hover:scale-[1.03] transition-all duration-300`}
+              className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} opacity-[0.62] group-hover:opacity-[0.75] transition-opacity duration-300`}
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#090A10]/92 via-[#090A10]/28 to-[#090A10]/20" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#090A10]/92 via-[#090A10]/28 to-[#090A10]/18" />
           </>
         ) : (
           <div className={`absolute -bottom-8 -right-8 w-28 h-28 rounded-full blur-2xl ${spec.ambientOrb}`} />
         )}
 
-        {/* Top-left frosted glyph badge */}
         <div className="relative z-10 flex items-center justify-between">
-          <span className={`w-8 h-8 rounded-[9px] backdrop-blur-md flex items-center justify-center ${spec.badgeClass}`}>
-            <Icon className="w-[16px] h-[16px]" strokeWidth={1.9} />
-          </span>
+          <FrostedIconGlyph Icon={Icon} size="sm" />
         </div>
 
-        {/* Bottom-left crisp title & low-opacity subtitle */}
-        <div className="relative z-10 min-w-0 pt-6">
+        <div className="relative z-10 min-w-0 pt-4">
           <p className="font-display text-[15px] font-semibold text-white tracking-tight leading-snug truncate">
             {spec.label}
           </p>
-          <p className="text-[11px] text-zinc-300/65 leading-tight mt-0.5 truncate">
+          <p className="text-[11px] text-white/65 leading-tight mt-0.5 truncate">
             {spec.subtitle}
           </p>
         </div>
-      </button>
+
+        {renderEditOverlays()}
+      </div>
     );
   }
 
   if (variant === 'wide') {
     return (
-      <button
-        type="button"
-        onClick={onClick}
-        className={`group relative overflow-hidden rounded-[13px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 py-3 flex items-center justify-between gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${className}`}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => {
+          if (!editMode) onClick();
+        }}
+        onKeyDown={(e) => {
+          if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            onClick();
+          }
+        }}
+        className={`group relative overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 py-3 flex items-center justify-between gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${editFrameClass} ${className}`}
       >
         {showArtwork ? (
           <>
@@ -253,7 +347,7 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
               alt={spec.label}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className="absolute inset-y-0 right-0 w-[68%] h-full object-cover object-right art-fade-right opacity-[0.65] group-hover:opacity-[0.78] group-hover:scale-[1.03] transition-all duration-300"
+              className="bento-art-motion absolute inset-y-0 right-0 w-[68%] h-full object-cover object-right art-fade-right opacity-[0.68] group-hover:opacity-[0.8] transition-opacity duration-300"
             />
             <div className="absolute inset-0 bg-gradient-to-r from-[#0E0F15]/88 via-[#0E0F15]/48 to-transparent" />
           </>
@@ -262,28 +356,37 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
         )}
 
         <div className="relative z-10 flex items-center gap-3 min-w-0">
-          <span className={`w-9 h-9 rounded-[10px] backdrop-blur-md flex items-center justify-center shrink-0 ${spec.badgeClass}`}>
-            <Icon className="w-[18px] h-[18px]" strokeWidth={1.9} />
-          </span>
+          <FrostedIconGlyph Icon={Icon} size="md" />
           <div className="min-w-0">
             <p className="font-display text-[14.5px] font-semibold text-white tracking-tight leading-snug truncate">
               {spec.label}
             </p>
-            <p className="text-[11px] text-zinc-300/60 leading-tight mt-0.5 truncate">
+            <p className="text-[11px] text-white/62 leading-tight mt-0.5 truncate">
               {spec.subtitle}
             </p>
           </div>
         </div>
-      </button>
+
+        {renderEditOverlays()}
+      </div>
     );
   }
 
   if (variant === 'list') {
     return (
-      <button
-        type="button"
-        onClick={onClick}
-        className={`group relative w-full h-[64px] overflow-hidden rounded-[12px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 flex items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${className}`}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => {
+          if (!editMode) onClick();
+        }}
+        onKeyDown={(e) => {
+          if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            onClick();
+          }
+        }}
+        className={`group relative w-full h-[66px] overflow-hidden rounded-[14px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 flex items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${editFrameClass} ${className}`}
       >
         {showArtwork ? (
           <>
@@ -292,36 +395,47 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
               alt={spec.label}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className="absolute inset-y-0 right-0 w-[52%] h-full object-cover object-center art-fade-right opacity-[0.58] group-hover:opacity-[0.72] transition-opacity duration-300"
+              className="bento-art-motion absolute inset-y-0 right-0 w-[56%] h-full object-cover object-center art-fade-right opacity-[0.62] group-hover:opacity-[0.74] transition-opacity duration-300"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#0D0E14]/82 via-[#0D0E14]/45 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#0D0E14]/84 via-[#0D0E14]/45 to-transparent" />
           </>
         ) : (
           <div className={`absolute right-2 top-1/2 -translate-y-1/2 w-24 h-16 rounded-full blur-2xl ${spec.ambientOrb}`} />
         )}
 
-        <span className={`relative z-10 w-9 h-9 rounded-[10px] backdrop-blur-md flex items-center justify-center shrink-0 ${spec.badgeClass}`}>
-          <Icon className="w-[17px] h-[17px]" strokeWidth={1.9} />
-        </span>
+        <div className="relative z-10">
+          <FrostedIconGlyph Icon={Icon} size="md" />
+        </div>
 
-        <div className="relative z-10 min-w-0 flex-1">
+        <div className="relative z-10 min-w-0 flex-1 pr-6">
           <p className="font-display text-[14px] font-semibold text-white tracking-tight leading-snug truncate">
             {spec.label}
           </p>
-          <p className="text-[11px] text-zinc-300/58 leading-tight mt-0.5 truncate">
+          <p className="text-[11px] text-white/60 leading-tight mt-0.5 truncate">
             {spec.subtitle}
           </p>
         </div>
-      </button>
+
+        {renderEditOverlays()}
+      </div>
     );
   }
 
   if (variant === 'grid') {
     return (
-      <button
-        type="button"
-        onClick={onClick}
-        className={`group relative min-h-[104px] overflow-hidden rounded-[13px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3 flex flex-col justify-between text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${className}`}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => {
+          if (!editMode) onClick();
+        }}
+        onKeyDown={(e) => {
+          if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            onClick();
+          }
+        }}
+        className={`group relative min-h-[108px] overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3 flex flex-col justify-between text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${editFrameClass} ${className}`}
       >
         {showArtwork ? (
           <>
@@ -330,38 +444,47 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
               alt={spec.label}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className={`absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} opacity-[0.44] group-hover:opacity-[0.58] group-hover:scale-[1.03] transition-all duration-300`}
+              className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} opacity-[0.55] group-hover:opacity-[0.68] transition-opacity duration-300`}
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0A0B10]/90 via-[#0A0B10]/40 to-[#0A0B10]/20" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#0A0B10]/92 via-[#0A0B10]/40 to-[#0A0B10]/18" />
           </>
         ) : (
           <div className={`absolute -bottom-6 -right-6 w-24 h-24 rounded-full blur-2xl ${spec.ambientOrb}`} />
         )}
 
         <div className="relative z-10 flex items-start gap-2.5">
-          <span className={`w-8 h-8 rounded-[9px] backdrop-blur-md flex items-center justify-center shrink-0 ${spec.badgeClass}`}>
-            <Icon className="w-[16px] h-[16px]" strokeWidth={1.9} />
-          </span>
+          <FrostedIconGlyph Icon={Icon} size="sm" />
         </div>
 
         <div className="relative z-10 min-w-0 pt-2.5">
           <p className="font-display text-[13.5px] font-semibold text-white tracking-tight leading-snug truncate">
             {spec.label}
           </p>
-          <p className="text-[10.5px] text-zinc-300/58 leading-tight mt-0.5 truncate">
+          <p className="text-[10.5px] text-white/60 leading-tight mt-0.5 truncate">
             {spec.subtitle}
           </p>
         </div>
-      </button>
+
+        {renderEditOverlays()}
+      </div>
     );
   }
 
-  // 'compact' — stacked 1-row Bento cell (top-left badge + text right next to it, low-opacity art blended softly)
+  // 'compact' — 1x1 Bento cell
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`group relative overflow-hidden rounded-[13px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} px-3 py-2.5 flex items-start gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${className}`}
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => {
+        if (!editMode) onClick();
+      }}
+      onKeyDown={(e) => {
+        if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      className={`group relative overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} px-3 py-2.5 flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${editFrameClass} ${className}`}
     >
       {showArtwork ? (
         <>
@@ -370,27 +493,28 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
             alt={spec.label}
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
-            className="absolute inset-y-0 right-0 w-[72%] h-full object-cover object-right art-fade-right opacity-[0.52] group-hover:opacity-[0.66] group-hover:scale-[1.03] transition-all duration-300"
+            className="bento-art-motion absolute inset-y-0 right-0 w-[72%] h-full object-cover object-right art-fade-right opacity-[0.6] group-hover:opacity-[0.72] transition-opacity duration-300"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#0C0D14]/84 via-[#0C0D14]/45 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0C0D14]/86 via-[#0C0D14]/45 to-transparent" />
         </>
       ) : (
         <div className={`absolute -bottom-6 -right-6 w-24 h-24 rounded-full blur-2xl ${spec.ambientOrb}`} />
       )}
 
-      {/* Top-left badge with title & subtitle cleanly to the right */}
-      <span className={`relative z-10 w-8 h-8 rounded-[9px] backdrop-blur-md flex items-center justify-center shrink-0 mt-0.5 ${spec.badgeClass}`}>
-        <Icon className="w-[15px] h-[15px]" strokeWidth={1.9} />
-      </span>
+      <div className="relative z-10">
+        <FrostedIconGlyph Icon={Icon} size="sm" />
+      </div>
 
       <div className="relative z-10 min-w-0 flex-1">
         <p className="font-display text-[13.5px] font-semibold text-white tracking-tight leading-snug truncate">
           {spec.label}
         </p>
-        <p className="text-[10px] text-zinc-300/58 leading-tight mt-0.5 truncate">
+        <p className="text-[10px] text-white/60 leading-tight mt-0.5 truncate">
           {spec.subtitle}
         </p>
       </div>
-    </button>
+
+      {renderEditOverlays()}
+    </div>
   );
 };

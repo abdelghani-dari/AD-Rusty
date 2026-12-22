@@ -30,6 +30,7 @@ import type {
   MirrorControlPayload,
   PeerRole,
   ProximityState,
+  RemoteFilesSignal,
   RoomStateSnapshot,
   TouchpadEventPayload,
   WebRtcSignalPayload,
@@ -37,8 +38,71 @@ import type {
 } from '../types/rusty';
 
 const SESSION_STORAGE_KEY = 'ad_rusty_host_room_v2';
-const PIN_GRANT_STORAGE_KEY = 'ad_rusty_pin_grant_v1';
+const PIN_GRANT_STORAGE_PREFIX = 'ad_rusty_pin_grant_v2_';
 const CHUNK_SIZE_CHARS = 64 * 1024;
+
+function readSavedPinGrant(roomId: string): string {
+  if (!roomId) return '';
+  try {
+    return localStorage.getItem(`${PIN_GRANT_STORAGE_PREFIX}${roomId.toUpperCase()}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+function savePinGrant(roomId: string, grant: string) {
+  if (!roomId) return;
+  try {
+    localStorage.setItem(`${PIN_GRANT_STORAGE_PREFIX}${roomId.toUpperCase()}`, grant);
+  } catch {
+    // Ignore storage error
+  }
+}
+
+function clearSavedPinGrant(roomId: string) {
+  if (!roomId) return;
+  try {
+    localStorage.removeItem(`${PIN_GRANT_STORAGE_PREFIX}${roomId.toUpperCase()}`);
+  } catch {
+    // Ignore storage error
+  }
+}
+
+async function computeClipHash(text: string): Promise<string> {
+  const clean = text.trim();
+  if (!clean) return '';
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const data = new TextEncoder().encode(clean);
+      const digest = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(digest).slice(0, 16))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fallback below
+  }
+  let h = 2166136261;
+  for (let i = 0; i < clean.length; i++) {
+    h ^= clean.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `fnv-${(h >>> 0).toString(16)}`;
+}
+
+function deduplicateClipboardEntries(entries: ClipboardEntry[]): ClipboardEntry[] {
+  const seen = new Set<string>();
+  const out: ClipboardEntry[] = [];
+  for (const e of entries) {
+    const clean = (e.text || '').trim();
+    if (!clean) continue;
+    const key = `${e.sourceRole}::${clean}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(e);
+  }
+  return out;
+}
 
 interface StoredRoomCreds {
   roomId: string;
@@ -111,11 +175,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const [localPin, setLocalPin] = useState<string>(initialCreds?.initialPin || '');
   const [pinGrant, setPinGrant] = useState<string>(() => {
     if (role !== 'mobile') return '';
-    try {
-      return sessionStorage.getItem(PIN_GRANT_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
+    return readSavedPinGrant(initialCreds?.roomId || '');
   });
   const [clientId, setClientId] = useState<string>('');
   const [phase, setPhase] = useState<ConnectionPhase>('initializing');
@@ -141,6 +201,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const touchpadListenersRef = useRef<Set<(ev: TouchpadEventPayload) => void>>(new Set());
   const mirrorListenersRef = useRef<Set<(ev: MirrorControlPayload) => void>>(new Set());
   const webrtcListenersRef = useRef<Set<(ev: WebRtcSignalPayload) => void>>(new Set());
+  const filesListenersRef = useRef<Set<(ev: RemoteFilesSignal) => void>>(new Set());
 
   const pushToast = useCallback((title: string, detail?: string, tone: ActivityToast['tone'] = 'neutral') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -286,9 +347,14 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
               requirePin?: boolean;
             };
             if (!cancelled) {
-              setRoomId(initialCreds.roomId.toUpperCase());
+              const upperRoom = initialCreds.roomId.toUpperCase();
+              const existingGrant = pinGrant || readSavedPinGrant(upperRoom);
+              setRoomId(upperRoom);
               setToken(initialCreds.token);
-              if (role === 'mobile' && info.requirePin && !pinGrant) {
+              if (existingGrant && !pinGrant) {
+                setPinGrant(existingGrant);
+              }
+              if (role === 'mobile' && info.requirePin && !existingGrant) {
                 setPhase('pin_required');
               }
             }
@@ -359,11 +425,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         if (!res.ok || !data.ok || !data.pinGrant) {
           return { ok: false, error: data.error || 'Incorrect password' };
         }
-        try {
-          sessionStorage.setItem(PIN_GRANT_STORAGE_KEY, data.pinGrant);
-        } catch {
-          // Ignore storage error
-        }
+        savePinGrant(roomId, data.pinGrant);
         setPinGrant(data.pinGrant);
         setPhase('initializing');
         return { ok: true };
@@ -469,8 +531,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 const mergedMessages = Array.from(mergedMap.values()).sort(
                   (a, b) => a.createdAt - b.createdAt
                 );
-                const decryptedClipEntries = await Promise.all(
-                  (snapshot.clipboard.entries || []).map((e) => decryptClipboardEntryIfNeeded(e))
+                const decryptedClipEntries = deduplicateClipboardEntries(
+                  await Promise.all(
+                    (snapshot.clipboard.entries || []).map((e) => decryptClipboardEntryIfNeeded(e))
+                  )
                 );
                 setState({
                   ...snapshot,
@@ -496,11 +560,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
               case 'session:mutual_disconnect': {
                 disposed = true;
-                try {
-                  sessionStorage.removeItem(PIN_GRANT_STORAGE_KEY);
-                } catch {
-                  // Ignore
-                }
+                clearSavedPinGrant(roomId);
+                setPinGrant('');
                 setPhase('disconnected');
                 pushToast('Disconnected', `${msg.actor || 'Paired device'} ended the session`, 'warning');
                 break;
@@ -652,8 +713,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
               case 'clipboard:updated': {
                 const incomingClip = msg.clipboard as RoomStateSnapshot['clipboard'];
-                const decryptedEntries = await Promise.all(
-                  (incomingClip.entries || []).map((e) => decryptClipboardEntryIfNeeded(e))
+                const decryptedEntries = deduplicateClipboardEntries(
+                  await Promise.all(
+                    (incomingClip.entries || []).map((e) => decryptClipboardEntryIfNeeded(e))
+                  )
                 );
                 const latestText = decryptedEntries[0]?.text || incomingClip.text || '';
                 setState((prev) =>
@@ -743,6 +806,12 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 break;
               }
 
+              case 'files:signal': {
+                const payload = msg.payload as RemoteFilesSignal;
+                filesListenersRef.current.forEach((fn) => fn(payload));
+                break;
+              }
+
               case 'gallery:updated': {
                 setState((prev) => (prev ? { ...prev, gallery: msg.gallery } : prev));
                 break;
@@ -773,11 +842,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         ws.addEventListener('close', (ev) => {
           if (disposed) return;
           if (ev.code === 4003) {
-            try {
-              sessionStorage.removeItem(PIN_GRANT_STORAGE_KEY);
-            } catch {
-              // Ignore
-            }
+            clearSavedPinGrant(roomId);
             setPinGrant('');
             setPhase('pin_required');
             return;
@@ -1078,18 +1143,19 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     sendRaw({ type: 'chat:clear' });
   }, [sendRaw]);
 
-  // Encrypted Live Clipboard push
+  // Encrypted Live Clipboard push with contentHash deduplication
   const pushClipboard = useCallback(
     async (text: string) => {
       const clean = text.trim();
       if (!clean) return;
       const id = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const contentHash = await computeClipHash(clean);
       const { key, mode } = await getActiveCryptoKey();
       if (key) {
         const envelope = await encryptJsonPayload(key, { text: clean }, mode);
-        sendRaw({ type: 'clipboard:set', id, envelope });
+        sendRaw({ type: 'clipboard:set', id, contentHash, envelope });
       } else {
-        sendRaw({ type: 'clipboard:set', id, text: clean });
+        sendRaw({ type: 'clipboard:set', id, contentHash, text: clean });
       }
     },
     [getActiveCryptoKey, sendRaw]
@@ -1177,10 +1243,12 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   );
 
   const disconnectSession = useCallback(() => {
+    clearSavedPinGrant(roomId);
+    setPinGrant('');
     sendRaw({ type: 'session:disconnect' });
     setPhase('disconnected');
     wsRef.current?.close();
-  }, [sendRaw]);
+  }, [roomId, sendRaw]);
 
   const reconnectSession = useCallback(() => {
     setPhase('initializing');
@@ -1313,6 +1381,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [sendRaw]
   );
 
+  const sendFilesSignal = useCallback(
+    (payload: RemoteFilesSignal) => {
+      sendRaw({ type: 'files:signal', payload });
+    },
+    [sendRaw]
+  );
+
   const addGalleryPhoto = useCallback(
     (photo: GalleryPhoto) => {
       sendRaw({ type: 'gallery:add', photo });
@@ -1370,6 +1445,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     };
   }, []);
 
+  const subscribeFilesSignal = useCallback((fn: (ev: RemoteFilesSignal) => void) => {
+    filesListenersRef.current.add(fn);
+    return () => {
+      filesListenersRef.current.delete(fn);
+    };
+  }, []);
+
   const bridgeDownloadUrl =
     roomId && token
       ? `/api/bridge/download?roomId=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}`
@@ -1421,6 +1503,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     sendMirrorControl,
     triggerNativeScrcpy,
     sendWebRtcSignal,
+    sendFilesSignal,
     addGalleryPhoto,
     removeGalleryPhoto,
     updateProximity,
@@ -1430,6 +1513,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     subscribeTouchpad,
     subscribeMirrorControl,
     subscribeWebRtc,
+    subscribeFilesSignal,
   };
 }
 

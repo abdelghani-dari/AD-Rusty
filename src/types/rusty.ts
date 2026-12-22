@@ -85,6 +85,7 @@ export interface MediaTransferProgress {
 export interface ClipboardEntry {
   id: string;
   text: string;
+  contentHash?: string;
   sourceRole: 'pc' | 'mobile';
   deviceName: string;
   createdAt: number;
@@ -239,4 +240,41 @@ export interface WebRtcSignalPayload {
   candidate?: RTCIceCandidateInit;
   senderRole: PeerRole;
   mediaTitle?: string;
+}
+
+export interface RemoteFileEntry {
+  path: string;
+  name: string;
+  kind: 'file' | 'directory';
+  sizeBytes: number;
+  mimeType: string;
+  lastModified: number;
+  mediaKind: MediaKind;
+  parentPath: string;
+}
+
+export interface RemoteFilesSignal {
+  action:
+    | 'access_request'
+    | 'access_granted'
+    | 'access_denied'
+    | 'access_revoked'
+    | 'list_req'
+    | 'list_res'
+    | 'file_req'
+    | 'file_res';
+  fromRole: PeerRole;
+  fromName?: string;
+  targetRole: PeerRole;
+  requestId?: string;
+  rootName?: string;
+  dirPath?: string;
+  filePath?: string;
+  entries?: RemoteFileEntry[];
+  totalCount?: number;
+  dataUrl?: string;
+  thumbnail?: boolean;
+  mimeType?: string;
+  fileName?: string;
+  error?: string;
 }

@@ -19,17 +19,17 @@ export const RustButton: React.FC<RustButtonProps> = ({
     size === 'sm'
       ? 'h-9 px-3.5 text-xs rounded-xl'
       : size === 'lg'
-        ? 'h-12 px-5 text-sm rounded-xl'
+        ? 'h-12 px-5 text-sm rounded-[14px]'
         : 'h-10 px-4 text-xs rounded-xl';
 
   const variantClass =
     variant === 'primary'
       ? 'btn-primary-rust text-white font-semibold'
       : variant === 'danger'
-        ? 'bg-red-500/15 hover:bg-red-500/25 text-red-300 font-semibold shadow-[inset_0_1px_0_rgba(248,113,113,0.18)]'
+        ? 'bg-[#DC2626] hover:bg-[#EF4444] text-white font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_6px_18px_-6px_rgba(220,38,38,0.55)]'
         : variant === 'ghost'
-          ? 'bg-transparent hover:bg-white/[0.06] text-zinc-300 hover:text-white font-medium'
-          : 'btn-specular text-zinc-100 font-medium';
+          ? 'bg-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium'
+          : 'btn-specular font-medium';
 
   return (
     <button

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { QrCode, WifiOff } from 'lucide-react';
 import { useRustySession } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
+import { AppPreferencesProvider } from './hooks/useAppPreferences';
 import type { WorkspaceTabId } from './types/rusty';
 import { ALL_TAB_LABELS, HoverSidebar } from './components/HoverSidebar';
 import { TabQrPopover } from './components/TabQrPopover';
@@ -13,7 +14,6 @@ import { AmbientGlowBackdrop } from './components/GlassToolCard';
 import { ConnectHubView } from './views/ConnectHubView';
 import { DropChatView } from './views/DropChatView';
 import { ClipboardView } from './views/ClipboardView';
-import { TouchpadView } from './views/TouchpadView';
 import { AudioMixerView } from './views/AudioMixerView';
 import { AppsLauncherView } from './views/AppsLauncherView';
 import { ProcessesView } from './views/ProcessesView';
@@ -41,6 +41,8 @@ const VALID_TABS: WorkspaceTabId[] = [
   'settings',
 ];
 
+const DESKTOP_VALID_TABS: WorkspaceTabId[] = VALID_TABS.filter((t) => t !== 'touchpad');
+
 function parseLaunchParams() {
   const params = new URLSearchParams(window.location.search);
   const explicitMobile = params.get('mode') === 'mobile';
@@ -54,7 +56,7 @@ function parseLaunchParams() {
 function readSavedDesktopTab(): WorkspaceTabId {
   try {
     const saved = sessionStorage.getItem(DESKTOP_TAB_STORAGE_KEY) as WorkspaceTabId | null;
-    if (saved && VALID_TABS.includes(saved)) return saved;
+    if (saved && DESKTOP_VALID_TABS.includes(saved)) return saved;
   } catch {
     // Ignore
   }
@@ -77,6 +79,14 @@ function useIsMobileViewport() {
 }
 
 export default function App() {
+  return (
+    <AppPreferencesProvider>
+      <AppRoot />
+    </AppPreferencesProvider>
+  );
+}
+
+function AppRoot() {
   const launch = useMemo(() => parseLaunchParams(), []);
   const isMobileViewport = useIsMobileViewport();
   const isOnline = useOnlineStatus();
@@ -123,6 +133,9 @@ export default function App() {
 
   const shouldUseMobileFlow = launch.explicitMobile || isMobileViewport;
 
+  const initialDesktopTab: WorkspaceTabId =
+    launch.tab && DESKTOP_VALID_TABS.includes(launch.tab) ? launch.tab : readSavedDesktopTab();
+
   return (
     <>
       <LaunchOnboarding
@@ -148,7 +161,7 @@ export default function App() {
         </>
       ) : (
         <DesktopWorkspace
-          initialTab={launch.tab || readSavedDesktopTab()}
+          initialTab={initialDesktopTab}
           isOnline={isOnline}
           onReplayWalkthrough={() => setReplayTutorial(true)}
         />
@@ -170,11 +183,12 @@ const DesktopWorkspace: React.FC<{
   const pwa = usePWAInstall();
 
   const setActiveTab = (tab: WorkspaceTabId) => {
-    setActiveTabState(tab);
+    const safeTab = tab === 'touchpad' ? 'connect' : tab;
+    setActiveTabState(safeTab);
     setQrOpen(false);
     setToolSheetOpen(false);
     try {
-      sessionStorage.setItem(DESKTOP_TAB_STORAGE_KEY, tab);
+      sessionStorage.setItem(DESKTOP_TAB_STORAGE_KEY, safeTab);
     } catch {
       // Ignore
     }
@@ -183,10 +197,10 @@ const DesktopWorkspace: React.FC<{
   const peers = session.state?.peers ?? [];
   const remotePeer = peers.find((p) => p.role === 'mobile');
   const isFullBleedMessages = activeTab === 'drop';
-  const hasToolSheet = activeTab === 'touchpad' || activeTab === 'apps';
+  const hasToolSheet = activeTab === 'apps' || activeTab === 'gallery';
 
   return (
-    <div className="relative min-h-screen bg-[#08080C] text-zinc-100 flex overflow-x-hidden">
+    <div className="relative min-h-screen app-canvas flex overflow-x-hidden">
       <AmbientGlowBackdrop />
 
       {/* Hover-Expand Matte Sidebar */}
@@ -200,7 +214,10 @@ const DesktopWorkspace: React.FC<{
 
       {/* Main Canvas */}
       {isFullBleedMessages ? (
-        <div className="relative z-10 flex-1 pl-[60px] h-screen min-w-0 flex flex-col">
+        <div
+          key="desk-drop"
+          className="relative z-10 flex-1 pl-[60px] h-screen min-w-0 flex flex-col section-transition"
+        >
           <DropChatView
             session={session}
             selfRole="pc"
@@ -210,8 +227,8 @@ const DesktopWorkspace: React.FC<{
       ) : (
         <div className="relative z-10 flex-1 pl-[60px] flex flex-col min-w-0">
           {/* Ultra-Minimal Desktop Header */}
-          <header className="sticky top-0 z-30 h-[56px] px-7 bg-[#08080C]/80 backdrop-blur-md border-b border-white/[0.05] flex items-center justify-between gap-4">
-            <h1 className="text-[15px] font-semibold text-white tracking-tight truncate">
+          <header className="sticky top-0 z-30 h-[56px] px-7 app-header border-b flex items-center justify-between gap-4">
+            <h1 className="font-display text-[15px] font-semibold tracking-tight truncate">
               {ALL_TAB_LABELS[activeTab]}
             </h1>
 
@@ -221,7 +238,7 @@ const DesktopWorkspace: React.FC<{
                   type="button"
                   onClick={() => setToolSheetOpen(true)}
                   aria-label="Menu"
-                  className="btn-specular w-9 h-9 rounded-xl flex items-center justify-center text-zinc-300"
+                  className="btn-specular w-9 h-9 rounded-xl flex items-center justify-center"
                 >
                   <ModernMenuIcon className="w-[18px] h-[18px]" />
                 </button>
@@ -231,7 +248,7 @@ const DesktopWorkspace: React.FC<{
                   type="button"
                   onClick={() => setQrOpen((v) => !v)}
                   aria-label="Show tool QR code"
-                  className="btn-specular w-9 h-9 rounded-xl flex items-center justify-center text-zinc-200"
+                  className="btn-specular w-9 h-9 rounded-xl flex items-center justify-center"
                 >
                   <QrCode className="w-4 h-4" />
                 </button>
@@ -240,7 +257,7 @@ const DesktopWorkspace: React.FC<{
           </header>
 
           {/* Single-Purpose Minimalist Workspace */}
-          <main className="flex-1 px-7 py-6">
+          <main key={`desk-${activeTab}`} className="flex-1 px-7 py-6 section-transition">
             {activeTab === 'connect' && (
               <ConnectHubView
                 session={session}
@@ -250,13 +267,6 @@ const DesktopWorkspace: React.FC<{
               />
             )}
             {activeTab === 'clipboard' && <ClipboardView session={session} selfRole="pc" />}
-            {activeTab === 'touchpad' && (
-              <TouchpadView
-                session={session}
-                sheetOpen={toolSheetOpen}
-                onCloseSheet={() => setToolSheetOpen(false)}
-              />
-            )}
             {activeTab === 'audio' && <AudioMixerView session={session} />}
             {activeTab === 'apps' && (
               <AppsLauncherView
@@ -268,7 +278,14 @@ const DesktopWorkspace: React.FC<{
             {activeTab === 'processes' && <ProcessesView session={session} />}
             {activeTab === 'pip' && <VideoPipView session={session} selfRole="pc" />}
             {activeTab === 'mirror' && <PhoneMirrorView session={session} selfRole="pc" />}
-            {activeTab === 'gallery' && <GalleryView session={session} selfRole="pc" />}
+            {activeTab === 'gallery' && (
+              <GalleryView
+                session={session}
+                selfRole="pc"
+                menuOpen={toolSheetOpen}
+                onCloseMenu={() => setToolSheetOpen(false)}
+              />
+            )}
             {activeTab === 'lock' && <ProximityLockView session={session} />}
             {activeTab === 'settings' && (
               <SettingsView
@@ -311,12 +328,14 @@ const DesktopWorkspace: React.FC<{
                     ? 'text-red-400'
                     : t.tone === 'accent'
                       ? 'text-[#EA580C]'
-                      : 'text-white'
+                      : ''
                 }`}
               >
                 {t.title}
               </p>
-              {t.detail && <p className="text-[11px] text-zinc-400 truncate mt-0.5">{t.detail}</p>}
+              {t.detail && (
+                <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{t.detail}</p>
+              )}
             </div>
           ))}
         </div>

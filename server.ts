@@ -163,45 +163,7 @@ function createInitialMacros(): MacroItem[] {
 }
 
 function createInitialGallery(): GalleryPhoto[] {
-  const now = Date.now();
-  return [
-    {
-      id: 'sample-desk',
-      name: 'IMG_2026_Desk_Setup.jpg',
-      url: '/src/assets/images/gallery_studio_desk_1797963542123.jpg',
-      sizeBytes: 3_420_000,
-      width: 1600,
-      height: 1200,
-      capturedAt: now - 3600_000 * 5,
-      source: 'sample',
-      deviceSource: 'phone',
-      folder: 'Camera',
-    },
-    {
-      id: 'sample-arch',
-      name: 'IMG_2026_Night_Pavilion.jpg',
-      url: '/src/assets/images/gallery_night_architecture_1797963542901.jpg',
-      sizeBytes: 4_180_000,
-      width: 1600,
-      height: 1200,
-      capturedAt: now - 3600_000 * 14,
-      source: 'sample',
-      deviceSource: 'phone',
-      folder: 'Screenshots',
-    },
-    {
-      id: 'sample-mixer',
-      name: 'IMG_2026_Analog_Console.jpg',
-      url: '/src/assets/images/gallery_analog_synth_1797963544275.jpg',
-      sizeBytes: 2_890_000,
-      width: 1600,
-      height: 1200,
-      capturedAt: now - 3600_000 * 28,
-      source: 'sample',
-      deviceSource: 'pc',
-      folder: 'Downloads',
-    },
-  ];
+  return [];
 }
 
 function createRoom(): { room: ActiveRoom; initialPin: string } {
@@ -459,7 +421,7 @@ async function startServer() {
 
     if (!room.state.security.requirePin) {
       const grant = crypto.randomBytes(16).toString('base64url');
-      room.pinGrants.set(grant, { grant, expiresAt: Date.now() + 5 * 60 * 1000 });
+      room.pinGrants.set(grant, { grant, expiresAt: Date.now() + ROOM_TTL_MS });
       res.json({ ok: true, pinGrant: grant });
       return;
     }
@@ -478,7 +440,7 @@ async function startServer() {
     }
 
     const grant = crypto.randomBytes(16).toString('base64url');
-    room.pinGrants.set(grant, { grant, expiresAt: now + 5 * 60 * 1000 });
+    room.pinGrants.set(grant, { grant, expiresAt: now + ROOM_TTL_MS });
     res.json({ ok: true, pinGrant: grant });
   });
 
@@ -581,7 +543,8 @@ async function startServer() {
         ws.close(4003, 'PIN authentication required');
         return;
       }
-      // Keep grant valid for short reconnects within its 5-minute window
+      // Refresh room-lifetime grant so active paired sessions never re-prompt on reload/reconnect
+      grantObj.expiresAt = Date.now() + ROOM_TTL_MS;
     }
 
     const clientId = crypto.randomBytes(6).toString('hex');
@@ -686,6 +649,7 @@ async function startServer() {
 
           case 'session:disconnect': {
             explicitDisconnectRequested = true;
+            if (pinGrant) room.pinGrants.delete(pinGrant);
             if (room.state.security.mutualDisconnect) {
               triggerMutualDisconnect(room, peer.name, clientId);
             }
@@ -786,26 +750,50 @@ async function startServer() {
             break;
           }
 
-          // Dedicated Live Clipboard history & sync
+          // Dedicated Live Clipboard history & sync (deduplicated per device + contentHash)
           case 'clipboard:set': {
             const hasEnv = isEnvelopeValid(msg.envelope);
             const text = hasEnv ? '' : typeof msg.text === 'string' ? msg.text.slice(0, 20000) : '';
             const id = String(msg.id || `clip-${crypto.randomBytes(4).toString('hex')}`).slice(0, 64);
             const sourceRole: 'pc' | 'mobile' = role === 'mobile' ? 'mobile' : 'pc';
+            const rawHash = typeof msg.contentHash === 'string' ? msg.contentHash.trim().slice(0, 64) : '';
+            const contentHash =
+              rawHash ||
+              (text
+                ? crypto.createHash('sha256').update(text.trim()).digest('hex').slice(0, 32)
+                : '');
+
             const entry: ClipboardEntry = {
               id,
               text,
+              contentHash: contentHash || undefined,
               sourceRole,
               deviceName: peer.name,
               createdAt: Date.now(),
               encrypted: hasEnv,
               envelope: hasEnv ? msg.envelope : undefined,
             };
-            if (!room.state.clipboard.entries.some((e) => e.id === entry.id)) {
-              room.state.clipboard.entries.unshift(entry);
-              if (room.state.clipboard.entries.length > MAX_ROOM_CLIPBOARD) {
-                room.state.clipboard.entries = room.state.clipboard.entries.slice(0, MAX_ROOM_CLIPBOARD);
+
+            // Remove any existing entry from the same device with identical content so it bumps to top instead of duplicating
+            room.state.clipboard.entries = room.state.clipboard.entries.filter((e) => {
+              if (e.id === entry.id) return false;
+              if (e.sourceRole === sourceRole && contentHash && e.contentHash === contentHash) {
+                return false;
               }
+              if (
+                e.sourceRole === sourceRole &&
+                !hasEnv &&
+                !e.encrypted &&
+                e.text.trim() === text.trim()
+              ) {
+                return false;
+              }
+              return true;
+            });
+
+            room.state.clipboard.entries.unshift(entry);
+            if (room.state.clipboard.entries.length > MAX_ROOM_CLIPBOARD) {
+              room.state.clipboard.entries = room.state.clipboard.entries.slice(0, MAX_ROOM_CLIPBOARD);
             }
             room.state.clipboard.text = text;
             room.state.clipboard.updatedBy = role;
@@ -1002,6 +990,11 @@ async function startServer() {
 
           case 'webrtc:signal': {
             broadcast(room, { type: 'webrtc:signal', payload: msg.payload }, clientId);
+            break;
+          }
+
+          case 'files:signal': {
+            broadcast(room, { type: 'files:signal', payload: msg.payload }, clientId);
             break;
           }
 

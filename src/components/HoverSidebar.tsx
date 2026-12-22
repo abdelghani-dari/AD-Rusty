@@ -4,11 +4,10 @@ import {
   Clipboard,
   Download,
   Fingerprint,
-  Images,
+  FolderOpen,
   LayoutGrid,
   Link2,
   PictureInPicture2,
-  Pointer,
   QrCode,
   Settings,
   SlidersHorizontal,
@@ -25,17 +24,19 @@ export interface NavTabDefinition {
   icon: React.FC<{ className?: string; stroke?: string }>;
 }
 
+/**
+ * Desktop-only workspace navigation — intentionally excludes phone-only Touchpad.
+ */
 export const WORKSPACE_TABS: NavTabDefinition[] = [
   { id: 'connect', label: 'Connect', icon: QrCode },
   { id: 'drop', label: 'Messages', icon: MessagesChatIcon },
   { id: 'clipboard', label: 'Clipboard', icon: Clipboard },
-  { id: 'touchpad', label: 'Touchpad', icon: Pointer },
   { id: 'audio', label: 'Audio', icon: SlidersHorizontal },
   { id: 'apps', label: 'Apps', icon: LayoutGrid },
   { id: 'processes', label: 'Processes', icon: Activity },
   { id: 'pip', label: 'Video PiP', icon: PictureInPicture2 },
   { id: 'mirror', label: 'Mirror', icon: Smartphone },
-  { id: 'gallery', label: 'Gallery', icon: Images },
+  { id: 'gallery', label: 'Files & Gallery', icon: FolderOpen },
   { id: 'lock', label: 'Lock', icon: Fingerprint },
 ];
 
@@ -49,7 +50,7 @@ export const ALL_TAB_LABELS: Record<WorkspaceTabId, string> = {
   processes: 'Processes',
   pip: 'Video PiP',
   mirror: 'Mirror',
-  gallery: 'Gallery',
+  gallery: 'Files & Gallery',
   lock: 'Lock',
   settings: 'Settings',
 };
@@ -90,7 +91,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         }
       }}
       style={{ width: expanded ? 208 : 60 }}
-      className="fixed inset-y-0 left-0 z-40 hidden md:flex flex-col justify-between bg-[#0B0B0E] border-r border-white/[0.06] transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] overflow-hidden select-none"
+      className="fixed inset-y-0 left-0 z-40 hidden md:flex flex-col justify-between app-header border-r transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] overflow-hidden select-none"
       aria-label="Workspace Navigation"
     >
       {/* userSpaceOnUse gradient guarantees straight horizontal/vertical SVG strokes always render */}
@@ -106,7 +107,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
 
       <div className="flex flex-col min-h-0 overflow-hidden">
         {/* Background-free Compact Logo */}
-        <div className="h-[48px] flex items-center px-[16px] shrink-0 overflow-hidden">
+        <div className="h-[52px] flex items-center px-[16px] shrink-0 overflow-hidden">
           <button
             type="button"
             onClick={() => onSelectTab('connect')}
@@ -114,7 +115,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           >
             <BrandLogo size={28} />
             <span
-              className={`font-display font-bold text-[14px] tracking-tight text-white whitespace-nowrap transition-opacity duration-150 ${
+              className={`font-display font-bold text-[14px] tracking-tight whitespace-nowrap transition-opacity duration-150 ${
                 expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
               }`}
             >
@@ -124,7 +125,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         </div>
 
         {/* Compact Zero-Scrollbar Workspace Tabs */}
-        <nav className="py-1 px-2 space-y-[2px] overflow-hidden">
+        <nav className="py-1.5 px-2 space-y-[3px] overflow-hidden">
           {WORKSPACE_TABS.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -135,10 +136,10 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
                 onClick={() => onSelectTab(tab.id)}
                 title={expanded ? undefined : tab.label}
                 aria-current={isActive ? 'page' : undefined}
-                className={`group w-full h-8 rounded-lg flex items-center px-2.5 gap-3 overflow-hidden transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${
+                className={`group w-full h-[34px] rounded-lg flex items-center px-2.5 gap-3 overflow-hidden transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${
                   isActive
-                    ? 'bg-white/[0.06] text-white'
-                    : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.03]'
+                    ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                 }`}
               >
                 <span className="w-5 h-5 flex items-center justify-center shrink-0">
@@ -150,7 +151,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
                 <span
                   className={`text-[12.5px] font-medium whitespace-nowrap transition-opacity duration-150 ${
                     expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                  } ${isActive ? 'text-white font-semibold' : ''}`}
+                  } ${isActive ? 'font-semibold' : ''}`}
                 >
                   {tab.label}
                 </span>
@@ -161,16 +162,16 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
       </div>
 
       {/* Compact Bottom Settings + Install + Link Status */}
-      <div className="p-2 space-y-[2px] border-t border-white/[0.05] shrink-0 overflow-hidden">
+      <div className="p-2 space-y-[3px] border-t border-[var(--border-hairline)] shrink-0 overflow-hidden">
         <button
           type="button"
           onClick={() => onSelectTab('settings')}
           title={expanded ? undefined : 'Settings'}
           aria-current={isSettingsActive ? 'page' : undefined}
-          className={`w-full h-8 rounded-lg flex items-center px-2.5 gap-3 overflow-hidden transition-colors ${
+          className={`w-full h-[34px] rounded-lg flex items-center px-2.5 gap-3 overflow-hidden transition-colors ${
             isSettingsActive
-              ? 'bg-white/[0.06] text-white'
-              : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.03]'
+              ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
           }`}
         >
           <span className="w-5 h-5 flex items-center justify-center shrink-0">
@@ -182,7 +183,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           <span
             className={`text-[12.5px] font-medium whitespace-nowrap transition-opacity duration-150 ${
               expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-            } ${isSettingsActive ? 'text-white font-semibold' : ''}`}
+            } ${isSettingsActive ? 'font-semibold' : ''}`}
           >
             Settings
           </span>
@@ -193,7 +194,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
             type="button"
             onClick={onInstallPwa}
             title="Install App"
-            className="w-full h-8 rounded-lg flex items-center px-2.5 gap-3 text-[12px] font-medium text-zinc-400 hover:text-white hover:bg-white/[0.04] overflow-hidden transition-colors"
+            className="w-full h-[34px] rounded-lg flex items-center px-2.5 gap-3 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] overflow-hidden transition-colors"
           >
             <span className="w-5 h-5 flex items-center justify-center shrink-0">
               <Download className="w-[16px] h-[16px]" />
@@ -214,9 +215,9 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         >
           <span className="w-5 h-5 flex items-center justify-center shrink-0">
             {connected ? (
-              <Link2 className="w-[19px] h-[19px] text-[#EA580C]" strokeWidth={2.2} />
+              <Link2 className="w-[18px] h-[18px] text-[#EA580C]" strokeWidth={2.2} />
             ) : (
-              <Unlink2 className="w-[19px] h-[19px] text-zinc-600" strokeWidth={2} />
+              <Unlink2 className="w-[18px] h-[18px] text-[var(--text-muted)]" strokeWidth={2} />
             )}
           </span>
           <div
@@ -224,10 +225,10 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
               expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
             }`}
           >
-            <p className="text-[11px] font-medium text-zinc-300 leading-tight whitespace-nowrap truncate">
+            <p className="text-[11px] font-medium leading-tight whitespace-nowrap truncate">
               {connected ? 'Connected' : 'Disconnected'}
             </p>
-            <p className="text-[9.5px] text-zinc-500/80 leading-tight whitespace-nowrap truncate">
+            <p className="text-[9.5px] text-[var(--text-muted)] leading-tight whitespace-nowrap truncate">
               {deviceLabel}
             </p>
           </div>

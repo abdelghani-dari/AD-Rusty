@@ -20,8 +20,12 @@ interface ClipboardViewProps {
   selfRole: PeerRole;
 }
 
-function formatTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function formatTime24(ts: number): string {
+  return new Date(ts).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
 export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole }) => {
@@ -42,19 +46,23 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
     [entries, sourceFilter]
   );
 
-  // Live clipboard capture on window focus / visibility when Live Sync is enabled
+  const currentEntry = filteredEntries[0] || null;
+  const historyEntries = filteredEntries.slice(1);
+
+  // Live clipboard capture on window focus when Live Sync is enabled
   useEffect(() => {
     if (!liveSync) return;
     const captureClipboard = async () => {
       try {
         if (!document.hasFocus() || !navigator.clipboard?.readText) return;
         const text = (await navigator.clipboard.readText()).trim();
-        if (text && text !== lastCapturedRef.current && text !== clipboard?.text) {
+        const normalizedLatest = (clipboard?.text || '').trim();
+        if (text && text !== lastCapturedRef.current && text !== normalizedLatest) {
           lastCapturedRef.current = text;
           await session.pushClipboard(text);
         }
       } catch {
-        // Browser may require explicit button click for clipboard read
+        // Browser may require explicit gesture for clipboard read
       }
     };
     window.addEventListener('focus', captureClipboard);
@@ -99,19 +107,19 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-5">
-      {/* Top Bento Control Bar */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+    <div className="max-w-5xl mx-auto space-y-4 pb-4">
+      {/* Top Control Bar */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
         {/* Source Toggle (PC / Phone) */}
-        <div className="md:col-span-6 surface-card rounded-2xl p-3.5 flex items-center justify-between gap-3">
-          <div className="inline-flex p-1 rounded-xl bg-[#09090B] w-full">
+        <div className="md:col-span-6 surface-card rounded-[18px] p-2.5 flex items-center">
+          <div className="inline-flex p-1 rounded-[13px] bg-[var(--bg-input)] w-full">
             <button
               type="button"
               onClick={() => setSourceFilter('pc')}
-              className={`flex-1 h-9 px-3 rounded-lg text-xs font-medium flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+              className={`flex-1 h-9 px-3 rounded-[10px] text-xs font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
                 sourceFilter === 'pc'
-                  ? 'bg-[#1D1D24] text-white shadow-sm'
-                  : 'text-zinc-500 hover:text-zinc-200'
+                  ? 'bg-[#EA580C] text-white'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
               <Laptop className="w-4 h-4" />
@@ -120,10 +128,10 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
             <button
               type="button"
               onClick={() => setSourceFilter('mobile')}
-              className={`flex-1 h-9 px-3 rounded-lg text-xs font-medium flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+              className={`flex-1 h-9 px-3 rounded-[10px] text-xs font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
                 sourceFilter === 'mobile'
-                  ? 'bg-[#1D1D24] text-white shadow-sm'
-                  : 'text-zinc-500 hover:text-zinc-200'
+                  ? 'bg-[#EA580C] text-white'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
               <Smartphone className="w-4 h-4" />
@@ -133,7 +141,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
         </div>
 
         {/* Live Auto-Sync Toggle + Instant Capture */}
-        <div className="md:col-span-6 surface-card rounded-2xl p-3.5 flex items-center justify-between gap-3">
+        <div className="md:col-span-6 surface-card rounded-[18px] px-4 py-2.5 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => session.toggleLiveClipboard(!liveSync)}
@@ -141,7 +149,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
           >
             <span
               className={`relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors ${
-                liveSync ? 'bg-[#EA580C]' : 'bg-white/[0.12]'
+                liveSync ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
               }`}
             >
               <span
@@ -151,8 +159,8 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
               />
             </span>
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-white truncate">Live Sync</p>
-              <p className="text-[10px] text-zinc-500 truncate">
+              <p className="text-xs font-semibold text-[var(--text-primary)] truncate">Live Sync</p>
+              <p className="text-[10.5px] text-[var(--text-muted)] truncate">
                 {liveSync ? 'Realtime PC ↔ Phone' : 'Paused'}
               </p>
             </div>
@@ -168,14 +176,14 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
       {/* Quick Paste / Push Input */}
       <form
         onSubmit={handleManualPush}
-        className="surface-card rounded-2xl p-2 flex items-center gap-2"
+        className="surface-card rounded-[18px] p-2 flex items-center gap-2"
       >
         <input
           type="text"
           value={manualDraft}
           onChange={(e) => setManualDraft(e.target.value)}
           placeholder="Paste or type text to sync across devices..."
-          className="flex-1 min-w-0 h-10 px-3 bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
+          className="flex-1 min-w-0 h-10 px-3 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
         <RustButton type="submit" variant="secondary" size="sm" disabled={!manualDraft.trim()}>
           <Plus className="w-3.5 h-3.5" />
@@ -183,71 +191,145 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
         </RustButton>
       </form>
 
-      {/* Clipboard Entries Bento Grid */}
-      {filteredEntries.length === 0 ? (
-        <div className="min-h-[38vh] flex items-center justify-center select-none pointer-events-none">
-          <Clipboard className="w-12 h-12 text-zinc-700/35" strokeWidth={1.3} />
+      {/* Current Live Clipboard + Deduplicated History */}
+      {!currentEntry ? (
+        <div className="min-h-[36vh] flex flex-col items-center justify-center gap-2 select-none pointer-events-none">
+          <Clipboard className="w-11 h-11 text-zinc-600/40" strokeWidth={1.3} />
+          <p className="text-xs text-[var(--text-muted)]">No clipboard items yet</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {filteredEntries.map((entry) => {
-            const isLong = entry.text.length > 140 || entry.text.includes('\n');
-            const isCopied = copiedId === entry.id;
-            return (
-              <div
-                key={entry.id}
-                className="surface-card rounded-2xl p-4 flex flex-col justify-between gap-3.5"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
-                    <span className="truncate">{entry.deviceName}</span>
-                    <span className="font-mono tabular-nums shrink-0">{formatTime(entry.createdAt)}</span>
-                  </div>
-
-                  <p className="text-[13px] leading-relaxed text-zinc-200 whitespace-pre-wrap break-words line-clamp-3 font-sans">
-                    {entry.text}
-                  </p>
+        <div className="space-y-4">
+          {/* Pinned Current Live Clipboard Card */}
+          <div className="surface-card rounded-[20px] p-4 sm:p-5 relative overflow-hidden">
+            <div className="absolute left-0 top-4 bottom-4 w-1 rounded-r-full bg-[#EA580C]" />
+            <div className="pl-2.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#EA580C]">
+                    Current
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)] truncate">
+                    · {currentEntry.deviceName}
+                  </span>
                 </div>
-
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.05]">
-                  <div className="flex items-center gap-2">
-                    <RustButton
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => void handleCopy(entry.text, entry.id)}
-                    >
-                      {isCopied ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                      {isCopied ? 'Copied' : 'Copy'}
-                    </RustButton>
-
-                    {isLong && (
-                      <RustButton
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setViewingEntry(entry)}
-                      >
-                        <Maximize2 className="w-3.5 h-3.5" />
-                        View Full
-                      </RustButton>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => session.deleteClipboardEntry(entry.id)}
-                    aria-label="Remove clipboard entry"
-                    className="w-8 h-8 rounded-lg hover:bg-red-500/15 text-zinc-500 hover:text-red-400 flex items-center justify-center transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
+                  {formatTime24(currentEntry.createdAt)}
+                </span>
               </div>
-            );
-          })}
+
+              <p className="text-[14px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words line-clamp-4">
+                {currentEntry.text}
+              </p>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+                <div className="flex items-center gap-2">
+                  <RustButton
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void handleCopy(currentEntry.text, currentEntry.id)}
+                  >
+                    {copiedId === currentEntry.id ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {copiedId === currentEntry.id ? 'Copied' : 'Copy'}
+                  </RustButton>
+
+                  {(currentEntry.text.length > 140 || currentEntry.text.includes('\n')) && (
+                    <RustButton
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setViewingEntry(currentEntry)}
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      Expand
+                    </RustButton>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => session.deleteClipboardEntry(currentEntry.id)}
+                  aria-label="Remove clipboard entry"
+                  className="w-8 h-8 rounded-lg hover:bg-[#DC2626] text-[var(--text-muted)] hover:text-white flex items-center justify-center transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Deduplicated History */}
+          {historyEntries.length > 0 && (
+            <div className="space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)] px-1">
+                History
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {historyEntries.map((entry) => {
+                  const isLong = entry.text.length > 140 || entry.text.includes('\n');
+                  const isCopied = copiedId === entry.id;
+                  return (
+                    <div
+                      key={entry.id}
+                      className="surface-card rounded-[18px] p-4 flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                          <span className="truncate">{entry.deviceName}</span>
+                          <span className="font-mono tabular-nums shrink-0">
+                            {formatTime24(entry.createdAt)}
+                          </span>
+                        </div>
+
+                        <p className="text-[13px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words line-clamp-3">
+                          {entry.text}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+                        <div className="flex items-center gap-2">
+                          <RustButton
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void handleCopy(entry.text, entry.id)}
+                          >
+                            {isCopied ? (
+                              <Check className="w-3.5 h-3.5 text-[#EA580C]" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            {isCopied ? 'Copied' : 'Copy'}
+                          </RustButton>
+
+                          {isLong && (
+                            <RustButton
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setViewingEntry(entry)}
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" />
+                              Expand
+                            </RustButton>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => session.deleteClipboardEntry(entry.id)}
+                          aria-label="Remove clipboard entry"
+                          className="w-8 h-8 rounded-lg hover:bg-[#DC2626] text-[var(--text-muted)] hover:text-white flex items-center justify-center transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -255,12 +337,13 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
       <ActionSheet
         open={Boolean(viewingEntry)}
         onClose={() => setViewingEntry(null)}
-        title={viewingEntry ? `${viewingEntry.deviceName} · Clipboard` : 'Clipboard'}
+        title={viewingEntry ? viewingEntry.deviceName : 'Clipboard'}
+        subtitle={viewingEntry ? formatTime24(viewingEntry.createdAt) : undefined}
       >
         {viewingEntry && (
           <div className="space-y-4">
-            <div className="max-h-[52vh] overflow-y-auto rounded-xl bg-[#09090B] border border-white/[0.06] p-3.5">
-              <p className="text-xs leading-relaxed text-zinc-200 whitespace-pre-wrap break-words select-text">
+            <div className="max-h-[52vh] overflow-y-auto rounded-[14px] bg-[var(--bg-input)] border border-[var(--border-hairline)] p-3.5">
+              <p className="text-xs leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words select-text">
                 {viewingEntry.text}
               </p>
             </div>

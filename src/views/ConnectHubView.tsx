@@ -6,13 +6,12 @@ import {
   KeyRound,
   Laptop,
   RefreshCw,
-  ShieldCheck,
   Smartphone,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import { PremiumQrCode } from '../components/PremiumQrCode';
 import { RustButton } from '../components/RustButton';
-import { ActionSheet } from '../components/ActionSheet';
+import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { GlassToolCard } from '../components/GlassToolCard';
 import type { WorkspaceTabId } from '../types/rusty';
 
@@ -95,18 +94,13 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
     <div className="min-h-[calc(100vh-110px)] flex items-center justify-center py-4">
       <div className="w-full max-w-[1040px] grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left: Borderless Frosted-Glass QR Pairing Deck */}
-        <div className="lg:col-span-5 rounded-[14px] glass-bento-card bg-[#11121A]/75 p-6 flex flex-col items-center justify-center text-center">
-          <PremiumQrCode value={pairingUrl} size={228} />
+        <div className="lg:col-span-5 rounded-[16px] surface-card p-6 flex flex-col items-center justify-center text-center">
+          <PremiumQrCode value={pairingUrl} size={226} />
 
-          {/* Quiet Room Code + Pairing Status */}
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs text-zinc-400">
-            <span className="font-mono font-semibold tracking-wider tabular-nums text-zinc-200">
+          {/* Clean Room Code & Peer Status (zero green badge clutter) */}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+            <span className="font-mono font-semibold tracking-wider tabular-nums text-[var(--text-primary)]">
               {session.roomId || '—'}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1 text-emerald-400/90">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              E2EE
             </span>
             <span aria-hidden="true">·</span>
             <span>{phonePeer ? `${phonePeer.name} linked` : 'Scan with phone'}</span>
@@ -123,11 +117,11 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="mt-3 px-3.5 py-1.5 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.08] flex items-center gap-2 text-xs transition-colors"
+              className="mt-3 px-4 py-2 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2.5 text-xs transition-all"
             >
               <KeyRound className="w-3.5 h-3.5 text-[#EA580C]" />
-              <span className="text-zinc-400">PIN</span>
-              <span className="font-mono font-semibold tracking-[0.2em] tabular-nums text-white">
+              <span className="text-[var(--text-muted)]">Code</span>
+              <span className="font-mono font-semibold tracking-[0.22em] tabular-nums text-[var(--text-primary)]">
                 {session.localPin}
               </span>
             </button>
@@ -159,7 +153,7 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
           </div>
         </div>
 
-        {/* Right: Multi-Row Borderless Glassmorphism Quick-Launch Bento */}
+        {/* Right: Desktop-Specific Glassmorphism Quick-Launch Bento (Touchpad omitted on Desktop) */}
         <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-3 grid-rows-3 gap-3 min-h-[420px]">
           <GlassToolCard
             toolId="drop"
@@ -184,15 +178,15 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
             onClick={() => openTool('clipboard')}
           />
           <GlassToolCard
-            toolId="touchpad"
+            toolId="audio"
             variant="wide"
-            onClick={() => openTool('touchpad')}
+            onClick={() => openTool('audio')}
             className="col-span-2"
           />
           <GlassToolCard
-            toolId="audio"
+            toolId="apps"
             variant="compact"
-            onClick={() => openTool('audio')}
+            onClick={() => openTool('apps')}
             className="hidden sm:flex"
           />
         </div>
@@ -201,90 +195,73 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
       <ActionSheet
         open={downloadsOpen}
         onClose={() => setDownloadsOpen(false)}
-        title="Download & Install AD Rusty"
+        title="Install AD Rusty"
+        subtitle="Direct standalone app & native builds"
       >
         <div className="space-y-2.5">
           {pwa.isInstallable && !pwa.isInstalled && (
-            <RustButton
-              variant="primary"
-              size="lg"
-              fullWidth
+            <SheetOptionRow
+              icon={<Download className="w-[18px] h-[18px]" />}
+              label="Install Standalone App"
+              description="One-click install directly from browser"
+              active
+              showChevron
               onClick={() => void pwa.install()}
-            >
-              <Download className="w-4 h-4" />
-              Install Standalone App Now
-            </RustButton>
+            />
           )}
 
           {releaseLinks.windowsExeUrl ? (
-            <a
+            <SheetOptionRow
+              icon={<Laptop className="w-[18px] h-[18px]" />}
+              label="Windows Desktop Setup"
+              description="Direct .exe installer"
               href={releaseLinks.windowsExeUrl}
               download="AD-Rusty-Setup.exe"
-              className="btn-specular h-12 px-4 rounded-xl flex items-center justify-between text-xs font-medium text-white"
-            >
-              <span className="flex items-center gap-2.5">
-                <Laptop className="w-4 h-4 text-[#EA580C]" />
-                Windows Desktop Installer
-              </span>
-              <span className="font-mono text-[11px] text-zinc-400">.exe</span>
-            </a>
+              showChevron
+            />
           ) : (
-            <button
-              type="button"
+            <SheetOptionRow
+              icon={<Laptop className="w-[18px] h-[18px]" />}
+              label="Configure Windows .exe Release"
+              description="Link your GitHub Releases repo in Settings"
+              showChevron
               onClick={() => {
                 setDownloadsOpen(false);
                 onOpenSettings?.();
               }}
-              className="btn-specular w-full h-12 px-4 rounded-xl flex items-center justify-between text-xs font-medium text-zinc-200"
-            >
-              <span className="flex items-center gap-2.5">
-                <Laptop className="w-4 h-4 text-zinc-400" />
-                Configure Windows .exe Release
-              </span>
-              <span className="font-mono text-[11px] text-zinc-500">Settings</span>
-            </button>
+            />
           )}
 
           {releaseLinks.androidApkUrl ? (
-            <a
+            <SheetOptionRow
+              icon={<Smartphone className="w-[18px] h-[18px]" />}
+              label="Android Companion APK"
+              description="Direct .apk package"
               href={releaseLinks.androidApkUrl}
               download="AD-Rusty.apk"
-              className="btn-specular h-12 px-4 rounded-xl flex items-center justify-between text-xs font-medium text-white"
-            >
-              <span className="flex items-center gap-2.5">
-                <Smartphone className="w-4 h-4 text-[#EA580C]" />
-                Android Companion App
-              </span>
-              <span className="font-mono text-[11px] text-zinc-400">.apk</span>
-            </a>
+              showChevron
+            />
           ) : (
-            <button
-              type="button"
+            <SheetOptionRow
+              icon={<Smartphone className="w-[18px] h-[18px]" />}
+              label="Configure Android .apk Release"
+              description="Link your GitHub Releases repo in Settings"
+              showChevron
               onClick={() => {
                 setDownloadsOpen(false);
                 onOpenSettings?.();
               }}
-              className="btn-specular w-full h-12 px-4 rounded-xl flex items-center justify-between text-xs font-medium text-zinc-200"
-            >
-              <span className="flex items-center gap-2.5">
-                <Smartphone className="w-4 h-4 text-zinc-400" />
-                Configure Android .apk Release
-              </span>
-              <span className="font-mono text-[11px] text-zinc-500">Settings</span>
-            </button>
+            />
           )}
 
-          <a
+          <SheetOptionRow
+            icon={<Download className="w-[18px] h-[18px]" />}
+            label="Windows Native OS Bridge"
+            description="Optional local task & scrcpy helper"
             href={session.bridgeDownloadUrl}
             download="ad-rusty-bridge.mjs"
-            className="btn-specular h-11 px-4 rounded-xl flex items-center justify-between text-xs font-medium text-zinc-300"
-          >
-            <span className="flex items-center gap-2.5">
-              <Download className="w-4 h-4 text-zinc-400" />
-              Windows Native OS Bridge
-            </span>
-            <span className="font-mono text-[11px] text-zinc-500">Optional</span>
-          </a>
+            showChevron
+          />
         </div>
       </ActionSheet>
     </div>

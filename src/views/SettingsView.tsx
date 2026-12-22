@@ -1,19 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   Copy,
   Download,
   Eye,
   EyeOff,
   KeyRound,
   Laptop,
+  Palette,
   Power,
   RefreshCw,
-  ShieldCheck,
+  RotateCcw,
   Smartphone,
+  Sparkles,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { PeerRole } from '../types/rusty';
+import {
+  APP_THEMES,
+  CHAT_THEMES,
+  useAppPreferences,
+} from '../hooks/useAppPreferences';
 import { RustButton } from '../components/RustButton';
 
 interface SettingsViewProps {
@@ -27,6 +35,8 @@ interface SettingsViewProps {
   };
   onReplayWalkthrough?: () => void;
 }
+
+type SettingsCategoryId = 'appearance' | 'animations' | 'security' | 'device';
 
 const GITHUB_REPO_STORAGE_KEY = 'ad_rusty_github_releases_repo_v1';
 
@@ -42,7 +52,7 @@ const ToggleSwitch: React.FC<{
     aria-label={label}
     onClick={() => onChange(!checked)}
     className={`relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors ${
-      checked ? 'bg-[#EA580C]' : 'bg-white/[0.12]'
+      checked ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
     }`}
   >
     <span
@@ -53,12 +63,83 @@ const ToggleSwitch: React.FC<{
   </button>
 );
 
+interface AccordionSectionProps {
+  id: SettingsCategoryId;
+  open: boolean;
+  onToggle: (id: SettingsCategoryId) => void;
+  icon: React.ReactNode;
+  title: string;
+  summary: string;
+  children: React.ReactNode;
+}
+
+const AccordionSection: React.FC<AccordionSectionProps> = ({
+  id,
+  open,
+  onToggle,
+  icon,
+  title,
+  summary,
+  children,
+}) => (
+  <section className="surface-card rounded-[20px] overflow-hidden transition-colors">
+    <button
+      type="button"
+      onClick={() => onToggle(id)}
+      aria-expanded={open}
+      className="w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition-colors"
+    >
+      <div className="flex items-center gap-3.5 min-w-0">
+        <div
+          className={`w-10 h-10 rounded-[13px] flex items-center justify-center shrink-0 transition-colors ${
+            open
+              ? 'bg-[#EA580C] text-white'
+              : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+          }`}
+        >
+          {icon}
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-[14px] font-semibold text-[var(--text-primary)] leading-tight truncate">
+            {title}
+          </h2>
+          <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">{summary}</p>
+        </div>
+      </div>
+
+      <ChevronDown
+        className={`w-4.5 h-4.5 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
+          open ? 'rotate-180 text-[var(--text-primary)]' : ''
+        }`}
+      />
+    </button>
+
+    {open && (
+      <div className="px-4 sm:px-5 pb-5 pt-2 border-t border-[var(--border-hairline)] space-y-4">
+        {children}
+      </div>
+    )}
+  </section>
+);
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   session,
   selfRole,
   pwa,
   onReplayWalkthrough,
 }) => {
+  const {
+    appTheme,
+    setAppTheme,
+    chatTheme,
+    setChatTheme,
+    animateCards,
+    setAnimateCards,
+    animateTransitions,
+    setAnimateTransitions,
+    resetHomeLayout,
+  } = useAppPreferences();
+
   const security = session.state?.security ?? {
     requirePin: true,
     disconnectOnExit: true,
@@ -66,6 +147,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     pinConfigured: true,
   };
 
+  const [openCategory, setOpenCategory] = useState<SettingsCategoryId | null>('appearance');
   const [showPin, setShowPin] = useState(true);
   const [pinDraft, setPinDraft] = useState('');
   const [copiedPin, setCopiedPin] = useState(false);
@@ -100,6 +182,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       .catch(() => {});
   }, [githubRepo]);
 
+  const handleToggleCategory = (id: SettingsCategoryId) => {
+    setOpenCategory((prev) => (prev === id ? null : id));
+  };
+
   const effectiveRepo = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(githubRepo.trim())
     ? githubRepo.trim()
     : '';
@@ -113,10 +199,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleSavePin = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = pinDraft.replace(/\D/g, '');
-    if (cleaned.length < 4 || cleaned.length > 12) return;
+    if (cleaned.length !== 6) return;
     session.updateSecuritySettings({ newPin: cleaned, requirePin: true });
     setPinDraft('');
-    session.pushToast('Pairing password updated', undefined, 'accent');
+    session.pushToast('Pairing PIN updated', undefined, 'accent');
   };
 
   const handleRandomizePin = () => {
@@ -124,7 +210,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     crypto.getRandomValues(arr);
     const nextPin = String(100000 + (arr[0] % 900000));
     session.updateSecuritySettings({ newPin: nextPin, requirePin: true });
-    session.pushToast('New 6-digit password generated', nextPin, 'accent');
+    session.pushToast('New 6-digit PIN generated', nextPin, 'accent');
   };
 
   const handleCopyPin = async () => {
@@ -148,114 +234,297 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const currentThemeMeta = APP_THEMES.find((t) => t.id === appTheme) || APP_THEMES[0];
+  const currentChatMeta = CHAT_THEMES.find((t) => t.id === chatTheme) || CHAT_THEMES[0];
+  const animationSummary =
+    animateCards && animateTransitions
+      ? 'All motion active'
+      : !animateCards && !animateTransitions
+        ? 'Reduced motion'
+        : animateCards
+          ? 'Cards active · Transitions off'
+          : 'Transitions active · Cards off';
+
+  const isMobile = selfRole === 'mobile';
+
   return (
-    <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-      {/* Bento Card 1: 6-Digit Pairing Password */}
-      <section className="lg:col-span-6 surface-card rounded-2xl p-5 flex flex-col justify-between gap-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#18181E] flex items-center justify-center text-zinc-200 shrink-0">
-              <KeyRound className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-white">Pairing Password</h2>
-              <p className="text-xs text-zinc-500">Require PIN after scanning QR</p>
-            </div>
+    <div className="max-w-3xl mx-auto space-y-3 pb-4">
+      {/* 1. Appearance & Themes */}
+      <AccordionSection
+        id="appearance"
+        open={openCategory === 'appearance'}
+        onToggle={handleToggleCategory}
+        icon={<Palette className="w-4.5 h-4.5" />}
+        title="Appearance & Themes"
+        summary={`${currentThemeMeta.label} · ${currentChatMeta.label} chat`}
+      >
+        <div className="space-y-2.5 pt-1">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
+            App Theme
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {APP_THEMES.map((theme) => {
+              const selected = appTheme === theme.id;
+              return (
+                <button
+                  key={theme.id}
+                  type="button"
+                  onClick={() => setAppTheme(theme.id)}
+                  className={`p-2.5 rounded-[14px] text-left transition-all ${
+                    selected
+                      ? 'bg-[#EA580C] text-white'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:brightness-110'
+                  }`}
+                >
+                  <div
+                    className="h-11 rounded-[10px] mb-2.5 p-2 flex flex-col justify-between overflow-hidden border border-black/15"
+                    style={{ backgroundColor: theme.previewBg }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full"
+                        style={{ backgroundColor: theme.previewAccent }}
+                      />
+                      {selected && <Check className="w-3 h-3 text-white drop-shadow" />}
+                    </div>
+                    <div
+                      className="h-3 w-4/5 rounded-md"
+                      style={{ backgroundColor: theme.previewCard }}
+                    />
+                  </div>
+                  <p className="text-[12.5px] font-semibold leading-tight truncate">
+                    {theme.label}
+                  </p>
+                  <p
+                    className={`text-[10.5px] truncate mt-0.5 ${
+                      selected ? 'text-white/80' : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {theme.description}
+                  </p>
+                </button>
+              );
+            })}
           </div>
-          <ToggleSwitch
-            checked={security.requirePin}
-            onChange={(next) => session.updateSecuritySettings({ requirePin: next })}
-            label="Require pairing password"
-          />
         </div>
 
-        {selfRole === 'pc' && (
-          <div className="space-y-3">
-            <div className="px-4 py-3 rounded-xl bg-[#09090B] border border-white/[0.06] flex items-center justify-between gap-3">
-              <div>
-                <p className="text-[10px] text-zinc-500">Current 6-Digit Code</p>
-                <p className="text-lg font-mono font-semibold tracking-[0.22em] tabular-nums text-white mt-0.5">
-                  {session.localPin
-                    ? showPin
-                      ? session.localPin
-                      : '••••••'
-                    : '—'}
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5">
+        <div className="space-y-2.5 pt-2 border-t border-[var(--border-hairline)]">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
+            Messages Bubble Theme
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {CHAT_THEMES.map((ct) => {
+              const selected = chatTheme === ct.id;
+              return (
                 <button
+                  key={ct.id}
                   type="button"
-                  onClick={() => setShowPin((v) => !v)}
-                  aria-label={showPin ? 'Hide password' : 'Show password'}
-                  className="w-8 h-8 rounded-lg btn-specular flex items-center justify-center text-zinc-300"
+                  onClick={() => setChatTheme(ct.id)}
+                  className={`h-11 px-3 rounded-[12px] flex items-center gap-2.5 text-left transition-all ${
+                    selected
+                      ? 'bg-[#EA580C] text-white'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:brightness-110'
+                  }`}
                 >
-                  {showPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <span
+                    className="w-4 h-4 rounded-full shrink-0 ring-2 ring-white/25"
+                    style={{ backgroundColor: ct.swatch }}
+                  />
+                  <span className="text-[12px] font-semibold truncate">{ct.label}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyPin()}
-                  aria-label="Copy password"
-                  className="w-8 h-8 rounded-lg btn-specular flex items-center justify-center text-zinc-300"
-                >
-                  {copiedPin ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRandomizePin}
-                  aria-label="Generate random 6-digit password"
-                  className="w-8 h-8 rounded-lg btn-specular flex items-center justify-center text-zinc-300"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
+              );
+            })}
+          </div>
+        </div>
 
-            <form onSubmit={handleSavePin} className="flex items-center gap-2">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={12}
-                value={pinDraft}
-                onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, ''))}
-                placeholder="Set custom PIN (4–12 digits)"
-                className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[#09090B] border border-white/[0.08] text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/25"
-              />
-              <RustButton
-                type="submit"
-                variant="secondary"
-                size="sm"
-                disabled={pinDraft.length < 4}
-              >
-                Update
-              </RustButton>
-            </form>
+        {isMobile && (
+          <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[13px] font-medium text-[var(--text-primary)]">Home Bento Layout</p>
+              <p className="text-[11.5px] text-[var(--text-muted)]">
+                Restore default tile positions and sizes
+              </p>
+            </div>
+            <RustButton
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                resetHomeLayout();
+                session.pushToast('Home layout reset', undefined, 'neutral');
+              }}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset
+            </RustButton>
           </div>
         )}
-      </section>
+      </AccordionSection>
 
-      {/* Bento Card 2: Connection Lifecycle Rules */}
-      <section className="lg:col-span-6 surface-card rounded-2xl p-5 flex flex-col justify-between gap-4">
-        <div className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-white">Disconnect on App Exit</h2>
-              <p className="text-xs text-zinc-500">End link when closing app or browser tab</p>
+      {/* 2. Animations */}
+      <AccordionSection
+        id="animations"
+        open={openCategory === 'animations'}
+        onToggle={handleToggleCategory}
+        icon={<Sparkles className="w-4.5 h-4.5" />}
+        title="Animations"
+        summary={animationSummary}
+      >
+        <div className="space-y-4 pt-1">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                Card &amp; Artwork Motion
+              </p>
+              <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                Subtle floating artwork drift and tactile tap response on Home cards
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={animateCards}
+              onChange={setAnimateCards}
+              label="Toggle card artwork animations"
+            />
+          </div>
+
+          <div className="border-t border-[var(--border-hairline)] pt-4 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                Section Transitions
+              </p>
+              <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                Smooth entrance and back transitions when switching views
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={animateTransitions}
+              onChange={setAnimateTransitions}
+              label="Toggle section transition animations"
+            />
+          </div>
+        </div>
+      </AccordionSection>
+
+      {/* 3. Security & Link */}
+      <AccordionSection
+        id="security"
+        open={openCategory === 'security'}
+        onToggle={handleToggleCategory}
+        icon={<KeyRound className="w-4.5 h-4.5" />}
+        title="Security & Link"
+        summary={
+          security.requirePin
+            ? '6-digit PIN required · E2EE active'
+            : 'Open QR link · E2EE active'
+        }
+      >
+        <div className="space-y-4 pt-1">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                Pairing PIN
+              </p>
+              <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                Require 6-digit code once per linked session
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={security.requirePin}
+              onChange={(next) => session.updateSecuritySettings({ requirePin: next })}
+              label="Require pairing PIN"
+            />
+          </div>
+
+          {selfRole === 'pc' && (
+            <div className="space-y-3 pt-1">
+              <div className="px-4 py-3 rounded-[14px] bg-[var(--bg-input)] border border-[var(--border-hairline)] flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10.5px] text-[var(--text-muted)]">Current 6-Digit PIN</p>
+                  <p className="text-lg font-mono font-semibold tracking-[0.24em] tabular-nums text-[var(--text-primary)] mt-0.5">
+                    {session.localPin
+                      ? showPin
+                        ? session.localPin
+                        : '••••••'
+                      : '—'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowPin((v) => !v)}
+                    aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
+                    className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)]"
+                  >
+                    {showPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPin()}
+                    aria-label="Copy PIN"
+                    className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)]"
+                  >
+                    {copiedPin ? (
+                      <Check className="w-3.5 h-3.5 text-[#EA580C]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRandomizePin}
+                    aria-label="Generate random 6-digit PIN"
+                    className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)]"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleSavePin} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={pinDraft}
+                  onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Set custom 6-digit PIN"
+                  className="flex-1 min-w-0 h-10 px-3.5 rounded-[12px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#EA580C]"
+                />
+                <RustButton
+                  type="submit"
+                  variant="secondary"
+                  size="sm"
+                  disabled={pinDraft.length !== 6}
+                >
+                  Update
+                </RustButton>
+              </form>
+            </div>
+          )}
+
+          <div className="border-t border-[var(--border-hairline)] pt-4 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                Disconnect on Exit
+              </p>
+              <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                End session when closing app or browser tab
+              </p>
             </div>
             <ToggleSwitch
               checked={security.disconnectOnExit}
               onChange={(next) => session.updateSecuritySettings({ disconnectOnExit: next })}
-              label="Disconnect on app exit"
+              label="Disconnect on exit"
             />
           </div>
 
-          <div className="border-t border-white/[0.06] pt-4 flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-white">Mutual Disconnect</h2>
-              <p className="text-xs text-zinc-500">Disconnect both devices when one disconnects</p>
+          <div className="border-t border-[var(--border-hairline)] pt-4 flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                Mutual Disconnect
+              </p>
+              <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                End both sides when one device disconnects
+              </p>
             </div>
             <ToggleSwitch
               checked={security.mutualDisconnect}
@@ -263,88 +532,68 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               label="Mutual disconnect"
             />
           </div>
-        </div>
 
-        <div className="pt-2 flex items-center gap-2.5">
-          {session.phase === 'disconnected' ? (
-            <RustButton variant="primary" size="md" fullWidth onClick={session.reconnectSession}>
-              <Power className="w-4 h-4" />
-              Reconnect Session
-            </RustButton>
-          ) : (
-            <RustButton variant="danger" size="md" fullWidth onClick={session.disconnectSession}>
-              <Power className="w-4 h-4" />
-              Disconnect
-            </RustButton>
-          )}
-        </div>
-      </section>
-
-      {/* Bento Card 3: End-to-End Encryption & Device Brand */}
-      <section className="lg:col-span-6 surface-card rounded-2xl p-5 space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-[#18181E] flex items-center justify-center text-emerald-400 shrink-0">
-            <ShieldCheck className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-white">End-to-End Encryption</h2>
-            <p className="text-xs text-zinc-500 truncate">
-              {session.e2eeMode === 'ecdh'
-                ? 'ECDH P-256 + AES-256-GCM active'
-                : 'AES-256-GCM active · Waiting for peer key'}
-            </p>
-          </div>
-        </div>
-
-        {session.e2eeFingerprint && (
-          <div className="px-3.5 py-2.5 rounded-xl bg-[#09090B] border border-white/[0.06] flex items-center justify-between gap-2">
-            <span className="text-[11px] text-zinc-500">Safety Key</span>
-            <span className="text-xs font-mono tabular-nums text-emerald-400">
-              {session.e2eeFingerprint}
-            </span>
-          </div>
-        )}
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            session.renameDevice(nameDraft);
-          }}
-          className="space-y-2 pt-1"
-        >
-          <div className="flex items-center justify-between text-[11px] text-zinc-500">
-            <span>Device Display Name</span>
-            <span className="truncate max-w-[180px]">{session.deviceBrand}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              maxLength={36}
-              className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[#09090B] border border-white/[0.08] text-xs text-white focus:outline-none focus:border-white/25"
-            />
-            <RustButton type="submit" variant="secondary" size="sm">
-              Save
-            </RustButton>
-          </div>
-        </form>
-      </section>
-
-      {/* Bento Card 4: Direct Native Apps (.exe & .apk) & PWA Install */}
-      <section className="lg:col-span-6 surface-card rounded-2xl p-5 flex flex-col justify-between gap-4">
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-white">Desktop &amp; Android Apps</h2>
-              <p className="text-xs text-zinc-500">Direct installers via GitHub Releases &amp; PWA</p>
+          {session.e2eeFingerprint && (
+            <div className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-input)] border border-[var(--border-hairline)] flex items-center justify-between gap-2">
+              <span className="text-[11.5px] text-[var(--text-muted)]">
+                {session.e2eeMode === 'ecdh' ? 'ECDH P-256 · AES-256-GCM' : 'AES-256-GCM Key'}
+              </span>
+              <span className="text-[11.5px] font-mono tabular-nums text-[var(--text-primary)]">
+                {session.e2eeFingerprint}
+              </span>
             </div>
-            {onReplayWalkthrough && (
-              <RustButton variant="ghost" size="sm" onClick={onReplayWalkthrough}>
-                Tutorial
+          )}
+
+          <div className="pt-1">
+            {session.phase === 'disconnected' ? (
+              <RustButton variant="primary" size="md" fullWidth onClick={session.reconnectSession}>
+                <Power className="w-4 h-4" />
+                Reconnect Session
+              </RustButton>
+            ) : (
+              <RustButton variant="danger" size="md" fullWidth onClick={session.disconnectSession}>
+                <Power className="w-4 h-4" />
+                Disconnect Session
               </RustButton>
             )}
           </div>
+        </div>
+      </AccordionSection>
+
+      {/* 4. Device & Installs */}
+      <AccordionSection
+        id="device"
+        open={openCategory === 'device'}
+        onToggle={handleToggleCategory}
+        icon={isMobile ? <Smartphone className="w-4.5 h-4.5" /> : <Laptop className="w-4.5 h-4.5" />}
+        title="Device & Installs"
+        summary={`${session.deviceName} · ${isMobile ? 'Android APK & PWA' : 'Windows EXE & PWA'}`}
+      >
+        <div className="space-y-4 pt-1">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              session.renameDevice(nameDraft);
+            }}
+            className="space-y-2"
+          >
+            <div className="flex items-center justify-between text-[11.5px] text-[var(--text-muted)]">
+              <span>Device Display Name</span>
+              <span className="truncate max-w-[180px]">{session.deviceBrand}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                maxLength={36}
+                className="flex-1 min-w-0 h-10 px-3.5 rounded-[12px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#EA580C]"
+              />
+              <RustButton type="submit" variant="secondary" size="sm">
+                Save
+              </RustButton>
+            </div>
+          </form>
 
           {pwa.isInstallable && !pwa.isInstalled && (
             <RustButton
@@ -354,70 +603,128 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={() => void pwa.install()}
             >
               <Download className="w-4 h-4" />
-              Install Standalone App Now
+              Install Standalone App
             </RustButton>
           )}
 
+          {/* Device-focused native installer first */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {exeUrl ? (
-              <a
-                href={exeUrl}
-                download="AD-Rusty-Setup.exe"
-                className="btn-specular h-11 px-3.5 rounded-xl flex items-center justify-between text-xs font-medium text-white"
-              >
-                <span className="flex items-center gap-2">
-                  <Laptop className="w-4 h-4 text-[#EA580C]" />
-                  Windows Setup
-                </span>
-                <span className="font-mono text-[10px] text-zinc-400">.exe</span>
-              </a>
-            ) : (
-              <div className="h-11 px-3.5 rounded-xl bg-[#09090B] border border-white/[0.06] flex items-center justify-between text-xs text-zinc-500">
-                <span className="flex items-center gap-2">
-                  <Laptop className="w-4 h-4" />
-                  Windows Setup
-                </span>
-                <span className="font-mono text-[10px]">.exe</span>
-              </div>
-            )}
+            {isMobile ? (
+              <>
+                {apkUrl ? (
+                  <a
+                    href={apkUrl}
+                    download="AD-Rusty.apk"
+                    className="h-12 px-4 rounded-[13px] bg-[#EA580C] hover:bg-[#F97316] flex items-center justify-between text-xs font-semibold text-white transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Smartphone className="w-4 h-4" />
+                      Download Android App
+                    </span>
+                    <span className="font-mono text-[10.5px] text-white/85">.apk</span>
+                  </a>
+                ) : (
+                  <div className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
+                    <span className="flex items-center gap-2.5">
+                      <Smartphone className="w-4 h-4" />
+                      Android App
+                    </span>
+                    <span className="font-mono text-[10.5px]">.apk</span>
+                  </div>
+                )}
 
-            {apkUrl ? (
-              <a
-                href={apkUrl}
-                download="AD-Rusty.apk"
-                className="btn-specular h-11 px-3.5 rounded-xl flex items-center justify-between text-xs font-medium text-white"
-              >
-                <span className="flex items-center gap-2">
-                  <Smartphone className="w-4 h-4 text-[#EA580C]" />
-                  Android App
-                </span>
-                <span className="font-mono text-[10px] text-zinc-400">.apk</span>
-              </a>
+                {exeUrl ? (
+                  <a
+                    href={exeUrl}
+                    download="AD-Rusty-Setup.exe"
+                    className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-between text-xs font-medium text-[var(--text-primary)] transition-all"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Laptop className="w-4 h-4 text-[#EA580C]" />
+                      Windows Installer
+                    </span>
+                    <span className="font-mono text-[10.5px] text-[var(--text-muted)]">.exe</span>
+                  </a>
+                ) : (
+                  <div className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
+                    <span className="flex items-center gap-2.5">
+                      <Laptop className="w-4 h-4" />
+                      Windows Installer
+                    </span>
+                    <span className="font-mono text-[10.5px]">.exe</span>
+                  </div>
+                )}
+              </>
             ) : (
-              <div className="h-11 px-3.5 rounded-xl bg-[#09090B] border border-white/[0.06] flex items-center justify-between text-xs text-zinc-500">
-                <span className="flex items-center gap-2">
-                  <Smartphone className="w-4 h-4" />
-                  Android App
-                </span>
-                <span className="font-mono text-[10px]">.apk</span>
-              </div>
+              <>
+                {exeUrl ? (
+                  <a
+                    href={exeUrl}
+                    download="AD-Rusty-Setup.exe"
+                    className="h-12 px-4 rounded-[13px] bg-[#EA580C] hover:bg-[#F97316] flex items-center justify-between text-xs font-semibold text-white transition-colors"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Laptop className="w-4 h-4" />
+                      Download Windows Setup
+                    </span>
+                    <span className="font-mono text-[10.5px] text-white/85">.exe</span>
+                  </a>
+                ) : (
+                  <div className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
+                    <span className="flex items-center gap-2.5">
+                      <Laptop className="w-4 h-4" />
+                      Windows Setup
+                    </span>
+                    <span className="font-mono text-[10.5px]">.exe</span>
+                  </div>
+                )}
+
+                {apkUrl ? (
+                  <a
+                    href={apkUrl}
+                    download="AD-Rusty.apk"
+                    className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-between text-xs font-medium text-[var(--text-primary)] transition-all"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Smartphone className="w-4 h-4 text-[#EA580C]" />
+                      Android Companion
+                    </span>
+                    <span className="font-mono text-[10.5px] text-[var(--text-muted)]">.apk</span>
+                  </a>
+                ) : (
+                  <div className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
+                    <span className="flex items-center gap-2.5">
+                      <Smartphone className="w-4 h-4" />
+                      Android Companion
+                    </span>
+                    <span className="font-mono text-[10.5px]">.apk</span>
+                  </div>
+                )}
+              </>
             )}
           </div>
-        </div>
 
-        <div className="space-y-2 pt-1 border-t border-white/[0.05]">
-          <label className="block text-[11px] text-zinc-500">
-            GitHub Releases Repo (auto-builds signed .exe &amp; .apk on push)
-          </label>
-          <input
-            type="text"
-            value={githubRepo}
-            onChange={(e) => handleSaveRepo(e.target.value)}
-            placeholder="username/ad-rusty"
-            className="w-full h-9 px-3 rounded-xl bg-[#09090B] border border-white/[0.08] text-xs font-mono text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-white/25"
-          />
+          <div className="space-y-2 pt-2 border-t border-[var(--border-hairline)]">
+            <label className="block text-[11.5px] text-[var(--text-muted)]">
+              GitHub Releases Repo (auto-builds .exe &amp; .apk)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={githubRepo}
+                onChange={(e) => handleSaveRepo(e.target.value)}
+                placeholder="username/ad-rusty"
+                className="flex-1 min-w-0 h-10 px-3.5 rounded-[12px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#EA580C]"
+              />
+              {onReplayWalkthrough && (
+                <RustButton variant="secondary" size="sm" onClick={onReplayWalkthrough}>
+                  Tutorial
+                </RustButton>
+              )}
+            </div>
+          </div>
         </div>
-      </section>
+      </AccordionSection>
     </div>
   );
 };

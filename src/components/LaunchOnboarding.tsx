@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowRight, Clipboard, QrCode, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { RustButton } from './RustButton';
 
@@ -12,19 +12,25 @@ interface LaunchOnboardingProps {
 
 const STEPS = [
   {
-    icon: ShieldCheck,
-    title: 'Zero-Cloud Encrypted Pairing',
-    body: 'Scan your PC QR code and verify the 6-digit password. Every message, file, and clipboard item is AES-256-GCM end-to-end encrypted.',
+    eyebrow: '01 · Local & Encrypted',
+    title: 'Pair Once. Stay Private.',
+    body: 'Link your PC and phone directly on your local Wi-Fi with zero cloud storage, end-to-end encryption, and a 6-digit security code.',
+    artwork: '/src/assets/images/art_proximity_lock_1797975146680.jpg',
+    tint: 'from-[#EA580C]/25 via-[#141010]/70 to-[#08080C]',
   },
   {
-    icon: Clipboard,
-    title: 'Realtime Media & Live Clipboard',
-    body: 'Send HD photos, videos, and files with live progress rings, quoted replies, Telegram-style deletion, and instant PC ↔ Phone clipboard sync.',
+    eyebrow: '02 · Instant Sync',
+    title: 'Messages, Media & Clipboard',
+    body: 'Stream original-quality photos and files with real-time progress rings, and sync your clipboard seamlessly between devices.',
+    artwork: '/src/assets/images/art_messages_rust_1797972792678.jpg',
+    tint: 'from-[#D97706]/22 via-[#121218]/70 to-[#08080C]',
   },
   {
-    icon: SlidersHorizontal,
-    title: 'Desktop Control & Phone Mirror',
-    body: 'Use your phone as a 120 Hz touchpad, control per-app Windows audio, launch desktop apps, browse folders, and float your phone screen.',
+    eyebrow: '03 · Full Control',
+    title: 'Mirror, Browse & Control',
+    body: 'Rotate and view live screens in fullscreen, explore remote folders on demand, and customize your Home layout with drag and resize.',
+    artwork: '/src/assets/images/art_mirror_screen_1797972790767.jpg',
+    tint: 'from-[#4F46E5]/25 via-[#101220]/70 to-[#08080C]',
   },
 ];
 
@@ -34,6 +40,7 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
 }) => {
   const [stage, setStage] = useState<'splash' | 'walkthrough' | 'done'>('splash');
   const [stepIdx, setStepIdx] = useState(0);
+  const swipeStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (forceWalkthrough) {
@@ -50,7 +57,7 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
         // Ignore storage errors
       }
       setStage(seen ? 'done' : 'walkthrough');
-    }, 860);
+    }, 760);
 
     return () => window.clearTimeout(timer);
   }, [forceWalkthrough]);
@@ -71,15 +78,20 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
     return (
       <div
         aria-label="Loading AD Rusty"
-        className="fixed inset-0 z-[100] bg-[#09090B] flex flex-col items-center justify-center select-none"
+        className="fixed inset-0 z-[100] bg-[#08080C] flex flex-col items-center justify-center select-none overflow-hidden"
       >
+        {/* Subtle restrained architectural sheen — zero harsh orange blob */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute w-[360px] h-[360px] rounded-full blur-[120px] opacity-[0.14]"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(255,255,255,0.45) 0%, rgba(234,88,12,0.38) 45%, transparent 72%)',
+          }}
+        />
         <div className="relative flex flex-col items-center animate-logo-reveal">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -inset-12 rounded-full bg-[#EA580C]/15 blur-3xl"
-          />
-          <BrandLogo size={76} className="relative" />
-          <span className="mt-4 font-display font-bold text-xl tracking-tight text-white">
+          <BrandLogo size={72} className="relative" />
+          <span className="mt-4 font-display font-bold text-lg tracking-tight text-white">
             AD Rusty
           </span>
         </div>
@@ -88,7 +100,6 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
   }
 
   const current = STEPS[stepIdx];
-  const Icon = current.icon;
   const isLast = stepIdx === STEPS.length - 1;
 
   return (
@@ -96,49 +107,70 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Welcome to AD Rusty"
-      className="fixed inset-0 z-[95] bg-[#09090B]/95 backdrop-blur-md flex items-center justify-center p-5 animate-backdrop no-mobile-select"
+      onPointerDown={(e) => {
+        swipeStartXRef.current = e.clientX;
+      }}
+      onPointerUp={(e) => {
+        if (swipeStartXRef.current === null) return;
+        const dx = e.clientX - swipeStartXRef.current;
+        swipeStartXRef.current = null;
+        if (dx < -48 && stepIdx < STEPS.length - 1) setStepIdx((i) => i + 1);
+        else if (dx > 48 && stepIdx > 0) setStepIdx((i) => i - 1);
+      }}
+      className="fixed inset-0 z-[95] bg-[#08080C] text-white flex flex-col justify-between overflow-hidden animate-backdrop no-mobile-select"
     >
-      <div className="w-full max-w-sm rounded-3xl surface-elevated border border-white/[0.08] p-6 sm:p-7 flex flex-col justify-between min-h-[380px] shadow-[0_32px_90px_rgba(0,0,0,0.85)] animate-sheet-up">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <BrandLogo size={26} />
-            <span className="font-display font-bold text-sm text-white">AD Rusty</span>
-          </div>
-          <button
-            type="button"
-            onClick={finishWalkthrough}
-            className="text-xs font-medium text-zinc-500 hover:text-zinc-200 transition-colors px-2 py-1"
-          >
-            Skip
-          </button>
+      {/* Full-bleed atmospheric editorial artwork background */}
+      <div className="pointer-events-none absolute inset-0 z-0">
+        <img
+          key={current.artwork}
+          src={current.artwork}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="w-full h-[64%] object-cover object-center opacity-[0.72] transition-opacity duration-500"
+        />
+        <div className={`absolute inset-0 bg-gradient-to-b ${current.tint}`} />
+        <div className="absolute inset-x-0 bottom-0 h-[58%] bg-gradient-to-t from-[#08080C] via-[#08080C]/92 to-transparent" />
+      </div>
+
+      {/* Top Bar */}
+      <header className="relative z-10 h-16 px-6 sm:px-10 flex items-center justify-between max-w-2xl w-full mx-auto">
+        <div className="flex items-center gap-2.5">
+          <BrandLogo size={28} />
+          <span className="font-display font-bold text-sm tracking-tight text-white">AD Rusty</span>
         </div>
+        <button
+          type="button"
+          onClick={finishWalkthrough}
+          className="h-9 px-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium text-white transition-colors"
+        >
+          Skip
+        </button>
+      </header>
 
-        <div className="my-6 flex flex-col items-center text-center space-y-4">
-          <div className="w-16 h-16 rounded-2xl bg-[#18181F] border border-white/[0.07] flex items-center justify-center relative">
-            <Icon className="w-7 h-7 text-[#EA580C]" strokeWidth={1.8} />
-            {stepIdx === 0 && (
-              <QrCode className="w-3.5 h-3.5 text-zinc-400 absolute bottom-2 right-2" />
-            )}
-          </div>
-
-          <h2 className="text-lg font-semibold text-white tracking-tight">
+      {/* Bottom Editorial Copy + Navigation Controls */}
+      <div className="relative z-10 w-full max-w-lg mx-auto px-6 sm:px-10 pb-[calc(2rem+env(safe-area-inset-bottom))] space-y-7">
+        <div key={stepIdx} className="space-y-3 section-transition">
+          <p className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#FF8E47]">
+            {current.eyebrow}
+          </p>
+          <h2 className="font-display text-[30px] sm:text-[36px] font-bold tracking-tight leading-[1.1] text-white">
             {current.title}
           </h2>
-          <p className="text-xs leading-relaxed text-zinc-400 max-w-[290px]">
+          <p className="text-[14px] leading-relaxed text-zinc-300/85 max-w-md">
             {current.body}
           </p>
         </div>
 
-        <div className="space-y-4">
-          <div className="flex items-center justify-center gap-2">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
             {STEPS.map((_, idx) => (
               <button
                 key={idx}
                 type="button"
-                aria-label={`Step ${idx + 1}`}
+                aria-label={`Slide ${idx + 1}`}
                 onClick={() => setStepIdx(idx)}
-                className={`h-1.5 rounded-full transition-all ${
-                  idx === stepIdx ? 'w-7 bg-[#EA580C]' : 'w-2 bg-white/[0.14]'
+                className={`h-1.5 rounded-full transition-all duration-300 ${
+                  idx === stepIdx ? 'w-8 bg-[#EA580C]' : 'w-2 bg-white/25 hover:bg-white/40'
                 }`}
               />
             ))}
@@ -147,13 +179,13 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
           <RustButton
             variant="primary"
             size="lg"
-            fullWidth
             onClick={() => {
               if (isLast) finishWalkthrough();
               else setStepIdx((i) => i + 1);
             }}
+            className="min-w-[148px]"
           >
-            {isLast ? 'Get Started' : 'Continue'}
+            {isLast ? 'Get Started' : 'Next'}
             <ArrowRight className="w-4 h-4" />
           </RustButton>
         </div>
