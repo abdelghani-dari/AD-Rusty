@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Search, XCircle } from 'lucide-react';
+import { Monitor, Search, XCircle } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import { RustButton } from '../components/RustButton';
 
@@ -16,69 +16,93 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
     const q = query.trim().toLowerCase();
     if (!q) return processes;
     return processes.filter(
-      (p) => p.name.toLowerCase().includes(q) || String(p.pid).includes(q)
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        (p.windowTitle || '').toLowerCase().includes(q) ||
+        String(p.pid).includes(q)
     );
   }, [processes, query]);
 
+  if (!session.bridgeConnected && processes.length === 0) {
+    return (
+      <div className="max-w-lg mx-auto pt-8 px-2">
+        <div className="rounded-[20px] surface-card p-6 text-center space-y-3">
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
+            <Monitor className="w-5 h-5" />
+          </div>
+          <p className="text-sm font-semibold">PC Host Not Active</p>
+          <p className="text-xs text-[var(--text-muted)] leading-relaxed max-w-xs mx-auto">
+            Start the local PC Host Bridge from Desktop Settings to inspect and close real running Windows taskbar apps from your phone.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="max-w-4xl mx-auto space-y-4">
+    <div className="max-w-3xl mx-auto space-y-3.5">
       <div className="relative">
-        <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Filter running processes..."
-          className="w-full h-11 pl-10 pr-4 rounded-xl surface-card text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-white/20"
+          placeholder="Search open PC apps..."
+          className="w-full h-11 pl-10 pr-4 rounded-xl surface-card text-sm placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-white/20"
         />
       </div>
 
-      <div className="rounded-2xl surface-card divide-y divide-white/[0.05] overflow-hidden">
-        {filtered.map((proc) => (
-          <div
-            key={proc.pid}
-            className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-white/[0.02] transition-colors"
-          >
-            <div className="min-w-0">
-              <p className="text-sm font-mono font-medium text-zinc-100 truncate">{proc.name}</p>
-              <p className="text-[11px] font-mono tabular-nums text-zinc-500 mt-0.5">
-                PID {proc.pid} · {proc.cpuPercent.toFixed(1)}% CPU · {proc.memoryMb.toLocaleString()} MB
-              </p>
-            </div>
+      <div className="rounded-[18px] surface-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+        {filtered.map((proc) => {
+          const title = proc.windowTitle?.trim() || proc.name.replace(/\.exe$/i, '');
+          return (
+            <div
+              key={proc.pid}
+              className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-subtle)]/50 transition-colors"
+            >
+              <div className="min-w-0">
+                <p className="text-[14px] font-medium truncate">{title}</p>
+                <p className="text-[11px] tabular-nums text-[var(--text-muted)] mt-0.5 truncate">
+                  {proc.name} · {proc.memoryMb.toLocaleString()} MB · PID {proc.pid}
+                </p>
+              </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              {confirmPid === proc.pid ? (
-                <>
-                  <RustButton
-                    variant="danger"
-                    size="sm"
-                    onClick={() => {
-                      session.killProcess(proc.pid);
-                      setConfirmPid(null);
-                    }}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {confirmPid === proc.pid ? (
+                  <>
+                    <RustButton
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        session.killProcess(proc.pid);
+                        setConfirmPid(null);
+                      }}
+                    >
+                      Close
+                    </RustButton>
+                    <RustButton variant="ghost" size="sm" onClick={() => setConfirmPid(null)}>
+                      Cancel
+                    </RustButton>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmPid(proc.pid)}
+                    className="h-8 px-3 rounded-xl bg-[var(--bg-subtle)] hover:bg-red-500/15 hover:text-red-400 text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5 transition-colors"
                   >
-                    End Task
-                  </RustButton>
-                  <RustButton variant="ghost" size="sm" onClick={() => setConfirmPid(null)}>
-                    Cancel
-                  </RustButton>
-                </>
-              ) : (
-                <RustButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setConfirmPid(proc.pid)}
-                >
-                  <XCircle className="w-3.5 h-3.5 text-zinc-400" />
-                  End
-                </RustButton>
-              )}
+                    <XCircle className="w-3.5 h-3.5" />
+                    End
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         {filtered.length === 0 && (
-          <div className="py-12 text-center text-xs text-zinc-500">No processes found</div>
+          <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+            No open desktop windows found
+          </div>
         )}
       </div>
     </div>

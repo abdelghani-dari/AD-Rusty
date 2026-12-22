@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Activity,
   Clipboard,
   Download,
   Fingerprint,
@@ -25,7 +24,7 @@ export interface NavTabDefinition {
 }
 
 /**
- * Desktop-only workspace navigation — intentionally excludes phone-only Touchpad.
+ * Desktop-only workspace navigation — excludes phone-only Touchpad & Processes.
  */
 export const WORKSPACE_TABS: NavTabDefinition[] = [
   { id: 'connect', label: 'Connect', icon: QrCode },
@@ -33,7 +32,6 @@ export const WORKSPACE_TABS: NavTabDefinition[] = [
   { id: 'clipboard', label: 'Clipboard', icon: Clipboard },
   { id: 'audio', label: 'Audio', icon: SlidersHorizontal },
   { id: 'apps', label: 'Apps', icon: LayoutGrid },
-  { id: 'processes', label: 'Processes', icon: Activity },
   { id: 'pip', label: 'Video PiP', icon: PictureInPicture2 },
   { id: 'mirror', label: 'Mirror', icon: Smartphone },
   { id: 'gallery', label: 'Files & Gallery', icon: FolderOpen },

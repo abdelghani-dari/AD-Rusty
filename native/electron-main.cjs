@@ -1,5 +1,27 @@
 const { app, BrowserWindow } = require('electron');
+const { fork } = require('node:child_process');
 const path = require('node:path');
+
+let bridgeProc = null;
+
+function maybeStartLocalBridge() {
+  const room = (process.env.AD_RUSTY_ROOM || '').trim();
+  const token = (process.env.AD_RUSTY_TOKEN || '').trim();
+  if (!room || !token || bridgeProc) return;
+  const bridgeScript = path.join(__dirname, 'pc-bridge.cjs');
+  bridgeProc = fork(
+    bridgeScript,
+    [
+      `--url=${process.env.AD_RUSTY_URL || 'http://localhost:3000'}`,
+      `--room=${room}`,
+      `--token=${token}`,
+    ],
+    { silent: true }
+  );
+  bridgeProc.on('exit', () => {
+    bridgeProc = null;
+  });
+}
 
 function createMainWindow() {
   const win = new BrowserWindow({
@@ -23,9 +45,18 @@ function createMainWindow() {
   } else {
     win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
+
+  maybeStartLocalBridge();
 }
 
 app.whenReady().then(createMainWindow);
+
+app.on('will-quit', () => {
+  if (bridgeProc) {
+    bridgeProc.kill();
+    bridgeProc = null;
+  }
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

@@ -1,22 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { QrCode, WifiOff } from 'lucide-react';
+import { MoreVertical, QrCode, WifiOff } from 'lucide-react';
 import { useRustySession } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider } from './hooks/useAppPreferences';
+import { RemoteFilesProvider } from './hooks/useRemoteFiles';
 import type { WorkspaceTabId } from './types/rusty';
 import { ALL_TAB_LABELS, HoverSidebar } from './components/HoverSidebar';
 import { TabQrPopover } from './components/TabQrPopover';
 import { PcLockOverlay } from './components/PcLockOverlay';
 import { MobileCompanionShell, type MobileToolId } from './components/MobileCompanionShell';
 import { LaunchOnboarding } from './components/LaunchOnboarding';
-import { ModernMenuIcon } from './components/CustomIcons';
 import { AmbientGlowBackdrop } from './components/GlassToolCard';
+import { DesktopRemoteCursor } from './components/DesktopRemoteCursor';
 import { ConnectHubView } from './views/ConnectHubView';
 import { DropChatView } from './views/DropChatView';
 import { ClipboardView } from './views/ClipboardView';
 import { AudioMixerView } from './views/AudioMixerView';
 import { AppsLauncherView } from './views/AppsLauncherView';
-import { ProcessesView } from './views/ProcessesView';
 import { VideoPipView } from './views/VideoPipView';
 import { PhoneMirrorView } from './views/PhoneMirrorView';
 import { GalleryView } from './views/GalleryView';
@@ -41,7 +41,9 @@ const VALID_TABS: WorkspaceTabId[] = [
   'settings',
 ];
 
-const DESKTOP_VALID_TABS: WorkspaceTabId[] = VALID_TABS.filter((t) => t !== 'touchpad');
+const DESKTOP_VALID_TABS: WorkspaceTabId[] = VALID_TABS.filter(
+  (t) => t !== 'touchpad' && t !== 'processes'
+);
 
 function parseLaunchParams() {
   const params = new URLSearchParams(window.location.search);
@@ -183,7 +185,7 @@ const DesktopWorkspace: React.FC<{
   const pwa = usePWAInstall();
 
   const setActiveTab = (tab: WorkspaceTabId) => {
-    const safeTab = tab === 'touchpad' ? 'connect' : tab;
+    const safeTab = tab === 'touchpad' || tab === 'processes' ? 'connect' : tab;
     setActiveTabState(safeTab);
     setQrOpen(false);
     setToolSheetOpen(false);
@@ -200,8 +202,10 @@ const DesktopWorkspace: React.FC<{
   const hasToolSheet = activeTab === 'apps' || activeTab === 'gallery';
 
   return (
+    <RemoteFilesProvider session={session} selfRole="pc">
     <div className="relative min-h-screen app-canvas flex overflow-x-hidden">
       <AmbientGlowBackdrop />
+      <DesktopRemoteCursor session={session} />
 
       {/* Hover-Expand Matte Sidebar */}
       <HoverSidebar
@@ -240,7 +244,7 @@ const DesktopWorkspace: React.FC<{
                   aria-label="Menu"
                   className="btn-specular w-9 h-9 rounded-xl flex items-center justify-center"
                 >
-                  <ModernMenuIcon className="w-[18px] h-[18px]" />
+                  <MoreVertical className="w-[18px] h-[18px]" />
                 </button>
               )}
               {activeTab !== 'connect' && activeTab !== 'settings' && (
@@ -275,7 +279,6 @@ const DesktopWorkspace: React.FC<{
                 onCloseSheet={() => setToolSheetOpen(false)}
               />
             )}
-            {activeTab === 'processes' && <ProcessesView session={session} />}
             {activeTab === 'pip' && <VideoPipView session={session} selfRole="pc" />}
             {activeTab === 'mirror' && <PhoneMirrorView session={session} selfRole="pc" />}
             {activeTab === 'gallery' && (
@@ -348,5 +351,6 @@ const DesktopWorkspace: React.FC<{
         </div>
       )}
     </div>
+    </RemoteFilesProvider>
   );
 };

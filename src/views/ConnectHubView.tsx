@@ -192,12 +192,7 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
         </div>
       </div>
 
-      <ActionSheet
-        open={downloadsOpen}
-        onClose={() => setDownloadsOpen(false)}
-        title="Install AD Rusty"
-        subtitle="Direct standalone app & native builds"
-      >
+      <ActionSheet open={downloadsOpen} onClose={() => setDownloadsOpen(false)}>
         <div className="space-y-2.5">
           {pwa.isInstallable && !pwa.isInstalled && (
             <SheetOptionRow

@@ -1,27 +1,34 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronRight, X } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
+import { useBackHandler } from '../hooks/useBackStack';
+import { OrangeCheckCircle } from './CustomIcons';
 
 interface ActionSheetProps {
   open: boolean;
   onClose: () => void;
-  title: string;
+  title?: string;
   subtitle?: string;
+  /** Keep bottom sheets clean & headerless by default (WhatsApp/native style). */
+  showHeader?: boolean;
   children: React.ReactNode;
 }
 
 /**
- * Native-grade animated bottom sheet with touch/pointer swipe-down dismissal.
- * On mobile, closes via swipe-down or backdrop tap (zero cramped 'X' close button).
+ * Smooth WhatsApp-style animated bottom sheet:
+ * - Zero scrollbar flicker or viewport width shrink during open/close/drag
+ * - Headerless by default (clean top drag pill + direct spacious options)
+ * - Registers on global hardware-Back LIFO stack so phone Back closes it first
  */
 export const ActionSheet: React.FC<ActionSheetProps> = ({
   open,
   onClose,
   title,
   subtitle,
+  showHeader = false,
   children,
 }) => {
   const [rendered, setRendered] = useState(open);
-  const [closing, setClosing] = useState(false);
+  const [visible, setVisible] = useState(false);
   const [dragY, setDragY] = useState(0);
   const [dragging, setDragging] = useState(false);
 
@@ -29,21 +36,39 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
   const startTimeRef = useRef<number>(0);
   const pointerIdRef = useRef<number | null>(null);
 
+  // Hardware/gesture Back button closes this sheet first
+  useBackHandler(open, onClose);
+
   useEffect(() => {
     if (open) {
       setRendered(true);
-      setClosing(false);
       setDragY(0);
+      const raf = window.requestAnimationFrame(() => {
+        setVisible(true);
+      });
+      return () => window.cancelAnimationFrame(raf);
     } else if (rendered) {
-      setClosing(true);
+      setVisible(false);
       const timer = window.setTimeout(() => {
         setRendered(false);
-        setClosing(false);
         setDragY(0);
-      }, 210);
+      }, 240);
       return () => window.clearTimeout(timer);
     }
   }, [open, rendered]);
+
+  // Lock background scroll cleanly without causing scrollbar gutter layout shift
+  useEffect(() => {
+    if (!rendered) return;
+    const prevOverflow = document.body.style.overflow;
+    const prevOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.body.style.overscrollBehavior = prevOverscroll;
+    };
+  }, [rendered]);
 
   useEffect(() => {
     if (!open) return;
@@ -67,9 +92,8 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging || pointerIdRef.current !== e.pointerId) return;
     const delta = e.clientY - startYRef.current;
-    // Slight rubber-band upward resistance, 1:1 follow downward
     if (delta < 0) {
-      setDragY(Math.max(-18, delta * 0.2));
+      setDragY(Math.max(-14, delta * 0.16));
     } else {
       setDragY(delta);
     }
@@ -80,63 +104,56 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     setDragging(false);
     pointerIdRef.current = null;
     const elapsed = Math.max(1, performance.now() - startTimeRef.current);
-    const velocity = dragY / elapsed; // px per ms
-    if (dragY > 88 || velocity > 0.55) {
-      setClosing(true);
-      setDragY(340);
+    const velocity = dragY / elapsed;
+    if (dragY > 82 || velocity > 0.5) {
+      setVisible(false);
       window.setTimeout(() => {
         onClose();
-      }, 150);
+      }, 170);
     } else {
       setDragY(0);
     }
   };
 
-  const backdropOpacity = closing
-    ? 0
-    : Math.max(0.15, 1 - Math.max(0, dragY) / 360);
+  const backdropProgress = visible ? Math.max(0.08, 1 - Math.max(0, dragY) / 380) : 0;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
       style={{
-        backgroundColor: `rgba(0, 0, 0, ${(0.64 * backdropOpacity).toFixed(3)})`,
-        backdropFilter: closing ? 'blur(0px)' : 'blur(6px)',
-        transition: dragging ? 'none' : 'background-color 210ms ease, backdrop-filter 210ms ease',
+        backgroundColor: `rgba(0, 0, 0, ${(0.58 * backdropProgress).toFixed(3)})`,
+        backdropFilter: visible ? 'blur(5px)' : 'blur(0px)',
+        transition: dragging
+          ? 'none'
+          : 'background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), backdrop-filter 220ms ease',
       }}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label={title}
+      aria-label={title || 'Options'}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          transform: closing
-            ? 'translateY(100%)'
-            : `translateY(${dragY}px)`,
+          transform: visible ? `translate3d(0, ${dragY}px, 0)` : 'translate3d(0, 100%, 0)',
+          opacity: visible ? 1 : 0.65,
           transition: dragging
             ? 'none'
-            : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease',
+            : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 210ms ease',
         }}
-        className={`w-full sm:max-w-[440px] rounded-t-[26px] sm:rounded-[22px] app-sheet overflow-hidden ${
-          !dragging && !closing ? 'animate-sheet-up' : ''
-        }`}
+        className="w-full sm:max-w-[430px] rounded-t-[26px] sm:rounded-[22px] app-sheet overflow-hidden will-change-transform"
       >
-        {/* Interactive Swipe-to-Dismiss Handle + Header */}
+        {/* Swipe-down Drag Pill Handle */}
         <div
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className="touch-none select-none cursor-grab active:cursor-grabbing"
+          className="touch-none select-none cursor-grab active:cursor-grabbing pt-3 pb-2 flex flex-col items-center"
         >
-          <div className="pt-3 pb-1.5 flex justify-center sm:hidden">
-            <span className="w-10 h-1 rounded-full bg-zinc-500/35" />
-          </div>
-
-          <div className="px-5 pt-2.5 sm:pt-4 pb-3.5 flex items-center justify-between gap-3 border-b border-[var(--border-hairline)]">
-            <div className="min-w-0">
+          <span className="w-10 h-1 rounded-full bg-zinc-500/35" />
+          {showHeader && title && (
+            <div className="w-full px-5 pt-3 pb-1 text-left">
               <h3 className="font-display text-[15px] font-semibold tracking-tight truncate">
                 {title}
               </h3>
@@ -144,20 +161,10 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
                 <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">{subtitle}</p>
               )}
             </div>
-
-            {/* Close button shown ONLY on desktop modal; mobile relies on swipe-down & backdrop tap */}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="hidden sm:flex w-8 h-8 rounded-xl hover:bg-white/[0.08] items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          )}
         </div>
 
-        <div className="px-5 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 max-h-[76vh] overflow-y-auto no-scrollbar">
+        <div className="px-4 pt-2 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 max-h-[78dvh] overflow-y-auto overflow-x-hidden no-scrollbar">
           {children}
         </div>
       </div>
@@ -179,7 +186,9 @@ interface SheetOptionRowProps {
 }
 
 /**
- * Flagship spacious 54px+ touch menu row for bottom sheets.
+ * Clean spacious 54px+ touch menu row:
+ * - Selected state NEVER paints the entire card solid orange or adds harsh borders;
+ *   uses gentle surface luminance + orange icon tint + compact orange checkmark badge.
  */
 export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
   icon,
@@ -193,11 +202,11 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
   href,
   download,
 }) => {
-  const baseClasses = `w-full min-h-[54px] px-3.5 py-2.5 rounded-[14px] flex items-center justify-between gap-3.5 text-left transition-all active:scale-[0.985] ${
+  const baseClasses = `w-full min-h-[54px] px-3.5 py-2.5 rounded-[15px] flex items-center justify-between gap-3.5 text-left transition-all active:scale-[0.985] ${
     danger
       ? 'bg-[#DC2626] hover:bg-[#EF4444] text-white'
       : active
-        ? 'bg-[#EA580C] text-white'
+        ? 'bg-white/[0.09] dark:bg-white/[0.09] text-[var(--text-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
         : 'bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-primary)]'
   }`;
 
@@ -207,20 +216,22 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
         {icon && (
           <span
             className={`w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0 ${
-              danger || active
+              danger
                 ? 'bg-white/15 text-white'
-                : 'bg-white/[0.07] text-[var(--text-primary)]'
+                : active
+                  ? 'bg-[#EA580C]/16 text-[#EA580C]'
+                  : 'bg-white/[0.06] text-[var(--text-primary)]'
             }`}
           >
             {icon}
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-semibold leading-snug truncate">{label}</p>
+          <p className="text-[14px] font-medium leading-snug truncate">{label}</p>
           {description && (
             <p
               className={`text-[11.5px] leading-tight truncate mt-0.5 ${
-                danger || active ? 'text-white/80' : 'text-[var(--text-muted)]'
+                danger ? 'text-white/80' : 'text-[var(--text-muted)]'
               }`}
             >
               {description}
@@ -230,10 +241,10 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        {trailing}
+        {trailing ?? (active && !danger ? <OrangeCheckCircle checked size="sm" /> : null)}
         {showChevron && (
           <ChevronRight
-            className={`w-4 h-4 ${danger || active ? 'text-white/80' : 'text-[var(--text-muted)]'}`}
+            className={`w-4 h-4 ${danger ? 'text-white/80' : 'text-[var(--text-muted)]'}`}
           />
         )}
       </div>

@@ -8,9 +8,8 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Link2,
-  Palette,
+  MoreVertical,
   QrCode,
-  RefreshCw,
   RotateCcw,
   Rows3,
   ScanLine,
@@ -27,16 +26,19 @@ import {
   type BentoTileConfig,
   type HomeViewMode,
 } from '../hooks/useAppPreferences';
+import { hasActiveOverlayBackHandler, useBackHandler } from '../hooks/useBackStack';
+import { RemoteFilesProvider } from '../hooks/useRemoteFiles';
 import type { RoomPeer, WorkspaceTabId } from '../types/rusty';
 import { BrandLogo } from './BrandLogo';
 import { RustButton } from './RustButton';
 import { ActionSheet, SheetOptionRow } from './ActionSheet';
 import { MobileQrScanner } from './MobileQrScanner';
 import { PinUnlockModal } from './PinUnlockModal';
-import { MessagesChatIcon, ModernMenuIcon } from './CustomIcons';
+import { MessagesChatIcon, OrangeCheckCircle } from './CustomIcons';
 import {
   AmbientGlowBackdrop,
   GlassToolCard,
+  type ResizeEdge,
   type ToolCardId,
 } from './GlassToolCard';
 import { DropChatView } from '../views/DropChatView';
@@ -54,6 +56,7 @@ import { SettingsView } from '../views/SettingsView';
 export type MobileToolId = Exclude<WorkspaceTabId, 'connect'>;
 
 const MOBILE_TOOL_STORAGE_KEY = 'ad_rusty_mobile_active_tool_v1';
+const BENTO_GAP_PX = 8;
 
 interface MobileCompanionShellProps {
   pair: { roomId: string; token: string } | null;
@@ -87,13 +90,45 @@ function readSavedMobileTool(): MobileToolId | null {
   return null;
 }
 
-function isStandaloneNativeApp(): boolean {
+/**
+ * Pull-to-refresh is enabled ONLY inside the compiled native Android Capacitor APK,
+ * NEVER in mobile web browsers or web-installed PWAs.
+ */
+function isNativeCapacitorApk(): boolean {
   if (typeof window === 'undefined') return false;
-  const standaloneMq = window.matchMedia?.('(display-mode: standalone)').matches;
-  const iosStandalone = Boolean((navigator as { standalone?: boolean }).standalone);
-  const capacitor = Boolean((window as { Capacitor?: unknown }).Capacitor);
-  return Boolean(standaloneMq || iosStandalone || capacitor);
+  const cap = (window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  if (!cap) return false;
+  return typeof cap.isNativePlatform === 'function' ? cap.isNativePlatform() : true;
 }
+
+const NeutralSpinner: React.FC<{ progress?: number; spinning?: boolean }> = ({
+  progress = 1,
+  spinning = true,
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    className={`w-[18px] h-[18px] text-[var(--text-primary)] opacity-45 ${
+      spinning ? 'animate-spin' : ''
+    }`}
+    style={!spinning ? { transform: `rotate(${Math.round(progress * 260)}deg)` } : undefined}
+  >
+    <circle
+      cx="12"
+      cy="12"
+      r="9"
+      stroke="currentColor"
+      strokeOpacity="0.22"
+      strokeWidth="2.2"
+    />
+    <path
+      d="M21 12a9 9 0 0 0-9-9"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+    />
+  </svg>
+);
 
 export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   pair,
@@ -106,6 +141,12 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   const [pendingTool, setPendingTool] = useState<MobileToolId | null>(null);
   const pwa = usePWAInstall();
 
+  // Hardware Back closes scanner overlay first
+  useBackHandler(scannerOpen, () => {
+    setPendingTool(null);
+    setScannerOpen(false);
+  });
+
   const handlePairedFromScanner = (creds: {
     roomId: string;
     token: string;
@@ -113,9 +154,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   }) => {
     setScannerOpen(false);
     const targetTab =
-      creds.tab && creds.tab !== 'connect'
-        ? creds.tab
-        : pendingTool || undefined;
+      creds.tab && creds.tab !== 'connect' ? creds.tab : pendingTool || undefined;
     setPendingTool(null);
     onPaired({ roomId: creds.roomId, token: creds.token, tab: targetTab });
   };
@@ -126,12 +165,10 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
         <PairedMobileWorkspace
           pair={pair}
           initialTool={initialTool ?? readSavedMobileTool()}
-          scannerOpen={scannerOpen}
           onOpenScanner={() => {
             setPendingTool(null);
             setScannerOpen(true);
           }}
-          onCloseScanner={() => setScannerOpen(false)}
           onDisconnect={onClearPair}
           pwa={pwa}
           onReplayWalkthrough={onReplayWalkthrough}
@@ -172,9 +209,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
             setPendingTool(null);
             setScannerOpen(false);
           }}
-          promptHint={
-            pendingTool ? `Scan PC QR to open ${TOOL_TITLES[pendingTool]}` : undefined
-          }
+          promptHint={pendingTool ? `Scan PC QR to open ${TOOL_TITLES[pendingTool]}` : undefined}
         />
       )}
     </>
@@ -184,9 +219,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
 interface PairedMobileWorkspaceProps {
   pair: { roomId: string; token: string };
   initialTool: MobileToolId | null;
-  scannerOpen: boolean;
   onOpenScanner: () => void;
-  onCloseScanner: () => void;
   onDisconnect: () => void;
   pwa: ReturnType<typeof usePWAInstall>;
   onReplayWalkthrough?: () => void;
@@ -195,9 +228,7 @@ interface PairedMobileWorkspaceProps {
 const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
   pair,
   initialTool,
-  scannerOpen,
   onOpenScanner,
-  onCloseScanner,
   onDisconnect,
   pwa,
   onReplayWalkthrough,
@@ -208,8 +239,8 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
   const [exitToast, setExitToast] = useState(false);
 
   const lastBackHomeTsRef = useRef<number>(0);
-  const stateRef = useRef({ activeTool, scannerOpen, menuOpen, linkSheetOpen });
-  stateRef.current = { activeTool, scannerOpen, menuOpen, linkSheetOpen };
+  const activeToolRef = useRef(activeTool);
+  activeToolRef.current = activeTool;
 
   const session = useRustySession('mobile', pair);
   const peers = session.state?.peers ?? [];
@@ -217,7 +248,6 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
   const connected = session.phase === 'connected' && Boolean(pcPeer);
   const pcLocked = Boolean(session.state?.proximity.locked);
 
-  // Persist active mobile tool across page reloads
   const setActiveTool = useCallback((tool: MobileToolId | null, pushHistory = true) => {
     setActiveToolState(tool);
     try {
@@ -231,29 +261,16 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
     }
   }, []);
 
-  // Native hardware/gesture Back button handling + Double-Back to Exit on Home
+  // Root hardware-Back handler: only runs when no overlay (sheet/lightbox/search/edit) consumed the event
   useEffect(() => {
     window.history.replaceState({ adRustyGuard: 'root' }, '');
     window.history.pushState({ adRustyGuard: 'home' }, '');
 
     const onPopState = () => {
-      const cur = stateRef.current;
-      if (cur.scannerOpen) {
-        onCloseScanner();
-        window.history.pushState({ adRustyGuard: 'home' }, '');
-        return;
-      }
-      if (cur.linkSheetOpen) {
-        setLinkSheetOpen(false);
-        window.history.pushState({ adRustyGuard: 'home' }, '');
-        return;
-      }
-      if (cur.menuOpen) {
+      // Defer 1 microtick so LIFO overlay stack listener runs first if an overlay was open
+      if (hasActiveOverlayBackHandler()) return;
+      if (activeToolRef.current !== null) {
         setMenuOpen(false);
-        window.history.pushState({ adRustyGuard: 'home' }, '');
-        return;
-      }
-      if (cur.activeTool !== null) {
         setActiveTool(null, false);
         window.history.pushState({ adRustyGuard: 'home' }, '');
         return;
@@ -271,7 +288,7 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
 
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [onCloseScanner, setActiveTool]);
+  }, [setActiveTool]);
 
   if (session.phase === 'pin_required') {
     return (
@@ -283,144 +300,143 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
     );
   }
 
-  // Full-Screen Messages (WhatsApp-style: zero bottom bar, full width & full height)
-  if (activeTool === 'drop') {
-    return (
-      <div key="tool-drop" className="h-dvh w-full app-canvas section-transition">
-        <DropChatView
-          session={session}
-          selfRole="mobile"
-          onBack={() => setActiveTool(null, false)}
-          onOpenQr={onOpenScanner}
-        />
-      </div>
-    );
-  }
+  const content = (() => {
+    if (activeTool === 'drop') {
+      return (
+        <div key="tool-drop" className="h-dvh w-full app-canvas section-transition overflow-hidden">
+          <DropChatView
+            session={session}
+            selfRole="mobile"
+            onBack={() => setActiveTool(null, false)}
+            onOpenQr={onOpenScanner}
+          />
+        </div>
+      );
+    }
 
-  // Full-Screen Tool View (bottom bar completely hidden, slim top navbar with Back arrow + modern menu)
-  if (activeTool !== null) {
-    const usesBuiltInSheet =
-      activeTool === 'touchpad' || activeTool === 'apps' || activeTool === 'gallery';
+    if (activeTool !== null) {
+      const usesBuiltInSheet =
+        activeTool === 'touchpad' || activeTool === 'apps' || activeTool === 'gallery';
 
-    return (
-      <div
-        key={`tool-${activeTool}`}
-        className="min-h-dvh w-full app-canvas flex flex-col overflow-x-hidden section-transition"
-      >
-        <header className="sticky top-0 z-30 h-[52px] px-3 app-header border-b flex items-center justify-between gap-3 shrink-0 no-mobile-select">
-          <div className="flex items-center gap-2 min-w-0">
+      return (
+        <div
+          key={`tool-${activeTool}`}
+          className="min-h-dvh w-full app-canvas flex flex-col overflow-x-hidden section-transition"
+        >
+          <header className="sticky top-0 z-30 h-[52px] px-3 app-header border-b flex items-center justify-between gap-3 shrink-0 no-mobile-select">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setActiveTool(null, false);
+                }}
+                aria-label="Back to home"
+                className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h1 className="font-display text-[15px] font-semibold truncate">
+                {TOOL_TITLES[activeTool]}
+              </h1>
+            </div>
+
             <button
               type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                setActiveTool(null, false);
-              }}
-              aria-label="Back to home"
-              className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors shrink-0"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Tool options"
+              className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <MoreVertical className="w-5 h-5" />
             </button>
-            <h1 className="font-display text-[15px] font-semibold truncate">
-              {TOOL_TITLES[activeTool]}
-            </h1>
-          </div>
+          </header>
 
-          <button
-            type="button"
-            onClick={() => setMenuOpen(true)}
-            aria-label="Tool menu"
-            className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
-          >
-            <ModernMenuIcon className="w-5 h-5" />
-          </button>
-        </header>
+          <main className="flex-1 px-4 py-4 w-full max-w-full overflow-x-hidden no-scrollbar">
+            {session.phase === 'error' || session.phase === 'disconnected' ? (
+              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center gap-4 px-4">
+                <p className="text-sm font-semibold">
+                  {session.phase === 'disconnected' ? 'Disconnected' : 'Session Expired'}
+                </p>
+                <RustButton variant="primary" size="md" onClick={onOpenScanner}>
+                  <ScanLine className="w-4 h-4" />
+                  Scan PC QR
+                </RustButton>
+              </div>
+            ) : (
+              <ActiveToolBody
+                tool={activeTool}
+                session={session}
+                menuOpen={menuOpen}
+                onCloseMenu={() => setMenuOpen(false)}
+                pwa={pwa}
+                onReplayWalkthrough={onReplayWalkthrough}
+              />
+            )}
+          </main>
 
-        <main className="flex-1 px-4 py-4 w-full max-w-full overflow-x-hidden">
-          {session.phase === 'error' || session.phase === 'disconnected' ? (
-            <div className="min-h-[65vh] flex flex-col items-center justify-center text-center gap-4 px-4">
-              <p className="text-sm font-semibold">
-                {session.phase === 'disconnected' ? 'Disconnected' : 'Session Expired'}
-              </p>
-              <RustButton variant="primary" size="md" onClick={onOpenScanner}>
-                <ScanLine className="w-4 h-4" />
-                Scan PC QR
-              </RustButton>
-            </div>
-          ) : (
-            <ActiveToolBody
-              tool={activeTool}
-              session={session}
-              menuOpen={menuOpen}
-              onCloseMenu={() => setMenuOpen(false)}
-              pwa={pwa}
-              onReplayWalkthrough={onReplayWalkthrough}
-            />
+          {!usesBuiltInSheet && (
+            <ActionSheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Options">
+              <div className="space-y-2">
+                <SheetOptionRow
+                  icon={<ScanLine className="w-[18px] h-[18px]" />}
+                  label="Scan New PC QR"
+                  showChevron
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenScanner();
+                  }}
+                />
+                <SheetOptionRow
+                  icon={<Unlink2 className="w-[18px] h-[18px]" />}
+                  label="Disconnect PC"
+                  danger
+                  onClick={() => {
+                    setMenuOpen(false);
+                    session.disconnectSession();
+                    onDisconnect();
+                  }}
+                />
+              </div>
+            </ActionSheet>
           )}
-        </main>
+        </div>
+      );
+    }
 
-        {!usesBuiltInSheet && (
-          <ActionSheet
-            open={menuOpen}
-            onClose={() => setMenuOpen(false)}
-            title={TOOL_TITLES[activeTool]}
-            subtitle={pcPeer ? `Linked to ${pcPeer.name}` : 'Waiting for PC link'}
-          >
-            <div className="space-y-2.5">
-              <SheetOptionRow
-                icon={<ScanLine className="w-[18px] h-[18px]" />}
-                label="Scan New PC QR"
-                description="Switch to another desktop session"
-                showChevron
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenScanner();
-                }}
-              />
-              <SheetOptionRow
-                icon={<Unlink2 className="w-[18px] h-[18px]" />}
-                label="Disconnect PC"
-                description="End the current encrypted LAN link"
-                danger
-                onClick={() => {
-                  setMenuOpen(false);
-                  session.disconnectSession();
-                  onDisconnect();
-                }}
-              />
-            </div>
-          </ActionSheet>
+    return (
+      <>
+        <MobileHomeView
+          connected={connected}
+          pcPeer={pcPeer}
+          roomId={pair.roomId}
+          e2eeActive={session.e2eeMode === 'ecdh' || Boolean(session.e2eeFingerprint)}
+          pcLocked={pcLocked}
+          onApproveUnlock={() => session.approveUnlock('Biometric')}
+          onSelectTool={(toolId) => setActiveTool(toolId, true)}
+          onOpenScanner={onOpenScanner}
+          onRefreshSession={() => session.reconnectSession()}
+          onDisconnect={() => {
+            session.disconnectSession();
+            onDisconnect();
+          }}
+          externalLinkSheetOpen={linkSheetOpen}
+          onExternalLinkSheetChange={setLinkSheetOpen}
+          canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
+          onInstallPwa={() => void pwa.install()}
+        />
+        {exitToast && (
+          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full surface-elevated text-xs font-medium shadow-xl whitespace-nowrap animate-backdrop">
+            Press back again to exit
+          </div>
         )}
-      </div>
+      </>
     );
-  }
+  })();
 
   return (
-    <>
-      <MobileHomeView
-        connected={connected}
-        pcPeer={pcPeer}
-        roomId={pair.roomId}
-        e2eeActive={session.e2eeMode === 'ecdh' || Boolean(session.e2eeFingerprint)}
-        pcLocked={pcLocked}
-        onApproveUnlock={() => session.approveUnlock('Biometric')}
-        onSelectTool={(toolId) => setActiveTool(toolId, true)}
-        onOpenScanner={onOpenScanner}
-        onRefreshSession={() => session.reconnectSession()}
-        onDisconnect={() => {
-          session.disconnectSession();
-          onDisconnect();
-        }}
-        externalLinkSheetOpen={linkSheetOpen}
-        onExternalLinkSheetChange={setLinkSheetOpen}
-        canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
-        onInstallPwa={() => void pwa.install()}
-      />
-      {exitToast && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full surface-elevated text-xs font-medium shadow-xl whitespace-nowrap animate-backdrop">
-          Press back again to exit
-        </div>
-      )}
-    </>
+    <RemoteFilesProvider session={session} selfRole="mobile">
+      {content}
+    </RemoteFilesProvider>
   );
 };
 
@@ -487,13 +503,6 @@ interface MobileHomeViewProps {
   onInstallPwa: () => void;
 }
 
-const SIZE_CYCLE: Array<[1 | 2, 1 | 2]> = [
-  [1, 1],
-  [2, 1],
-  [1, 2],
-  [2, 2],
-];
-
 const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   connected,
   pcPeer,
@@ -524,27 +533,61 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   const [internalLinkOpen, setInternalLinkOpen] = useState(false);
   const [layoutSheetOpen, setLayoutSheetOpen] = useState(false);
   const [editMode, setEditMode] = useState(false);
+  const [selectedEditId, setSelectedEditId] = useState<ToolCardId | null>(null);
   const [draggingId, setDraggingId] = useState<ToolCardId | null>(null);
+  const [dragDelta, setDragDelta] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dropTargetId, setDropTargetId] = useState<ToolCardId | null>(null);
 
-  // Standalone PWA / APK pull-to-refresh state
-  const isNativeStandalone = useMemo(() => isStandaloneNativeApp(), []);
+  // Dynamic 12-column square cell measurement (row height === col width)
+  const bentoGridRef = useRef<HTMLDivElement | null>(null);
+  const [cellSize, setCellSize] = useState<number>(24);
+
+  useEffect(() => {
+    const el = bentoGridRef.current;
+    if (!el) return;
+    const measure = () => {
+      const width = el.clientWidth;
+      if (width > 0) {
+        const size = Math.max(18, (width - BENTO_GAP_PX * 11) / 12);
+        setCellSize(size);
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [homeViewMode]);
+
+  // Hardware Back exits Home Edit Mode first
+  useBackHandler(editMode, () => {
+    setEditMode(false);
+    setSelectedEditId(null);
+  });
+
+  // Pull-to-refresh ONLY inside compiled native Capacitor APK (disabled on web & web-installed PWA)
+  const isNativeApk = useMemo(() => isNativeCapacitorApk(), []);
   const [pullY, setPullY] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const pullStartYRef = useRef<number | null>(null);
 
-  // Long-press & pointer-drag/resize refs
+  // Smooth direct-manipulation drag & snap-to-square resize refs
   const longPressRef = useRef<number | null>(null);
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
-  const dragPointerIdRef = useRef<number | null>(null);
-  const resizeStateRef = useRef<{
+  const dragSessionRef = useRef<{
     id: ToolCardId;
+    pointerId: number;
     startX: number;
     startY: number;
-    origCol: 1 | 2;
-    origRow: 1 | 2;
     moved: boolean;
+  } | null>(null);
+  const resizeStateRef = useRef<{
+    id: ToolCardId;
+    edge: ResizeEdge;
+    startX: number;
+    startY: number;
+    origCol: number;
+    origRow: number;
   } | null>(null);
 
   const linkSheetOpen = externalLinkSheetOpen ?? internalLinkOpen;
@@ -561,7 +604,6 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     longPressOriginRef.current = null;
   };
 
-  // Card pointer handlers supporting BOTH long-press to enter Edit Mode & smooth touch/mouse drag reorder
   const handleCardPointerDown = (
     toolId: ToolCardId,
     e: React.PointerEvent<HTMLDivElement>
@@ -569,21 +611,29 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     if (resizeStateRef.current) return;
 
     if (editMode) {
-      dragPointerIdRef.current = e.pointerId;
+      setSelectedEditId(toolId);
+      dragSessionRef.current = {
+        id: toolId,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+      };
       setDraggingId(toolId);
+      setDragDelta({ x: 0, y: 0 });
       setDropTargetId(null);
       e.currentTarget.setPointerCapture(e.pointerId);
       return;
     }
 
-    // Start long-press timer to enter OS Edit Mode
     clearLongPress();
     longPressOriginRef.current = { x: e.clientX, y: e.clientY };
     longPressRef.current = window.setTimeout(() => {
-      if (navigator.vibrate) navigator.vibrate(16);
+      if (navigator.vibrate) navigator.vibrate(14);
       setEditMode(true);
+      setSelectedEditId(toolId);
       longPressRef.current = null;
-    }, 450);
+    }, 440);
   };
 
   const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -595,13 +645,29 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       if (dist > 10) clearLongPress();
     }
 
-    if (editMode && draggingId && dragPointerIdRef.current === e.pointerId) {
-      // Find which tile is underneath the finger/cursor
-      const el = document.elementFromPoint(e.clientX, e.clientY);
-      const tileEl = el?.closest('[data-tool-tile]') as HTMLElement | null;
+    const drag = dragSessionRef.current;
+    if (editMode && drag && drag.pointerId === e.pointerId) {
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) drag.moved = true;
+      setDragDelta({ x: dx, y: dy });
+
+      // Temporarily ignore pointer events on dragged wrapper to find underlying tile smoothly
+      const targetEl = e.currentTarget;
+      const prevPe = targetEl.style.pointerEvents;
+      targetEl.style.pointerEvents = 'none';
+      const underneath = document.elementFromPoint(e.clientX, e.clientY);
+      targetEl.style.pointerEvents = prevPe;
+
+      const tileEl = underneath?.closest('[data-tool-tile]') as HTMLElement | null;
       const hoveredId = tileEl?.dataset.toolTile as ToolCardId | undefined;
-      if (hoveredId && hoveredId !== draggingId) {
+      if (hoveredId && hoveredId !== drag.id) {
         setDropTargetId(hoveredId);
+        // Live OS-style real-time swap as your finger glides over another tile!
+        reorderBentoCards(drag.id, hoveredId);
+        drag.startX = e.clientX;
+        drag.startY = e.clientY;
+        setDragDelta({ x: 0, y: 0 });
       } else {
         setDropTargetId(null);
       }
@@ -610,67 +676,69 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
   const handleCardPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     clearLongPress();
-    if (editMode && draggingId && dragPointerIdRef.current === e.pointerId) {
-      if (dropTargetId && dropTargetId !== draggingId) {
-        reorderBentoCards(draggingId, dropTargetId);
-      }
+    const drag = dragSessionRef.current;
+    if (editMode && drag && drag.pointerId === e.pointerId) {
       setDraggingId(null);
+      setDragDelta({ x: 0, y: 0 });
       setDropTargetId(null);
-      dragPointerIdRef.current = null;
+      dragSessionRef.current = null;
     }
   };
 
-  // Interactive edge/corner drag resize for Bento cards
-  const startResizeDrag = (tile: BentoTileConfig, e: React.PointerEvent<HTMLDivElement>) => {
+  // Edge / corner snap-to-square resize on the 12-column invisible square grid
+  const startResizeDrag = (
+    tile: BentoTileConfig,
+    edge: ResizeEdge,
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    setSelectedEditId(tile.id);
+    const unitStep = cellSize + BENTO_GAP_PX;
     resizeStateRef.current = {
       id: tile.id,
+      edge,
       startX: e.clientX,
       startY: e.clientY,
       origCol: tile.colSpan,
       origRow: tile.rowSpan,
-      moved: false,
     };
+
     const onMove = (ev: PointerEvent) => {
       const st = resizeStateRef.current;
       if (!st) return;
       const dx = ev.clientX - st.startX;
       const dy = ev.clientY - st.startY;
-      if (Math.abs(dx) > 12 || Math.abs(dy) > 12) st.moved = true;
+      let nextCol = st.origCol;
+      let nextRow = st.origRow;
 
-      let nextCol: 1 | 2 = st.origCol;
-      let nextRow: 1 | 2 = st.origRow;
-      if (dx > 42) nextCol = 2;
-      else if (dx < -42) nextCol = 1;
-      if (dy > 42) nextRow = 2;
-      else if (dy < -42) nextRow = 1;
+      if (st.edge === 'right' || st.edge === 'corner') {
+        const colDelta = Math.round(dx / unitStep);
+        nextCol = Math.max(4, Math.min(12, st.origCol + colDelta));
+      }
+      if (st.edge === 'bottom' || st.edge === 'corner') {
+        const rowDelta = Math.round(dy / unitStep);
+        nextRow = Math.max(2, Math.min(9, st.origRow + rowDelta));
+      }
 
       resizeBentoCard(st.id, nextCol, nextRow);
     };
+
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
       window.setTimeout(() => {
         resizeStateRef.current = null;
-      }, 40);
+      }, 30);
     };
+
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
   };
 
-  const cycleTileSize = (tile: BentoTileConfig) => {
-    if (resizeStateRef.current?.moved) return;
-    const idx = SIZE_CYCLE.findIndex(
-      ([c, r]) => c === tile.colSpan && r === tile.rowSpan
-    );
-    const [nextCol, nextRow] = SIZE_CYCLE[(idx + 1) % SIZE_CYCLE.length];
-    resizeBentoCard(tile.id, nextCol, nextRow);
-  };
-
-  // Native-App-Only Pull-to-Refresh gesture handlers
+  // Native-APK-only pull-to-refresh handlers
   const handlePullTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isNativeStandalone || editMode) return;
+    if (!isNativeApk || editMode) return;
     if ((mainScrollRef.current?.scrollTop ?? 0) <= 0) {
       pullStartYRef.current = e.touches[0]?.clientY ?? null;
     } else {
@@ -679,18 +747,18 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   };
 
   const handlePullTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isNativeStandalone || editMode || pullStartYRef.current === null) return;
+    if (!isNativeApk || editMode || pullStartYRef.current === null) return;
     const delta = (e.touches[0]?.clientY ?? 0) - pullStartYRef.current;
     if (delta > 0 && (mainScrollRef.current?.scrollTop ?? 0) <= 0) {
-      setPullY(Math.min(72, delta * 0.48));
+      setPullY(Math.min(68, delta * 0.45));
     } else {
       setPullY(0);
     }
   };
 
   const handlePullTouchEnd = () => {
-    if (!isNativeStandalone) return;
-    if (pullY >= 52 && !refreshing) {
+    if (!isNativeApk) return;
+    if (pullY >= 48 && !refreshing) {
       setRefreshing(true);
       onRefreshSession?.();
       window.setTimeout(() => {
@@ -704,8 +772,8 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   };
 
   const getBentoVariant = (tile: BentoTileConfig): 'tall' | 'wide' | 'compact' => {
-    if (tile.rowSpan === 2) return 'tall';
-    if (tile.colSpan === 2) return 'wide';
+    if (tile.rowSpan >= 5) return 'tall';
+    if (tile.colSpan >= 9) return 'wide';
     return 'compact';
   };
 
@@ -717,12 +785,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       <header className="relative z-20 h-[52px] px-4 flex items-center justify-between gap-2 shrink-0">
         {editMode ? (
           <div className="flex items-center justify-between w-full gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="font-display text-sm font-semibold truncate">Edit Layout</span>
-              <span className="text-[11px] text-[var(--text-muted)] truncate hidden xs:inline">
-                Drag to reorder or resize
-              </span>
-            </div>
+            <span className="font-display text-sm font-semibold truncate">Edit Home</span>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
@@ -735,8 +798,11 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setEditMode(false)}
-                className="h-8 px-3.5 rounded-full bg-[#EA580C] text-xs font-semibold text-white flex items-center gap-1.5 shadow-md active:scale-95 transition-transform"
+                onClick={() => {
+                  setEditMode(false);
+                  setSelectedEditId(null);
+                }}
+                className="h-8 px-3.5 rounded-full bg-[#EA580C] text-xs font-semibold text-white flex items-center gap-1.5 active:scale-95 transition-transform"
               >
                 <Check className="w-3.5 h-3.5" />
                 Done
@@ -755,33 +821,28 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   type="button"
                   onClick={onInstallPwa}
                   aria-label="Install app"
-                  title="Install app"
                   className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors active:scale-95"
                 >
                   <Download className="w-[18px] h-[18px]" strokeWidth={1.9} />
                 </button>
               )}
 
-              {/* Layout & Theme Options Sheet Trigger */}
               <button
                 type="button"
                 onClick={() => setLayoutSheetOpen(true)}
-                aria-label="Appearance and layout options"
-                title="Layout & Theme"
+                aria-label="Appearance and layout"
                 className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors active:scale-95"
               >
                 <ViewModeIcon className="w-[18px] h-[18px]" strokeWidth={1.85} />
               </button>
 
-              {/* Icon-Only Link Status — Orange when linked, opens Connected Device Bottom Sheet */}
               <button
                 type="button"
                 onClick={() => setLinkSheetOpen(true)}
-                aria-label={connected ? 'Connected device info' : 'Not linked — open connection info'}
-                title={connected ? 'Connected device info' : 'Connection status'}
+                aria-label={connected ? 'Connected device info' : 'Connection status'}
                 className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors active:scale-95 ${
                   connected
-                    ? 'bg-[#EA580C] text-white shadow-[0_4px_14px_-4px_rgba(234,88,12,0.65)]'
+                    ? 'bg-[#EA580C] text-white'
                     : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -807,58 +868,77 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         </div>
       )}
 
-      {/* Standalone PWA / APK Pull-to-Refresh Indicator */}
-      {isNativeStandalone && (pullY > 6 || refreshing) && (
+      {/* Native-APK-Only Pull-to-Refresh Neutral Low-Opacity Spinner */}
+      {isNativeApk && (pullY > 6 || refreshing) && (
         <div
-          style={{ height: refreshing ? 40 : pullY }}
+          style={{ height: refreshing ? 36 : pullY }}
           className="relative z-20 flex items-center justify-center overflow-hidden transition-[height] duration-150 shrink-0"
         >
-          <RefreshCw
-            className={`w-4 h-4 text-[#EA580C] ${refreshing ? 'animate-spin' : ''}`}
-            style={{
-              transform: refreshing ? undefined : `rotate(${Math.round(pullY * 4)}deg)`,
-            }}
-          />
+          <NeutralSpinner progress={pullY / 56} spinning={refreshing} />
         </div>
       )}
 
-      {/* Main Home Canvas — Hidden Scrollbar, OS-Grade Draggable & Resizable Bento / Grid / List */}
+      {/* Main Home Canvas — 12-Col Square-Snapping Bento / Grid / List */}
       <main
         ref={mainScrollRef}
         onTouchStart={handlePullTouchStart}
         onTouchMove={handlePullTouchMove}
         onTouchEnd={handlePullTouchEnd}
-        className="relative z-10 flex-1 min-h-0 px-3.5 pt-1 pb-4 overflow-y-auto no-scrollbar"
+        onClick={() => {
+          if (editMode) setSelectedEditId(null);
+        }}
+        className="relative z-10 flex-1 min-h-0 px-3.5 pt-1 pb-4 overflow-y-auto overflow-x-hidden no-scrollbar"
       >
         {homeViewMode === 'bento' && (
-          <div className="grid grid-cols-2 auto-rows-[76px] grid-flow-dense gap-2.5 pb-1">
-            {bentoLayout.map((tile) => (
-              <div
-                key={tile.id}
-                data-tool-tile={tile.id}
-                onPointerDown={(e) => handleCardPointerDown(tile.id, e)}
-                onPointerMove={handleCardPointerMove}
-                onPointerUp={handleCardPointerUp}
-                onPointerCancel={handleCardPointerUp}
-                className={`${tile.colSpan === 2 ? 'col-span-2' : 'col-span-1'} ${
-                  tile.rowSpan === 2 ? 'row-span-2' : 'row-span-1'
-                } ${editMode ? 'touch-none' : ''}`}
-              >
-                <GlassToolCard
-                  toolId={tile.id}
-                  variant={getBentoVariant(tile)}
-                  onClick={() => onSelectTool(tile.id)}
-                  className="w-full h-full"
-                  editMode={editMode}
-                  isDragging={draggingId === tile.id}
-                  isDropTarget={dropTargetId === tile.id}
-                  colSpan={tile.colSpan}
-                  rowSpan={tile.rowSpan}
-                  onStartResize={(e) => startResizeDrag(tile, e)}
-                  onCycleSize={() => cycleTileSize(tile)}
-                />
-              </div>
-            ))}
+          <div
+            ref={bentoGridRef}
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
+              gridAutoRows: `${cellSize}px`,
+              gridAutoFlow: 'dense',
+              gap: `${BENTO_GAP_PX}px`,
+            }}
+            className="pb-2"
+          >
+            {bentoLayout.map((tile) => {
+              const isDraggingThis = draggingId === tile.id;
+              return (
+                <div
+                  key={tile.id}
+                  data-tool-tile={tile.id}
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => handleCardPointerDown(tile.id, e)}
+                  onPointerMove={handleCardPointerMove}
+                  onPointerUp={handleCardPointerUp}
+                  onPointerCancel={handleCardPointerUp}
+                  style={{
+                    gridColumn: `span ${tile.colSpan} / span ${tile.colSpan}`,
+                    gridRow: `span ${tile.rowSpan} / span ${tile.rowSpan}`,
+                    transform: isDraggingThis
+                      ? `translate3d(${dragDelta.x}px, ${dragDelta.y}px, 0)`
+                      : undefined,
+                    zIndex: isDraggingThis ? 40 : selectedEditId === tile.id ? 25 : 1,
+                    transition: isDraggingThis
+                      ? 'none'
+                      : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  }}
+                  className={editMode ? 'touch-none' : ''}
+                >
+                  <GlassToolCard
+                    toolId={tile.id}
+                    variant={getBentoVariant(tile)}
+                    onClick={() => onSelectTool(tile.id)}
+                    className="w-full h-full"
+                    editMode={editMode}
+                    isSelectedInEdit={selectedEditId === tile.id}
+                    isDragging={isDraggingThis}
+                    isDropTarget={dropTargetId === tile.id}
+                    onStartResize={(edge, ev) => startResizeDrag(tile, edge, ev)}
+                  />
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -880,6 +960,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   onClick={() => onSelectTool(tile.id)}
                   className="w-full"
                   editMode={editMode}
+                  isSelectedInEdit={selectedEditId === tile.id}
                   isDragging={draggingId === tile.id}
                   isDropTarget={dropTargetId === tile.id}
                 />
@@ -905,6 +986,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   variant="list"
                   onClick={() => onSelectTool(tile.id)}
                   editMode={editMode}
+                  isSelectedInEdit={selectedEditId === tile.id}
                   isDragging={draggingId === tile.id}
                   isDropTarget={dropTargetId === tile.id}
                 />
@@ -937,7 +1019,6 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Clipboard</span>
         </button>
 
-        {/* Elevated Center Dark-Orange Circular QR Scanner Button */}
         <div className="flex items-center justify-center">
           <button
             type="button"
@@ -968,52 +1049,53 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         </button>
       </nav>
 
-      {/* Flagship Layout, Edit Mode & Theme Options Bottom Sheet */}
+      {/* Clean Headerless Layout & Illustrated Theme Bottom Sheet (Zero labels, zero solid-orange card fills) */}
       <ActionSheet
         open={layoutSheetOpen}
         onClose={() => setLayoutSheetOpen(false)}
         title="Home & Appearance"
-        subtitle="Switch layout, reorder cards, or change theme"
       >
-        <div className="space-y-4">
-          {/* Layout Style Picker */}
-          <div className="space-y-2">
-            <p className="text-[11px] font-medium text-[var(--text-muted)] uppercase tracking-wider px-1">
-              Home Layout
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  { id: 'bento', label: 'Bento', Icon: LayoutDashboard },
-                  { id: 'grid', label: 'Grid', Icon: LayoutGrid },
-                  { id: 'list', label: 'List', Icon: Rows3 },
-                ] as Array<{ id: HomeViewMode; label: string; Icon: React.FC<{ className?: string }> }>
-              ).map(({ id, label, Icon }) => {
-                const active = homeViewMode === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setHomeViewMode(id)}
-                    className={`h-14 rounded-[14px] flex flex-col items-center justify-center gap-1 text-xs font-semibold transition-all active:scale-95 ${
-                      active
-                        ? 'bg-[#EA580C] text-white shadow-md'
-                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <Icon className="w-[18px] h-[18px]" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
+        <div className="space-y-3">
+          {/* 3-way View Switcher: Active uses soft luminance + orange icon & checkmark (no orange card fill!) */}
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'bento', label: 'Bento', Icon: LayoutDashboard },
+                { id: 'grid', label: 'Grid', Icon: LayoutGrid },
+                { id: 'list', label: 'List', Icon: Rows3 },
+              ] as Array<{
+                id: HomeViewMode;
+                label: string;
+                Icon: React.FC<{ className?: string }>;
+              }>
+            ).map(({ id, label, Icon }) => {
+              const active = homeViewMode === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setHomeViewMode(id)}
+                  className={`relative h-[62px] rounded-[15px] flex flex-col items-center justify-center gap-1.5 text-xs font-semibold transition-all active:scale-95 ${
+                    active
+                      ? 'bg-white/[0.11] text-[var(--text-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {active && (
+                    <span className="absolute top-1.5 right-1.5">
+                      <OrangeCheckCircle checked size="sm" />
+                    </span>
+                  )}
+                  <Icon className={`w-[19px] h-[19px] ${active ? 'text-[#EA580C]' : ''}`} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          {/* Customize Cards Trigger */}
           <SheetOptionRow
             icon={<SlidersHorizontal className="w-[18px] h-[18px]" />}
             label="Customize Cards"
-            description="Drag to reorder or resize Bento tiles (or long-press any card)"
             showChevron
             onClick={() => {
               setLayoutSheetOpen(false);
@@ -1021,84 +1103,75 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             }}
           />
 
-          {/* App Theme Swatches */}
-          <div className="space-y-2 pt-1">
-            <p className="text-[11px] font-medium text-[var(--text-muted)] uppercase tracking-wider px-1 flex items-center gap-1.5">
-              <Palette className="w-3.5 h-3.5" />
-              App Theme
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              {APP_THEMES.map((t) => {
-                const active = appTheme === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setAppTheme(t.id)}
-                    className={`p-3 rounded-[14px] flex items-center gap-3 text-left transition-all active:scale-[0.98] ${
-                      active
-                        ? 'bg-[#EA580C] text-white'
-                        : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <span
-                      className="w-8 h-8 rounded-[10px] shrink-0 flex items-center justify-center ring-1 ring-white/20"
-                      style={{ backgroundColor: t.previewBg }}
-                    >
+          {/* Illustrated App Theme Cards (artwork previews + compact orange checkmark badge) */}
+          <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+            {APP_THEMES.map((t) => {
+              const active = appTheme === t.id;
+              const isDaylight = t.id === 'light';
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setAppTheme(t.id)}
+                  className={`group relative h-[76px] rounded-[16px] overflow-hidden text-left transition-all active:scale-[0.98] ${
+                    active
+                      ? 'shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_8px_22px_-10px_rgba(0,0,0,0.65)]'
+                      : 'opacity-85 hover:opacity-100'
+                  }`}
+                >
+                  <img
+                    src={t.artwork}
+                    alt={t.label}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover scale-105 group-hover:scale-110 transition-transform duration-300"
+                  />
+                  <div className={`absolute inset-0 bg-gradient-to-br ${t.cardOverlay}`} />
+
+                  <div className="relative z-10 h-full p-3 flex flex-col justify-between">
+                    <div className="flex items-center justify-between">
                       <span
-                        className="w-3.5 h-3.5 rounded-full"
+                        className="w-3 h-3 rounded-full shadow-sm"
                         style={{ backgroundColor: t.previewAccent }}
                       />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold truncate">{t.label}</p>
-                      <p
-                        className={`text-[10px] truncate ${
-                          active ? 'text-white/80' : 'text-[var(--text-muted)]'
-                        }`}
-                      >
-                        {t.description}
-                      </p>
+                      {active && <OrangeCheckCircle checked size="sm" />}
                     </div>
-                  </button>
-                );
-              })}
-            </div>
+                    <p
+                      className={`font-display text-[13.5px] font-semibold leading-none ${
+                        isDaylight ? 'text-slate-900' : 'text-white'
+                      }`}
+                    >
+                      {t.label}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       </ActionSheet>
 
-      {/* Connected Device Info & Disconnect Bottom Sheet (clean, zero green badge clutter) */}
+      {/* Clean Headerless Connected Device Info Sheet */}
       <ActionSheet
         open={linkSheetOpen}
         onClose={() => setLinkSheetOpen(false)}
-        title={connected ? pcPeer?.name || 'Connected PC' : 'Not Linked'}
-        subtitle={
-          connected
-            ? `${pcPeer?.deviceBrand || 'Windows PC'} · Session ${roomId || 'Active'}`
-            : 'Scan your desktop QR code to connect over local Wi-Fi'
-        }
+        title="Connection"
       >
         <div className="space-y-2.5">
           {connected && pcPeer ? (
             <>
-              <div className="rounded-[14px] bg-[var(--bg-subtle)] px-4 py-3 grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <span className="text-[var(--text-muted)] block text-[11px]">Room Code</span>
-                  <span className="font-mono font-semibold tabular-nums">{roomId || 'Active'}</span>
+              <div className="rounded-[15px] bg-[var(--bg-subtle)] px-4 py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-display text-[14.5px] font-semibold truncate">{pcPeer.name}</p>
+                  <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
+                    {pcPeer.deviceBrand || 'Windows PC'} · {e2eeActive ? 'E2EE' : 'LAN'} · {roomId}
+                  </p>
                 </div>
-                <div>
-                  <span className="text-[var(--text-muted)] block text-[11px]">Security</span>
-                  <span className="font-medium">
-                    {e2eeActive ? 'End-to-End Encrypted' : 'Local LAN'}
-                  </span>
-                </div>
+                <OrangeCheckCircle checked size="sm" />
               </div>
 
               <SheetOptionRow
                 icon={<ScanLine className="w-[18px] h-[18px]" />}
                 label="Switch Desktop PC"
-                description="Scan a different PC QR code"
                 showChevron
                 onClick={() => {
                   setLinkSheetOpen(false);
@@ -1110,7 +1183,6 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 <SheetOptionRow
                   icon={<Unlink2 className="w-[18px] h-[18px]" />}
                   label="Disconnect Device"
-                  description="Close this local pairing session"
                   danger
                   onClick={() => {
                     setLinkSheetOpen(false);
@@ -1123,8 +1195,6 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             <SheetOptionRow
               icon={<QrCode className="w-[18px] h-[18px]" />}
               label="Scan PC QR Code"
-              description="Pair instantly over your local network"
-              active
               showChevron
               onClick={() => {
                 setLinkSheetOpen(false);

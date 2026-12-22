@@ -4,9 +4,7 @@ import {
   Clipboard,
   Fingerprint,
   FolderOpen,
-  GripVertical,
   LayoutGrid,
-  MoveDiagonal2,
   PictureInPicture2,
   Pointer,
   Settings,
@@ -17,6 +15,7 @@ import type { WorkspaceTabId } from '../types/rusty';
 import { MessagesChatIcon } from './CustomIcons';
 
 export type ToolCardId = Exclude<WorkspaceTabId, 'connect'>;
+export type ResizeEdge = 'right' | 'bottom' | 'corner';
 
 export interface ToolCardSpec {
   id: ToolCardId;
@@ -103,7 +102,7 @@ export const TOOL_CARD_SPECS: Record<ToolCardId, ToolCardSpec> = {
   processes: {
     id: 'processes',
     label: 'Processes',
-    subtitle: 'CPU & task kill',
+    subtitle: 'Running PC apps',
     artwork: '/src/assets/images/art_processes_pulse_1797975145665.jpg',
     artworkPosition: 'object-center',
     glassGradient: 'from-[#BE123C]/22 via-[#2B151F]/72 to-[#121118]/94',
@@ -185,17 +184,14 @@ interface GlassToolCardProps {
   onClick: () => void;
   className?: string;
   editMode?: boolean;
+  isSelectedInEdit?: boolean;
   isDragging?: boolean;
   isDropTarget?: boolean;
-  colSpan?: 1 | 2;
-  rowSpan?: 1 | 2;
-  onStartResize?: (e: React.PointerEvent<HTMLDivElement>) => void;
-  onCycleSize?: () => void;
+  onStartResize?: (edge: ResizeEdge, e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
 /**
- * Neutral frosted-glass icon badge: crisp white icon on subtle neutral frosted surface
- * (eliminates colored-icon-on-matching-colored-square look).
+ * Neutral frosted-glass icon badge: crisp white icon on subtle neutral frosted surface.
  */
 const FrostedIconGlyph: React.FC<{
   Icon: React.FC<{ className?: string; strokeWidth?: number }>;
@@ -216,163 +212,272 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
   onClick,
   className = '',
   editMode = false,
+  isSelectedInEdit = false,
   isDragging = false,
   isDropTarget = false,
-  colSpan,
-  rowSpan,
   onStartResize,
-  onCycleSize,
 }) => {
   const spec = TOOL_CARD_SPECS[toolId];
   const Icon = spec.icon;
   const [imgFailed, setImgFailed] = useState(false);
   const showArtwork = Boolean(spec.artwork && !imgFailed);
 
-  const editFrameClass = editMode
+  // Subtle iOS/Android outer outline & edge pill lines — zero ugly orange "1x1" badges!
+  const editOuterClass = editMode
     ? isDragging
-      ? 'opacity-50 scale-[0.96] ring-2 ring-[#EA580C]'
+      ? 'scale-[1.03] shadow-[0_18px_38px_rgba(0,0,0,0.6)] z-30'
       : isDropTarget
-        ? 'ring-2 ring-white/80 scale-[1.015]'
-        : 'animate-os-jiggle ring-1 ring-white/25'
+        ? 'opacity-70 scale-[0.97]'
+        : ''
     : '';
 
-  const renderEditOverlays = () => {
+  const renderEditHandles = () => {
     if (!editMode) return null;
+    const showHandles = isSelectedInEdit && Boolean(onStartResize);
     return (
       <>
-        {/* Top-right drag indicator */}
-        <span
+        {/* Clean restrained outer ring frame when held/selected in Edit Mode */}
+        <div
           aria-hidden="true"
-          className="absolute top-2 right-2 z-20 w-6 h-6 rounded-full bg-black/55 backdrop-blur-md text-white/85 flex items-center justify-center pointer-events-none"
-        >
-          <GripVertical className="w-3.5 h-3.5" />
-        </span>
+          className={`pointer-events-none absolute -inset-[3px] rounded-[18px] transition-all duration-150 ${
+            isSelectedInEdit
+              ? 'ring-[1.5px] ring-white/55 shadow-[0_0_0_1px_rgba(0,0,0,0.25)]'
+              : 'ring-1 ring-white/18'
+          }`}
+        />
 
-        {/* Interactive bottom-right resize handle (Bento mode) */}
-        {onStartResize && (
-          <div
-            role="button"
-            tabIndex={0}
-            aria-label={`Resize ${spec.label} card (${colSpan}x${rowSpan})`}
-            title="Drag or tap to resize"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              onStartResize(e);
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              onCycleSize?.();
-            }}
-            className="absolute bottom-1.5 right-1.5 z-30 h-7 px-2 rounded-full bg-[#EA580C] text-white text-[10px] font-mono font-semibold flex items-center gap-1 shadow-lg touch-none cursor-nwse-resize active:scale-95"
-          >
-            <span>
-              {colSpan}×{rowSpan}
-            </span>
-            <MoveDiagonal2 className="w-3 h-3" />
-          </div>
+        {showHandles && onStartResize && (
+          <>
+            {/* Right-edge short vertical line handle */}
+            <div
+              role="presentation"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onStartResize('right', e);
+              }}
+              className="absolute top-1/2 -right-[7px] -translate-y-1/2 z-30 w-5 h-12 flex items-center justify-center touch-none cursor-ew-resize"
+            >
+              <span className="w-[3px] h-7 rounded-full bg-white/80 shadow-[0_1px_4px_rgba(0,0,0,0.65)]" />
+            </div>
+
+            {/* Bottom-edge short horizontal line handle */}
+            <div
+              role="presentation"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onStartResize('bottom', e);
+              }}
+              className="absolute -bottom-[7px] left-1/2 -translate-x-1/2 z-30 h-5 w-12 flex items-center justify-center touch-none cursor-ns-resize"
+            >
+              <span className="h-[3px] w-7 rounded-full bg-white/80 shadow-[0_1px_4px_rgba(0,0,0,0.65)]" />
+            </div>
+
+            {/* Subtle bottom-right corner drag handle */}
+            <div
+              role="presentation"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onStartResize('corner', e);
+              }}
+              className="absolute -bottom-[6px] -right-[6px] z-30 w-6 h-6 flex items-center justify-center touch-none cursor-nwse-resize"
+            >
+              <span className="w-3.5 h-3.5 rounded-br-[6px] border-r-[2.5px] border-b-[2.5px] border-white/85" />
+            </div>
+          </>
         )}
       </>
     );
   };
 
-  if (variant === 'tall') {
-    return (
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={() => {
-          if (!editMode) onClick();
-        }}
-        onKeyDown={(e) => {
-          if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
-            e.preventDefault();
-            onClick();
-          }
-        }}
-        className={`group relative overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3.5 flex flex-col justify-between text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${editFrameClass} ${className}`}
-      >
-        {showArtwork ? (
-          <>
-            <img
-              src={spec.artwork}
-              alt={spec.label}
-              referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
-              className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} opacity-[0.62] group-hover:opacity-[0.75] transition-opacity duration-300`}
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#090A10]/92 via-[#090A10]/28 to-[#090A10]/18" />
-          </>
-        ) : (
-          <div className={`absolute -bottom-8 -right-8 w-28 h-28 rounded-full blur-2xl ${spec.ambientOrb}`} />
-        )}
+  const innerCard = (() => {
+    if (variant === 'tall') {
+      return (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            if (!editMode) onClick();
+          }}
+          onKeyDown={(e) => {
+            if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onClick();
+            }
+          }}
+          className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3.5 flex flex-col justify-between text-left focus-visible:outline-none`}
+        >
+          {showArtwork ? (
+            <>
+              <img
+                src={spec.artwork}
+                alt={spec.label}
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} opacity-[0.62] group-hover:opacity-[0.75] transition-opacity duration-300`}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#090A10]/92 via-[#090A10]/28 to-[#090A10]/18" />
+            </>
+          ) : (
+            <div className={`absolute -bottom-8 -right-8 w-28 h-28 rounded-full blur-2xl ${spec.ambientOrb}`} />
+          )}
 
-        <div className="relative z-10 flex items-center justify-between">
-          <FrostedIconGlyph Icon={Icon} size="sm" />
-        </div>
+          <div className="relative z-10 flex items-center justify-between">
+            <FrostedIconGlyph Icon={Icon} size="sm" />
+          </div>
 
-        <div className="relative z-10 min-w-0 pt-4">
-          <p className="font-display text-[15px] font-semibold text-white tracking-tight leading-snug truncate">
-            {spec.label}
-          </p>
-          <p className="text-[11px] text-white/65 leading-tight mt-0.5 truncate">
-            {spec.subtitle}
-          </p>
-        </div>
-
-        {renderEditOverlays()}
-      </div>
-    );
-  }
-
-  if (variant === 'wide') {
-    return (
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={() => {
-          if (!editMode) onClick();
-        }}
-        onKeyDown={(e) => {
-          if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
-            e.preventDefault();
-            onClick();
-          }
-        }}
-        className={`group relative overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 py-3 flex items-center justify-between gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${editFrameClass} ${className}`}
-      >
-        {showArtwork ? (
-          <>
-            <img
-              src={spec.artwork}
-              alt={spec.label}
-              referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
-              className="bento-art-motion absolute inset-y-0 right-0 w-[68%] h-full object-cover object-right art-fade-right opacity-[0.68] group-hover:opacity-[0.8] transition-opacity duration-300"
-            />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#0E0F15]/88 via-[#0E0F15]/48 to-transparent" />
-          </>
-        ) : (
-          <div className={`absolute -right-6 -bottom-6 w-28 h-28 rounded-full blur-2xl ${spec.ambientOrb}`} />
-        )}
-
-        <div className="relative z-10 flex items-center gap-3 min-w-0">
-          <FrostedIconGlyph Icon={Icon} size="md" />
-          <div className="min-w-0">
-            <p className="font-display text-[14.5px] font-semibold text-white tracking-tight leading-snug truncate">
+          <div className="relative z-10 min-w-0 pt-2">
+            <p className="font-display text-[15px] font-semibold text-white tracking-tight leading-snug truncate">
               {spec.label}
             </p>
-            <p className="text-[11px] text-white/62 leading-tight mt-0.5 truncate">
+            <p className="text-[11px] text-white/65 leading-tight mt-0.5 truncate">
               {spec.subtitle}
             </p>
           </div>
         </div>
+      );
+    }
 
-        {renderEditOverlays()}
-      </div>
-    );
-  }
+    if (variant === 'wide') {
+      return (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            if (!editMode) onClick();
+          }}
+          onKeyDown={(e) => {
+            if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onClick();
+            }
+          }}
+          className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 py-3 flex items-center justify-between gap-3 text-left focus-visible:outline-none`}
+        >
+          {showArtwork ? (
+            <>
+              <img
+                src={spec.artwork}
+                alt={spec.label}
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className="bento-art-motion absolute inset-y-0 right-0 w-[68%] h-full object-cover object-right art-fade-right opacity-[0.68] group-hover:opacity-[0.8] transition-opacity duration-300"
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#0E0F15]/88 via-[#0E0F15]/48 to-transparent" />
+            </>
+          ) : (
+            <div className={`absolute -right-6 -bottom-6 w-28 h-28 rounded-full blur-2xl ${spec.ambientOrb}`} />
+          )}
 
-  if (variant === 'list') {
+          <div className="relative z-10 flex items-center gap-3 min-w-0">
+            <FrostedIconGlyph Icon={Icon} size="md" />
+            <div className="min-w-0">
+              <p className="font-display text-[14.5px] font-semibold text-white tracking-tight leading-snug truncate">
+                {spec.label}
+              </p>
+              <p className="text-[11px] text-white/62 leading-tight mt-0.5 truncate">
+                {spec.subtitle}
+              </p>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (variant === 'list') {
+      return (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            if (!editMode) onClick();
+          }}
+          onKeyDown={(e) => {
+            if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onClick();
+            }
+          }}
+          className={`group relative w-full h-[66px] overflow-hidden rounded-[14px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 flex items-center gap-3 text-left focus-visible:outline-none`}
+        >
+          {showArtwork ? (
+            <>
+              <img
+                src={spec.artwork}
+                alt={spec.label}
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className="bento-art-motion absolute inset-y-0 right-0 w-[56%] h-full object-cover object-center art-fade-right opacity-[0.62] group-hover:opacity-[0.74] transition-opacity duration-300"
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#0D0E14]/84 via-[#0D0E14]/45 to-transparent" />
+            </>
+          ) : (
+            <div className={`absolute right-2 top-1/2 -translate-y-1/2 w-24 h-16 rounded-full blur-2xl ${spec.ambientOrb}`} />
+          )}
+
+          <div className="relative z-10">
+            <FrostedIconGlyph Icon={Icon} size="md" />
+          </div>
+
+          <div className="relative z-10 min-w-0 flex-1 pr-4">
+            <p className="font-display text-[14px] font-semibold text-white tracking-tight leading-snug truncate">
+              {spec.label}
+            </p>
+            <p className="text-[11px] text-white/60 leading-tight mt-0.5 truncate">
+              {spec.subtitle}
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    if (variant === 'grid') {
+      return (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            if (!editMode) onClick();
+          }}
+          onKeyDown={(e) => {
+            if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onClick();
+            }
+          }}
+          className={`group relative w-full min-h-[108px] overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3 flex flex-col justify-between text-left focus-visible:outline-none`}
+        >
+          {showArtwork ? (
+            <>
+              <img
+                src={spec.artwork}
+                alt={spec.label}
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} opacity-[0.55] group-hover:opacity-[0.68] transition-opacity duration-300`}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0A0B10]/92 via-[#0A0B10]/40 to-[#0A0B10]/18" />
+            </>
+          ) : (
+            <div className={`absolute -bottom-6 -right-6 w-24 h-24 rounded-full blur-2xl ${spec.ambientOrb}`} />
+          )}
+
+          <div className="relative z-10 flex items-start gap-2.5">
+            <FrostedIconGlyph Icon={Icon} size="sm" />
+          </div>
+
+          <div className="relative z-10 min-w-0 pt-2.5">
+            <p className="font-display text-[13.5px] font-semibold text-white tracking-tight leading-snug truncate">
+              {spec.label}
+            </p>
+            <p className="text-[10.5px] text-white/60 leading-tight mt-0.5 truncate">
+              {spec.subtitle}
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    // 'compact' — small square/landscape Bento cell
     return (
       <div
         role="button"
@@ -386,7 +491,7 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
             onClick();
           }
         }}
-        className={`group relative w-full h-[66px] overflow-hidden rounded-[14px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 flex items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${editFrameClass} ${className}`}
+        className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} px-3 py-2.5 flex items-center gap-2.5 text-left focus-visible:outline-none`}
       >
         {showArtwork ? (
           <>
@@ -395,126 +500,34 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
               alt={spec.label}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className="bento-art-motion absolute inset-y-0 right-0 w-[56%] h-full object-cover object-center art-fade-right opacity-[0.62] group-hover:opacity-[0.74] transition-opacity duration-300"
+              className="bento-art-motion absolute inset-y-0 right-0 w-[72%] h-full object-cover object-right art-fade-right opacity-[0.6] group-hover:opacity-[0.72] transition-opacity duration-300"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#0D0E14]/84 via-[#0D0E14]/45 to-transparent" />
-          </>
-        ) : (
-          <div className={`absolute right-2 top-1/2 -translate-y-1/2 w-24 h-16 rounded-full blur-2xl ${spec.ambientOrb}`} />
-        )}
-
-        <div className="relative z-10">
-          <FrostedIconGlyph Icon={Icon} size="md" />
-        </div>
-
-        <div className="relative z-10 min-w-0 flex-1 pr-6">
-          <p className="font-display text-[14px] font-semibold text-white tracking-tight leading-snug truncate">
-            {spec.label}
-          </p>
-          <p className="text-[11px] text-white/60 leading-tight mt-0.5 truncate">
-            {spec.subtitle}
-          </p>
-        </div>
-
-        {renderEditOverlays()}
-      </div>
-    );
-  }
-
-  if (variant === 'grid') {
-    return (
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={() => {
-          if (!editMode) onClick();
-        }}
-        onKeyDown={(e) => {
-          if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
-            e.preventDefault();
-            onClick();
-          }
-        }}
-        className={`group relative min-h-[108px] overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3 flex flex-col justify-between text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${editFrameClass} ${className}`}
-      >
-        {showArtwork ? (
-          <>
-            <img
-              src={spec.artwork}
-              alt={spec.label}
-              referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
-              className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} opacity-[0.55] group-hover:opacity-[0.68] transition-opacity duration-300`}
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0A0B10]/92 via-[#0A0B10]/40 to-[#0A0B10]/18" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#0C0D14]/86 via-[#0C0D14]/45 to-transparent" />
           </>
         ) : (
           <div className={`absolute -bottom-6 -right-6 w-24 h-24 rounded-full blur-2xl ${spec.ambientOrb}`} />
         )}
 
-        <div className="relative z-10 flex items-start gap-2.5">
+        <div className="relative z-10">
           <FrostedIconGlyph Icon={Icon} size="sm" />
         </div>
 
-        <div className="relative z-10 min-w-0 pt-2.5">
+        <div className="relative z-10 min-w-0 flex-1">
           <p className="font-display text-[13.5px] font-semibold text-white tracking-tight leading-snug truncate">
             {spec.label}
           </p>
-          <p className="text-[10.5px] text-white/60 leading-tight mt-0.5 truncate">
+          <p className="text-[10px] text-white/60 leading-tight mt-0.5 truncate">
             {spec.subtitle}
           </p>
         </div>
-
-        {renderEditOverlays()}
       </div>
     );
-  }
+  })();
 
-  // 'compact' — 1x1 Bento cell
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => {
-        if (!editMode) onClick();
-      }}
-      onKeyDown={(e) => {
-        if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
-          e.preventDefault();
-          onClick();
-        }
-      }}
-      className={`group relative overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} px-3 py-2.5 flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${editFrameClass} ${className}`}
-    >
-      {showArtwork ? (
-        <>
-          <img
-            src={spec.artwork}
-            alt={spec.label}
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="bento-art-motion absolute inset-y-0 right-0 w-[72%] h-full object-cover object-right art-fade-right opacity-[0.6] group-hover:opacity-[0.72] transition-opacity duration-300"
-          />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#0C0D14]/86 via-[#0C0D14]/45 to-transparent" />
-        </>
-      ) : (
-        <div className={`absolute -bottom-6 -right-6 w-24 h-24 rounded-full blur-2xl ${spec.ambientOrb}`} />
-      )}
-
-      <div className="relative z-10">
-        <FrostedIconGlyph Icon={Icon} size="sm" />
-      </div>
-
-      <div className="relative z-10 min-w-0 flex-1">
-        <p className="font-display text-[13.5px] font-semibold text-white tracking-tight leading-snug truncate">
-          {spec.label}
-        </p>
-        <p className="text-[10px] text-white/60 leading-tight mt-0.5 truncate">
-          {spec.subtitle}
-        </p>
-      </div>
-
-      {renderEditOverlays()}
+    <div className={`relative w-full h-full transition-transform duration-150 ${editOuterClass} ${className}`}>
+      {innerCard}
+      {renderEditHandles()}
     </div>
   );
 };

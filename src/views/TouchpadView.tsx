@@ -28,13 +28,14 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
 }) => {
   const [cursor, setCursor] = useState({ x: 50, y: 50 });
   const [clickPulse, setClickPulse] = useState(false);
-  const [sensitivity, setSensitivity] = useState(1.55);
+  const [sensitivity, setSensitivity] = useState(1.65);
   const [internalAddOpen, setInternalAddOpen] = useState(false);
   const [label, setLabel] = useState('');
   const [shortcut, setShortcut] = useState('');
 
   const originRef = useRef<{ x: number; y: number } | null>(null);
   const startTapRef = useRef<{ x: number; y: number; ts: number } | null>(null);
+  const scrollDragYRef = useRef<number | null>(null);
   const lastEmitRef = useRef(0);
   const macros = session.state?.macros ?? [];
 
@@ -87,8 +88,8 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   };
 
   return (
-    <div className="max-w-lg mx-auto flex flex-col gap-3.5 pb-4">
-      {/* Large Minimal Tactile Trackpad Deck + Side Scroll Strip */}
+    <div className="max-w-lg mx-auto flex flex-col gap-3 pb-4">
+      {/* Large Tactile Trackpad + Drag-to-Scroll Side Strip */}
       <div className="flex gap-2.5 items-stretch">
         <div
           onPointerDown={(e) => {
@@ -139,6 +140,16 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             }}
           />
 
+          {/* Subtle mode indicator in top-right */}
+          <div className="pointer-events-none absolute top-3 right-3.5 flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-muted)]">
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                session.bridgeConnected ? 'bg-emerald-400' : 'bg-[#EA580C]'
+              }`}
+            />
+            {session.bridgeConnected ? 'Windows OS' : 'PC Pointer'}
+          </div>
+
           <div
             style={{
               left: `${cursor.x}%`,
@@ -149,20 +160,46 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
           />
         </div>
 
-        {/* Dedicated Slim Vertical Scroll Strip */}
-        <div className="w-11 rounded-[16px] surface-card flex flex-col items-center justify-between py-2 shrink-0">
+        {/* Dedicated Continuous Drag-to-Scroll Strip */}
+        <div
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            scrollDragYRef.current = e.clientY;
+          }}
+          onPointerMove={(e) => {
+            if (scrollDragYRef.current === null) return;
+            const dy = e.clientY - scrollDragYRef.current;
+            if (Math.abs(dy) >= 6) {
+              scrollDragYRef.current = e.clientY;
+              emit({ kind: 'scroll', scrollY: Math.round(dy * 2.2) });
+            }
+          }}
+          onPointerUp={() => {
+            scrollDragYRef.current = null;
+          }}
+          onPointerCancel={() => {
+            scrollDragYRef.current = null;
+          }}
+          className="w-11 rounded-[16px] surface-card flex flex-col items-center justify-between py-2 shrink-0 touch-none select-none"
+        >
           <button
             type="button"
-            onClick={() => emit({ kind: 'scroll', scrollY: -60 })}
+            onClick={(e) => {
+              e.stopPropagation();
+              emit({ kind: 'scroll', scrollY: -60 });
+            }}
             aria-label="Scroll up"
             className="w-9 h-12 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)] active:scale-95"
           >
             <ChevronUp className="w-5 h-5" />
           </button>
-          <span className="w-1 h-14 rounded-full bg-[var(--bg-subtle)]" />
+          <span className="w-1 h-16 rounded-full bg-[var(--bg-subtle)]" />
           <button
             type="button"
-            onClick={() => emit({ kind: 'scroll', scrollY: 60 })}
+            onClick={(e) => {
+              e.stopPropagation();
+              emit({ kind: 'scroll', scrollY: 60 });
+            }}
             aria-label="Scroll down"
             className="w-9 h-12 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)] active:scale-95"
           >
@@ -277,13 +314,13 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
         </div>
       </div>
 
-      {/* Touchpad Settings & New Macro Bottom Sheet */}
-      <ActionSheet open={isSheetOpen} onClose={closeAllSheets} title="Touchpad">
+      {/* Clean Headerless Touchpad Settings & New Macro Bottom Sheet */}
+      <ActionSheet open={isSheetOpen} onClose={closeAllSheets}>
         <div className="space-y-5">
           <div>
             <div className="flex justify-between text-xs text-[var(--text-secondary)] mb-2">
               <span>Pointer Speed</span>
-              <span className="font-mono tabular-nums font-semibold">{sensitivity.toFixed(1)}×</span>
+              <span className="tabular-nums font-semibold">{sensitivity.toFixed(1)}×</span>
             </div>
             <input
               type="range"
@@ -297,21 +334,20 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
           </div>
 
           <form onSubmit={handleAddMacro} className="pt-4 border-t border-[var(--border-hairline)] space-y-2.5">
-            <p className="text-xs font-semibold">Add Shortcut</p>
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="text"
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                placeholder="Name"
-                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] text-xs focus:outline-none focus:ring-1 focus:ring-[#EA580C]"
+                placeholder="Shortcut name"
+                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] text-xs focus:outline-none focus:ring-1 focus:ring-white/20"
               />
               <input
                 type="text"
                 value={shortcut}
                 onChange={(e) => setShortcut(e.target.value)}
                 placeholder="Win + Shift + S"
-                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] text-xs font-mono focus:outline-none focus:ring-1 focus:ring-[#EA580C]"
+                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] text-xs font-mono focus:outline-none focus:ring-1 focus:ring-white/20"
               />
             </div>
             <RustButton type="submit" variant="primary" size="md" fullWidth>

@@ -1457,6 +1457,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       ? `/api/bridge/download?roomId=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}`
       : '#';
 
+  const bridgeConnected = Boolean(state?.peers.some((p) => p.role === 'bridge'));
+
   return {
     roomId,
     token,
@@ -1472,6 +1474,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     e2eeMode,
     activeTransfers,
     bridgeDownloadUrl,
+    bridgeConnected,
     pushToast,
     buildPairingUrl,
     regenerateRoom: createFreshRoom,

@@ -19,6 +19,7 @@ import type { RustySessionApi } from '../hooks/useRustySession';
 import type { PeerRole } from '../types/rusty';
 import {
   APP_THEMES,
+  BUBBLE_SHAPES,
   CHAT_THEMES,
   useAppPreferences,
 } from '../hooks/useAppPreferences';
@@ -93,8 +94,8 @@ const AccordionSection: React.FC<AccordionSectionProps> = ({
         <div
           className={`w-10 h-10 rounded-[13px] flex items-center justify-center shrink-0 transition-colors ${
             open
-              ? 'bg-[#EA580C] text-white'
-              : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+              ? 'bg-[var(--bg-subtle)] text-[#EA580C]'
+              : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
           }`}
         >
           {icon}
@@ -133,6 +134,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAppTheme,
     chatTheme,
     setChatTheme,
+    bubbleShape,
+    setBubbleShape,
     animateCards,
     setAnimateCards,
     animateTransitions,
@@ -151,6 +154,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showPin, setShowPin] = useState(true);
   const [pinDraft, setPinDraft] = useState('');
   const [copiedPin, setCopiedPin] = useState(false);
+  const [copiedBridgeCmd, setCopiedBridgeCmd] = useState(false);
   const [nameDraft, setNameDraft] = useState(session.deviceName);
   const [githubRepo, setGithubRepo] = useState<string>(() => {
     try {
@@ -258,10 +262,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         title="Appearance & Themes"
         summary={`${currentThemeMeta.label} · ${currentChatMeta.label} chat`}
       >
+        {/* Illustrated App Theme Cards (zero solid-orange full fills or harsh borders) */}
         <div className="space-y-2.5 pt-1">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
-            App Theme
-          </p>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {APP_THEMES.map((theme) => {
               const selected = appTheme === theme.id;
@@ -270,48 +272,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   key={theme.id}
                   type="button"
                   onClick={() => setAppTheme(theme.id)}
-                  className={`p-2.5 rounded-[14px] text-left transition-all ${
-                    selected
-                      ? 'bg-[#EA580C] text-white'
-                      : 'bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:brightness-110'
+                  className={`relative h-[86px] rounded-[16px] overflow-hidden text-left transition-all active:scale-[0.98] ${
+                    selected ? 'brightness-110 shadow-[0_10px_28px_rgba(0,0,0,0.35)]' : 'opacity-85 hover:opacity-100'
                   }`}
+                  style={{ backgroundColor: theme.previewBg }}
                 >
+                  <img
+                    src={theme.artwork}
+                    alt=""
+                    aria-hidden="true"
+                    draggable={false}
+                    className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-55"
+                  />
                   <div
-                    className="h-11 rounded-[10px] mb-2.5 p-2 flex flex-col justify-between overflow-hidden border border-black/15"
-                    style={{ backgroundColor: theme.previewBg }}
-                  >
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${theme.cardOverlay}`}
+                  />
+                  <div className="relative z-10 h-full p-3 flex flex-col justify-between">
                     <div className="flex items-center justify-between">
                       <span
-                        className="w-2.5 h-2.5 rounded-full"
+                        className="w-2.5 h-2.5 rounded-full shadow-sm"
                         style={{ backgroundColor: theme.previewAccent }}
                       />
-                      {selected && <Check className="w-3 h-3 text-white drop-shadow" />}
+                      {selected && (
+                        <span className="w-5 h-5 rounded-full bg-[#EA580C] text-white flex items-center justify-center shadow-md">
+                          <Check className="w-3 h-3" strokeWidth={3} />
+                        </span>
+                      )}
                     </div>
-                    <div
-                      className="h-3 w-4/5 rounded-md"
-                      style={{ backgroundColor: theme.previewCard }}
-                    />
+                    <p
+                      className={`text-[12.5px] font-semibold leading-tight truncate ${
+                        theme.id === 'light' ? 'text-zinc-900' : 'text-white'
+                      }`}
+                    >
+                      {theme.label}
+                    </p>
                   </div>
-                  <p className="text-[12.5px] font-semibold leading-tight truncate">
-                    {theme.label}
-                  </p>
-                  <p
-                    className={`text-[10.5px] truncate mt-0.5 ${
-                      selected ? 'text-white/80' : 'text-[var(--text-muted)]'
-                    }`}
-                  >
-                    {theme.description}
-                  </p>
                 </button>
               );
             })}
           </div>
         </div>
 
-        <div className="space-y-2.5 pt-2 border-t border-[var(--border-hairline)]">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
-            Messages Bubble Theme
-          </p>
+        {/* Illustrated Chat Theme Cards */}
+        <div className="space-y-2.5 pt-3 border-t border-[var(--border-hairline)]">
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {CHAT_THEMES.map((ct) => {
               const selected = chatTheme === ct.id;
@@ -320,17 +324,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   key={ct.id}
                   type="button"
                   onClick={() => setChatTheme(ct.id)}
-                  className={`h-11 px-3 rounded-[12px] flex items-center gap-2.5 text-left transition-all ${
+                  className={`relative h-[68px] rounded-[14px] overflow-hidden text-left transition-all active:scale-[0.98] ${
+                    selected ? 'brightness-110 shadow-[0_8px_22px_rgba(0,0,0,0.3)]' : 'opacity-85 hover:opacity-100'
+                  }`}
+                  style={{ backgroundColor: ct.otherTailHex }}
+                >
+                  <img
+                    src={ct.artwork}
+                    alt=""
+                    aria-hidden="true"
+                    draggable={false}
+                    className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-55"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background: `linear-gradient(135deg, ${ct.mineTailHex}D9 0%, ${ct.otherTailHex}A6 100%)`,
+                    }}
+                  />
+                  <div className="relative z-10 h-full p-2.5 flex flex-col justify-between">
+                    <div className="flex items-center justify-between">
+                      <span
+                        className="w-3 h-3 rounded-full ring-1 ring-white/30"
+                        style={{ backgroundColor: ct.swatch }}
+                      />
+                      {selected && (
+                        <span className="w-4.5 h-4.5 rounded-full bg-[#EA580C] text-white flex items-center justify-center shadow-sm">
+                          <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11.5px] font-semibold text-white truncate">
+                      {ct.label}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Message Bubble Shape Picker */}
+        <div className="space-y-2 pt-3 border-t border-[var(--border-hairline)]">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {BUBBLE_SHAPES.map((shape) => {
+              const selected = bubbleShape === shape.id;
+              return (
+                <button
+                  key={shape.id}
+                  type="button"
+                  onClick={() => setBubbleShape(shape.id)}
+                  className={`h-11 px-3 rounded-[13px] flex items-center justify-between gap-2 transition-all ${
                     selected
-                      ? 'bg-[#EA580C] text-white'
-                      : 'bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:brightness-110'
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] brightness-110'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
                   }`}
                 >
-                  <span
-                    className="w-4 h-4 rounded-full shrink-0 ring-2 ring-white/25"
-                    style={{ backgroundColor: ct.swatch }}
-                  />
-                  <span className="text-[12px] font-semibold truncate">{ct.label}</span>
+                  <span className="text-[12px] font-medium truncate">{shape.label}</span>
+                  {selected ? (
+                    <span className="w-4.5 h-4.5 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
+                      <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                    </span>
+                  ) : (
+                    <span className={`w-4 h-2.5 bg-current opacity-35 shrink-0 ${shape.mineRadius}`} />
+                  )}
                 </button>
               );
             })}
@@ -594,6 +652,65 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </RustButton>
             </div>
           </form>
+
+          {!isMobile && (
+            <div className="p-3.5 rounded-[14px] bg-[var(--bg-subtle)] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+                      PC Native Host Bridge
+                    </p>
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10.5px] font-medium ${
+                        session.bridgeConnected ? 'text-emerald-400' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          session.bridgeConnected ? 'bg-emerald-400' : 'bg-zinc-500'
+                        }`}
+                      />
+                      {session.bridgeConnected ? 'Active' : 'Offline'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                    Enables real Windows OS cursor, live taskbar apps &amp; installed Start Menu apps
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={session.bridgeDownloadUrl}
+                  download="ad-rusty-bridge.mjs"
+                  className="h-9 px-3.5 rounded-xl bg-[var(--bg-elevated)] hover:brightness-110 text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-2 transition-all"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#EA580C]" />
+                  Download Bridge
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText('node ad-rusty-bridge.mjs')
+                      .then(() => {
+                        setCopiedBridgeCmd(true);
+                        window.setTimeout(() => setCopiedBridgeCmd(false), 1600);
+                      })
+                      .catch(() => {});
+                  }}
+                  className="h-9 px-3 rounded-xl bg-[var(--bg-input)] hover:brightness-110 text-[11.5px] font-mono text-[var(--text-secondary)] inline-flex items-center gap-2 transition-all"
+                >
+                  {copiedBridgeCmd ? (
+                    <Check className="w-3.5 h-3.5 text-[#EA580C]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedBridgeCmd ? 'Copied' : 'node ad-rusty-bridge.mjs'}
+                </button>
+              </div>
+            </div>
+          )}
 
           {pwa.isInstallable && !pwa.isInstalled && (
             <RustButton

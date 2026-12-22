@@ -50,7 +50,7 @@ interface ActiveRoom {
 }
 
 const rooms = new Map<string, ActiveRoom>();
-const MAX_ROOM_MESSAGES = 80;
+const MAX_ROOM_MESSAGES = 400;
 const MAX_ROOM_CLIPBOARD = 40;
 const MAX_ROOM_GALLERY = 60;
 const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
@@ -139,16 +139,34 @@ function createInitialApps(): DesktopAppItem[] {
 }
 
 function createInitialProcesses(): PcProcess[] {
-  return [
-    { pid: 14820, name: 'chrome.exe', category: 'Browser', cpuPercent: 14.2, memoryMb: 1840, status: 'Running' },
-    { pid: 9412, name: 'Code.exe', category: 'Development', cpuPercent: 6.8, memoryMb: 1120, status: 'Running' },
-    { pid: 21044, name: 'Discord.exe', category: 'Communication', cpuPercent: 2.1, memoryMb: 486, status: 'Running' },
-    { pid: 6188, name: 'Spotify.exe', category: 'Media', cpuPercent: 1.4, memoryMb: 312, status: 'Running' },
-    { pid: 33910, name: 'obs64.exe', category: 'Broadcast', cpuPercent: 18.6, memoryMb: 940, status: 'High CPU' },
-    { pid: 4020, name: 'nvcontainer.exe', category: 'Graphics Driver', cpuPercent: 0.9, memoryMb: 164, status: 'Background' },
-    { pid: 18504, name: 'steamwebhelper.exe', category: 'Gaming', cpuPercent: 3.4, memoryMb: 628, status: 'Background' },
-    { pid: 11208, name: 'SearchHost.exe', category: 'Windows', cpuPercent: 0.4, memoryMb: 118, status: 'Background' },
-  ];
+  return [];
+}
+
+function syncAppRunningFlags(room: ActiveRoom) {
+  const runningTokens = new Set<string>();
+  for (const proc of room.state.processes) {
+    const base = proc.name.toLowerCase().replace(/\.exe$/i, '').trim();
+    if (base) runningTokens.add(base);
+    if (proc.windowTitle) {
+      runningTokens.add(proc.windowTitle.toLowerCase());
+    }
+  }
+  for (const app of room.state.apps) {
+    const exeBase = app.executable.toLowerCase().replace(/\.exe$/i, '').trim();
+    const nameLower = app.name.toLowerCase().trim();
+    let active = false;
+    if (exeBase && runningTokens.has(exeBase)) {
+      active = true;
+    } else if (nameLower.length >= 3) {
+      for (const token of runningTokens) {
+        if (token.includes(nameLower) || (exeBase.length >= 3 && token.includes(exeBase))) {
+          active = true;
+          break;
+        }
+      }
+    }
+    app.isRunning = active;
+  }
 }
 
 function createInitialMacros(): MacroItem[] {
@@ -267,10 +285,12 @@ function buildWindowsBridgeScript(origin: string, roomId: string, token: string)
   const safeOrigin = /^https?:\/\/[a-zA-Z0-9.:_-]+$/.test(origin) ? origin : 'http://localhost:3000';
   const wsUrl =
     safeOrigin.replace(/^http/i, 'ws') +
-    `/ws?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}&role=bridge&name=${encodeURIComponent('Windows Bridge')}`;
+    `/ws?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}&role=bridge&name=${encodeURIComponent('PC Host Bridge')}`;
 
   return `#!/usr/bin/env node
-import { execFile } from 'node:child_process';
+// AD Rusty — Self-Contained Local PC Host Bridge (Zero External Cloud)
+// Enables real OS cursor movement, mouse clicks, scrolling, media keys, live taskbar apps & Start Menu apps.
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -281,6 +301,8 @@ fs.mkdirSync(DROP_DIR, { recursive: true });
 
 const ALLOWED_APPS = new Map([
   ['chrome.exe', 'chrome'],
+  ['msedge.exe', 'msedge'],
+  ['firefox.exe', 'firefox'],
   ['Code.exe', 'code'],
   ['Spotify.exe', 'spotify'],
   ['Discord.exe', 'discord'],
@@ -290,59 +312,247 @@ const ALLOWED_APPS = new Map([
   ['vlc.exe', 'vlc'],
   ['obs64.exe', 'obs64'],
   ['steam.exe', 'steam'],
+  ['notepad.exe', 'notepad'],
+  ['calc.exe', 'calc'],
 ]);
 
-function readWindowsProcesses() {
+let inputHelper = null;
+let helperReady = false;
+
+function startWinInputHelper() {
+  if (process.platform !== 'win32' || inputHelper) return;
+  const psScript = [
+    '$code = @"',
+    'using System;',
+    'using System.Runtime.InteropServices;',
+    'public class RustyInput {',
+    '  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }',
+    '  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);',
+    '  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);',
+    '  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);',
+    '  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);',
+    '  public static void MoveBy(int dx, int dy) { POINT p; if (GetCursorPos(out p)) SetCursorPos(p.X + dx, p.Y + dy); }',
+    '  public static void Click(string btn) {',
+    '    if (btn == "right") { mouse_event(0x0008, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0010, 0, 0, 0, UIntPtr.Zero); }',
+    '    else if (btn == "middle") { mouse_event(0x0020, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0040, 0, 0, 0, UIntPtr.Zero); }',
+    '    else if (btn == "double") { mouse_event(0x0002,0,0,0,UIntPtr.Zero); mouse_event(0x0004,0,0,0,UIntPtr.Zero); System.Threading.Thread.Sleep(45); mouse_event(0x0002,0,0,0,UIntPtr.Zero); mouse_event(0x0004,0,0,0,UIntPtr.Zero); }',
+    '    else { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }',
+    '  }',
+    '  public static void Scroll(int delta) { mouse_event(0x0800, 0, 0, delta, UIntPtr.Zero); }',
+    '  public static void TapKey(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); keybd_event(vk, 0, 2, UIntPtr.Zero); }',
+    '  public static void Chord(byte mod1, byte mod2, byte key) {',
+    '    if (mod1 != 0) keybd_event(mod1, 0, 0, UIntPtr.Zero);',
+    '    if (mod2 != 0) keybd_event(mod2, 0, 0, UIntPtr.Zero);',
+    '    keybd_event(key, 0, 0, UIntPtr.Zero);',
+    '    keybd_event(key, 0, 2, UIntPtr.Zero);',
+    '    if (mod2 != 0) keybd_event(mod2, 0, 2, UIntPtr.Zero);',
+    '    if (mod1 != 0) keybd_event(mod1, 0, 2, UIntPtr.Zero);',
+    '  }',
+    '}',
+    '"@',
+    'Add-Type -TypeDefinition $code -Language CSharp',
+    'Write-Output "READY"',
+    'while (($line = [Console]::In.ReadLine()) -ne $null) {',
+    '  $parts = $line.Split(" ")',
+    '  try {',
+    '    if ($parts[0] -eq "M" -and $parts.Length -ge 3) { [RustyInput]::MoveBy([int]$parts[1], [int]$parts[2]) }',
+    '    elseif ($parts[0] -eq "C" -and $parts.Length -ge 2) { [RustyInput]::Click($parts[1]) }',
+    '    elseif ($parts[0] -eq "W" -and $parts.Length -ge 2) { [RustyInput]::Scroll([int]$parts[1]) }',
+    '    elseif ($parts[0] -eq "K" -and $parts.Length -ge 2) { [RustyInput]::TapKey([byte]$parts[1]) }',
+    '    elseif ($parts[0] -eq "H" -and $parts.Length -ge 4) { [RustyInput]::Chord([byte]$parts[1], [byte]$parts[2], [byte]$parts[3]) }',
+    '  } catch {}',
+    '}',
+  ].join('\\n');
+
+  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+  inputHelper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  inputHelper.stdout.on('data', (buf) => {
+    if (String(buf).includes('READY')) {
+      helperReady = true;
+      console.log('[AD Rusty Bridge] Win32 real-time cursor & hotkey engine ready.');
+    }
+  });
+  inputHelper.on('exit', () => {
+    inputHelper = null;
+    helperReady = false;
+  });
+}
+
+function sendInputCmd(cmd) {
+  if (!inputHelper || !helperReady || !inputHelper.stdin.writable) return;
+  try {
+    inputHelper.stdin.write(cmd + '\\n');
+  } catch {}
+}
+
+function handleTouchpadPayload(payload) {
+  if (!payload || typeof payload !== 'object') return;
+  if (payload.kind === 'move') {
+    const dx = Math.max(-320, Math.min(320, Math.round(Number(payload.dx) || 0)));
+    const dy = Math.max(-320, Math.min(320, Math.round(Number(payload.dy) || 0)));
+    if (dx !== 0 || dy !== 0) sendInputCmd(\`M \${dx} \${dy}\`);
+  } else if (payload.kind === 'click') {
+    const btn = ['left', 'right', 'middle', 'double'].includes(payload.button) ? payload.button : 'left';
+    sendInputCmd(\`C \${btn}\`);
+  } else if (payload.kind === 'scroll') {
+    const raw = Number(payload.scrollY) || 0;
+    const delta = Math.max(-480, Math.min(480, Math.round(-raw * 2)));
+    if (delta !== 0) sendInputCmd(\`W \${delta}\`);
+  } else if (payload.kind === 'media') {
+    const vkMap = { play_pause: 0xB3, next: 0xB0, prev: 0xB1, mute: 0xAD, vol_down: 0xAE, vol_up: 0xAF };
+    const vk = vkMap[payload.mediaAction];
+    if (vk) sendInputCmd(\`K \${vk}\`);
+  } else if (payload.kind === 'macro') {
+    const sc = String(payload.shortcut || '').toLowerCase();
+    if (sc.includes('win') && sc.includes('shift') && sc.includes('s')) sendInputCmd('H 91 16 83');
+    else if (sc.includes('win') && sc.includes('d')) sendInputCmd('H 91 0 68');
+    else if (sc.includes('alt') && sc.includes('tab')) sendInputCmd('H 18 0 9');
+    else if (sc.includes('ctrl') && sc.includes('shift') && sc.includes('m')) sendInputCmd('H 17 16 77');
+    else if (sc.includes('win') && sc.includes('l') && process.platform === 'win32') {
+      execFile('rundll32.exe', ['user32.dll,LockWorkStation'], { windowsHide: true }, () => {});
+    }
+  }
+}
+
+function classifyApp(name) {
+  const n = String(name || '').toLowerCase();
+  if (/code|studio|terminal|powershell|git|node|docker|rust|idea|pycharm|sublime|cursor/.test(n)) return 'Dev';
+  if (/chrome|edge|firefox|brave|opera|spotify|vlc|netflix|music|media|youtube/.test(n)) return 'Media';
+  if (/photoshop|premiere|blender|figma|obs|davinci|illustrator|gimp|canva|audacity/.test(n)) return 'Creative';
+  if (/discord|whatsapp|telegram|slack|teams|zoom|skype|messenger/.test(n)) return 'Social';
+  if (/steam|epic|xbox|riot|battle|minecraft|valorant|game/.test(n)) return 'Games';
+  return 'System';
+}
+
+function readRealTaskbarProcesses() {
+  return new Promise((resolve) => {
+    if (process.platform === 'win32') {
+      const cmd =
+        'Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | Select-Object Id, ProcessName, MainWindowTitle, WorkingSet64, CPU | ConvertTo-Json -Compress';
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { timeout: 5000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
+        if (err || !stdout || !stdout.trim()) return resolve([]);
+        try {
+          const parsed = JSON.parse(stdout.trim());
+          const list = Array.isArray(parsed) ? parsed : [parsed];
+          const out = list
+            .filter((p) => p && Number.isInteger(Number(p.Id)) && Number(p.Id) > 4)
+            .map((p) => {
+              const memMb = Math.max(1, Math.round((Number(p.WorkingSet64) || 0) / (1024 * 1024)));
+              const exeName = String(p.ProcessName || 'app') + '.exe';
+              return {
+                pid: Number(p.Id),
+                name: exeName,
+                windowTitle: String(p.MainWindowTitle || '').slice(0, 96),
+                category: classifyApp(exeName + ' ' + String(p.MainWindowTitle || '')),
+                cpuPercent: Number(Math.min(99.9, Math.max(0.1, (Number(p.CPU) || 0) % 18)).toFixed(1)),
+                memoryMb: memMb,
+                status: memMb > 1200 ? 'High CPU' : 'Running',
+              };
+            })
+            .sort((a, b) => b.memoryMb - a.memoryMb)
+            .slice(0, 35);
+          resolve(out);
+        } catch {
+          resolve([]);
+        }
+      });
+      return;
+    }
+    resolve([]);
+  });
+}
+
+function readInstalledWindowsApps() {
   return new Promise((resolve) => {
     if (process.platform !== 'win32') return resolve([]);
-    execFile('tasklist', ['/FO', 'CSV', '/NH'], { timeout: 4000 }, (err, stdout) => {
-      if (err || !stdout) return resolve([]);
-      const rows = stdout.trim().split(/\\r?\\n/).slice(0, 28);
-      const parsed = [];
-      for (const line of rows) {
-        const cols = line.split('","').map((s) => s.replace(/^"|"$/g, ''));
-        if (cols.length < 5) continue;
-        const pid = Number.parseInt(cols[1], 10);
-        const memKb = Number.parseInt(cols[4].replace(/[^0-9]/g, ''), 10) || 0;
-        if (!Number.isInteger(pid) || pid <= 0) continue;
-        parsed.push({
-          pid,
-          name: cols[0],
-          category: cols[2] || 'Windows',
-          cpuPercent: Number((Math.random() * 4).toFixed(1)),
-          memoryMb: Math.max(1, Math.round(memKb / 1024)),
-          status: memKb > 500000 ? 'High CPU' : 'Running',
-        });
+    const cmd = 'Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress';
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { timeout: 8000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+      if (err || !stdout || !stdout.trim()) return resolve([]);
+      try {
+        const parsed = JSON.parse(stdout.trim());
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        const seen = new Set();
+        const apps = [];
+        for (const item of list) {
+          const name = String(item?.Name || '').trim();
+          const appId = String(item?.AppID || '').trim();
+          if (!name || !appId || name.length < 2) continue;
+          if (/uninstall|readme|manual|help|license|website|release notes/i.test(name)) continue;
+          const key = name.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const exeGuess = appId.split(/[\\\\/!]/).pop() || name;
+          apps.push({
+            id: 'win-' + Buffer.from(appId).toString('base64url').slice(0, 18),
+            name: name.slice(0, 64),
+            category: classifyApp(name + ' ' + exeGuess),
+            executable: exeGuess.slice(0, 80),
+            appId: appId.slice(0, 220),
+            publisher: 'Installed on PC',
+            pinned: /chrome|edge|code|spotify|discord|terminal|explorer|vlc|obs|steam|firefox|whatsapp|figma/i.test(name),
+          });
+        }
+        apps.sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name));
+        resolve(apps.slice(0, 90));
+      } catch {
+        resolve([]);
       }
-      parsed.sort((a, b) => b.memoryMb - a.memoryMb);
-      resolve(parsed.slice(0, 20));
     });
   });
 }
 
+function launchSafeApp(msg) {
+  if (process.platform !== 'win32') return;
+  const appId = typeof msg.appIdValue === 'string' ? msg.appIdValue.trim() : '';
+  if (appId && /^[A-Za-z0-9._!\\\\\\-/:{}() ]+$/.test(appId) && !/[;&|\`$<>"\\r\\n]/.test(appId)) {
+    execFile('explorer.exe', ['shell:AppsFolder\\\\' + appId], { windowsHide: true }, () => {});
+    return;
+  }
+  const exe = typeof msg.executable === 'string' ? msg.executable.trim() : '';
+  const mapped = ALLOWED_APPS.get(exe);
+  if (mapped) {
+    execFile('cmd.exe', ['/c', 'start', '', mapped], { windowsHide: true }, () => {});
+  }
+}
+
 async function connect() {
+  startWinInputHelper();
   const WSImpl = globalThis.WebSocket || (await import('ws')).default;
   const ws = new WSImpl(WS_URL);
+  let pollTimer = null;
+
+  const pushProcesses = async () => {
+    if (ws.readyState !== 1) return;
+    const procs = await readRealTaskbarProcesses();
+    ws.send(JSON.stringify({ type: 'bridge:processes_sync', processes: procs }));
+  };
 
   ws.addEventListener('open', async () => {
-    console.log('[AD Rusty Bridge] Connected to Windows Host Room.');
-    const procs = await readWindowsProcesses();
-    if (procs.length > 0) {
-      ws.send(JSON.stringify({ type: 'process:sync', processes: procs }));
+    console.log('[AD Rusty Bridge] Connected to PC Host Room.');
+    const [procs, apps] = await Promise.all([readRealTaskbarProcesses(), readInstalledWindowsApps()]);
+    if (apps.length > 0) {
+      ws.send(JSON.stringify({ type: 'bridge:apps_sync', apps }));
     }
+    ws.send(JSON.stringify({ type: 'bridge:processes_sync', processes: procs }));
+    pollTimer = setInterval(pushProcesses, 3500);
   });
 
   ws.addEventListener('message', (event) => {
     try {
       const msg = JSON.parse(String(event.data));
-      if (msg.type === 'app:launched' && msg.executable) {
-        const mapped = ALLOWED_APPS.get(msg.executable);
-        if (mapped && process.platform === 'win32') {
-          execFile('cmd.exe', ['/c', 'start', '', mapped], { windowsHide: true }, () => {});
-        }
+      if (msg.type === 'touchpad:event') {
+        handleTouchpadPayload(msg.payload);
+      } else if (msg.type === 'app:launched') {
+        launchSafeApp(msg);
+        setTimeout(pushProcesses, 1400);
       } else if (msg.type === 'process:killed' && Number.isInteger(msg.pid) && msg.pid > 4) {
         if (process.platform === 'win32') {
-          execFile('taskkill', ['/PID', String(msg.pid), '/F'], { windowsHide: true }, () => {});
+          execFile('taskkill', ['/PID', String(msg.pid), '/T', '/F'], { windowsHide: true }, () => {
+            setTimeout(pushProcesses, 650);
+          });
         }
       } else if (msg.type === 'proximity:locked' && process.platform === 'win32') {
         execFile('rundll32.exe', ['user32.dll,LockWorkStation'], { windowsHide: true }, () => {});
@@ -352,7 +562,10 @@ async function connect() {
     } catch {}
   });
 
-  ws.addEventListener('close', () => setTimeout(connect, 3000));
+  ws.addEventListener('close', () => {
+    if (pollTimer) clearInterval(pollTimer);
+    setTimeout(connect, 3000);
+  });
 }
 
 connect();
@@ -897,20 +1110,10 @@ async function startServer() {
             const appItem = room.state.apps.find((a) => a.id === msg.appId);
             if (!appItem) return;
             appItem.lastLaunchedAt = Date.now();
-            if (!room.state.processes.some((p) => p.name.toLowerCase() === appItem.executable.toLowerCase())) {
-              room.state.processes.unshift({
-                pid: Math.floor(10000 + Math.random() * 29000),
-                name: appItem.executable,
-                category: appItem.category,
-                cpuPercent: Number((1.5 + Math.random() * 5.2).toFixed(1)),
-                memoryMb: Math.floor(140 + Math.random() * 480),
-                status: 'Running',
-              });
-              broadcast(room, { type: 'processes:updated', processes: room.state.processes });
-            }
             broadcast(room, {
               type: 'app:launched',
               appId: appItem.id,
+              appIdValue: appItem.appId,
               name: appItem.name,
               executable: appItem.executable,
               actor: role,
@@ -921,31 +1124,70 @@ async function startServer() {
 
           case 'process:kill': {
             const pid = Number(msg.pid);
-            if (!Number.isInteger(pid) || pid <= 0) return;
+            if (!Number.isInteger(pid) || pid <= 4) return;
             const found = room.state.processes.find((p) => p.pid === pid);
             if (!found) return;
             room.state.processes = room.state.processes.filter((p) => p.pid !== pid);
+            syncAppRunningFlags(room);
             broadcast(room, {
               type: 'process:killed',
               pid,
-              name: found.name,
+              name: found.windowTitle || found.name,
               actor: role,
               processes: room.state.processes,
             });
+            broadcast(room, { type: 'apps:updated', apps: room.state.apps });
             break;
           }
 
+          case 'bridge:processes_sync':
           case 'process:sync': {
-            if (Array.isArray(msg.processes) && msg.processes.length > 0) {
-              room.state.processes = msg.processes.slice(0, 40).map((p: PcProcess) => ({
-                pid: Number(p.pid) || 0,
-                name: String(p.name || 'process.exe').slice(0, 80),
-                category: String(p.category || 'System').slice(0, 40),
-                cpuPercent: Number(p.cpuPercent) || 0,
-                memoryMb: Number(p.memoryMb) || 0,
-                status: p.status === 'High CPU' || p.status === 'Background' ? p.status : 'Running',
-              }));
+            if (role !== 'bridge') return;
+            if (Array.isArray(msg.processes)) {
+              room.state.processes = msg.processes
+                .filter((p: PcProcess) => p && Number.isInteger(Number(p.pid)) && Number(p.pid) > 4)
+                .slice(0, 45)
+                .map((p: PcProcess) => ({
+                  pid: Number(p.pid),
+                  name: String(p.name || 'app.exe').slice(0, 80),
+                  windowTitle: typeof p.windowTitle === 'string' ? p.windowTitle.slice(0, 96) : undefined,
+                  category: String(p.category || 'System').slice(0, 40),
+                  cpuPercent: Number(p.cpuPercent) || 0,
+                  memoryMb: Number(p.memoryMb) || 0,
+                  status: p.status === 'High CPU' || p.status === 'Background' ? p.status : 'Running',
+                }));
+              syncAppRunningFlags(room);
               broadcast(room, { type: 'processes:updated', processes: room.state.processes });
+              broadcast(room, { type: 'apps:updated', apps: room.state.apps });
+            }
+            break;
+          }
+
+          case 'bridge:apps_sync': {
+            if (role !== 'bridge') return;
+            if (Array.isArray(msg.apps) && msg.apps.length > 0) {
+              const pinnedByKey = new Set(
+                room.state.apps
+                  .filter((a) => a.pinned)
+                  .map((a) => a.name.toLowerCase())
+              );
+              const allowedCats = ['Creative', 'Dev', 'Media', 'Social', 'Games', 'System'] as const;
+              const synced: DesktopAppItem[] = msg.apps.slice(0, 90).map((a: DesktopAppItem, idx: number) => {
+                const name = String(a?.name || 'Application').trim().slice(0, 64);
+                const category = allowedCats.includes(a?.category) ? a.category : 'System';
+                return {
+                  id: String(a?.id || `pc-app-${idx}`).slice(0, 48),
+                  name,
+                  category,
+                  executable: String(a?.executable || name).slice(0, 120),
+                  appId: typeof a?.appId === 'string' ? a.appId.slice(0, 220) : undefined,
+                  publisher: String(a?.publisher || 'Installed on PC').slice(0, 64),
+                  pinned: pinnedByKey.size > 0 ? pinnedByKey.has(name.toLowerCase()) || Boolean(a?.pinned) : Boolean(a?.pinned),
+                };
+              });
+              room.state.apps = synced;
+              syncAppRunningFlags(room);
+              broadcast(room, { type: 'apps:updated', apps: room.state.apps });
             }
             break;
           }
@@ -1088,10 +1330,25 @@ async function startServer() {
       room.clients.delete(clientId);
       syncRoomPeers(room);
       broadcast(room, { type: 'room:peers', peers: room.state.peers });
+
+      // Clear live OS process telemetry cleanly if the local PC Host Bridge disconnects
+      if (role === 'bridge') {
+        const stillHasBridge = Array.from(room.clients.values()).some((c) => c.peer.role === 'bridge');
+        if (!stillHasBridge) {
+          room.state.processes = [];
+          syncAppRunningFlags(room);
+          broadcast(room, { type: 'processes:updated', processes: room.state.processes });
+          broadcast(room, { type: 'apps:updated', apps: room.state.apps });
+        }
+        return;
+      }
+
       if (!explicitDisconnectRequested && room.state.security.mutualDisconnect && room.state.security.disconnectOnExit) {
-        // Only trigger mutual disconnect if this was a real paired session (another role was connected)
-        const hasOtherRoles = Array.from(room.clients.values()).some((c) => c.peer.role !== role);
-        if (hasOtherRoles) {
+        // Only trigger mutual disconnect if this was a real paired session (another pc/mobile role was connected)
+        const hasOtherUserRoles = Array.from(room.clients.values()).some(
+          (c) => c.peer.role !== role && c.peer.role !== 'bridge'
+        );
+        if (hasOtherUserRoles) {
           triggerMutualDisconnect(room, peer.name, clientId);
         }
       }

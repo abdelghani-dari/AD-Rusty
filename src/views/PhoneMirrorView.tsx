@@ -20,6 +20,7 @@ import {
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { PeerRole } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
+import { useBackHandler } from '../hooks/useBackStack';
 
 interface PhoneMirrorViewProps {
   session: RustySessionApi;
@@ -67,7 +68,22 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     }
   }, [floating, isFullscreen, syncStreamToVideos]);
 
-  // Listen for ESC key or native fullscreen exit
+  // Listen for ESC key and phone hardware Back button while fullscreen
+  const exitFullscreenMode = useCallback(() => {
+    setIsFullscreen(false);
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
+      const orient = screen.orientation as unknown as { unlock?: () => void };
+      orient?.unlock?.();
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  useBackHandler(isFullscreen, exitFullscreenMode);
+
   useEffect(() => {
     if (!isFullscreen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -75,7 +91,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isFullscreen]);
+  }, [isFullscreen, exitFullscreenMode]);
 
   const cleanup = useCallback(() => {
     pcRef.current?.close();
@@ -231,19 +247,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
       }
     } catch {
       // Pseudo-fullscreen overlay still works seamlessly when Fullscreen API is restricted!
-    }
-  };
-
-  const exitFullscreenMode = () => {
-    setIsFullscreen(false);
-    try {
-      if (document.fullscreenElement && document.exitFullscreen) {
-        void document.exitFullscreen().catch(() => {});
-      }
-      const orient = screen.orientation as unknown as { unlock?: () => void };
-      orient?.unlock?.();
-    } catch {
-      // Ignore
     }
   };
 

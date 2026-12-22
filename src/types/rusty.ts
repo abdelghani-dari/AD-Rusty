@@ -145,12 +145,15 @@ export interface DesktopAppItem {
   executable: string;
   publisher: string;
   pinned: boolean;
+  appId?: string;
+  isRunning?: boolean;
   lastLaunchedAt?: number;
 }
 
 export interface PcProcess {
   pid: number;
   name: string;
+  windowTitle?: string;
   category: string;
   cpuPercent: number;
   memoryMb: number;

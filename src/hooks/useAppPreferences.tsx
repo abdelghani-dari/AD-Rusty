@@ -3,186 +3,276 @@ import type { ToolCardId } from '../components/GlassToolCard';
 
 export type AppThemeId = 'obsidian' | 'slate' | 'ember' | 'light';
 export type ChatThemeId = 'rust' | 'ocean' | 'graphite' | 'violet' | 'forest';
+export type ChatBubbleShapeId = 'tail' | 'pill' | 'soft' | 'sharp';
 export type HomeViewMode = 'bento' | 'grid' | 'list';
 
+/**
+ * 12-column square-cell Bento tile dimensions (colSpan: 4..12, rowSpan: 3..9).
+ */
 export interface BentoTileConfig {
   id: ToolCardId;
-  colSpan: 1 | 2;
-  rowSpan: 1 | 2;
+  colSpan: number;
+  rowSpan: number;
 }
 
 export interface AppThemeMeta {
   id: AppThemeId;
   label: string;
-  description: string;
   previewBg: string;
   previewCard: string;
   previewAccent: string;
+  artwork: string;
+  cardOverlay: string;
 }
 
 export interface ChatThemeMeta {
   id: ChatThemeId;
   label: string;
   swatch: string;
+  artwork: string;
   mineBg: string;
+  mineTailHex: string;
   mineText: string;
   otherBg: string;
+  otherTailHex: string;
   otherText: string;
   replyBorder: string;
   replyName: string;
   canvasTint: string;
 }
 
+export interface BubbleShapeMeta {
+  id: ChatBubbleShapeId;
+  label: string;
+  mineRadius: string;
+  otherRadius: string;
+  mediaRadius: string;
+  showTail: boolean;
+}
+
 export const APP_THEMES: AppThemeMeta[] = [
   {
     id: 'obsidian',
     label: 'Obsidian',
-    description: 'Deep matte carbon dark',
     previewBg: '#08080C',
     previewCard: '#14151D',
     previewAccent: '#EA580C',
+    artwork: '/src/assets/images/art_settings_dials_1797975147031.jpg',
+    cardOverlay: 'from-[#09090D]/88 via-[#12131B]/58 to-[#09090D]/75',
   },
   {
     id: 'slate',
-    label: 'Midnight Slate',
-    description: 'Cool deep indigo-slate',
-    previewBg: '#090D16',
+    label: 'Midnight',
+    previewBg: '#080C15',
     previewCard: '#131B2B',
-    previewAccent: '#EA580C',
+    previewAccent: '#38BDF8',
+    artwork: '/src/assets/images/art_mirror_screen_1797972790767.jpg',
+    cardOverlay: 'from-[#091224]/85 via-[#13203A]/55 to-[#090D16]/75',
   },
   {
     id: 'ember',
-    label: 'Warm Ember',
-    description: 'Smoked espresso bronze',
-    previewBg: '#0E0A09',
+    label: 'Ember',
+    previewBg: '#0D0908',
     previewCard: '#1C1412',
     previewAccent: '#EA580C',
+    artwork: '/src/assets/images/art_messages_rust_1797972792678.jpg',
+    cardOverlay: 'from-[#1F0F09]/85 via-[#2C150C]/55 to-[#0F0A08]/75',
   },
   {
     id: 'light',
-    label: 'Clean Light',
-    description: 'Crisp studio daylight',
-    previewBg: '#F4F4F6',
+    label: 'Daylight',
+    previewBg: '#F3F4F6',
     previewCard: '#FFFFFF',
     previewAccent: '#EA580C',
+    artwork: '/src/assets/images/art_gallery_frames_1797972794625.jpg',
+    cardOverlay: 'from-[#F8FAFC]/88 via-[#E2E8F0]/62 to-[#F1F5F9]/82',
   },
 ];
 
 export const CHAT_THEMES: ChatThemeMeta[] = [
   {
     id: 'rust',
-    label: 'Rust Ember',
-    swatch: '#C2410C',
-    mineBg: 'bg-[#351B11]',
-    mineText: 'text-white',
-    otherBg: 'bg-[#191A21]',
-    otherText: 'text-zinc-100',
+    label: 'Rust',
+    swatch: '#9A3412',
+    artwork: '/src/assets/images/art_messages_rust_1797972792678.jpg',
+    mineBg: 'bg-[#3C1C10]',
+    mineTailHex: '#3C1C10',
+    mineText: 'text-[#FAF7F5]',
+    otherBg: 'bg-[#1D1E24]',
+    otherTailHex: '#1D1E24',
+    otherText: 'text-[#F4F4F5]',
     replyBorder: 'border-[#EA580C]',
     replyName: 'text-[#FDBA74]',
-    canvasTint: 'rgba(234, 88, 12, 0.03)',
-  },
-  {
-    id: 'ocean',
-    label: 'Ocean Glass',
-    swatch: '#0369A1',
-    mineBg: 'bg-[#0F2A3D]',
-    mineText: 'text-white',
-    otherBg: 'bg-[#171B24]',
-    otherText: 'text-zinc-100',
-    replyBorder: 'border-[#38BDF8]',
-    replyName: 'text-[#7DD3FC]',
-    canvasTint: 'rgba(14, 165, 233, 0.03)',
-  },
-  {
-    id: 'graphite',
-    label: 'Graphite Mono',
-    swatch: '#3F3F46',
-    mineBg: 'bg-[#27272E]',
-    mineText: 'text-white',
-    otherBg: 'bg-[#17171C]',
-    otherText: 'text-zinc-100',
-    replyBorder: 'border-zinc-300',
-    replyName: 'text-zinc-200',
-    canvasTint: 'rgba(255, 255, 255, 0.015)',
-  },
-  {
-    id: 'violet',
-    label: 'Violet Dusk',
-    swatch: '#6D28D9',
-    mineBg: 'bg-[#281A45]',
-    mineText: 'text-white',
-    otherBg: 'bg-[#181722]',
-    otherText: 'text-zinc-100',
-    replyBorder: 'border-[#A78BFA]',
-    replyName: 'text-[#DDD6FE]',
-    canvasTint: 'rgba(139, 92, 246, 0.03)',
+    canvasTint: 'rgba(234, 88, 12, 0.025)',
   },
   {
     id: 'forest',
-    label: 'Forest Ink',
-    swatch: '#047857',
-    mineBg: 'bg-[#0F2E26]',
-    mineText: 'text-white',
-    otherBg: 'bg-[#161B1A]',
-    otherText: 'text-zinc-100',
-    replyBorder: 'border-[#34D399]',
-    replyName: 'text-[#A7F3D0]',
-    canvasTint: 'rgba(16, 185, 129, 0.03)',
+    label: 'Forest',
+    swatch: '#005C4B',
+    artwork: '/src/assets/images/art_audio_waves_1797972793110.jpg',
+    mineBg: 'bg-[#005C4B]',
+    mineTailHex: '#005C4B',
+    mineText: 'text-[#E9EDEF]',
+    otherBg: 'bg-[#1F2C33]',
+    otherTailHex: '#1F2C33',
+    otherText: 'text-[#E9EDEF]',
+    replyBorder: 'border-[#25D366]',
+    replyName: 'text-[#86EFAC]',
+    canvasTint: 'rgba(16, 185, 129, 0.02)',
+  },
+  {
+    id: 'ocean',
+    label: 'Ocean',
+    swatch: '#0E4C75',
+    artwork: '/src/assets/images/art_gallery_frames_1797972794625.jpg',
+    mineBg: 'bg-[#103954]',
+    mineTailHex: '#103954',
+    mineText: 'text-[#F0F9FF]',
+    otherBg: 'bg-[#19202B]',
+    otherTailHex: '#19202B',
+    otherText: 'text-[#F1F5F9]',
+    replyBorder: 'border-[#38BDF8]',
+    replyName: 'text-[#7DD3FC]',
+    canvasTint: 'rgba(14, 165, 233, 0.025)',
+  },
+  {
+    id: 'violet',
+    label: 'Violet',
+    swatch: '#4C1D95',
+    artwork: '/src/assets/images/art_video_pip_1797975146479.jpg',
+    mineBg: 'bg-[#2E1E52]',
+    mineTailHex: '#2E1E52',
+    mineText: 'text-[#F5F3FF]',
+    otherBg: 'bg-[#1A1926]',
+    otherTailHex: '#1A1926',
+    otherText: 'text-[#F4F4F5]',
+    replyBorder: 'border-[#A78BFA]',
+    replyName: 'text-[#DDD6FE]',
+    canvasTint: 'rgba(139, 92, 246, 0.025)',
+  },
+  {
+    id: 'graphite',
+    label: 'Mono',
+    swatch: '#3F3F46',
+    artwork: '/src/assets/images/art_settings_dials_1797975147031.jpg',
+    mineBg: 'bg-[#2B2B33]',
+    mineTailHex: '#2B2B33',
+    mineText: 'text-[#FAFAFA]',
+    otherBg: 'bg-[#1A1A20]',
+    otherTailHex: '#1A1A20',
+    otherText: 'text-[#F4F4F5]',
+    replyBorder: 'border-zinc-300',
+    replyName: 'text-zinc-200',
+    canvasTint: 'rgba(255, 255, 255, 0.01)',
   },
 ];
 
-export const LIGHT_CHAT_THEMES: Record<ChatThemeId, Pick<ChatThemeMeta, 'mineBg' | 'mineText' | 'otherBg' | 'otherText'>> = {
+export const LIGHT_CHAT_THEMES: Record<
+  ChatThemeId,
+  Pick<ChatThemeMeta, 'mineBg' | 'mineTailHex' | 'mineText' | 'otherBg' | 'otherTailHex' | 'otherText'>
+> = {
   rust: {
     mineBg: 'bg-[#EA580C]',
+    mineTailHex: '#EA580C',
     mineText: 'text-white',
     otherBg: 'bg-white shadow-sm',
+    otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
+  },
+  forest: {
+    mineBg: 'bg-[#D9FDD3]',
+    mineTailHex: '#D9FDD3',
+    mineText: 'text-[#111B21]',
+    otherBg: 'bg-white shadow-sm',
+    otherTailHex: '#FFFFFF',
+    otherText: 'text-[#111B21]',
   },
   ocean: {
     mineBg: 'bg-[#0284C7]',
+    mineTailHex: '#0284C7',
     mineText: 'text-white',
     otherBg: 'bg-white shadow-sm',
-    otherText: 'text-zinc-900',
-  },
-  graphite: {
-    mineBg: 'bg-[#27272A]',
-    mineText: 'text-white',
-    otherBg: 'bg-white shadow-sm',
+    otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
   },
   violet: {
     mineBg: 'bg-[#7C3AED]',
+    mineTailHex: '#7C3AED',
     mineText: 'text-white',
     otherBg: 'bg-white shadow-sm',
+    otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
   },
-  forest: {
-    mineBg: 'bg-[#059669]',
+  graphite: {
+    mineBg: 'bg-[#27272A]',
+    mineTailHex: '#27272A',
     mineText: 'text-white',
     otherBg: 'bg-white shadow-sm',
+    otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
   },
 };
 
-export const DEFAULT_BENTO_LAYOUT: BentoTileConfig[] = [
-  { id: 'drop', colSpan: 1, rowSpan: 2 },
-  { id: 'mirror', colSpan: 1, rowSpan: 1 },
-  { id: 'clipboard', colSpan: 1, rowSpan: 1 },
-  { id: 'touchpad', colSpan: 2, rowSpan: 1 },
-  { id: 'audio', colSpan: 1, rowSpan: 1 },
-  { id: 'gallery', colSpan: 1, rowSpan: 2 },
-  { id: 'apps', colSpan: 1, rowSpan: 1 },
-  { id: 'processes', colSpan: 1, rowSpan: 1 },
-  { id: 'pip', colSpan: 1, rowSpan: 1 },
-  { id: 'lock', colSpan: 1, rowSpan: 1 },
-  { id: 'settings', colSpan: 1, rowSpan: 1 },
+export const BUBBLE_SHAPES: BubbleShapeMeta[] = [
+  {
+    id: 'tail',
+    label: 'Classic',
+    mineRadius: 'rounded-[10px] rounded-tr-[2px]',
+    otherRadius: 'rounded-[10px] rounded-tl-[2px]',
+    mediaRadius: 'rounded-[10px]',
+    showTail: true,
+  },
+  {
+    id: 'soft',
+    label: 'Soft',
+    mineRadius: 'rounded-[16px] rounded-br-[5px]',
+    otherRadius: 'rounded-[16px] rounded-bl-[5px]',
+    mediaRadius: 'rounded-[14px]',
+    showTail: false,
+  },
+  {
+    id: 'pill',
+    label: 'Rounded',
+    mineRadius: 'rounded-[20px]',
+    otherRadius: 'rounded-[20px]',
+    mediaRadius: 'rounded-[18px]',
+    showTail: false,
+  },
+  {
+    id: 'sharp',
+    label: 'Compact',
+    mineRadius: 'rounded-[7px]',
+    otherRadius: 'rounded-[7px]',
+    mediaRadius: 'rounded-[7px]',
+    showTail: false,
+  },
 ];
 
-const PREFS_STORAGE_KEY = 'ad_rusty_app_prefs_v2';
+/**
+ * 12-column square-cell default layout:
+ * Every row height == 1 column width (perfect invisible square grid!).
+ * 6 cols = half width, 12 cols = full width, 3 rows = compact card, 6 rows = tall card.
+ */
+export const DEFAULT_BENTO_LAYOUT: BentoTileConfig[] = [
+  { id: 'drop', colSpan: 6, rowSpan: 6 },
+  { id: 'mirror', colSpan: 6, rowSpan: 3 },
+  { id: 'clipboard', colSpan: 6, rowSpan: 3 },
+  { id: 'touchpad', colSpan: 12, rowSpan: 3 },
+  { id: 'audio', colSpan: 6, rowSpan: 3 },
+  { id: 'gallery', colSpan: 6, rowSpan: 6 },
+  { id: 'apps', colSpan: 6, rowSpan: 3 },
+  { id: 'processes', colSpan: 6, rowSpan: 3 },
+  { id: 'pip', colSpan: 6, rowSpan: 3 },
+  { id: 'lock', colSpan: 6, rowSpan: 3 },
+  { id: 'settings', colSpan: 6, rowSpan: 3 },
+];
+
+const PREFS_STORAGE_KEY = 'ad_rusty_app_prefs_v3';
 
 interface StoredPrefs {
   appTheme: AppThemeId;
   chatTheme: ChatThemeId;
+  bubbleShape: ChatBubbleShapeId;
   animateCards: boolean;
   animateTransitions: boolean;
   homeViewMode: HomeViewMode;
@@ -190,8 +280,13 @@ interface StoredPrefs {
 }
 
 const VALID_APP_THEMES: AppThemeId[] = ['obsidian', 'slate', 'ember', 'light'];
-const VALID_CHAT_THEMES: ChatThemeId[] = ['rust', 'ocean', 'graphite', 'violet', 'forest'];
+const VALID_CHAT_THEMES: ChatThemeId[] = ['rust', 'forest', 'ocean', 'violet', 'graphite'];
+const VALID_BUBBLE_SHAPES: ChatBubbleShapeId[] = ['tail', 'soft', 'pill', 'sharp'];
 const VALID_TOOL_IDS = new Set<ToolCardId>(DEFAULT_BENTO_LAYOUT.map((t) => t.id));
+
+function clampSpan(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
 
 function readStoredPrefs(): StoredPrefs {
   try {
@@ -204,6 +299,9 @@ function readStoredPrefs(): StoredPrefs {
       const chatTheme = VALID_CHAT_THEMES.includes(parsed.chatTheme as ChatThemeId)
         ? (parsed.chatTheme as ChatThemeId)
         : 'rust';
+      const bubbleShape = VALID_BUBBLE_SHAPES.includes(parsed.bubbleShape as ChatBubbleShapeId)
+        ? (parsed.bubbleShape as ChatBubbleShapeId)
+        : 'tail';
       const homeViewMode: HomeViewMode =
         parsed.homeViewMode === 'grid' || parsed.homeViewMode === 'list' ? parsed.homeViewMode : 'bento';
 
@@ -216,8 +314,8 @@ function readStoredPrefs(): StoredPrefs {
             seen.add(item.id);
             cleaned.push({
               id: item.id,
-              colSpan: item.colSpan === 2 ? 2 : 1,
-              rowSpan: item.rowSpan === 2 ? 2 : 1,
+              colSpan: clampSpan(Number(item.colSpan) || 6, 4, 12),
+              rowSpan: clampSpan(Number(item.rowSpan) || 3, 2, 9),
             });
           }
         }
@@ -230,6 +328,7 @@ function readStoredPrefs(): StoredPrefs {
       return {
         appTheme,
         chatTheme,
+        bubbleShape,
         animateCards: typeof parsed.animateCards === 'boolean' ? parsed.animateCards : true,
         animateTransitions:
           typeof parsed.animateTransitions === 'boolean' ? parsed.animateTransitions : true,
@@ -243,6 +342,7 @@ function readStoredPrefs(): StoredPrefs {
   return {
     appTheme: 'obsidian',
     chatTheme: 'rust',
+    bubbleShape: 'tail',
     animateCards: true,
     animateTransitions: true,
     homeViewMode: 'bento',
@@ -253,13 +353,15 @@ function readStoredPrefs(): StoredPrefs {
 interface AppPreferencesContextValue extends StoredPrefs {
   isLightTheme: boolean;
   activeChatTheme: ChatThemeMeta;
+  activeBubbleShape: BubbleShapeMeta;
   setAppTheme: (theme: AppThemeId) => void;
   setChatTheme: (theme: ChatThemeId) => void;
+  setBubbleShape: (shape: ChatBubbleShapeId) => void;
   setAnimateCards: (enabled: boolean) => void;
   setAnimateTransitions: (enabled: boolean) => void;
   setHomeViewMode: (mode: HomeViewMode) => void;
   reorderBentoCards: (fromId: ToolCardId, toId: ToolCardId) => void;
-  resizeBentoCard: (id: ToolCardId, colSpan: 1 | 2, rowSpan: 1 | 2) => void;
+  resizeBentoCard: (id: ToolCardId, colSpan: number, rowSpan: number) => void;
   resetHomeLayout: () => void;
 }
 
@@ -268,7 +370,6 @@ const AppPreferencesContext = createContext<AppPreferencesContextValue | null>(n
 export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [prefs, setPrefs] = useState<StoredPrefs>(() => readStoredPrefs());
 
-  // Persist to localStorage & sync DOM data attributes for CSS tokens & animations
   useEffect(() => {
     try {
       localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
@@ -296,6 +397,10 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
     setPrefs((prev) => ({ ...prev, chatTheme }));
   }, []);
 
+  const setBubbleShape = useCallback((bubbleShape: ChatBubbleShapeId) => {
+    setPrefs((prev) => ({ ...prev, bubbleShape }));
+  }, []);
+
   const setAnimateCards = useCallback((animateCards: boolean) => {
     setPrefs((prev) => ({ ...prev, animateCards }));
   }, []);
@@ -321,11 +426,13 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
     });
   }, []);
 
-  const resizeBentoCard = useCallback((id: ToolCardId, colSpan: 1 | 2, rowSpan: 1 | 2) => {
+  const resizeBentoCard = useCallback((id: ToolCardId, colSpan: number, rowSpan: number) => {
+    const safeCol = clampSpan(colSpan, 4, 12);
+    const safeRow = clampSpan(rowSpan, 2, 9);
     setPrefs((prev) => ({
       ...prev,
       bentoLayout: prev.bentoLayout.map((item) =>
-        item.id === id ? { ...item, colSpan, rowSpan } : item
+        item.id === id ? { ...item, colSpan: safeCol, rowSpan: safeRow } : item
       ),
     }));
   }, []);
@@ -345,13 +452,20 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
     };
   }, [prefs.chatTheme, isLightTheme]);
 
+  const activeBubbleShape = useMemo(
+    () => BUBBLE_SHAPES.find((s) => s.id === prefs.bubbleShape) || BUBBLE_SHAPES[0],
+    [prefs.bubbleShape]
+  );
+
   const value = useMemo<AppPreferencesContextValue>(
     () => ({
       ...prefs,
       isLightTheme,
       activeChatTheme,
+      activeBubbleShape,
       setAppTheme,
       setChatTheme,
+      setBubbleShape,
       setAnimateCards,
       setAnimateTransitions,
       setHomeViewMode,
@@ -363,8 +477,10 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       prefs,
       isLightTheme,
       activeChatTheme,
+      activeBubbleShape,
       setAppTheme,
       setChatTheme,
+      setBubbleShape,
       setAnimateCards,
       setAnimateTransitions,
       setHomeViewMode,

@@ -1,27 +1,36 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
   Check,
+  CheckCheck,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
-  File as FileIcon,
+  FileText,
   Film,
   FolderOpen,
   Image as ImageIcon,
+  MoreVertical,
   Music,
-  Palette,
   Paperclip,
   Play,
   QrCode,
   Reply,
+  Search,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
-import { CHAT_THEMES, useAppPreferences } from '../hooks/useAppPreferences';
+import {
+  BUBBLE_SHAPES,
+  CHAT_THEMES,
+  useAppPreferences,
+} from '../hooks/useAppPreferences';
+import { useBackHandler } from '../hooks/useBackStack';
 import type {
   ChatMessage,
   ChatReplyPreview,
@@ -29,10 +38,8 @@ import type {
   PeerRole,
 } from '../types/rusty';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
-import { RustButton } from '../components/RustButton';
 import {
   MessagesChatIcon,
-  ModernMenuIcon,
   OrangeCheckCircle,
   SharpSendIcon,
 } from '../components/CustomIcons';
@@ -44,15 +51,15 @@ interface DropChatViewProps {
   onOpenQr?: () => void;
 }
 
+const INITIAL_VISIBLE_COUNT = 35;
+const LOAD_MORE_STEP = 50;
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-/**
- * Clean 24-hour timestamp without AM/PM (e.g., 21:04).
- */
 function formatTime24(ts: number): string {
   return new Date(ts).toLocaleTimeString([], {
     hour: '2-digit',
@@ -70,7 +77,11 @@ function formatDayBadge(ts: number): string {
   const now = new Date();
   const target = new Date(ts);
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfTarget = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+  const startOfTarget = new Date(
+    target.getFullYear(),
+    target.getMonth(),
+    target.getDate()
+  ).getTime();
   const diffDays = Math.round((startOfToday - startOfTarget) / 86_400_000);
   if (diffDays === 0) return 'Today';
   if (diffDays === 1) return 'Yesterday';
@@ -80,6 +91,27 @@ function formatDayBadge(ts: number): string {
     year: target.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
   });
 }
+
+function getFileExtensionBadge(name: string): { ext: string; color: string } {
+  const ext = (name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4);
+  if (ext === 'PDF') return { ext, color: '#DC2626' };
+  if (ext === 'ZIP' || ext === 'RAR' || ext === '7Z') return { ext, color: '#D97706' };
+  if (ext === 'APK') return { ext, color: '#059669' };
+  if (ext === 'DOC' || ext === 'DOCX') return { ext, color: '#2563EB' };
+  if (ext === 'XLS' || ext === 'XLSX' || ext === 'CSV') return { ext, color: '#16A34A' };
+  return { ext, color: '#52525B' };
+}
+
+const NeutralTopSpinner: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    className="w-4 h-4 text-[var(--text-primary)] opacity-40 animate-spin"
+  >
+    <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.2" />
+    <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+  </svg>
+);
 
 const CircularProgressRing: React.FC<{ percent: number; size?: number }> = ({
   percent,
@@ -114,7 +146,7 @@ const CircularProgressRing: React.FC<{ percent: number; size?: number }> = ({
           style={{ transition: 'stroke-dashoffset 140ms ease-out' }}
         />
       </svg>
-      <span className="absolute text-[10px] font-mono font-semibold tabular-nums text-white">
+      <span className="absolute text-[10px] font-sans font-semibold tabular-nums text-white">
         {percent}%
       </span>
     </div>
@@ -135,21 +167,17 @@ const TransferSkeletonCard: React.FC<{
     ) : transfer.mediaKind === 'audio' ? (
       <Music className="w-4 h-4 text-zinc-400" />
     ) : (
-      <FileIcon className="w-4 h-4 text-zinc-400" />
+      <FileText className="w-4 h-4 text-zinc-400" />
     );
 
   const isVisualMedia = transfer.mediaKind === 'image' || transfer.mediaKind === 'video';
 
   return (
     <div className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
-      <div
-        className={`rounded-2xl overflow-hidden max-w-[248px] w-full ${bubbleBg} ${
-          isMine ? 'rounded-br-sm' : 'rounded-bl-sm'
-        }`}
-      >
+      <div className={`rounded-[12px] overflow-hidden max-w-[248px] w-full p-[3px] ${bubbleBg}`}>
         {isVisualMedia ? (
           <div
-            className={`relative w-full ${
+            className={`relative w-full rounded-[9px] ${
               transfer.mediaKind === 'video' ? 'aspect-video' : 'aspect-[4/3]'
             } bg-black/35 media-skeleton-shimmer overflow-hidden flex flex-col items-center justify-center gap-2`}
           >
@@ -160,33 +188,36 @@ const TransferSkeletonCard: React.FC<{
             </div>
           </div>
         ) : (
-          <div className="flex items-center gap-3 px-3 py-2.5 bg-black/25 media-skeleton-shimmer">
-            <CircularProgressRing percent={transfer.percent} size={42} />
+          <div className="flex items-center gap-3 px-3 py-2.5 rounded-[9px] bg-black/25 media-skeleton-shimmer">
+            <CircularProgressRing percent={transfer.percent} size={40} />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-medium text-white truncate">{transfer.name}</p>
-              <p className="text-[10px] font-mono tabular-nums text-zinc-300/75 mt-0.5">
+              <p className="text-[11px] text-zinc-300/75 mt-0.5 tabular-nums">
                 {label} · {formatBytes(transfer.sizeBytes)}
               </p>
             </div>
           </div>
         )}
-
-        <div className="px-2.5 py-2 space-y-1">
-          <div className="h-1 w-full rounded-full bg-white/[0.1] overflow-hidden">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#C2410C] to-[#FF7A33] transition-all duration-150"
-              style={{ width: `${transfer.percent}%` }}
-            />
-          </div>
-          <div className="flex items-center justify-between text-[10px] text-zinc-300/75 gap-2">
-            <span className="truncate">{transfer.name}</span>
-            <span className="font-mono tabular-nums shrink-0">{transfer.percent}%</span>
-          </div>
-        </div>
       </div>
     </div>
   );
 };
+
+function renderHighlightedText(text: string, query: string): React.ReactNode {
+  const clean = query.trim();
+  if (!clean) return text;
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
+  return parts.map((part, i) =>
+    part.toLowerCase() === clean.toLowerCase() ? (
+      <mark key={i} className="bg-[#EA580C]/55 text-white rounded px-0.5">
+        {part}
+      </mark>
+    ) : (
+      part
+    )
+  );
+}
 
 export const DropChatView: React.FC<DropChatViewProps> = ({
   session,
@@ -194,7 +225,14 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   onBack,
   onOpenQr,
 }) => {
-  const { chatTheme, setChatTheme, activeChatTheme } = useAppPreferences();
+  const {
+    chatTheme,
+    setChatTheme,
+    activeChatTheme,
+    bubbleShape,
+    setBubbleShape,
+    activeBubbleShape,
+  } = useAppPreferences();
 
   const [draft, setDraft] = useState('');
   const [dragging, setDragging] = useState(false);
@@ -202,7 +240,17 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
   const [hdQuality, setHdQuality] = useState(true);
 
-  // Reply, multi-select, long-press context menu, Telegram delete modal
+  // In-chat WhatsApp search bar
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Progressive pagination: start with last 35 messages, prepend +50 on scroll-to-top
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
+  // Reply, multi-select, long-press context menu, delete modal, lightbox
   const [replyTo, setReplyTo] = useState<ChatReplyPreview | null>(null);
   const [selectedMsgIds, setSelectedMsgIds] = useState<string[]>([]);
   const [contextMsg, setContextMsg] = useState<ChatMessage | null>(null);
@@ -219,6 +267,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const docInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
+  const hasAnchoredInitialRef = useRef(false);
+  const prevTotalCountRef = useRef(0);
+  const restoringScrollRef = useRef<{ prevHeight: number; prevTop: number } | null>(null);
+  const messageNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const messages = session.state?.messages ?? [];
   const transfers = session.activeTransfers;
@@ -226,27 +278,118 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const remotePeer = peers.find((p) => p.role !== selfRole && p.role !== 'bridge');
   const selectMode = selectedMsgIds.length > 0;
 
-  useEffect(() => {
+  // Hardware Back dismisses overlays inside Messages in LIFO order before going to Home
+  useBackHandler(Boolean(lightboxMedia), () => setLightboxMedia(null));
+  useBackHandler(searchOpen, () => {
+    setSearchOpen(false);
+    setSearchQuery('');
+  });
+  useBackHandler(selectMode, () => setSelectedMsgIds([]));
+
+  // Search matches across full conversation
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const matchedIds: string[] = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (
+        m.text?.toLowerCase().includes(q) ||
+        m.attachment?.name?.toLowerCase().includes(q)
+      ) {
+        matchedIds.push(m.id);
+      }
+    }
+    return matchedIds;
+  }, [messages, searchQuery]);
+
+  const effectiveVisibleCount = searchQuery.trim() ? messages.length : visibleCount;
+  const hasOlderMessages = !searchQuery.trim() && messages.length > effectiveVisibleCount;
+
+  const visibleMessages = useMemo(() => {
+    if (messages.length <= effectiveVisibleCount) return messages;
+    return messages.slice(messages.length - effectiveVisibleCount);
+  }, [messages, effectiveVisibleCount]);
+
+  // Anchor directly at the bottom on initial enter BEFORE first paint (zero top-to-bottom jump!)
+  useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, transfers.length]);
+    if (!el) return;
+
+    // Preserve exact scroll offset after prepending +50 older messages
+    if (restoringScrollRef.current) {
+      const { prevHeight, prevTop } = restoringScrollRef.current;
+      el.scrollTop = el.scrollHeight - prevHeight + prevTop;
+      restoringScrollRef.current = null;
+      return;
+    }
+
+    if (!hasAnchoredInitialRef.current) {
+      el.scrollTop = el.scrollHeight;
+      if (messages.length > 0 || transfers.length > 0) {
+        hasAnchoredInitialRef.current = true;
+      }
+      prevTotalCountRef.current = messages.length;
+      return;
+    }
+
+    // Auto-stick to bottom when a new message or transfer arrives
+    if (messages.length > prevTotalCountRef.current || transfers.length > 0) {
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
+      const lastMsg = messages[messages.length - 1];
+      if (nearBottom || lastMsg?.senderRole === selfRole) {
+        el.scrollTop = el.scrollHeight;
+      }
+    }
+    prevTotalCountRef.current = messages.length;
+  }, [messages, visibleMessages.length, transfers.length, selfRole]);
+
+  // Jump to active search match
+  useEffect(() => {
+    if (!searchOpen || searchMatches.length === 0) return;
+    const safeIdx = Math.min(activeMatchIdx, searchMatches.length - 1);
+    const id = searchMatches[safeIdx];
+    const node = messageNodeMapRef.current.get(id);
+    if (node) {
+      node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeMatchIdx, searchMatches, searchOpen]);
+
+  const handleFeedScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || loadingOlder || !hasOlderMessages) return;
+    if (el.scrollTop <= 28) {
+      setLoadingOlder(true);
+      const snapshotHeight = el.scrollHeight;
+      const snapshotTop = el.scrollTop;
+      window.setTimeout(() => {
+        restoringScrollRef.current = { prevHeight: snapshotHeight, prevTop: snapshotTop };
+        setVisibleCount((prev) => prev + LOAD_MORE_STEP);
+        setLoadingOlder(false);
+      }, 240);
+    }
+  }, [hasOlderMessages, loadingOlder]);
 
   const groupedTimeline = useMemo(() => {
     const items: Array<
       | { type: 'day'; key: string; label: string }
-      | { type: 'msg'; key: string; msg: ChatMessage }
+      | { type: 'msg'; key: string; msg: ChatMessage; isFirstInGroup: boolean }
     > = [];
     let lastDay = '';
-    for (const m of messages) {
+    let lastSender: PeerRole | null = null;
+    for (const m of visibleMessages) {
       const dayKey = getDayKey(m.createdAt);
       if (dayKey !== lastDay) {
         lastDay = dayKey;
+        lastSender = null;
         items.push({ type: 'day', key: `day-${dayKey}`, label: formatDayBadge(m.createdAt) });
       }
-      items.push({ type: 'msg', key: m.id, msg: m });
+      const isFirstInGroup = lastSender !== m.senderRole;
+      lastSender = m.senderRole;
+      items.push({ type: 'msg', key: m.id, msg: m, isFirstInGroup });
     }
     return items;
-  }, [messages]);
+  }, [visibleMessages]);
 
   const handleSendText = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -271,6 +414,26 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         replyTo: activeReply,
       });
     }
+  };
+
+  const handleOpenAllFilesDirect = async () => {
+    setAttachSheetOpen(false);
+    const win = window as Window & {
+      showOpenFilePicker?: (opts?: { multiple?: boolean }) => Promise<Array<{ getFile: () => Promise<File> }>>;
+    };
+    // On desktop/Chromium browsers supporting File System Access API, open OS file manager directly
+    if (typeof win.showOpenFilePicker === 'function') {
+      try {
+        const handles = await win.showOpenFilePicker({ multiple: true });
+        const files = await Promise.all(handles.map((h) => h.getFile()));
+        await handleFilesSelected(files, true);
+        return;
+      } catch (err) {
+        if ((err as DOMException)?.name === 'AbortError') return;
+      }
+    }
+    // On Android/mobile, non-camera MIME accept list launches system Files directly instead of Camera/Camcorder
+    docInputRef.current?.click();
   };
 
   const toggleSelectMessage = (id: string) => {
@@ -320,8 +483,11 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     }
   };
 
-  const peerTitle = remotePeer ? remotePeer.name : selfRole === 'mobile' ? 'Desktop PC' : 'Android Phone';
-  const peerSubtitle = remotePeer ? 'Connected on local Wi-Fi' : 'Waiting for paired device';
+  const peerTitle = remotePeer
+    ? remotePeer.name
+    : selfRole === 'mobile'
+      ? 'Desktop PC'
+      : 'Android Phone';
 
   return (
     <div
@@ -337,7 +503,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       }}
       className="relative flex flex-col w-full h-full app-canvas overflow-hidden"
     >
-      {/* Subtle low-opacity gray editorial wallpaper pattern + active chat tint */}
+      {/* Subtle low-opacity wallpaper pattern + chat theme tint */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0"
@@ -348,9 +514,72 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         className="pointer-events-none absolute inset-0 z-0 chat-wallpaper-pattern"
       />
 
-      {/* Slim Clean Top Navbar — zero green lock badge or redundant device icon */}
-      <header className="relative z-20 h-[54px] px-3 sm:px-5 app-header border-b flex items-center justify-between gap-3 shrink-0 no-mobile-select">
-        {selectMode ? (
+      {/* Slim Clean Top Navbar — Peer Name Only + WhatsApp 3-Vertical-Dots Menu */}
+      <header className="relative z-20 h-[54px] px-3 sm:px-5 app-header border-b flex items-center justify-between gap-2.5 shrink-0 no-mobile-select">
+        {searchOpen ? (
+          <div className="flex items-center gap-2 w-full">
+            <button
+              type="button"
+              onClick={() => {
+                setSearchOpen(false);
+                setSearchQuery('');
+              }}
+              aria-label="Close search"
+              className="w-9 h-9 -ml-1 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+
+            <input
+              ref={searchInputRef}
+              type="text"
+              autoComplete="off"
+              name="ad_chat_search"
+              data-form-type="other"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setActiveMatchIdx(0);
+              }}
+              placeholder="Search messages..."
+              className="flex-1 min-w-0 h-9 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            />
+
+            {searchQuery.trim() && (
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums px-1">
+                  {searchMatches.length === 0
+                    ? '0/0'
+                    : `${Math.min(activeMatchIdx + 1, searchMatches.length)}/${searchMatches.length}`}
+                </span>
+                <button
+                  type="button"
+                  disabled={searchMatches.length === 0}
+                  onClick={() =>
+                    setActiveMatchIdx((i) => (i + 1) % Math.max(1, searchMatches.length))
+                  }
+                  aria-label="Previous match"
+                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center disabled:opacity-30"
+                >
+                  <ChevronUp className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={searchMatches.length === 0}
+                  onClick={() =>
+                    setActiveMatchIdx(
+                      (i) => (i - 1 + searchMatches.length) % Math.max(1, searchMatches.length)
+                    )
+                  }
+                  aria-label="Next match"
+                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center disabled:opacity-30"
+                >
+                  <ChevronDown className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        ) : selectMode ? (
           <>
             <div className="flex items-center gap-2.5">
               <button
@@ -361,8 +590,8 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               >
                 <X className="w-5 h-5" />
               </button>
-              <span className="text-sm font-semibold font-mono tabular-nums">
-                {selectedMsgIds.length} selected
+              <span className="text-sm font-semibold tabular-nums">
+                {selectedMsgIds.length}
               </span>
             </div>
 
@@ -419,29 +648,35 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 </button>
               )}
 
-              <div className="min-w-0 leading-tight">
-                <p className="font-display text-[15px] font-semibold truncate">{peerTitle}</p>
-                <p className="text-[11px] text-[var(--text-muted)] truncate">{peerSubtitle}</p>
-              </div>
+              {/* Clean Peer Name Only — Zero subtitle description underneath */}
+              <p className="font-display text-[15.5px] font-semibold truncate">{peerTitle}</p>
             </div>
 
+            {/* WhatsApp-Style 3-Vertical-Dots Menu Icon */}
             <button
               type="button"
               onClick={() => setMenuOpen(true)}
               aria-label="Messages options"
               className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
             >
-              <ModernMenuIcon className="w-5 h-5" />
+              <MoreVertical className="w-5 h-5" />
             </button>
           </>
         )}
       </header>
 
-      {/* Full-Width Borderless Message Feed */}
+      {/* Bottom-Anchored Borderless Message Feed with Top Progressive Loader */}
       <div
         ref={scrollRef}
-        className="relative z-10 flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2 no-scrollbar"
+        onScroll={handleFeedScroll}
+        className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6 py-3 space-y-[3px] no-scrollbar"
       >
+        {loadingOlder && (
+          <div className="flex items-center justify-center py-2.5">
+            <NeutralTopSpinner />
+          </div>
+        )}
+
         {groupedTimeline.length === 0 && transfers.length === 0 ? (
           <div className="h-full flex items-center justify-center pointer-events-none select-none">
             <MessagesChatIcon className="w-14 h-14 text-zinc-500/25" strokeWidth={1.25} />
@@ -451,8 +686,8 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
             {groupedTimeline.map((entry) => {
               if (entry.type === 'day') {
                 return (
-                  <div key={entry.key} className="flex justify-center py-2 select-none">
-                    <span className="px-3 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10.5px] font-medium text-[var(--text-muted)] tracking-wide">
+                  <div key={entry.key} className="flex justify-center py-2.5 select-none">
+                    <span className="px-3 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-muted)]">
                       {entry.label}
                     </span>
                   </div>
@@ -462,18 +697,40 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               const m = entry.msg;
               const isMine = m.senderRole === selfRole;
               const isSelected = selectedMsgIds.includes(m.id);
-              const isPureVisualMedia =
-                Boolean(m.attachment?.dataUrl && (m.attachment.isImage || m.attachment.isVideo)) &&
-                !m.text &&
-                !m.replyTo;
+              const isSearchHit =
+                searchOpen &&
+                searchMatches.length > 0 &&
+                searchMatches[Math.min(activeMatchIdx, searchMatches.length - 1)] === m.id;
+
+              const hasVisualMedia = Boolean(
+                m.attachment?.dataUrl && (m.attachment.isImage || m.attachment.isVideo)
+              );
+              const isPureVisualMedia = hasVisualMedia && !m.text && !m.replyTo;
+              const isDocument = Boolean(
+                m.attachment &&
+                  !m.attachment.isImage &&
+                  !m.attachment.isVideo &&
+                  !m.attachment.isAudio
+              );
+
+              const shapeRadius = isMine
+                ? activeBubbleShape.mineRadius
+                : activeBubbleShape.otherRadius;
+              const showTail = activeBubbleShape.showTail && entry.isFirstInGroup;
 
               const bubbleColors = isMine
-                ? `${activeChatTheme.mineBg} ${activeChatTheme.mineText} rounded-br-[6px]`
-                : `${activeChatTheme.otherBg} ${activeChatTheme.otherText} rounded-bl-[6px]`;
+                ? `${activeChatTheme.mineBg} ${activeChatTheme.mineText}`
+                : `${activeChatTheme.otherBg} ${activeChatTheme.otherText}`;
+
+              const timeFormatted = formatTime24(m.createdAt);
 
               return (
                 <div
                   key={m.id}
+                  ref={(node) => {
+                    if (node) messageNodeMapRef.current.set(m.id, node);
+                    else messageNodeMapRef.current.delete(m.id);
+                  }}
                   onClick={() => {
                     if (selectMode) toggleSelectMessage(m.id);
                   }}
@@ -487,98 +744,135 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                   onTouchEnd={handleLongPressEnd}
                   onTouchMove={handleLongPressEnd}
                   onTouchCancel={handleLongPressEnd}
-                  className={`group flex items-center gap-2.5 rounded-xl px-1 py-0.5 transition-colors no-mobile-select ${
-                    isMine ? 'justify-end' : 'justify-start'
-                  } ${isSelected ? 'bg-[#EA580C]/16' : ''}`}
+                  className={`group flex items-center gap-2 rounded-lg px-0.5 transition-colors no-mobile-select ${
+                    entry.isFirstInGroup ? 'mt-2' : ''
+                  } ${isMine ? 'justify-end' : 'justify-start'} ${
+                    isSelected || isSearchHit ? 'bg-[#EA580C]/16' : ''
+                  }`}
                 >
                   {selectMode && !isMine && <OrangeCheckCircle checked={isSelected} size="sm" />}
 
-                  {/* WhatsApp-style tight borderless media bubble (zero outer padding) */}
+                  {/* WhatsApp-Exact Media Bubble (3px tight colored frame + floating 24h timestamp over scrim) */}
                   {isPureVisualMedia && m.attachment ? (
                     <div
-                      className={`relative overflow-hidden rounded-[18px] max-w-[260px] sm:max-w-[300px] ${
-                        isMine ? 'rounded-br-[6px]' : 'rounded-bl-[6px]'
-                      }`}
+                      className={`relative p-[3px] max-w-[272px] sm:max-w-[310px] ${shapeRadius} ${bubbleColors}`}
                     >
-                      {m.attachment.isImage ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            if (selectMode) return;
-                            e.stopPropagation();
-                            setLightboxMedia({
-                              url: m.attachment!.dataUrl,
-                              name: m.attachment!.name,
-                              isVideo: false,
-                            });
-                          }}
-                          className="block w-full focus-visible:outline-none"
+                      {showTail && (
+                        <svg
+                          viewBox="0 0 8 13"
+                          width="8"
+                          height="13"
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute top-0 ${
+                            isMine ? '-right-[6px]' : '-left-[6px] -scale-x-100'
+                          }`}
                         >
-                          <img
-                            src={m.attachment.dataUrl}
-                            alt={m.attachment.name}
-                            referrerPolicy="no-referrer"
-                            className="block max-w-[260px] sm:max-w-[300px] max-h-[320px] w-auto h-auto object-cover"
+                          <path
+                            d="M1.533 2.568L8 11.193V0H2.812C1.042 0 .474 1.156 1.533 2.568z"
+                            fill={isMine ? activeChatTheme.mineTailHex : activeChatTheme.otherTailHex}
                           />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            if (selectMode) return;
-                            e.stopPropagation();
-                            setLightboxMedia({
-                              url: m.attachment!.dataUrl,
-                              name: m.attachment!.name,
-                              isVideo: true,
-                            });
-                          }}
-                          className="relative block bg-black focus-visible:outline-none"
-                        >
-                          <video
-                            src={m.attachment.dataUrl}
-                            playsInline
-                            muted
-                            preload="metadata"
-                            className="block max-w-[260px] sm:max-w-[300px] max-h-[300px] w-auto h-auto object-cover"
-                          />
-                          <span className="absolute inset-0 flex items-center justify-center bg-black/25">
-                            <span className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center">
-                              <Play className="w-5 h-5 fill-white ml-0.5" />
-                            </span>
-                          </span>
-                        </button>
+                        </svg>
                       )}
 
-                      {/* Floating 24-hour timestamp overlay inside bottom-right of tight media */}
-                      <span className="pointer-events-none absolute bottom-2 right-2 px-1.5 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-[10px] font-mono tabular-nums text-white/95 leading-none">
-                        {formatTime24(m.createdAt)}
-                      </span>
+                      <div className={`relative overflow-hidden ${activeBubbleShape.mediaRadius}`}>
+                        {m.attachment.isImage ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              if (selectMode) return;
+                              e.stopPropagation();
+                              setLightboxMedia({
+                                url: m.attachment!.dataUrl,
+                                name: m.attachment!.name,
+                                isVideo: false,
+                              });
+                            }}
+                            className="block w-full focus-visible:outline-none"
+                          >
+                            <img
+                              src={m.attachment.dataUrl}
+                              alt={m.attachment.name}
+                              referrerPolicy="no-referrer"
+                              className="block max-w-[266px] sm:max-w-[304px] max-h-[340px] w-auto h-auto object-cover"
+                            />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              if (selectMode) return;
+                              e.stopPropagation();
+                              setLightboxMedia({
+                                url: m.attachment!.dataUrl,
+                                name: m.attachment!.name,
+                                isVideo: true,
+                              });
+                            }}
+                            className="relative block bg-black focus-visible:outline-none"
+                          >
+                            <video
+                              src={m.attachment.dataUrl}
+                              playsInline
+                              muted
+                              preload="metadata"
+                              className="block max-w-[266px] sm:max-w-[304px] max-h-[320px] w-auto h-auto object-cover"
+                            />
+                            <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                              <span className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center">
+                                <Play className="w-5 h-5 fill-white ml-0.5" />
+                              </span>
+                            </span>
+                          </button>
+                        )}
+
+                        {/* Bottom-right gradient scrim + WhatsApp normal-font 24h timestamp & ticks */}
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-9 bg-gradient-to-t from-black/65 via-black/20 to-transparent flex items-end justify-end px-2 pb-1.5 gap-1">
+                          <span className="text-[11px] font-sans tabular-nums text-white/95 leading-none drop-shadow-sm">
+                            {timeFormatted}
+                          </span>
+                          {isMine && <CheckCheck className="w-3.5 h-3.5 text-[#53BDEB]" />}
+                        </div>
+                      </div>
                     </div>
                   ) : (
-                    /* Borderless Text / Captioned Media / File Bubble */
+                    /* WhatsApp-Exact Text / Captioned Media / Document Bubble */
                     <div
-                      className={`relative max-w-[82%] sm:max-w-[64%] rounded-[18px] overflow-hidden ${bubbleColors} ${
-                        m.attachment && (m.attachment.isImage || m.attachment.isVideo) ? 'p-0' : 'px-3.5 py-2.5'
+                      className={`relative min-w-[82px] max-w-[84%] sm:max-w-[66%] ${shapeRadius} ${bubbleColors} ${
+                        hasVisualMedia ? 'p-[3px]' : isDocument ? 'p-[5px]' : 'px-[10px] pt-[6px] pb-[7px]'
                       }`}
                     >
+                      {showTail && (
+                        <svg
+                          viewBox="0 0 8 13"
+                          width="8"
+                          height="13"
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute top-0 ${
+                            isMine ? '-right-[6px]' : '-left-[6px] -scale-x-100'
+                          }`}
+                        >
+                          <path
+                            d="M1.533 2.568L8 11.193V0H2.812C1.042 0 .474 1.156 1.533 2.568z"
+                            fill={isMine ? activeChatTheme.mineTailHex : activeChatTheme.otherTailHex}
+                          />
+                        </svg>
+                      )}
+
                       {/* Quoted Reply Strip */}
                       {m.replyTo && (
                         <div
                           className={`${
-                            m.attachment && (m.attachment.isImage || m.attachment.isVideo)
-                              ? 'm-2 mb-1.5'
-                              : 'mb-2'
-                          } px-2.5 py-1.5 rounded-lg bg-black/25 border-l-2 ${activeChatTheme.replyBorder} text-left`}
+                            hasVisualMedia ? 'm-1 mb-1.5' : 'mb-1.5'
+                          } px-2.5 py-1.5 rounded-[7px] bg-black/22 border-l-[3px] ${activeChatTheme.replyBorder} text-left`}
                         >
-                          <p className={`text-[10.5px] font-semibold truncate ${activeChatTheme.replyName}`}>
+                          <p className={`text-[11.5px] font-semibold truncate ${activeChatTheme.replyName}`}>
                             {m.replyTo.senderName}
                           </p>
-                          <p className="text-[11px] opacity-80 truncate">{m.replyTo.text}</p>
+                          <p className="text-[12px] opacity-80 truncate">{m.replyTo.text}</p>
                         </div>
                       )}
 
-                      {/* Captioned / Replied Image Media — flush to bubble edges */}
+                      {/* Captioned Image */}
                       {m.attachment && m.attachment.isImage && m.attachment.dataUrl && (
                         <button
                           type="button"
@@ -591,18 +885,18 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               isVideo: false,
                             });
                           }}
-                          className="block w-full focus-visible:outline-none"
+                          className={`block w-full overflow-hidden ${activeBubbleShape.mediaRadius} focus-visible:outline-none`}
                         >
                           <img
                             src={m.attachment.dataUrl}
                             alt={m.attachment.name}
                             referrerPolicy="no-referrer"
-                            className="block w-full max-w-[280px] max-h-[280px] object-cover"
+                            className="block w-full max-w-[290px] max-h-[300px] object-cover"
                           />
                         </button>
                       )}
 
-                      {/* Captioned / Replied Video Media */}
+                      {/* Captioned Video */}
                       {m.attachment && m.attachment.isVideo && m.attachment.dataUrl && (
                         <button
                           type="button"
@@ -615,14 +909,14 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               isVideo: true,
                             });
                           }}
-                          className="relative block w-full bg-black focus-visible:outline-none"
+                          className={`relative block w-full bg-black overflow-hidden ${activeBubbleShape.mediaRadius} focus-visible:outline-none`}
                         >
                           <video
                             src={m.attachment.dataUrl}
                             playsInline
                             muted
                             preload="metadata"
-                            className="block w-full max-w-[280px] max-h-[260px] object-cover"
+                            className="block w-full max-w-[290px] max-h-[280px] object-cover"
                           />
                           <span className="absolute inset-0 flex items-center justify-center bg-black/25">
                             <span className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center">
@@ -632,61 +926,89 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                         </button>
                       )}
 
+                      {/* Audio */}
                       {m.attachment && m.attachment.isAudio && m.attachment.dataUrl && (
-                        <div className="mb-1.5 w-[225px] max-w-full">
+                        <div className="mb-1 w-[225px] max-w-full">
                           <audio src={m.attachment.dataUrl} controls className="w-full h-9" />
                         </div>
                       )}
 
-                      {m.attachment &&
-                        !m.attachment.isImage &&
-                        !m.attachment.isVideo &&
-                        !m.attachment.isAudio && (
-                          <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-black/20 mb-1">
-                            <FileIcon className="w-4 h-4 shrink-0 opacity-85" />
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-medium truncate">{m.attachment.name}</p>
-                              <p className="text-[10px] font-mono tabular-nums opacity-65">
-                                {formatBytes(m.attachment.sizeBytes)}
-                              </p>
+                      {/* WhatsApp-Exact Document / PDF Card */}
+                      {isDocument && m.attachment && (() => {
+                        const badge = getFileExtensionBadge(m.attachment.name);
+                        return (
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-3 px-3 py-2.5 rounded-[8px] bg-black/20 min-w-[210px] max-w-[290px]">
+                              <span
+                                className="w-9 h-10 rounded-[6px] flex items-center justify-center text-[10px] font-bold text-white shrink-0 shadow-sm"
+                                style={{ backgroundColor: badge.color }}
+                              >
+                                {badge.ext}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[13.5px] font-medium leading-snug break-all line-clamp-2">
+                                  {renderHighlightedText(m.attachment.name, searchQuery)}
+                                </p>
+                                <p className="text-[11px] opacity-65 mt-0.5 tabular-nums">
+                                  {badge.ext} · {formatBytes(m.attachment.sizeBytes)}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-end gap-1 px-1 pb-0.5">
+                              <span className="text-[11px] font-sans tabular-nums opacity-65 leading-none">
+                                {timeFormatted}
+                              </span>
+                              {isMine && <CheckCheck className="w-3.5 h-3.5 text-[#53BDEB]" />}
                             </div>
                           </div>
-                        )}
+                        );
+                      })()}
 
-                      <div
-                        className={
-                          m.attachment && (m.attachment.isImage || m.attachment.isVideo)
-                            ? 'px-3 py-2'
-                            : ''
-                        }
-                      >
-                        {m.text && (
-                          <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap break-words">
-                            {m.text}
-                          </p>
-                        )}
-
-                        <div className="mt-1 flex items-center justify-end gap-2 text-[10px] font-mono tabular-nums opacity-60">
-                          {m.text && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleCopyText(m.text, m.id);
-                              }}
-                              aria-label="Copy message"
-                              className="opacity-0 group-hover:opacity-100 hover:opacity-100 transition-opacity hidden sm:inline-flex"
-                            >
-                              {copiedId === m.id ? (
-                                <Check className="w-3 h-3" />
-                              ) : (
-                                <Copy className="w-3 h-3" />
-                              )}
-                            </button>
+                      {/* Inline Text + WhatsApp Right-Floated Timestamp (ZERO wasted bottom padding!) */}
+                      {!isDocument && (
+                        <div className={hasVisualMedia ? 'px-2 pt-1.5 pb-1 relative' : 'relative'}>
+                          {m.text ? (
+                            <p className="text-[14.2px] leading-[1.36] whitespace-pre-wrap break-words">
+                              {renderHighlightedText(m.text, searchQuery)}
+                              {/* Invisible inline trailing spacer keeps timestamp on same line whenever space allows */}
+                              <span
+                                aria-hidden="true"
+                                className={`inline-block align-bottom h-0 ${
+                                  isMine ? 'w-[60px]' : 'w-[42px]'
+                                }`}
+                              />
+                            </p>
+                          ) : (
+                            <span className="inline-block w-[58px] h-3" />
                           )}
-                          <span>{formatTime24(m.createdAt)}</span>
+
+                          <span
+                            className={`pointer-events-none absolute ${
+                              hasVisualMedia ? 'bottom-[3px] right-[6px]' : 'bottom-[-1px] right-0'
+                            } inline-flex items-center gap-1 text-[11px] font-sans tabular-nums opacity-65 leading-none select-none`}
+                          >
+                            {m.text && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleCopyText(m.text, m.id);
+                                }}
+                                aria-label="Copy message"
+                                className="pointer-events-auto opacity-0 group-hover:opacity-100 hover:opacity-100 transition-opacity hidden sm:inline-flex mr-0.5"
+                              >
+                                {copiedId === m.id ? (
+                                  <Check className="w-3 h-3" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
+                            <span>{timeFormatted}</span>
+                            {isMine && <CheckCheck className="w-3.5 h-3.5 text-[#53BDEB]" />}
+                          </span>
                         </div>
-                      </div>
+                      )}
                     </div>
                   )}
 
@@ -695,7 +1017,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               );
             })}
 
-            {/* Real-Time In-Progress Media Skeleton Cards */}
             {transfers.map((tr) => (
               <TransferSkeletonCard
                 key={tr.transferId}
@@ -719,9 +1040,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       {/* Quoted Reply Banner */}
       {replyTo && (
         <div className="relative z-20 px-3 sm:px-5 py-2 app-header border-t flex items-center justify-between gap-3 shrink-0">
-          <div className={`min-w-0 border-l-2 ${activeChatTheme.replyBorder} pl-2.5`}>
-            <p className={`text-[11px] font-semibold truncate ${activeChatTheme.replyName}`}>
-              Replying to {replyTo.senderName}
+          <div className={`min-w-0 border-l-[3px] ${activeChatTheme.replyBorder} pl-2.5`}>
+            <p className={`text-[11.5px] font-semibold truncate ${activeChatTheme.replyName}`}>
+              {replyTo.senderName}
             </p>
             <p className="text-xs text-[var(--text-muted)] truncate">{replyTo.text}</p>
           </div>
@@ -759,10 +1080,11 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           e.target.value = '';
         }}
       />
+      {/* Non-camera MIME accept opens Android native Files manager directly (no Camera/Camcorder prompt) */}
       <input
         ref={docInputRef}
         type="file"
-        accept="*/*"
+        accept="application/*,text/*,audio/*,.pdf,.zip,.rar,.7z,.apk,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.json,.mp3,.wav,.exe,.dmg"
         multiple
         className="hidden"
         onChange={(e) => {
@@ -771,60 +1093,78 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         }}
       />
 
-      {/* Full-Width Borderless Composer */}
+      {/* WhatsApp-Exact Pill Composer Bar + Circular Send Button */}
       <form
         onSubmit={handleSendText}
-        className="relative z-20 px-3 sm:px-5 py-2.5 pb-[calc(0.65rem+env(safe-area-inset-bottom))] app-header border-t flex items-center gap-2 shrink-0"
+        autoComplete="off"
+        className="relative z-20 px-2.5 sm:px-4 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] flex items-center gap-2 shrink-0"
       >
-        <div className="flex-1 min-w-0 flex items-center gap-1.5 rounded-2xl bg-[var(--bg-input)] pl-1.5 pr-3 h-11">
-          <button
-            type="button"
-            onClick={() => setAttachSheetOpen(true)}
-            aria-label="Attach media or files"
-            className="w-8 h-8 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-secondary)] flex items-center justify-center shrink-0 transition-all active:scale-95"
-          >
-            <Paperclip className="w-[17px] h-[17px]" />
-          </button>
-
+        <div className="flex-1 min-w-0 flex items-center gap-1 rounded-full bg-[var(--bg-elevated)] shadow-[0_2px_12px_rgba(0,0,0,0.22)] pl-4 pr-2 h-[46px]">
           <input
             type="text"
+            name="ad_chat_body"
+            autoComplete="off"
+            autoCorrect="on"
+            spellCheck={true}
+            inputMode="text"
+            enterKeyHint="send"
+            data-form-type="other"
+            data-lpignore="true"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Message"
-            className="flex-1 min-w-0 h-full bg-transparent px-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            className="flex-1 min-w-0 h-full bg-transparent text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
+
+          <button
+            type="button"
+            onClick={() => setAttachSheetOpen(true)}
+            aria-label="Attach files or media"
+            className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 transition-transform active:scale-90"
+          >
+            <Paperclip className="w-[19px] h-[19px] -rotate-45" strokeWidth={1.9} />
+          </button>
+
+          {!draft.trim() && (
+            <button
+              type="button"
+              onClick={() => cameraInputRef.current?.click()}
+              aria-label="Camera"
+              className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 transition-transform active:scale-90"
+            >
+              <Camera className="w-[19px] h-[19px]" strokeWidth={1.9} />
+            </button>
+          )}
         </div>
 
         <button
           type="submit"
           disabled={!draft.trim()}
           aria-label="Send message"
-          className="btn-primary-rust w-11 h-11 rounded-2xl text-white flex items-center justify-center shrink-0 disabled:opacity-35 disabled:pointer-events-none"
+          className="btn-primary-rust w-[46px] h-[46px] rounded-full text-white flex items-center justify-center shrink-0 disabled:opacity-40 disabled:pointer-events-none active:scale-95 transition-transform"
         >
-          <SharpSendIcon className="w-[18px] h-[18px]" />
+          <SharpSendIcon className="w-[19px] h-[19px] ml-0.5" />
         </button>
       </form>
 
-      {/* Visual Artwork Media Attachment Bottom Sheet (No In-App Gallery!) */}
+      {/* Clean Headerless Media Attachment Sheet */}
       <ActionSheet
         open={attachSheetOpen}
         onClose={() => setAttachSheetOpen(false)}
-        title="Send Media & Files"
-        subtitle="Encrypted direct local transfer"
+        title="Attach"
       >
-        <div className="space-y-3.5">
-          {/* Illustrated Visual Cards Grid */}
+        <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={() => mediaInputRef.current?.click()}
-              className="group relative col-span-2 h-[96px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-r from-[#0284C7]/30 via-[#10263C]/78 to-[#0E1118]/95 p-4 flex items-center gap-3.5 text-left"
+              className="group relative col-span-2 h-[88px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-r from-[#0284C7]/30 via-[#10263C]/78 to-[#0E1118]/95 p-4 flex items-center gap-3.5 text-left"
             >
               <img
                 src="/src/assets/images/art_gallery_frames_1797972794625.jpg"
                 alt=""
                 referrerPolicy="no-referrer"
-                className="absolute inset-y-0 right-0 w-[62%] h-full object-cover art-fade-right opacity-70 group-hover:opacity-85 transition-opacity"
+                className="absolute inset-y-0 right-0 w-[60%] h-full object-cover art-fade-right opacity-70"
               />
               <div className="absolute inset-0 bg-gradient-to-r from-[#0D1018]/90 via-[#0D1018]/50 to-transparent" />
               <span className="relative z-10 w-10 h-10 rounded-[12px] bg-white/[0.12] backdrop-blur-md text-white flex items-center justify-center shrink-0">
@@ -832,90 +1172,75 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               </span>
               <div className="relative z-10 min-w-0">
                 <p className="font-display text-[15px] font-semibold text-white">Photos &amp; Videos</p>
-                <p className="text-[11.5px] text-white/65">Multi-select from your device library</p>
+                <p className="text-[11.5px] text-white/65">Multi-select from gallery</p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => cameraInputRef.current?.click()}
-              className="group relative h-[108px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-br from-[#6D28D9]/30 via-[#22173B]/78 to-[#101018]/95 p-3.5 flex flex-col justify-between text-left"
+              className="group relative h-[98px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-br from-[#6D28D9]/30 via-[#22173B]/78 to-[#101018]/95 p-3.5 flex flex-col justify-between text-left"
             >
               <img
                 src="/src/assets/images/art_video_pip_1797975146479.jpg"
                 alt=""
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover opacity-55 group-hover:opacity-70 transition-opacity"
+                className="absolute inset-0 w-full h-full object-cover opacity-55"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A10]/92 via-[#0A0A10]/35 to-transparent" />
               <span className="relative z-10 w-9 h-9 rounded-[11px] bg-white/[0.12] backdrop-blur-md text-white flex items-center justify-center">
                 <Camera className="w-[18px] h-[18px]" />
               </span>
-              <div className="relative z-10">
-                <p className="font-display text-[14px] font-semibold text-white">Camera</p>
-                <p className="text-[10.5px] text-white/65">Snap &amp; send now</p>
-              </div>
+              <p className="relative z-10 font-display text-[14px] font-semibold text-white">Camera</p>
             </button>
 
             <button
               type="button"
-              onClick={() => docInputRef.current?.click()}
-              className="group relative h-[108px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-br from-[#0D9488]/30 via-[#103237]/78 to-[#0E1218]/95 p-3.5 flex flex-col justify-between text-left"
+              onClick={() => void handleOpenAllFilesDirect()}
+              className="group relative h-[98px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-br from-[#0D9488]/30 via-[#103237]/78 to-[#0E1218]/95 p-3.5 flex flex-col justify-between text-left"
             >
               <img
                 src="/src/assets/images/art_clipboard_sync_1797972793591.jpg"
                 alt=""
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover opacity-55 group-hover:opacity-70 transition-opacity"
+                className="absolute inset-0 w-full h-full object-cover opacity-55"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A10]/92 via-[#0A0A10]/35 to-transparent" />
               <span className="relative z-10 w-9 h-9 rounded-[11px] bg-white/[0.12] backdrop-blur-md text-white flex items-center justify-center">
                 <FolderOpen className="w-[18px] h-[18px]" />
               </span>
-              <div className="relative z-10">
-                <p className="font-display text-[14px] font-semibold text-white">All Files</p>
-                <p className="text-[10.5px] text-white/65">APK, ZIP, PDF, Audio</p>
-              </div>
+              <p className="relative z-10 font-display text-[14px] font-semibold text-white">All Files</p>
             </button>
           </div>
 
-          {/* HD Quality Toggle Row inside Bottom Sheet */}
           <SheetOptionRow
             icon={<Sparkles className="w-[18px] h-[18px]" />}
             label="Original HD Quality"
-            description={hdQuality ? 'Full uncompressed resolution' : 'Faster standard compression'}
+            active={hdQuality}
             trailing={<OrangeCheckCircle checked={hdQuality} size="sm" />}
             onClick={() => setHdQuality((v) => !v)}
           />
         </div>
       </ActionSheet>
 
-      {/* Long-Press / Right-Click Message Action Sheet (includes Download + HD info!) */}
+      {/* Clean Headerless Long-Press Message Action Sheet */}
       <ActionSheet
         open={Boolean(contextMsg)}
         onClose={() => setContextMsg(null)}
-        title="Message Options"
-        subtitle={
-          contextMsg
-            ? `${formatTime24(contextMsg.createdAt)}${
-                contextMsg.attachment?.hdQuality ? ' · Original HD' : ''
-              }`
-            : undefined
-        }
+        title="Message Actions"
       >
         {contextMsg && (
           <div className="space-y-2">
             <SheetOptionRow
               icon={<Reply className="w-[18px] h-[18px]" />}
               label="Reply"
-              description="Quote this message in your response"
               onClick={() => startReplyTo(contextMsg)}
             />
 
             {contextMsg.attachment?.dataUrl && (
               <SheetOptionRow
                 icon={<Download className="w-[18px] h-[18px]" />}
-                label="Download Media"
+                label="Download"
                 description={`${contextMsg.attachment.name} · ${formatBytes(contextMsg.attachment.sizeBytes)}`}
                 href={contextMsg.attachment.dataUrl}
                 download={contextMsg.attachment.name}
@@ -927,7 +1252,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               <SheetOptionRow
                 icon={<Copy className="w-[18px] h-[18px]" />}
                 label="Copy Text"
-                description="Copy message to clipboard"
                 onClick={() => {
                   void handleCopyText(contextMsg.text, contextMsg.id);
                   setContextMsg(null);
@@ -938,7 +1262,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
             <SheetOptionRow
               icon={<CheckSquare className="w-[18px] h-[18px]" />}
               label="Select Multiple"
-              description="Batch copy or delete messages"
               onClick={() => {
                 setSelectedMsgIds([contextMsg.id]);
                 setContextMsg(null);
@@ -947,8 +1270,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
             <SheetOptionRow
               icon={<Trash2 className="w-[18px] h-[18px]" />}
-              label="Delete Message"
-              description="Remove for you or both devices"
+              label="Delete"
               danger
               onClick={() => {
                 setDeleteTargetIds([contextMsg.id]);
@@ -959,17 +1281,16 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         )}
       </ActionSheet>
 
-      {/* Telegram-Style Delete Confirmation Sheet */}
+      {/* Clean Headerless Delete Confirmation Sheet */}
       <ActionSheet
         open={Boolean(deleteTargetIds && deleteTargetIds.length > 0)}
         onClose={() => setDeleteTargetIds(null)}
-        title={`Delete ${deleteTargetIds?.length === 1 ? 'Message' : `${deleteTargetIds?.length} Messages`}`}
+        title="Delete"
       >
         <div className="space-y-2.5">
           <SheetOptionRow
             icon={<Trash2 className="w-[18px] h-[18px]" />}
             label="Delete for Both Devices"
-            description="Removes permanently from PC and Phone"
             danger
             onClick={() => {
               if (deleteTargetIds) session.deleteMessagesForEveryone(deleteTargetIds);
@@ -981,7 +1302,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           <SheetOptionRow
             icon={<X className="w-[18px] h-[18px]" />}
             label="Delete for Me Only"
-            description="Keeps the copy on the other device"
             onClick={() => {
               if (deleteTargetIds) session.deleteMessagesForMe(deleteTargetIds);
               setDeleteTargetIds(null);
@@ -991,52 +1311,93 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* Messages Top Menu Sheet — Chat Theme Switcher + HD Quality + QR + Clear */}
+      {/* Clean Headerless 3-Dot Messages Sheet: Search, Illustrated Chat Themes, Bubble Shape, HD & Clear */}
       <ActionSheet
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
-        title="Messages"
-        subtitle="Customize chat theme & media quality"
+        title="Messages Options"
       >
-        <div className="space-y-4">
-          {/* Chat Theme Picker */}
-          <div className="space-y-2">
-            <p className="text-[11px] font-medium text-[var(--text-muted)] uppercase tracking-wider px-1 flex items-center gap-1.5">
-              <Palette className="w-3.5 h-3.5" />
-              Chat Theme
-            </p>
-            <div className="grid grid-cols-5 gap-2">
-              {CHAT_THEMES.map((t) => {
-                const active = chatTheme === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setChatTheme(t.id)}
-                    className={`py-2.5 px-1.5 rounded-[14px] flex flex-col items-center gap-1.5 transition-all active:scale-95 ${
-                      active ? 'bg-[#EA580C] text-white' : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+        <div className="space-y-3">
+          {/* Illustrated Chat Theme Cards (zero solid-orange fills, compact checkmark badge) */}
+          <div className="grid grid-cols-5 gap-2">
+            {CHAT_THEMES.map((t) => {
+              const active = chatTheme === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setChatTheme(t.id)}
+                  className={`relative h-[68px] rounded-[14px] overflow-hidden flex flex-col justify-end p-1.5 text-left transition-all active:scale-95 ${
+                    active ? 'opacity-100 shadow-md' : 'opacity-78 hover:opacity-100'
+                  }`}
+                >
+                  <img
+                    src={t.artwork}
+                    alt={t.label}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover"
+                  />
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      background: `linear-gradient(180deg, ${t.swatch}55 0%, ${t.swatch}D8 100%)`,
+                    }}
+                  />
+                  {active && (
+                    <span className="absolute top-1.5 right-1.5 z-10">
+                      <OrangeCheckCircle checked size="sm" />
+                    </span>
+                  )}
+                  <span className="relative z-10 text-[10.5px] font-semibold text-white truncate">
+                    {t.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Bubble Shape Selector (zero solid-orange full fills) */}
+          <div className="grid grid-cols-4 gap-2">
+            {BUBBLE_SHAPES.map((shape) => {
+              const active = bubbleShape === shape.id;
+              return (
+                <button
+                  key={shape.id}
+                  type="button"
+                  onClick={() => setBubbleShape(shape.id)}
+                  className={`relative h-[50px] rounded-[13px] flex flex-col items-center justify-center gap-1 transition-all active:scale-95 ${
+                    active
+                      ? 'bg-white/[0.11] text-[var(--text-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <span
+                    className={`w-7 h-3.5 ${shape.mineRadius} ${
+                      active ? 'bg-[#EA580C]' : 'bg-zinc-500/45'
                     }`}
-                  >
-                    <span
-                      className="w-7 h-7 rounded-full ring-2 ring-white/30 flex items-center justify-center"
-                      style={{ backgroundColor: t.swatch }}
-                    >
-                      {active && <Check className="w-3.5 h-3.5 text-white" strokeWidth={3} />}
-                    </span>
-                    <span className="text-[10px] font-semibold truncate max-w-full">
-                      {t.label.split(' ')[0]}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                  />
+                  <span className="text-[10.5px] font-medium leading-none">{shape.label}</span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="space-y-2">
             <SheetOptionRow
+              icon={<Search className="w-[18px] h-[18px]" />}
+              label="Search Messages"
+              showChevron
+              onClick={() => {
+                setMenuOpen(false);
+                setSearchOpen(true);
+                window.setTimeout(() => searchInputRef.current?.focus(), 120);
+              }}
+            />
+
+            <SheetOptionRow
               icon={<Sparkles className="w-[18px] h-[18px]" />}
               label="Original HD Quality"
-              description={hdQuality ? 'Sending full resolution media' : 'Sending compressed media'}
+              active={hdQuality}
               trailing={<OrangeCheckCircle checked={hdQuality} size="sm" />}
               onClick={() => setHdQuality((v) => !v)}
             />
@@ -1044,8 +1405,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
             {onOpenQr && (
               <SheetOptionRow
                 icon={<QrCode className="w-[18px] h-[18px]" />}
-                label="Messages QR Code"
-                description="Open this conversation directly on phone"
+                label="Pair via QR Code"
                 showChevron
                 onClick={() => {
                   setMenuOpen(false);
@@ -1058,7 +1418,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               <SheetOptionRow
                 icon={<Trash2 className="w-[18px] h-[18px]" />}
                 label="Clear Conversation"
-                description="Remove all messages from this chat"
                 danger
                 onClick={() => {
                   session.clearChat();
@@ -1070,10 +1429,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* Fullscreen Media Lightbox (Images & Videos) */}
+      {/* Fullscreen Media Lightbox (Hardware Back closes cleanly via useBackHandler) */}
       {lightboxMedia && (
         <div
-          className="fixed inset-0 z-50 bg-black/95 flex flex-col justify-between p-4 sm:p-6 animate-backdrop"
+          className="fixed inset-0 z-50 bg-black/96 flex flex-col justify-between p-4 sm:p-6 animate-backdrop"
           onClick={() => setLightboxMedia(null)}
         >
           <div
