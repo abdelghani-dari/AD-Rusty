@@ -10,28 +10,23 @@ import {
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { MacroItem, TouchpadEventPayload } from '../types/rusty';
+import { RustButton } from '../components/RustButton';
 
 interface TouchpadViewProps {
   session: RustySessionApi;
-  isMobile?: boolean;
 }
 
-export const TouchpadView: React.FC<TouchpadViewProps> = ({ session, isMobile = false }) => {
+export const TouchpadView: React.FC<TouchpadViewProps> = ({ session }) => {
   const [cursor, setCursor] = useState({ x: 50, y: 50 });
-  const [sensitivity, setSensitivity] = useState(1.4);
-  const [lastAction, setLastAction] = useState('Trackpad ready');
   const [clickPulse, setClickPulse] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
+  const [label, setLabel] = useState('');
+  const [shortcut, setShortcut] = useState('');
 
-  // Macro creation form
-  const [showAddMacro, setShowAddMacro] = useState(false);
-  const [macroLabel, setMacroLabel] = useState('');
-  const [macroShortcut, setMacroShortcut] = useState('');
-
-  const pointerOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const originRef = useRef<{ x: number; y: number } | null>(null);
   const lastEmitRef = useRef(0);
   const macros = session.state?.macros ?? [];
 
-  // Subscribe to live incoming touchpad events from paired device
   useEffect(() => {
     return session.subscribeTouchpad((ev) => {
       if (ev.kind === 'move') {
@@ -41,21 +36,13 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({ session, isMobile = 
         }));
       } else if (ev.kind === 'click') {
         setClickPulse(true);
-        setLastAction(`${ev.button === 'right' ? 'Right' : ev.button === 'double' ? 'Double' : 'Left'} click`);
-        window.setTimeout(() => setClickPulse(false), 180);
-      } else if (ev.kind === 'scroll') {
-        setLastAction(`Scroll ${(ev.scrollY || 0) > 0 ? 'down' : 'up'}`);
-      } else if (ev.kind === 'media') {
-        setLastAction(`Media · ${ev.mediaAction?.replace('_', ' ')}`);
-      } else if (ev.kind === 'macro') {
-        setLastAction(`Macro · ${ev.macroLabel || ev.shortcut}`);
+        window.setTimeout(() => setClickPulse(false), 160);
       }
     });
   }, [session]);
 
-  const emitTouch = (payload: Omit<TouchpadEventPayload, 'timestamp'>) => {
-    const full: TouchpadEventPayload = { ...payload, timestamp: Date.now() };
-    session.sendTouchpadEvent(full);
+  const emit = (payload: Omit<TouchpadEventPayload, 'timestamp'>) => {
+    session.sendTouchpadEvent({ ...payload, timestamp: Date.now() });
     if (payload.kind === 'move') {
       setCursor((prev) => ({
         x: Math.max(4, Math.min(96, prev.x + (payload.dx || 0) * 0.35)),
@@ -63,260 +50,223 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({ session, isMobile = 
       }));
     } else if (payload.kind === 'click') {
       setClickPulse(true);
-      setLastAction(`${payload.button === 'right' ? 'Right' : 'Left'} click`);
-      window.setTimeout(() => setClickPulse(false), 180);
-    } else if (payload.kind === 'media') {
-      setLastAction(`Media · ${payload.mediaAction?.replace('_', ' ')}`);
-    } else if (payload.kind === 'macro') {
-      setLastAction(`Macro · ${payload.macroLabel}`);
+      window.setTimeout(() => setClickPulse(false), 160);
     }
-  };
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    pointerOriginRef.current = { x: e.clientX, y: e.clientY };
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointerOriginRef.current) return;
-    const now = performance.now();
-    if (now - lastEmitRef.current < 8) return; // ~120 Hz cap
-    const dx = (e.clientX - pointerOriginRef.current.x) * sensitivity;
-    const dy = (e.clientY - pointerOriginRef.current.y) * sensitivity;
-    pointerOriginRef.current = { x: e.clientX, y: e.clientY };
-    if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2) return;
-    lastEmitRef.current = now;
-    emitTouch({ kind: 'move', dx: Number(dx.toFixed(1)), dy: Number(dy.toFixed(1)) });
-  };
-
-  const handlePointerUp = () => {
-    pointerOriginRef.current = null;
   };
 
   const handleAddMacro = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!macroLabel.trim() || !macroShortcut.trim()) return;
-    session.addMacro(macroLabel.trim(), macroShortcut.trim(), 'System');
-    setMacroLabel('');
-    setMacroShortcut('');
-    setShowAddMacro(false);
+    if (!label.trim() || !shortcut.trim()) return;
+    session.addMacro(label.trim(), shortcut.trim(), 'System');
+    setLabel('');
+    setShortcut('');
+    setShowAdd(false);
   };
 
-  const handleTriggerMacro = (m: MacroItem) => {
-    emitTouch({
-      kind: 'macro',
-      macroId: m.id,
-      macroLabel: m.label,
-      shortcut: m.shortcut,
-    });
-    session.pushToast(`Triggered ${m.label}`, m.shortcut, 'accent');
+  const triggerMacro = (m: MacroItem) => {
+    emit({ kind: 'macro', macroId: m.id, macroLabel: m.label, shortcut: m.shortcut });
+    session.pushToast(m.label, m.shortcut, 'accent');
   };
 
   return (
-    <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-      {/* Wireless 120Hz Trackpad Surface */}
-      <section className="lg:col-span-7 rounded-2xl bg-[#121215] border border-white/[0.07] p-5 flex flex-col justify-between gap-4">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-sm font-semibold text-white">
-              {isMobile ? 'Wireless Trackpad' : 'Live 120 Hz Trackpad Surface'}
-            </h2>
-            <p className="text-xs text-zinc-400 mt-0.5 font-mono tabular-nums">
-              {lastAction} · X {Math.round(cursor.x)}% · Y {Math.round(cursor.y)}%
-            </p>
-          </div>
-          <label className="flex items-center gap-2.5 text-xs text-zinc-400">
-            <span className="hidden sm:inline">Speed</span>
-            <input
-              type="range"
-              min="0.6"
-              max="2.8"
-              step="0.1"
-              value={sensitivity}
-              onChange={(e) => setSensitivity(Number(e.target.value))}
-              className="w-24 rusty-slider"
-              aria-label="Trackpad sensitivity"
-            />
-          </label>
-        </div>
-
-        {/* Touch Canvas */}
+    <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      {/* Main 120Hz Glass Touch Surface */}
+      <div className="lg:col-span-7 flex flex-col gap-3">
         <div
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          onWheel={(e) => {
-            emitTouch({ kind: 'scroll', scrollY: Math.sign(e.deltaY) * 40 });
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            originRef.current = { x: e.clientX, y: e.clientY };
           }}
-          onDoubleClick={() => emitTouch({ kind: 'click', button: 'double' })}
-          className="relative flex-1 min-h-[280px] sm:min-h-[340px] rounded-xl bg-[#09090B] border border-white/[0.06] overflow-hidden touch-none select-none cursor-crosshair"
+          onPointerMove={(e) => {
+            if (!originRef.current) return;
+            const now = performance.now();
+            if (now - lastEmitRef.current < 8) return;
+            const dx = (e.clientX - originRef.current.x) * 1.45;
+            const dy = (e.clientY - originRef.current.y) * 1.45;
+            originRef.current = { x: e.clientX, y: e.clientY };
+            if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2) return;
+            lastEmitRef.current = now;
+            emit({ kind: 'move', dx: Number(dx.toFixed(1)), dy: Number(dy.toFixed(1)) });
+          }}
+          onPointerUp={() => {
+            originRef.current = null;
+          }}
+          onPointerCancel={() => {
+            originRef.current = null;
+          }}
+          onDoubleClick={() => emit({ kind: 'click', button: 'double' })}
+          onWheel={(e) => emit({ kind: 'scroll', scrollY: Math.sign(e.deltaY) * 40 })}
+          className="relative flex-1 min-h-[260px] sm:min-h-[360px] rounded-3xl glass-panel overflow-hidden touch-none select-none cursor-crosshair"
         >
-          {/* Subtle technical grid */}
+          {/* Ambient radial glow following cursor */}
           <div
             aria-hidden="true"
-            className="absolute inset-0 opacity-[0.06]"
             style={{
-              backgroundImage:
-                'linear-gradient(to right, #fff 1px, transparent 1px), linear-gradient(to bottom, #fff 1px, transparent 1px)',
-              backgroundSize: '36px 36px',
+              left: `${cursor.x}%`,
+              top: `${cursor.y}%`,
+              transform: 'translate(-50%, -50%)',
             }}
+            className="pointer-events-none absolute w-40 h-40 rounded-full bg-[#EA580C]/[0.16] blur-2xl transition-all duration-75"
           />
 
-          {/* Live Cursor Indicator */}
           <div
             style={{
               left: `${cursor.x}%`,
               top: `${cursor.y}%`,
               transform: `translate(-50%, -50%) scale(${clickPulse ? 1.55 : 1})`,
             }}
-            className="pointer-events-none absolute w-5 h-5 rounded-full bg-gradient-to-br from-[#FF853D] to-[#EA580C] shadow-[0_0_24px_rgba(234,88,12,0.7)] transition-transform duration-100"
+            className="pointer-events-none absolute w-4 h-4 rounded-full bg-gradient-to-br from-[#FF8A3D] to-[#EA580C] shadow-[0_0_20px_rgba(234,88,12,0.8)] transition-transform duration-100"
           />
 
-          <div className="pointer-events-none absolute bottom-3 inset-x-0 text-center text-[11px] text-zinc-600">
-            Drag to steer cursor · Double-tap to click · Scroll wheel supported
-          </div>
+          <span className="pointer-events-none absolute bottom-4 right-5 text-[11px] font-mono tabular-nums text-zinc-600">
+            {Math.round(cursor.x)} · {Math.round(cursor.y)}
+          </span>
         </div>
 
-        {/* Tactile Mouse Buttons */}
+        {/* Left / Right Tactile Click Buttons */}
         <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => emitTouch({ kind: 'click', button: 'left' })}
-            className="h-12 rounded-xl bg-[#18181D] hover:bg-white/[0.08] active:scale-[0.98] border border-white/[0.08] text-xs font-semibold text-zinc-100 transition-all"
+          <RustButton
+            variant="glass"
+            size="lg"
+            fullWidth
+            onClick={() => emit({ kind: 'click', button: 'left' })}
           >
-            Left Click
-          </button>
-          <button
-            type="button"
-            onClick={() => emitTouch({ kind: 'click', button: 'right' })}
-            className="h-12 rounded-xl bg-[#18181D] hover:bg-white/[0.08] active:scale-[0.98] border border-white/[0.08] text-xs font-semibold text-zinc-100 transition-all"
+            Left
+          </RustButton>
+          <RustButton
+            variant="glass"
+            size="lg"
+            fullWidth
+            onClick={() => emit({ kind: 'click', button: 'right' })}
           >
-            Right Click
-          </button>
+            Right
+          </RustButton>
         </div>
-      </section>
+      </div>
 
-      {/* Media Controller & Custom Macro Deck */}
-      <section className="lg:col-span-5 rounded-2xl bg-[#121215] border border-white/[0.07] p-5 flex flex-col justify-between gap-6">
-        {/* Media Controls */}
-        <div>
-          <h3 className="text-sm font-semibold text-white mb-3">Media Controls</h3>
-          <div className="grid grid-cols-5 gap-2">
+      {/* Media & Macros */}
+      <div className="lg:col-span-5 flex flex-col gap-4">
+        {/* Media Bar */}
+        <div className="rounded-3xl glass-panel p-3.5 grid grid-cols-5 gap-2">
+          <RustButton
+            variant="ghost"
+            size="md"
+            corners={false}
+            aria-label="Previous"
+            onClick={() => emit({ kind: 'media', mediaAction: 'prev' })}
+            className="px-0"
+          >
+            <SkipBack className="w-4 h-4" />
+          </RustButton>
+          <RustButton
+            variant="primary"
+            size="md"
+            aria-label="Play or pause"
+            onClick={() => emit({ kind: 'media', mediaAction: 'play_pause' })}
+            className="px-0"
+          >
+            <Play className="w-4 h-4" />
+          </RustButton>
+          <RustButton
+            variant="ghost"
+            size="md"
+            corners={false}
+            aria-label="Next"
+            onClick={() => emit({ kind: 'media', mediaAction: 'next' })}
+            className="px-0"
+          >
+            <SkipForward className="w-4 h-4" />
+          </RustButton>
+          <RustButton
+            variant="ghost"
+            size="md"
+            corners={false}
+            aria-label="Mute"
+            onClick={() => emit({ kind: 'media', mediaAction: 'mute' })}
+            className="px-0"
+          >
+            <VolumeX className="w-4 h-4" />
+          </RustButton>
+          <RustButton
+            variant="ghost"
+            size="md"
+            corners={false}
+            aria-label="Volume up"
+            onClick={() => emit({ kind: 'media', mediaAction: 'vol_up' })}
+            className="px-0"
+          >
+            <Volume2 className="w-4 h-4" />
+          </RustButton>
+        </div>
+
+        {/* Clean Macro Tiles */}
+        <div className="flex-1 rounded-3xl glass-panel p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-semibold text-zinc-300">Macros</span>
             <button
               type="button"
-              onClick={() => emitTouch({ kind: 'media', mediaAction: 'prev' })}
-              aria-label="Previous track"
-              className="h-11 rounded-xl bg-[#18181D] hover:bg-white/[0.09] border border-white/[0.07] flex items-center justify-center text-zinc-200 transition-colors"
+              onClick={() => setShowAdd((v) => !v)}
+              aria-label="Add macro"
+              className="w-8 h-8 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-[#FF8A3D] transition-colors"
             >
-              <SkipBack className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => emitTouch({ kind: 'media', mediaAction: 'play_pause' })}
-              aria-label="Play or pause"
-              className="h-11 rounded-xl bg-gradient-to-r from-[#FF6B2B] to-[#EA580C] hover:brightness-110 flex items-center justify-center text-white transition-all"
-            >
-              <Play className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => emitTouch({ kind: 'media', mediaAction: 'next' })}
-              aria-label="Next track"
-              className="h-11 rounded-xl bg-[#18181D] hover:bg-white/[0.09] border border-white/[0.07] flex items-center justify-center text-zinc-200 transition-colors"
-            >
-              <SkipForward className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => emitTouch({ kind: 'media', mediaAction: 'mute' })}
-              aria-label="Mute system audio"
-              className="h-11 rounded-xl bg-[#18181D] hover:bg-white/[0.09] border border-white/[0.07] flex items-center justify-center text-zinc-200 transition-colors"
-            >
-              <VolumeX className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => emitTouch({ kind: 'media', mediaAction: 'vol_up' })}
-              aria-label="Increase volume"
-              className="h-11 rounded-xl bg-[#18181D] hover:bg-white/[0.09] border border-white/[0.07] flex items-center justify-center text-zinc-200 transition-colors"
-            >
-              <Volume2 className="w-4 h-4" />
+              <Plus className="w-4 h-4" />
             </button>
           </div>
-        </div>
 
-        {/* Macro Deck */}
-        <div className="flex-1 flex flex-col pt-5 border-t border-white/[0.07]">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-semibold text-white">Macro Deck</h3>
-            <button
-              type="button"
-              onClick={() => setShowAddMacro((v) => !v)}
-              className="h-8 px-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] text-xs font-medium text-zinc-200 flex items-center gap-1 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5 text-[#FF7A33]" />
-              Add
-            </button>
-          </div>
-
-          {showAddMacro && (
-            <form
-              onSubmit={handleAddMacro}
-              className="mb-3 p-3 rounded-xl bg-[#09090B] border border-white/[0.07] space-y-2.5"
-            >
+          {showAdd && (
+            <form onSubmit={handleAddMacro} className="space-y-2 pb-1">
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="text"
-                  value={macroLabel}
-                  onChange={(e) => setMacroLabel(e.target.value)}
-                  placeholder="Label (e.g. Clip)"
-                  className="h-9 px-3 rounded-lg bg-[#141418] border border-white/[0.08] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#EA580C]"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  placeholder="Name"
+                  className="h-9 px-3 rounded-xl bg-white/[0.05] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#FF7A33]"
                 />
                 <input
                   type="text"
-                  value={macroShortcut}
-                  onChange={(e) => setMacroShortcut(e.target.value)}
-                  placeholder="Alt + F10"
-                  className="h-9 px-3 rounded-lg bg-[#141418] border border-white/[0.08] text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#EA580C]"
+                  value={shortcut}
+                  onChange={(e) => setShortcut(e.target.value)}
+                  placeholder="Ctrl + Shift + S"
+                  className="h-9 px-3 rounded-xl bg-white/[0.05] text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#FF7A33]"
                 />
               </div>
-              <button
-                type="submit"
-                className="w-full h-8 rounded-lg bg-[#EA580C] hover:bg-[#F97316] text-xs font-semibold text-white transition-colors"
-              >
+              <RustButton type="submit" variant="primary" size="sm" fullWidth>
                 Save Macro
-              </button>
+              </RustButton>
             </form>
           )}
 
           <div className="grid grid-cols-2 gap-2.5">
             {macros.map((m) => (
-              <div
-                key={m.id}
-                className="group relative rounded-xl bg-[#18181D] hover:bg-white/[0.08] border border-white/[0.07] transition-colors"
-              >
-                <button
-                  type="button"
-                  onClick={() => handleTriggerMacro(m)}
-                  className="w-full p-3.5 text-left active:scale-[0.98] transition-transform"
+              <div key={m.id} className="group relative">
+                <RustButton
+                  variant="glass"
+                  size="lg"
+                  fullWidth
+                  onClick={() => triggerMacro(m)}
+                  className="h-14 flex-col gap-0.5 px-3"
                 >
-                  <p className="text-xs font-semibold text-zinc-100 truncate pr-5">{m.label}</p>
-                  <p className="text-[11px] font-mono text-zinc-500 mt-1 truncate">{m.shortcut}</p>
-                </button>
+                  <span className="text-xs font-semibold text-zinc-100 truncate max-w-full">
+                    {m.label}
+                  </span>
+                  <span className="text-[10px] font-mono text-zinc-500 truncate max-w-full">
+                    {m.shortcut}
+                  </span>
+                </RustButton>
                 <button
                   type="button"
                   onClick={() => session.deleteMacro(m.id)}
-                  aria-label={`Remove ${m.label}`}
-                  className="absolute top-2.5 right-2.5 opacity-0 group-hover:opacity-100 focus:opacity-100 w-6 h-6 rounded-md flex items-center justify-center text-zinc-500 hover:text-zinc-200 transition-opacity"
+                  aria-label={`Delete ${m.label}`}
+                  className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 focus:opacity-100 w-6 h-6 rounded-lg bg-black/50 flex items-center justify-center text-zinc-400 hover:text-red-400 transition-opacity"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-3 h-3" />
                 </button>
               </div>
             ))}
           </div>
         </div>
-      </section>
+      </div>
     </div>
   );
 };

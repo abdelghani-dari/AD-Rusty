@@ -392,6 +392,21 @@ async function startServer() {
     res.json({ valid: true, roomId: room.roomId, peerCount: room.clients.size });
   });
 
+  // Join active room via short code (mobile fallback when camera is unavailable)
+  app.post('/api/rooms/join-code', (req, res) => {
+    const code = String(req.body?.code || '').trim().toUpperCase().replace(/[^A-F0-9]/g, '');
+    if (!code || code.length < 6) {
+      res.status(400).json({ error: 'Invalid room code' });
+      return;
+    }
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({ error: 'Room not found or expired' });
+      return;
+    }
+    res.json({ roomId: room.roomId, token: room.token });
+  });
+
   // Download pre-wired Local Windows Bridge script
   app.get('/api/bridge/download', (req, res) => {
     const roomId = String(req.query.roomId || '').toUpperCase();
@@ -412,11 +427,97 @@ async function startServer() {
     res.send(script);
   });
 
+  // Download Windows Desktop 1-Click Launcher (.bat)
+  app.get('/api/downloads/desktop-launcher', (req, res) => {
+    const roomId = String(req.query.roomId || '').toUpperCase();
+    const token = String(req.query.token || '');
+    const room = rooms.get(roomId);
+    if (!room || !safeTokenCompare(room.token, token)) {
+      res.status(403).send('Invalid pairing session token.');
+      return;
+    }
+
+    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'http';
+    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || `localhost:${PORT}`;
+    const safeOrigin = /^https?:\/\/[a-zA-Z0-9.:_-]+$/.test(`${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`)
+      ? `${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`
+      : `http://localhost:${PORT}`;
+
+    const bat = [
+      '@echo off',
+      'title AD Rusty Desktop',
+      `start "" "${safeOrigin}"`,
+      'if exist "%~dp0ad-rusty-bridge.mjs" (',
+      '  node "%~dp0ad-rusty-bridge.mjs"',
+      ') else (',
+      '  echo Place ad-rusty-bridge.mjs beside this file to enable native Windows OS control.',
+      '  pause',
+      ')',
+    ].join('\r\n');
+
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', 'attachment; filename="AD-Rusty-Desktop.bat"');
+    res.send(bat);
+  });
+
+  // Download Android Companion Installer / TWA Package Manifest
+  app.get('/api/downloads/android-pack', (req, res) => {
+    const roomId = String(req.query.roomId || '').toUpperCase();
+    const token = String(req.query.token || '');
+    const room = rooms.get(roomId);
+    if (!room || !safeTokenCompare(room.token, token)) {
+      res.status(403).send('Invalid pairing session token.');
+      return;
+    }
+
+    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'http';
+    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || `localhost:${PORT}`;
+    const safeOrigin = /^https?:\/\/[a-zA-Z0-9.:_-]+$/.test(`${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`)
+      ? `${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`
+      : `http://localhost:${PORT}`;
+    const mobileUrl = `${safeOrigin}/?mode=mobile&room=${encodeURIComponent(room.roomId)}&token=${encodeURIComponent(room.token)}`;
+
+    const manifestPack = JSON.stringify(
+      {
+        appName: 'AD Rusty',
+        packageId: 'com.adrusty.companion',
+        version: '1.0.0',
+        display: 'standalone',
+        themeColor: '#08080A',
+        backgroundColor: '#08080A',
+        startUrl: mobileUrl,
+        installInstructions: [
+          'Instant Android Install (Zero Build): Open startUrl in Chrome on Android and tap Install App to add AD Rusty as a native standalone app.',
+          'Signed APK Packaging (Optional): Run `npx @bubblewrap/cli init --manifest ' + safeOrigin + '/manifest.webmanifest` then `npx @bubblewrap/cli build` to compile app-release-signed.apk.',
+        ],
+      },
+      null,
+      2
+    );
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="ad-rusty-android-apk-config.json"');
+    res.send(manifestPack);
+  });
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({
-    server,
-    path: '/ws',
+    noServer: true,
     maxPayload: 25 * 1024 * 1024, // 25MB per local file drop frame
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      const parsed = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      if (parsed.pathname !== '/ws') {
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    } catch {
+      socket.destroy();
+    }
   });
 
   wss.on('connection', (ws, req) => {
@@ -776,7 +877,10 @@ async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

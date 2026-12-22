@@ -612,6 +612,16 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       ? `/api/bridge/download?roomId=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}`
       : '#';
 
+  const desktopLauncherUrl =
+    roomId && token
+      ? `/api/downloads/desktop-launcher?roomId=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}`
+      : '#';
+
+  const androidPackUrl =
+    roomId && token
+      ? `/api/downloads/android-pack?roomId=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}`
+      : '#';
+
   return {
     roomId,
     token,
@@ -624,6 +634,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     regenerateRoom: createFreshRoom,
     buildPairingUrl,
     bridgeDownloadUrl,
+    desktopLauncherUrl,
+    androidPackUrl,
     sendChatMessage,
     clearChat,
     pushClipboard,

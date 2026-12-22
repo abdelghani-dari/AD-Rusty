@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import {
+  Activity,
+  Download,
+  Fingerprint,
+  Images,
+  LayoutGrid,
+  PictureInPicture2,
+  Pointer,
   QrCode,
   Send,
-  MousePointer2,
   SlidersHorizontal,
-  LayoutGrid,
-  MonitorSmartphone,
-  Images,
-  Download,
+  Smartphone,
 } from 'lucide-react';
 import type { WorkspaceTabId } from '../types/rusty';
 import { BrandLogo } from './BrandLogo';
@@ -15,71 +18,36 @@ import { BrandLogo } from './BrandLogo';
 export interface NavTabDefinition {
   id: WorkspaceTabId;
   label: string;
-  shortDesc: string;
   icon: React.FC<{ className?: string; stroke?: string }>;
 }
 
 export const WORKSPACE_TABS: NavTabDefinition[] = [
-  {
-    id: 'connect',
-    label: 'Connect Hub',
-    shortDesc: 'All-in-One QR & Bridge',
-    icon: QrCode,
-  },
-  {
-    id: 'drop',
-    label: 'Drop & Chat',
-    shortDesc: 'LAN Chat, Files & Clipboard',
-    icon: Send,
-  },
-  {
-    id: 'touchpad',
-    label: 'Touchpad',
-    shortDesc: '120Hz Trackpad & Macros',
-    icon: MousePointer2,
-  },
-  {
-    id: 'audio',
-    label: 'Audio & I/O',
-    shortDesc: 'Per-App Mixer & Devices',
-    icon: SlidersHorizontal,
-  },
-  {
-    id: 'apps',
-    label: 'Apps & Tasks',
-    shortDesc: 'Launcher & Processes',
-    icon: LayoutGrid,
-  },
-  {
-    id: 'mirror',
-    label: 'Mirror & PiP',
-    shortDesc: 'scrcpy & Video PiP',
-    icon: MonitorSmartphone,
-  },
-  {
-    id: 'gallery',
-    label: 'Gallery & Lock',
-    shortDesc: 'Phone Photos & Auto-Lock',
-    icon: Images,
-  },
+  { id: 'connect', label: 'Connect', icon: QrCode },
+  { id: 'drop', label: 'Drop', icon: Send },
+  { id: 'touchpad', label: 'Touchpad', icon: Pointer },
+  { id: 'audio', label: 'Audio', icon: SlidersHorizontal },
+  { id: 'apps', label: 'Apps', icon: LayoutGrid },
+  { id: 'processes', label: 'Processes', icon: Activity },
+  { id: 'pip', label: 'Video PiP', icon: PictureInPicture2 },
+  { id: 'mirror', label: 'Mirror', icon: Smartphone },
+  { id: 'gallery', label: 'Gallery', icon: Images },
+  { id: 'lock', label: 'Lock', icon: Fingerprint },
 ];
 
 interface HoverSidebarProps {
   activeTab: WorkspaceTabId;
   onSelectTab: (tab: WorkspaceTabId) => void;
   phoneConnected: boolean;
-  bridgeConnected: boolean;
-  onInstallPwa?: () => void;
   canInstallPwa?: boolean;
+  onInstallPwa?: () => void;
 }
 
 export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   activeTab,
   onSelectTab,
   phoneConnected,
-  bridgeConnected,
-  onInstallPwa,
   canInstallPwa,
+  onInstallPwa,
 }) => {
   const [expanded, setExpanded] = useState(false);
 
@@ -93,28 +61,28 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           setExpanded(false);
         }
       }}
-      style={{ width: expanded ? 228 : 72 }}
-      className="fixed inset-y-0 left-0 z-40 hidden md:flex flex-col justify-between bg-[#0C0C0F]/95 backdrop-blur-md border-r border-white/[0.07] transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] overflow-hidden select-none"
-      aria-label="Primary Workspace Navigation"
+      style={{ width: expanded ? 212 : 68 }}
+      className="fixed inset-y-0 left-0 z-40 hidden md:flex flex-col justify-between bg-[#0B0B0E]/85 backdrop-blur-2xl shadow-[1px_0_0_rgba(255,255,255,0.045)] transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] overflow-hidden select-none"
+      aria-label="Workspace Navigation"
     >
-      {/* Shared SVG Dark-Orange Gradient for Active Tab Icons */}
+      {/* Shared SVG Molten Rust Gradient for Active Icon */}
       <svg width="0" height="0" className="absolute" aria-hidden="true">
         <defs>
           <linearGradient id="rusty-icon-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#FF8A3D" />
+            <stop offset="0%" stopColor="#FF8E47" />
             <stop offset="52%" stopColor="#EA580C" />
             <stop offset="100%" stopColor="#9A3412" />
           </linearGradient>
         </defs>
       </svg>
 
-      <div>
-        {/* Brand Row */}
-        <div className="h-[68px] flex items-center px-[18px] border-b border-white/[0.06]">
+      <div className="flex flex-col min-h-0">
+        {/* Brand */}
+        <div className="h-[64px] flex items-center px-[16px] shrink-0">
           <button
             type="button"
             onClick={() => onSelectTab('connect')}
-            className="flex items-center gap-3 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] rounded-xl"
+            className="flex items-center gap-3 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7A33] rounded-xl"
           >
             <BrandLogo size={36} />
             <span
@@ -127,8 +95,8 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           </button>
         </div>
 
-        {/* 7 Streamlined Navigation Destinations */}
-        <nav className="py-4 px-3 space-y-1">
+        {/* 10 Minimalist Tool Icons */}
+        <nav className="py-2 px-2.5 space-y-0.5 overflow-y-auto">
           {WORKSPACE_TABS.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -139,20 +107,20 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
                 onClick={() => onSelectTab(tab.id)}
                 title={expanded ? undefined : tab.label}
                 aria-current={isActive ? 'page' : undefined}
-                className={`group relative w-full h-11 rounded-xl flex items-center px-3 gap-3.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${
+                className={`group relative w-full h-10 rounded-xl flex items-center px-3 gap-3.5 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7A33] ${
                   isActive
-                    ? 'bg-gradient-to-r from-[#EA580C]/[0.16] via-[#EA580C]/[0.07] to-transparent text-white'
-                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
+                    ? 'bg-gradient-to-r from-[#EA580C]/[0.18] via-[#EA580C]/[0.06] to-transparent text-white shadow-[inset_0_1px_0_rgba(255,138,61,0.18)]'
+                    : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.035]'
                 }`}
               >
                 <span className="w-6 h-6 flex items-center justify-center shrink-0">
                   <Icon
-                    className="w-[21px] h-[21px] transition-transform duration-150 group-hover:scale-105"
+                    className="w-[19px] h-[19px] transition-transform duration-150 group-hover:scale-105"
                     stroke={isActive ? 'url(#rusty-icon-grad)' : 'currentColor'}
                   />
                 </span>
                 <span
-                  className={`text-[13.5px] font-medium whitespace-nowrap transition-opacity duration-150 ${
+                  className={`text-[13px] font-medium whitespace-nowrap transition-opacity duration-150 ${
                     expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
                   } ${isActive ? 'text-white font-semibold' : ''}`}
                 >
@@ -164,14 +132,14 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         </nav>
       </div>
 
-      {/* Bottom Real Connection Summary & Optional PWA Install */}
-      <div className="p-3 border-t border-white/[0.06] space-y-2">
+      {/* Quiet Footer Status */}
+      <div className="p-3 space-y-2 shrink-0">
         {canInstallPwa && onInstallPwa && (
           <button
             type="button"
             onClick={onInstallPwa}
-            className="w-full h-10 rounded-xl flex items-center px-3 gap-3 text-xs font-medium text-[#FF8A3D] bg-[#EA580C]/10 hover:bg-[#EA580C]/20 transition-colors"
-            title="Install AD Rusty App"
+            title="Install AD Rusty"
+            className="w-full h-9 rounded-xl flex items-center px-3 gap-3 text-xs font-medium text-[#FF8A3D] bg-[#EA580C]/10 hover:bg-[#EA580C]/18 transition-colors"
           >
             <Download className="w-4 h-4 shrink-0" />
             <span
@@ -179,15 +147,17 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
                 expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
               }`}
             >
-              Install Desktop App
+              Install
             </span>
           </button>
         )}
 
-        <div className="h-10 px-3 flex items-center gap-3 text-xs text-zinc-400">
+        <div className="h-9 px-3 flex items-center gap-3 text-xs text-zinc-400">
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
-              phoneConnected ? 'bg-[#F97316]' : 'bg-zinc-600'
+              phoneConnected
+                ? 'bg-[#FF7A33] shadow-[0_0_10px_rgba(255,122,51,0.85)]'
+                : 'bg-zinc-700'
             }`}
           />
           <span
@@ -195,11 +165,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
               expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
             }`}
           >
-            {phoneConnected
-              ? bridgeConnected
-                ? 'Phone + Bridge linked'
-                : 'Phone linked'
-              : 'Waiting for scan'}
+            {phoneConnected ? 'Phone linked' : 'Unpaired'}
           </span>
         </div>
       </div>

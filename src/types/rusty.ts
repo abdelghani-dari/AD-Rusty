@@ -4,8 +4,11 @@ export type WorkspaceTabId =
   | 'touchpad'
   | 'audio'
   | 'apps'
+  | 'processes'
+  | 'pip'
   | 'mirror'
-  | 'gallery';
+  | 'gallery'
+  | 'lock';
 
 export type PeerRole = 'pc' | 'mobile' | 'bridge';
 

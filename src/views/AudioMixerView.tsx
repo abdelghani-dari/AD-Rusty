@@ -17,99 +17,80 @@ interface AudioMixerViewProps {
 }
 
 export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session }) => {
-  const [deviceHost, setDeviceHost] = useState<'pc' | 'phone'>('pc');
+  const [host, setHost] = useState<'pc' | 'phone'>('pc');
   const audio = session.state?.audio;
 
-  if (!audio) {
-    return (
-      <div className="max-w-6xl mx-auto py-16 text-center text-sm text-zinc-500">
-        Syncing audio channels...
-      </div>
-    );
-  }
+  if (!audio) return null;
 
-  const hostOutputs = audio.devices.filter((d) => d.host === deviceHost && d.kind === 'output');
-  const hostInputs = audio.devices.filter((d) => d.host === deviceHost && d.kind === 'input');
-  const activeOutputId = deviceHost === 'pc' ? audio.activePcOutputId : audio.activePhoneOutputId;
-  const activeInputId = deviceHost === 'pc' ? audio.activePcInputId : audio.activePhoneInputId;
+  const outputs = audio.devices.filter((d) => d.host === host && d.kind === 'output');
+  const inputs = audio.devices.filter((d) => d.host === host && d.kind === 'input');
+  const activeOut = host === 'pc' ? audio.activePcOutputId : audio.activePhoneOutputId;
+  const activeIn = host === 'pc' ? audio.activePcInputId : audio.activePhoneInputId;
 
   return (
-    <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Per-App Windows Audio Mixer */}
-      <section className="lg:col-span-7 rounded-2xl bg-[#121215] border border-white/[0.07] p-6">
-        <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/[0.07]">
-          <div>
-            <h2 className="text-base font-semibold text-white">Per-App Windows Mixer</h2>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              Adjust individual apps without alt-tabbing out of full-screen games or video
-            </p>
-          </div>
-
+    <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Per-App Faders */}
+      <section className="lg:col-span-7 rounded-3xl glass-panel p-5 sm:p-6 space-y-5">
+        {/* Master */}
+        <div className="flex items-center gap-3.5 pb-4 border-b border-white/[0.06]">
           <button
             type="button"
             onClick={() => session.updateMasterAudio({ muted: !audio.masterMuted })}
-            className={`h-9 px-3.5 rounded-xl border text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
+            aria-label="Toggle master mute"
+            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
               audio.masterMuted
-                ? 'bg-[#EA580C]/20 border-[#EA580C]/50 text-[#FF8A3D]'
-                : 'bg-white/[0.04] border-white/[0.08] text-zinc-200 hover:bg-white/[0.08]'
+                ? 'bg-[#EA580C]/20 text-[#FF8A3D]'
+                : 'bg-white/[0.06] text-white hover:bg-white/[0.1]'
             }`}
           >
-            {audio.masterMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-            {audio.masterMuted ? 'Unmute Master' : 'Mute Master'}
+            {audio.masterMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
-        </div>
 
-        {/* Master Fader */}
-        <div className="py-5 border-b border-white/[0.07]">
-          <div className="flex items-center justify-between mb-2.5">
-            <span className="text-sm font-semibold text-white">Master Output</span>
-            <span className="text-xs font-mono tabular-nums text-[#FF8A3D]">
-              {audio.masterMuted ? 'MUTED' : `${audio.masterVolume}%`}
-            </span>
+          <div className="flex-1 min-w-0">
+            <div className="flex justify-between items-baseline mb-2">
+              <span className="text-sm font-semibold text-white">Master</span>
+              <span className="text-xs font-mono tabular-nums text-[#FF8A3D]">
+                {audio.masterMuted ? '0%' : `${audio.masterVolume}%`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={audio.masterMuted ? 0 : audio.masterVolume}
+              onChange={(e) =>
+                session.updateMasterAudio({ volume: Number(e.target.value), muted: false })
+              }
+              aria-label="Master Volume"
+              className="w-full rusty-slider"
+            />
           </div>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={audio.masterMuted ? 0 : audio.masterVolume}
-            onChange={(e) =>
-              session.updateMasterAudio({ volume: Number(e.target.value), muted: false })
-            }
-            aria-label="Master Volume"
-            className="w-full rusty-slider"
-          />
         </div>
 
-        {/* Per-App Channels */}
-        <div className="divide-y divide-white/[0.06]">
+        {/* Individual Apps */}
+        <div className="space-y-4">
           {audio.channels.map((ch) => (
-            <div key={ch.id} className="py-4 flex items-center gap-4">
+            <div key={ch.id} className="flex items-center gap-3.5">
               <button
                 type="button"
                 onClick={() => session.updateAudioChannel(ch.id, { muted: !ch.muted })}
-                aria-label={ch.muted ? `Unmute ${ch.name}` : `Mute ${ch.name}`}
-                className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
+                aria-label={`Mute ${ch.name}`}
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                   ch.muted
-                    ? 'bg-[#EA580C]/15 border-[#EA580C]/40 text-[#FF8A3D]'
-                    : 'bg-[#18181D] border-white/[0.07] text-zinc-300 hover:text-white'
+                    ? 'bg-[#EA580C]/18 text-[#FF8A3D]'
+                    : 'bg-white/[0.04] text-zinc-400 hover:text-white'
                 }`}
               >
                 {ch.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
 
               <div className="flex-1 min-w-0">
-                <div className="flex items-baseline justify-between gap-3 mb-2">
-                  <div className="flex items-baseline gap-2 min-w-0">
-                    <span className="text-sm font-medium text-zinc-100 truncate">{ch.name}</span>
-                    <span className="text-xs font-mono text-zinc-500 hidden sm:inline truncate">
-                      {ch.processName}
-                    </span>
-                  </div>
-                  <span className="text-xs font-mono tabular-nums text-zinc-300 shrink-0">
+                <div className="flex justify-between items-baseline gap-2 mb-1.5">
+                  <span className="text-xs font-medium text-zinc-100 truncate">{ch.name}</span>
+                  <span className="text-xs font-mono tabular-nums text-zinc-400 shrink-0">
                     {ch.muted ? '0%' : `${ch.volume}%`}
                   </span>
                 </div>
-
                 <input
                   type="range"
                   min="0"
@@ -130,19 +111,16 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session }) => {
         </div>
       </section>
 
-      {/* Bidirectional Input & Output Device Router (PC <-> Phone) */}
-      <section className="lg:col-span-5 rounded-2xl bg-[#121215] border border-white/[0.07] p-6 space-y-6">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-white">Input &amp; Output Devices</h2>
-
-          <div className="flex items-center p-1 rounded-xl bg-[#09090B] border border-white/[0.07]">
+      {/* Bidirectional I/O Device Router */}
+      <section className="lg:col-span-5 rounded-3xl glass-panel p-5 sm:p-6 space-y-5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-zinc-300">Devices</span>
+          <div className="inline-flex p-1 rounded-xl bg-white/[0.04]">
             <button
               type="button"
-              onClick={() => setDeviceHost('pc')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                deviceHost === 'pc'
-                  ? 'bg-gradient-to-r from-[#EA580C] to-[#C2410C] text-white'
-                  : 'text-zinc-400 hover:text-zinc-100'
+              onClick={() => setHost('pc')}
+              className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                host === 'pc' ? 'bg-[#EA580C] text-white' : 'text-zinc-400 hover:text-white'
               }`}
             >
               <Laptop className="w-3.5 h-3.5" />
@@ -150,11 +128,9 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session }) => {
             </button>
             <button
               type="button"
-              onClick={() => setDeviceHost('phone')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                deviceHost === 'phone'
-                  ? 'bg-gradient-to-r from-[#EA580C] to-[#C2410C] text-white'
-                  : 'text-zinc-400 hover:text-zinc-100'
+              onClick={() => setHost('phone')}
+              className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                host === 'phone' ? 'bg-[#EA580C] text-white' : 'text-zinc-400 hover:text-white'
               }`}
             >
               <Smartphone className="w-3.5 h-3.5" />
@@ -163,82 +139,72 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session }) => {
           </div>
         </div>
 
-        {/* Outputs */}
-        <div>
-          <p className="text-xs font-medium text-zinc-400 mb-2.5 flex items-center gap-1.5">
-            <Headphones className="w-3.5 h-3.5 text-[#FF7A33]" />
-            Output Playback ({deviceHost === 'pc' ? 'Windows PC' : 'Android Phone'})
+        {/* Output Devices */}
+        <div className="space-y-2">
+          <p className="text-[11px] text-zinc-500 flex items-center gap-1.5 px-1">
+            <Headphones className="w-3.5 h-3.5 text-[#FF8A3D]" />
+            Output
           </p>
-          <div className="space-y-2">
-            {hostOutputs.map((dev) => {
-              const active = dev.id === activeOutputId;
-              return (
-                <button
-                  key={dev.id}
-                  type="button"
-                  onClick={() => session.selectAudioDevice(deviceHost, 'output', dev.id)}
-                  className={`w-full px-3.5 py-3 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors ${
-                    active
-                      ? 'bg-[#EA580C]/12 border-[#EA580C]/45 text-white'
-                      : 'bg-[#18181D] border-white/[0.06] text-zinc-300 hover:bg-white/[0.06]'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {dev.transport === 'Bluetooth' ? (
-                      <Bluetooth className={`w-4 h-4 shrink-0 ${active ? 'text-[#FF8A3D]' : 'text-zinc-500'}`} />
-                    ) : (
-                      <Speaker className={`w-4 h-4 shrink-0 ${active ? 'text-[#FF8A3D]' : 'text-zinc-500'}`} />
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold truncate">{dev.name}</p>
-                      <p className="text-[11px] text-zinc-500 font-mono tabular-nums mt-0.5">
-                        {dev.transport}
-                        {typeof dev.batteryPercent === 'number' ? ` · ${dev.batteryPercent}%` : ''}
-                      </p>
-                    </div>
+          {outputs.map((dev) => {
+            const active = dev.id === activeOut;
+            return (
+              <button
+                key={dev.id}
+                type="button"
+                onClick={() => session.selectAudioDevice(host, 'output', dev.id)}
+                className={`w-full px-3.5 py-2.5 rounded-2xl text-left flex items-center justify-between gap-3 transition-all ${
+                  active
+                    ? 'bg-[#EA580C]/16 text-white shadow-[inset_0_1px_0_rgba(255,138,61,0.28)]'
+                    : 'bg-white/[0.03] hover:bg-white/[0.06] text-zinc-300'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {dev.transport === 'Bluetooth' ? (
+                    <Bluetooth className={`w-4 h-4 shrink-0 ${active ? 'text-[#FF8A3D]' : 'text-zinc-500'}`} />
+                  ) : (
+                    <Speaker className={`w-4 h-4 shrink-0 ${active ? 'text-[#FF8A3D]' : 'text-zinc-500'}`} />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium truncate">{dev.name}</p>
+                    <p className="text-[10px] font-mono tabular-nums text-zinc-500">
+                      {dev.transport}
+                      {typeof dev.batteryPercent === 'number' ? ` · ${dev.batteryPercent}%` : ''}
+                    </p>
                   </div>
-                  {active && <Check className="w-4 h-4 text-[#FF8A3D] shrink-0" />}
-                </button>
-              );
-            })}
-          </div>
+                </div>
+                {active && <Check className="w-4 h-4 text-[#FF8A3D] shrink-0" />}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Inputs */}
-        <div className="pt-5 border-t border-white/[0.07]">
-          <p className="text-xs font-medium text-zinc-400 mb-2.5 flex items-center gap-1.5">
-            <Mic className="w-3.5 h-3.5 text-[#FF7A33]" />
-            Input Microphone ({deviceHost === 'pc' ? 'Windows PC' : 'Android Phone'})
+        {/* Input Devices */}
+        <div className="space-y-2 pt-2">
+          <p className="text-[11px] text-zinc-500 flex items-center gap-1.5 px-1">
+            <Mic className="w-3.5 h-3.5 text-[#FF8A3D]" />
+            Input
           </p>
-          <div className="space-y-2">
-            {hostInputs.map((dev) => {
-              const active = dev.id === activeInputId;
-              return (
-                <button
-                  key={dev.id}
-                  type="button"
-                  onClick={() => session.selectAudioDevice(deviceHost, 'input', dev.id)}
-                  className={`w-full px-3.5 py-3 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors ${
-                    active
-                      ? 'bg-[#EA580C]/12 border-[#EA580C]/45 text-white'
-                      : 'bg-[#18181D] border-white/[0.06] text-zinc-300 hover:bg-white/[0.06]'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Mic className={`w-4 h-4 shrink-0 ${active ? 'text-[#FF8A3D]' : 'text-zinc-500'}`} />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold truncate">{dev.name}</p>
-                      <p className="text-[11px] text-zinc-500 font-mono tabular-nums mt-0.5">
-                        {dev.transport}
-                        {typeof dev.batteryPercent === 'number' ? ` · ${dev.batteryPercent}%` : ''}
-                      </p>
-                    </div>
-                  </div>
-                  {active && <Check className="w-4 h-4 text-[#FF8A3D] shrink-0" />}
-                </button>
-              );
-            })}
-          </div>
+          {inputs.map((dev) => {
+            const active = dev.id === activeIn;
+            return (
+              <button
+                key={dev.id}
+                type="button"
+                onClick={() => session.selectAudioDevice(host, 'input', dev.id)}
+                className={`w-full px-3.5 py-2.5 rounded-2xl text-left flex items-center justify-between gap-3 transition-all ${
+                  active
+                    ? 'bg-[#EA580C]/16 text-white shadow-[inset_0_1px_0_rgba(255,138,61,0.28)]'
+                    : 'bg-white/[0.03] hover:bg-white/[0.06] text-zinc-300'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Mic className={`w-4 h-4 shrink-0 ${active ? 'text-[#FF8A3D]' : 'text-zinc-500'}`} />
+                  <p className="text-xs font-medium truncate">{dev.name}</p>
+                </div>
+                {active && <Check className="w-4 h-4 text-[#FF8A3D] shrink-0" />}
+              </button>
+            );
+          })}
         </div>
       </section>
     </div>

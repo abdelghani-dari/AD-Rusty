@@ -74,7 +74,7 @@ export default defineConfig(() => {
       },
     ],
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'qrcode'],
+      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'qrcode', 'jsqr'],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],
