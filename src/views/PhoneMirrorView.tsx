@@ -50,7 +50,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
         setTapDot({ x: ev.xRatio * 100, y: ev.yRatio * 100 });
         window.setTimeout(() => setTapDot(null), 260);
       } else if (ev.kind === 'nav' && ev.navAction) {
-        session.pushToast(`Key · ${ev.navAction.toUpperCase()}`, undefined, 'accent');
+        session.pushToast(`Key · ${ev.navAction.toUpperCase()}`, undefined, 'neutral');
       }
     });
   }, [session]);
@@ -182,7 +182,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     <div className="max-w-4xl mx-auto space-y-4">
       <div
         onClick={handleTap}
-        className="relative w-full aspect-video rounded-3xl glass-panel overflow-hidden flex items-center justify-center cursor-pointer"
+        className="relative w-full aspect-video rounded-2xl surface-card overflow-hidden flex items-center justify-center cursor-pointer"
       >
         <video
           ref={videoRef}
@@ -194,10 +194,8 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
 
         {!active && (
           <div className="flex flex-col items-center gap-4 px-6 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-[#EA580C]/15 flex items-center justify-center text-[#FF8A3D]">
-              <Radio className="w-6 h-6" />
-            </div>
-            <p className="text-sm text-zinc-300">
+            <Radio className="w-8 h-8 text-zinc-400" strokeWidth={1.6} />
+            <p className="text-sm text-zinc-400 max-w-xs">
               {selfRole === 'mobile'
                 ? 'Share phone screen & audio live to your PC'
                 : 'Live scrcpy + sndcpy phone mirror'}
@@ -208,8 +206,8 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 {selfRole === 'mobile' ? 'Share Screen' : 'Live Capture'}
               </RustButton>
               {selfRole === 'pc' && (
-                <RustButton variant="glass" size="md" onClick={session.triggerNativeScrcpy}>
-                  <Terminal className="w-4 h-4 text-[#FF8A3D]" />
+                <RustButton variant="secondary" size="md" onClick={session.triggerNativeScrcpy}>
+                  <Terminal className="w-4 h-4 text-zinc-300" />
                   Native scrcpy
                 </RustButton>
               )}
@@ -220,28 +218,27 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
         {tapDot && (
           <span
             style={{ left: `${tapDot.x}%`, top: `${tapDot.y}%` }}
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full border-2 border-[#FF7A33] bg-[#EA580C]/25"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full border-2 border-[#EA580C] bg-[#EA580C]/20"
           />
         )}
       </div>
 
-      {/* Minimal Android Nav + Audio Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2">
-          <RustButton variant="glass" size="sm" onClick={() => sendNav('back')} aria-label="Back">
+          <RustButton variant="secondary" size="sm" onClick={() => sendNav('back')} aria-label="Back">
             <ArrowLeft className="w-4 h-4" />
           </RustButton>
-          <RustButton variant="glass" size="sm" onClick={() => sendNav('home')} aria-label="Home">
+          <RustButton variant="secondary" size="sm" onClick={() => sendNav('home')} aria-label="Home">
             <Circle className="w-4 h-4" />
           </RustButton>
-          <RustButton variant="glass" size="sm" onClick={() => sendNav('recents')} aria-label="Recents">
+          <RustButton variant="secondary" size="sm" onClick={() => sendNav('recents')} aria-label="Recents">
             <Square className="w-4 h-4" />
           </RustButton>
         </div>
 
         <div className="flex items-center gap-2">
-          <RustButton variant="glass" size="sm" onClick={() => setMuted((m) => !m)}>
-            {muted ? <VolumeX className="w-4 h-4 text-[#FF8A3D]" /> : <Volume2 className="w-4 h-4" />}
+          <RustButton variant="secondary" size="sm" onClick={() => setMuted((m) => !m)}>
+            {muted ? <VolumeX className="w-4 h-4 text-zinc-400" /> : <Volume2 className="w-4 h-4 text-zinc-200" />}
             {muted ? 'Muted' : 'Audio'}
           </RustButton>
           {streaming && (

@@ -11,15 +11,23 @@ import {
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { MacroItem, TouchpadEventPayload } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
+import { ActionSheet } from '../components/ActionSheet';
 
 interface TouchpadViewProps {
   session: RustySessionApi;
+  sheetOpen?: boolean;
+  onCloseSheet?: () => void;
 }
 
-export const TouchpadView: React.FC<TouchpadViewProps> = ({ session }) => {
+export const TouchpadView: React.FC<TouchpadViewProps> = ({
+  session,
+  sheetOpen = false,
+  onCloseSheet,
+}) => {
   const [cursor, setCursor] = useState({ x: 50, y: 50 });
   const [clickPulse, setClickPulse] = useState(false);
-  const [showAdd, setShowAdd] = useState(false);
+  const [sensitivity, setSensitivity] = useState(1.45);
+  const [internalAddOpen, setInternalAddOpen] = useState(false);
   const [label, setLabel] = useState('');
   const [shortcut, setShortcut] = useState('');
 
@@ -60,17 +68,24 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({ session }) => {
     session.addMacro(label.trim(), shortcut.trim(), 'System');
     setLabel('');
     setShortcut('');
-    setShowAdd(false);
+    setInternalAddOpen(false);
+    onCloseSheet?.();
   };
 
   const triggerMacro = (m: MacroItem) => {
     emit({ kind: 'macro', macroId: m.id, macroLabel: m.label, shortcut: m.shortcut });
-    session.pushToast(m.label, m.shortcut, 'accent');
+    session.pushToast(m.label, m.shortcut, 'neutral');
+  };
+
+  const isSheetOpen = sheetOpen || internalAddOpen;
+  const closeAllSheets = () => {
+    setInternalAddOpen(false);
+    onCloseSheet?.();
   };
 
   return (
     <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-      {/* Main 120Hz Glass Touch Surface */}
+      {/* Main 120Hz Matte Trackpad */}
       <div className="lg:col-span-7 flex flex-col gap-3">
         <div
           onPointerDown={(e) => {
@@ -81,8 +96,8 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({ session }) => {
             if (!originRef.current) return;
             const now = performance.now();
             if (now - lastEmitRef.current < 8) return;
-            const dx = (e.clientX - originRef.current.x) * 1.45;
-            const dy = (e.clientY - originRef.current.y) * 1.45;
+            const dx = (e.clientX - originRef.current.x) * sensitivity;
+            const dy = (e.clientY - originRef.current.y) * sensitivity;
             originRef.current = { x: e.clientX, y: e.clientY };
             if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2) return;
             lastEmitRef.current = now;
@@ -96,62 +111,48 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({ session }) => {
           }}
           onDoubleClick={() => emit({ kind: 'click', button: 'double' })}
           onWheel={(e) => emit({ kind: 'scroll', scrollY: Math.sign(e.deltaY) * 40 })}
-          className="relative flex-1 min-h-[260px] sm:min-h-[360px] rounded-3xl glass-panel overflow-hidden touch-none select-none cursor-crosshair"
+          className="relative flex-1 min-h-[280px] sm:min-h-[380px] rounded-2xl surface-card border border-white/[0.06] overflow-hidden touch-none select-none cursor-crosshair"
         >
-          {/* Ambient radial glow following cursor */}
-          <div
-            aria-hidden="true"
-            style={{
-              left: `${cursor.x}%`,
-              top: `${cursor.y}%`,
-              transform: 'translate(-50%, -50%)',
-            }}
-            className="pointer-events-none absolute w-40 h-40 rounded-full bg-[#EA580C]/[0.16] blur-2xl transition-all duration-75"
-          />
-
           <div
             style={{
               left: `${cursor.x}%`,
               top: `${cursor.y}%`,
               transform: `translate(-50%, -50%) scale(${clickPulse ? 1.55 : 1})`,
             }}
-            className="pointer-events-none absolute w-4 h-4 rounded-full bg-gradient-to-br from-[#FF8A3D] to-[#EA580C] shadow-[0_0_20px_rgba(234,88,12,0.8)] transition-transform duration-100"
+            className="pointer-events-none absolute w-3.5 h-3.5 rounded-full bg-[#EA580C] shadow-[0_0_18px_rgba(234,88,12,0.8)] transition-transform duration-100"
           />
 
-          <span className="pointer-events-none absolute bottom-4 right-5 text-[11px] font-mono tabular-nums text-zinc-600">
+          <span className="pointer-events-none absolute bottom-3.5 right-4 text-[11px] font-mono tabular-nums text-zinc-600">
             {Math.round(cursor.x)} · {Math.round(cursor.y)}
           </span>
         </div>
 
-        {/* Left / Right Tactile Click Buttons */}
         <div className="grid grid-cols-2 gap-3">
           <RustButton
-            variant="glass"
+            variant="secondary"
             size="lg"
             fullWidth
             onClick={() => emit({ kind: 'click', button: 'left' })}
           >
-            Left
+            Left Click
           </RustButton>
           <RustButton
-            variant="glass"
+            variant="secondary"
             size="lg"
             fullWidth
             onClick={() => emit({ kind: 'click', button: 'right' })}
           >
-            Right
+            Right Click
           </RustButton>
         </div>
       </div>
 
       {/* Media & Macros */}
       <div className="lg:col-span-5 flex flex-col gap-4">
-        {/* Media Bar */}
-        <div className="rounded-3xl glass-panel p-3.5 grid grid-cols-5 gap-2">
+        <div className="rounded-2xl surface-card p-3 grid grid-cols-5 gap-2">
           <RustButton
             variant="ghost"
             size="md"
-            corners={false}
             aria-label="Previous"
             onClick={() => emit({ kind: 'media', mediaAction: 'prev' })}
             className="px-0"
@@ -170,7 +171,6 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({ session }) => {
           <RustButton
             variant="ghost"
             size="md"
-            corners={false}
             aria-label="Next"
             onClick={() => emit({ kind: 'media', mediaAction: 'next' })}
             className="px-0"
@@ -180,7 +180,6 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({ session }) => {
           <RustButton
             variant="ghost"
             size="md"
-            corners={false}
             aria-label="Mute"
             onClick={() => emit({ kind: 'media', mediaAction: 'mute' })}
             className="px-0"
@@ -190,7 +189,6 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({ session }) => {
           <RustButton
             variant="ghost"
             size="md"
-            corners={false}
             aria-label="Volume up"
             onClick={() => emit({ kind: 'media', mediaAction: 'vol_up' })}
             className="px-0"
@@ -199,49 +197,24 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({ session }) => {
           </RustButton>
         </div>
 
-        {/* Clean Macro Tiles */}
-        <div className="flex-1 rounded-3xl glass-panel p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-semibold text-zinc-300">Macros</span>
+        <div className="flex-1 rounded-2xl surface-card p-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-400">Macros</span>
             <button
               type="button"
-              onClick={() => setShowAdd((v) => !v)}
+              onClick={() => setInternalAddOpen(true)}
               aria-label="Add macro"
-              className="w-8 h-8 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-[#FF8A3D] transition-colors"
+              className="w-8 h-8 rounded-lg hover:bg-white/[0.06] flex items-center justify-center text-zinc-300 hover:text-white transition-colors"
             >
               <Plus className="w-4 h-4" />
             </button>
           </div>
 
-          {showAdd && (
-            <form onSubmit={handleAddMacro} className="space-y-2 pb-1">
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                  placeholder="Name"
-                  className="h-9 px-3 rounded-xl bg-white/[0.05] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#FF7A33]"
-                />
-                <input
-                  type="text"
-                  value={shortcut}
-                  onChange={(e) => setShortcut(e.target.value)}
-                  placeholder="Ctrl + Shift + S"
-                  className="h-9 px-3 rounded-xl bg-white/[0.05] text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#FF7A33]"
-                />
-              </div>
-              <RustButton type="submit" variant="primary" size="sm" fullWidth>
-                Save Macro
-              </RustButton>
-            </form>
-          )}
-
           <div className="grid grid-cols-2 gap-2.5">
             {macros.map((m) => (
               <div key={m.id} className="group relative">
                 <RustButton
-                  variant="glass"
+                  variant="secondary"
                   size="lg"
                   fullWidth
                   onClick={() => triggerMacro(m)}
@@ -258,7 +231,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({ session }) => {
                   type="button"
                   onClick={() => session.deleteMacro(m.id)}
                   aria-label={`Delete ${m.label}`}
-                  className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 focus:opacity-100 w-6 h-6 rounded-lg bg-black/50 flex items-center justify-center text-zinc-400 hover:text-red-400 transition-opacity"
+                  className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 focus:opacity-100 w-6 h-6 rounded-md bg-black/60 flex items-center justify-center text-zinc-400 hover:text-red-400 transition-opacity"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
@@ -267,6 +240,50 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({ session }) => {
           </div>
         </div>
       </div>
+
+      {/* Smooth Bottom Sheet for Sensitivity & New Macro */}
+      <ActionSheet open={isSheetOpen} onClose={closeAllSheets} title="Touchpad Settings">
+        <div className="space-y-5">
+          <div>
+            <div className="flex justify-between text-xs text-zinc-400 mb-2">
+              <span>Cursor Speed</span>
+              <span className="font-mono tabular-nums text-zinc-200">{sensitivity.toFixed(1)}×</span>
+            </div>
+            <input
+              type="range"
+              min="0.6"
+              max="2.8"
+              step="0.1"
+              value={sensitivity}
+              onChange={(e) => setSensitivity(Number(e.target.value))}
+              className="w-full rusty-slider"
+            />
+          </div>
+
+          <form onSubmit={handleAddMacro} className="pt-4 border-t border-white/[0.06] space-y-2.5">
+            <p className="text-xs font-medium text-zinc-300">Add Macro Shortcut</p>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="Label"
+                className="h-10 px-3 rounded-xl bg-[#0B0B0E] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-white/20"
+              />
+              <input
+                type="text"
+                value={shortcut}
+                onChange={(e) => setShortcut(e.target.value)}
+                placeholder="Win + Shift + S"
+                className="h-10 px-3 rounded-xl bg-[#0B0B0E] text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-white/20"
+              />
+            </div>
+            <RustButton type="submit" variant="primary" size="md" fullWidth>
+              Add Macro
+            </RustButton>
+          </form>
+        </div>
+      </ActionSheet>
     </div>
   );
 };

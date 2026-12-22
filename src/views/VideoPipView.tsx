@@ -163,7 +163,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({ session, selfRole })
 
   return (
     <div className="max-w-4xl mx-auto space-y-4">
-      <div className="relative w-full aspect-video rounded-3xl glass-panel overflow-hidden flex items-center justify-center">
+      <div className="relative w-full aspect-video rounded-2xl surface-card overflow-hidden flex items-center justify-center">
         <video
           ref={videoRef}
           src={localVideoUrl || undefined}
@@ -176,19 +176,17 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({ session, selfRole })
 
         {!hasVideo && (
           <div className="flex flex-col items-center gap-4 px-6 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-[#EA580C]/15 flex items-center justify-center text-[#FF8A3D]">
-              <PictureInPicture2 className="w-6 h-6" />
-            </div>
-            <p className="text-sm text-zinc-300">
+            <PictureInPicture2 className="w-8 h-8 text-zinc-400" strokeWidth={1.6} />
+            <p className="text-sm text-zinc-400 max-w-xs">
               {selfRole === 'mobile'
-                ? 'Waiting for PC video stream...'
+                ? 'Waiting for PC video stream'
                 : 'Stream any browser video directly to Phone PiP'}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               {selfRole === 'pc' && (
                 <RustButton variant="primary" size="md" onClick={() => void startCast()}>
                   <Play className="w-4 h-4" />
-                  Cast Tab Video
+                  Cast Video
                 </RustButton>
               )}
               <input
@@ -202,8 +200,8 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({ session, selfRole })
                   e.target.value = '';
                 }}
               />
-              <RustButton variant="glass" size="md" onClick={() => fileRef.current?.click()}>
-                <Upload className="w-4 h-4 text-[#FF8A3D]" />
+              <RustButton variant="secondary" size="md" onClick={() => fileRef.current?.click()}>
+                <Upload className="w-4 h-4 text-zinc-300" />
                 Local Video
               </RustButton>
             </div>
@@ -211,16 +209,15 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({ session, selfRole })
         )}
       </div>
 
-      {/* Minimal Action Row */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2">
-          <RustButton variant="glass" size="md" onClick={() => setMuted((m) => !m)}>
-            {muted ? <VolumeX className="w-4 h-4 text-[#FF8A3D]" /> : <Volume2 className="w-4 h-4" />}
+          <RustButton variant="secondary" size="md" onClick={() => setMuted((m) => !m)}>
+            {muted ? <VolumeX className="w-4 h-4 text-zinc-400" /> : <Volume2 className="w-4 h-4 text-zinc-200" />}
             {muted ? 'Unmute' : 'Audio'}
           </RustButton>
 
-          <RustButton variant="glass" size="md" onClick={() => void togglePiP()}>
-            <PictureInPicture2 className="w-4 h-4 text-[#FF8A3D]" />
+          <RustButton variant="secondary" size="md" onClick={() => void togglePiP()}>
+            <PictureInPicture2 className="w-4 h-4 text-zinc-200" />
             Pop Out PiP
           </RustButton>
         </div>
@@ -235,7 +232,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({ session, selfRole })
           hasVideo && (
             <RustButton variant="primary" size="md" onClick={() => void startCast()}>
               <Play className="w-4 h-4" />
-              Cast Tab
+              Cast Video
             </RustButton>
           )
         )}

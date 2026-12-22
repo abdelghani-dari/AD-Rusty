@@ -14,16 +14,16 @@ export const PcLockOverlay: React.FC<PcLockOverlayProps> = ({ session }) => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#08080A]/92 backdrop-blur-2xl rust-ambient-bg flex items-center justify-center p-6 text-center"
+      className="fixed inset-0 z-50 bg-[#09090B]/95 flex items-center justify-center p-6 text-center animate-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="PC Locked"
     >
-      <div className="w-full max-w-xs rounded-3xl glass-panel p-7 flex flex-col items-center">
-        <BrandLogo size={52} className="mb-5" />
+      <div className="w-full max-w-xs rounded-2xl surface-elevated p-7 flex flex-col items-center">
+        <BrandLogo size={46} className="mb-5" />
 
-        <div className="flex items-center gap-1.5 text-[#FF8A3D] text-xs font-semibold mb-1.5">
-          <Lock className="w-3.5 h-3.5" />
+        <div className="flex items-center gap-1.5 text-zinc-400 text-xs font-medium mb-1">
+          <Lock className="w-3.5 h-3.5 text-[#EA580C]" />
           Locked
         </div>
 
@@ -36,7 +36,7 @@ export const PcLockOverlay: React.FC<PcLockOverlayProps> = ({ session }) => {
           </RustButton>
 
           <RustButton
-            variant="glass"
+            variant="secondary"
             size="md"
             fullWidth
             onClick={() => session.approveUnlock('Manual')}

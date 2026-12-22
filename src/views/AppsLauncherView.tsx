@@ -1,16 +1,24 @@
 import React, { useMemo, useState } from 'react';
-import { ExternalLink, Pin, PinOff, Plus, Search } from 'lucide-react';
+import { Pin, PinOff, Plus, Search } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { DesktopAppItem } from '../types/rusty';
+import { DesktopAppIcon } from '../components/DesktopAppIcon';
 import { RustButton } from '../components/RustButton';
+import { ActionSheet } from '../components/ActionSheet';
 
 interface AppsLauncherViewProps {
   session: RustySessionApi;
+  sheetOpen?: boolean;
+  onCloseSheet?: () => void;
 }
 
-export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({ session }) => {
+export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
+  session,
+  sheetOpen = false,
+  onCloseSheet,
+}) => {
   const [query, setQuery] = useState('');
-  const [showAdd, setShowAdd] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newExe, setNewExe] = useState('');
 
@@ -34,12 +42,19 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({ session }) =
     session.addCustomApp(newName.trim(), newExe.trim(), 'System' as DesktopAppItem['category']);
     setNewName('');
     setNewExe('');
-    setShowAdd(false);
+    setAddOpen(false);
+    onCloseSheet?.();
+  };
+
+  const isSheetOpen = sheetOpen || addOpen;
+  const closeSheet = () => {
+    setAddOpen(false);
+    onCloseSheet?.();
   };
 
   return (
     <div className="max-w-5xl mx-auto space-y-5">
-      {/* Unified Search + Add Shortcut Bar */}
+      {/* Search + Minimal Add Button */}
       <div className="flex items-center gap-2.5">
         <div className="relative flex-1 min-w-0">
           <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -48,56 +63,28 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({ session }) =
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search PC apps & logiciels..."
-            className="w-full h-11 pl-10 pr-4 rounded-2xl glass-panel text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#FF7A33]/60"
+            className="w-full h-11 pl-10 pr-4 rounded-xl surface-card text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-white/20"
           />
         </div>
-        <RustButton variant="glass" size="md" onClick={() => setShowAdd((v) => !v)}>
-          <Plus className="w-4 h-4 text-[#FF8A3D]" />
-          <span className="hidden sm:inline">Add</span>
+        <RustButton variant="secondary" size="md" onClick={() => setAddOpen(true)} className="h-11">
+          <Plus className="w-4 h-4" />
+          <span className="hidden sm:inline">Add App</span>
         </RustButton>
       </div>
 
-      {showAdd && (
-        <form
-          onSubmit={handleAdd}
-          className="rounded-2xl glass-panel p-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
-        >
-          <input
-            type="text"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="App name"
-            className="h-10 px-3.5 rounded-xl bg-white/[0.05] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#FF7A33]"
-          />
-          <input
-            type="text"
-            value={newExe}
-            onChange={(e) => setNewExe(e.target.value)}
-            placeholder="Executable (e.g. Live.exe)"
-            className="h-10 px-3.5 rounded-xl bg-white/[0.05] text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#FF7A33]"
-          />
-          <RustButton type="submit" variant="primary" size="md" fullWidth>
-            Pin to Deck
-          </RustButton>
-        </form>
-      )}
-
-      {/* Live Search Results when typing */}
       {query.trim().length > 0 ? (
-        <div className="rounded-3xl glass-panel divide-y divide-white/[0.05] overflow-hidden">
+        <div className="rounded-2xl surface-card divide-y divide-white/[0.05] overflow-hidden">
           {searchResults.map((app) => (
             <div
               key={app.id}
-              className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors"
+              className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-white/[0.025] transition-colors"
             >
               <button
                 type="button"
                 onClick={() => session.launchApp(app.id)}
-                className="flex-1 min-w-0 text-left flex items-center gap-3"
+                className="flex-1 min-w-0 text-left flex items-center gap-3.5"
               >
-                <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#EA580C]/25 to-[#9A3412]/15 flex items-center justify-center text-xs font-bold text-[#FF8A3D] shrink-0">
-                  {app.name.slice(0, 2).toUpperCase()}
-                </span>
+                <DesktopAppIcon executable={app.executable} size={26} />
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-white truncate">{app.name}</p>
                   <p className="text-[11px] font-mono text-zinc-500 truncate">{app.executable}</p>
@@ -105,15 +92,15 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({ session }) =
               </button>
 
               <div className="flex items-center gap-2 shrink-0">
-                <RustButton variant="glass" size="sm" onClick={() => session.launchApp(app.id)}>
+                <RustButton variant="secondary" size="sm" onClick={() => session.launchApp(app.id)}>
                   Open
                 </RustButton>
                 <button
                   type="button"
                   onClick={() => session.togglePinApp(app.id)}
                   aria-label={app.pinned ? `Unpin ${app.name}` : `Pin ${app.name}`}
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
-                    app.pinned ? 'bg-[#EA580C]/20 text-[#FF8A3D]' : 'bg-white/[0.05] text-zinc-400 hover:text-white'
+                  className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
+                    app.pinned ? 'text-[#EA580C]' : 'text-zinc-500 hover:text-zinc-200'
                   }`}
                 >
                   {app.pinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
@@ -122,36 +109,32 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({ session }) =
             </div>
           ))}
           {searchResults.length === 0 && (
-            <div className="py-10 text-center text-xs text-zinc-500">No matching PC apps</div>
+            <div className="py-10 text-center text-xs text-zinc-500">No matching PC software</div>
           )}
         </div>
       ) : (
-        /* Direct Launch Grid */
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+        /* Clean Direct Launch Grid with Real Custom App Icons (No boxed initials) */
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
           {pinned.map((app) => (
             <div key={app.id} className="group relative">
               <button
                 type="button"
                 onClick={() => session.launchApp(app.id)}
-                className="rust-corner-btn w-full h-28 rounded-2xl p-4 text-left flex flex-col justify-between active:scale-[0.97] transition-all overflow-hidden"
+                className="btn-specular w-full h-28 rounded-2xl p-4 flex flex-col items-start justify-between text-left active:scale-[0.98] transition-all overflow-hidden"
               >
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-0 left-0 w-3 h-3 rounded-tl-2xl border-t-[1.5px] border-l-[1.5px] border-[#FF7A33]/60 group-hover:border-[#FF8A3D]"
-                />
-                <div className="flex items-center justify-between w-full">
-                  <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#FF7A33]/25 via-[#EA580C]/15 to-transparent flex items-center justify-center font-display font-bold text-xs text-[#FF8A3D]">
-                    {app.name.slice(0, 2).toUpperCase()}
-                  </span>
-                  <ExternalLink className="w-3.5 h-3.5 text-zinc-600 group-hover:text-[#FF8A3D] transition-colors" />
+                <DesktopAppIcon executable={app.executable} size={28} />
+                <div className="w-full min-w-0">
+                  <p className="text-sm font-medium text-zinc-100 truncate">{app.name}</p>
+                  <p className="text-[11px] font-mono text-zinc-500 truncate mt-0.5">
+                    {app.executable}
+                  </p>
                 </div>
-                <p className="text-sm font-semibold text-zinc-100 truncate w-full">{app.name}</p>
               </button>
               <button
                 type="button"
                 onClick={() => session.togglePinApp(app.id)}
                 aria-label={`Unpin ${app.name}`}
-                className="absolute top-2.5 right-9 opacity-0 group-hover:opacity-100 focus:opacity-100 w-7 h-7 rounded-lg bg-black/45 flex items-center justify-center text-zinc-400 hover:text-white transition-opacity"
+                className="absolute top-2.5 right-2.5 opacity-0 group-hover:opacity-100 focus:opacity-100 w-7 h-7 rounded-lg hover:bg-white/[0.08] flex items-center justify-center text-zinc-500 hover:text-zinc-200 transition-opacity"
               >
                 <PinOff className="w-3.5 h-3.5" />
               </button>
@@ -159,6 +142,28 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({ session }) =
           ))}
         </div>
       )}
+
+      <ActionSheet open={isSheetOpen} onClose={closeSheet} title="Add Desktop Shortcut">
+        <form onSubmit={handleAdd} className="space-y-3">
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Application name (e.g. Ableton Live)"
+            className="w-full h-11 px-3.5 rounded-xl bg-[#0B0B0E] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-white/20"
+          />
+          <input
+            type="text"
+            value={newExe}
+            onChange={(e) => setNewExe(e.target.value)}
+            placeholder="Executable (e.g. Live.exe)"
+            className="w-full h-11 px-3.5 rounded-xl bg-[#0B0B0E] text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-white/20"
+          />
+          <RustButton type="submit" variant="primary" size="lg" fullWidth>
+            Pin to Desktop Deck
+          </RustButton>
+        </form>
+      </ActionSheet>
     </div>
   );
 };

@@ -10,6 +10,7 @@ import {
 import type { RustySessionApi } from '../hooks/useRustySession';
 import { PremiumQrCode } from '../components/PremiumQrCode';
 import { RustButton } from '../components/RustButton';
+import { ActionSheet } from '../components/ActionSheet';
 
 interface ConnectHubViewProps {
   session: RustySessionApi;
@@ -23,7 +24,7 @@ interface ConnectHubViewProps {
 
 export const ConnectHubView: React.FC<ConnectHubViewProps> = ({ session, pwa }) => {
   const [copied, setCopied] = useState(false);
-  const [showDownloads, setShowDownloads] = useState(false);
+  const [downloadsOpen, setDownloadsOpen] = useState(false);
 
   const pairingUrl = session.buildPairingUrl('all');
   const peers = session.state?.peers ?? [];
@@ -41,103 +42,107 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({ session, pwa }) 
   };
 
   return (
-    <div className="min-h-[calc(100vh-120px)] flex flex-col items-center justify-center px-2 py-4">
-      <div className="w-full max-w-md flex flex-col items-center text-center">
-        {/* Soft Ambient Glow Behind Master QR */}
-        <div className="relative">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -inset-10 rounded-full bg-[#EA580C]/[0.14] blur-3xl"
-          />
-          <div className="relative">
-            <PremiumQrCode value={pairingUrl} size={252} />
-          </div>
-        </div>
+    <div className="min-h-[calc(100vh-110px)] flex flex-col items-center justify-center px-4 py-6">
+      <div className="w-full max-w-sm flex flex-col items-center text-center">
+        <PremiumQrCode value={pairingUrl} size={244} />
 
-        {/* Minimal Room Code & Live Link State */}
-        <div className="mt-7 flex items-center gap-3 text-xs text-zinc-400">
+        <div className="mt-6 flex items-center gap-2.5 text-xs text-zinc-400">
           <span className="font-mono font-semibold tracking-wider tabular-nums text-zinc-200">
             {session.roomId || '—'}
           </span>
           <span aria-hidden="true">·</span>
-          <span className={phonePeer ? 'text-[#FF8A3D] font-medium' : 'text-zinc-400'}>
+          <span>
             {phonePeer ? `${phonePeer.name} connected` : 'Scan with phone'}
           </span>
           {bridgePeer && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="text-[#FF8A3D] font-medium">Bridge live</span>
+              <span>Bridge active</span>
             </>
           )}
         </div>
 
-        {/* Minimal Action Row (Only Essential Controls) */}
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5 w-full">
-          <RustButton variant="glass" size="md" onClick={handleCopy}>
-            {copied ? <Check className="w-4 h-4 text-[#FF8A3D]" /> : <Copy className="w-4 h-4 text-[#FF8A3D]" />}
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+          <RustButton variant="secondary" size="md" onClick={handleCopy}>
+            {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
             {copied ? 'Copied' : 'Copy Link'}
           </RustButton>
 
           <RustButton
-            variant="glass"
+            variant="secondary"
             size="md"
             onClick={() => void session.regenerateRoom()}
           >
-            <RefreshCw className="w-4 h-4 text-zinc-300" />
+            <RefreshCw className="w-4 h-4" />
             New QR
           </RustButton>
 
-          {pwa.isInstallable && !pwa.isInstalled ? (
-            <RustButton variant="primary" size="md" onClick={() => void pwa.install()}>
-              <Download className="w-4 h-4" />
-              Install App
-            </RustButton>
-          ) : (
+          <RustButton
+            variant="primary"
+            size="md"
+            onClick={() => setDownloadsOpen(true)}
+          >
+            <Download className="w-4 h-4" />
+            Install &amp; Apps
+          </RustButton>
+        </div>
+      </div>
+
+      <ActionSheet
+        open={downloadsOpen}
+        onClose={() => setDownloadsOpen(false)}
+        title="Install & Companion Downloads"
+      >
+        <div className="space-y-2.5">
+          {pwa.isInstallable && !pwa.isInstalled && (
             <RustButton
               variant="primary"
-              size="md"
-              onClick={() => setShowDownloads((v) => !v)}
+              size="lg"
+              fullWidth
+              onClick={() => void pwa.install()}
             >
               <Download className="w-4 h-4" />
-              Apps &amp; Bridge
+              Install Browser App
             </RustButton>
           )}
+
+          <a
+            href={session.bridgeDownloadUrl}
+            download="ad-rusty-bridge.mjs"
+            className="btn-specular h-12 px-4 rounded-xl flex items-center justify-between text-xs font-medium text-zinc-100 transition-all"
+          >
+            <span className="flex items-center gap-2.5">
+              <Laptop className="w-4 h-4 text-zinc-400" />
+              Windows Local Bridge
+            </span>
+            <span className="font-mono text-[11px] text-zinc-500">.mjs</span>
+          </a>
+
+          <a
+            href={session.desktopLauncherUrl}
+            download="AD-Rusty-Desktop.bat"
+            className="btn-specular h-12 px-4 rounded-xl flex items-center justify-between text-xs font-medium text-zinc-100 transition-all"
+          >
+            <span className="flex items-center gap-2.5">
+              <Download className="w-4 h-4 text-zinc-400" />
+              Windows Desktop Launcher
+            </span>
+            <span className="font-mono text-[11px] text-zinc-500">.bat</span>
+          </a>
+
+          <a
+            href={session.androidPackUrl}
+            download="ad-rusty-android-apk-config.json"
+            className="btn-specular h-12 px-4 rounded-xl flex items-center justify-between text-xs font-medium text-zinc-100 transition-all"
+          >
+            <span className="flex items-center gap-2.5">
+              <Smartphone className="w-4 h-4 text-zinc-400" />
+              Android APK / TWA Pack
+            </span>
+            <span className="font-mono text-[11px] text-zinc-500">.json</span>
+          </a>
         </div>
-
-        {/* Clean Expandable Native Downloads Tray */}
-        {(showDownloads || (pwa.isInstallable && !pwa.isInstalled)) && (
-          <div className="mt-6 w-full rounded-2xl glass-panel p-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <a
-                href={session.bridgeDownloadUrl}
-                download="ad-rusty-bridge.mjs"
-                className="rust-corner-btn h-11 px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium text-zinc-100 whitespace-nowrap overflow-hidden transition-all"
-              >
-                <Laptop className="w-3.5 h-3.5 text-[#FF8A3D] shrink-0" />
-                <span className="truncate">Win Bridge</span>
-              </a>
-
-              <a
-                href={session.desktopLauncherUrl}
-                download="AD-Rusty-Desktop.bat"
-                className="rust-corner-btn h-11 px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium text-zinc-100 whitespace-nowrap overflow-hidden transition-all"
-              >
-                <Download className="w-3.5 h-3.5 text-[#FF8A3D] shrink-0" />
-                <span className="truncate">Desktop .bat</span>
-              </a>
-
-              <a
-                href={session.androidPackUrl}
-                download="ad-rusty-android-apk-config.json"
-                className="rust-corner-btn h-11 px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium text-zinc-100 whitespace-nowrap overflow-hidden transition-all"
-              >
-                <Smartphone className="w-3.5 h-3.5 text-[#FF8A3D] shrink-0" />
-                <span className="truncate">Android Pack</span>
-              </a>
-            </div>
-          </div>
-        )}
-      </div>
+      </ActionSheet>
     </div>
   );
 };

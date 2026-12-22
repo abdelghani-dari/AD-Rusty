@@ -1,20 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
-import { Camera, Download, KeyRound, ScanLine } from 'lucide-react';
+import { ArrowLeft, Camera, KeyRound, ScanLine } from 'lucide-react';
 import type { WorkspaceTabId } from '../types/rusty';
 import { BrandLogo } from './BrandLogo';
 import { RustButton } from './RustButton';
 
 interface MobileQrScannerProps {
   onPaired: (creds: { roomId: string; token: string; tab?: WorkspaceTabId }) => void;
-  canInstallPwa?: boolean;
-  onInstallPwa?: () => void;
+  onClose?: () => void;
+  promptHint?: string;
 }
 
 export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
   onPaired,
-  canInstallPwa,
-  onInstallPwa,
+  onClose,
+  promptHint,
 }) => {
   const [cameraState, setCameraState] = useState<'starting' | 'active' | 'denied'>('starting');
   const [showCodeEntry, setShowCodeEntry] = useState(false);
@@ -29,6 +29,7 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
     let active = true;
     let stream: MediaStream | null = null;
     let rafId = 0;
+    let lastDecodeTs = 0;
 
     async function startCamera() {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -37,7 +38,11 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
       }
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
           audio: false,
         });
         if (!active) {
@@ -51,34 +56,42 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
         }
         setCameraState('active');
 
-        const scanFrame = () => {
+        const scanFrame = (now: number) => {
           if (!active) return;
-          const v = videoRef.current;
-          const c = canvasRef.current;
-          if (v && c && v.readyState === v.HAVE_ENOUGH_DATA && v.videoWidth > 0) {
-            c.width = v.videoWidth;
-            c.height = v.videoHeight;
-            const ctx = c.getContext('2d', { willReadFrequently: true });
-            if (ctx) {
-              ctx.drawImage(v, 0, 0, c.width, c.height);
-              const img = ctx.getImageData(0, 0, c.width, c.height);
-              const result = jsQR(img.data, img.width, img.height, {
-                inversionAttempts: 'dontInvert',
-              });
-              if (result?.data) {
-                try {
-                  const parsed = new URL(result.data);
-                  const room = (parsed.searchParams.get('room') || '').toUpperCase();
-                  const token = parsed.searchParams.get('token') || '';
-                  const tab = (parsed.searchParams.get('tab') as WorkspaceTabId) || 'drop';
-                  if (room && token) {
-                    active = false;
-                    stream?.getTracks().forEach((t) => t.stop());
-                    onPaired({ roomId: room, token, tab });
-                    return;
+          if (now - lastDecodeTs >= 90) {
+            lastDecodeTs = now;
+            const v = videoRef.current;
+            const c = canvasRef.current;
+            if (v && c && v.readyState >= v.HAVE_CURRENT_DATA && v.videoWidth > 0) {
+              // Downscale ultra-high-res phone feeds to max 720px for crisp, instant jsQR decoding
+              const maxDim = 720;
+              const scale = Math.min(1, maxDim / Math.max(v.videoWidth, v.videoHeight));
+              const w = Math.max(1, Math.round(v.videoWidth * scale));
+              const h = Math.max(1, Math.round(v.videoHeight * scale));
+              c.width = w;
+              c.height = h;
+              const ctx = c.getContext('2d', { willReadFrequently: true });
+              if (ctx) {
+                ctx.drawImage(v, 0, 0, w, h);
+                const img = ctx.getImageData(0, 0, w, h);
+                const result = jsQR(img.data, img.width, img.height, {
+                  inversionAttempts: 'attemptBoth',
+                });
+                if (result?.data) {
+                  try {
+                    const parsed = new URL(result.data);
+                    const room = (parsed.searchParams.get('room') || '').toUpperCase();
+                    const token = parsed.searchParams.get('token') || '';
+                    const tab = (parsed.searchParams.get('tab') as WorkspaceTabId) || undefined;
+                    if (room && token) {
+                      active = false;
+                      stream?.getTracks().forEach((t) => t.stop());
+                      onPaired({ roomId: room, token, tab });
+                      return;
+                    }
+                  } catch {
+                    // Ignore non-pairing QR payloads and keep scanning
                   }
-                } catch {
-                  // Not a valid pairing URL; continue scanning
                 }
               }
             }
@@ -119,7 +132,7 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
         return;
       }
       const data = (await res.json()) as { roomId: string; token: string };
-      onPaired({ roomId: data.roomId, token: data.token, tab: 'drop' });
+      onPaired({ roomId: data.roomId, token: data.token });
     } catch {
       setCodeError('Unable to connect.');
       setJoining(false);
@@ -127,106 +140,120 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#08080A] rust-ambient-bg text-zinc-100 flex flex-col justify-between p-5 safe-area-inset">
-      {/* Minimal Top Brand */}
-      <header className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <BrandLogo size={32} />
-          <span className="font-display font-bold text-base tracking-tight text-white">
-            AD Rusty
-          </span>
-        </div>
-
-        {canInstallPwa && onInstallPwa && (
-          <RustButton variant="glass" size="sm" onClick={onInstallPwa}>
-            <Download className="w-3.5 h-3.5 text-[#FF8A3D]" />
-            Install
-          </RustButton>
-        )}
-      </header>
-
-      {/* Center Live Camera QR Viewfinder */}
-      <main className="my-auto py-6 flex flex-col items-center justify-center w-full max-w-sm mx-auto">
-        <div className="relative w-full aspect-square max-w-[300px] rounded-3xl overflow-hidden glass-panel flex items-center justify-center">
-          <video
-            ref={videoRef}
-            playsInline
-            muted
-            className={`w-full h-full object-cover ${cameraState === 'active' ? 'block' : 'hidden'}`}
-          />
-          <canvas ref={canvasRef} className="hidden" />
-
-          {/* Brilliant Dark-Orange Corner Scanner Reticle */}
-          <div aria-hidden="true" className="pointer-events-none absolute inset-6">
-            <span className="absolute top-0 left-0 w-9 h-9 rounded-tl-2xl border-t-[2.5px] border-l-[2.5px] border-[#FF7A33] shadow-[0_0_16px_rgba(255,122,51,0.5)]" />
-            <span className="absolute top-0 right-0 w-9 h-9 rounded-tr-2xl border-t-[2.5px] border-r-[2.5px] border-[#EA580C]" />
-            <span className="absolute bottom-0 left-0 w-9 h-9 rounded-bl-2xl border-b-[2.5px] border-l-[2.5px] border-[#EA580C]" />
-            <span className="absolute bottom-0 right-0 w-9 h-9 rounded-br-2xl border-b-[2.5px] border-r-[2.5px] border-[#9A3412]" />
-          </div>
-
-          {cameraState !== 'active' && (
-            <div className="px-6 text-center flex flex-col items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-[#EA580C]/15 flex items-center justify-center text-[#FF8A3D]">
-                {cameraState === 'starting' ? (
-                  <ScanLine className="w-5 h-5" />
-                ) : (
-                  <Camera className="w-5 h-5" />
-                )}
-              </div>
-              <p className="text-sm font-medium text-zinc-200">
-                {cameraState === 'starting'
-                  ? 'Opening camera...'
-                  : 'Camera unavailable'}
-              </p>
-              {cameraState === 'denied' && (
-                <RustButton
-                  variant="primary"
-                  size="sm"
-                  onClick={() => setShowCodeEntry(true)}
-                >
-                  Enter PC Code
-                </RustButton>
-              )}
+    <div className="fixed inset-0 z-50 h-dvh w-full bg-[#09090B] text-zinc-100 flex flex-col justify-between">
+      {/* Slim Top Navbar */}
+      <header className="h-[54px] px-3 bg-[#0C0C0F] border-b border-white/[0.06] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2">
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Back"
+              className="w-9 h-9 rounded-full hover:bg-white/[0.06] text-zinc-200 flex items-center justify-center transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          ) : (
+            <div className="pl-1">
+              <BrandLogo size={28} />
             </div>
           )}
+          <span className="text-sm font-semibold text-white">Scan PC QR</span>
         </div>
 
-        <h1 className="mt-6 text-lg font-semibold text-white text-center">
-          Scan PC QR Code
-        </h1>
+        <button
+          type="button"
+          onClick={() => setShowCodeEntry((v) => !v)}
+          className="h-8 px-3 rounded-lg btn-specular text-xs font-medium text-zinc-200 flex items-center gap-1.5"
+        >
+          <KeyRound className="w-3.5 h-3.5 text-zinc-400" />
+          {showCodeEntry ? 'Camera' : 'Code'}
+        </button>
+      </header>
 
-        {showCodeEntry ? (
-          <form onSubmit={handleJoinCode} className="mt-5 w-full space-y-2.5">
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={roomCode}
-                onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                placeholder="PC Room Code"
-                autoComplete="off"
-                className="flex-1 min-w-0 h-11 px-4 rounded-xl bg-white/[0.05] text-sm font-mono tracking-wider text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-[#FF7A33]/60"
+      {/* Center Live Viewfinder or Code Entry */}
+      <main className="flex-1 flex flex-col items-center justify-center px-5 py-6">
+        {!showCodeEntry ? (
+          <>
+            <div className="relative w-full max-w-[300px] aspect-square rounded-2xl overflow-hidden bg-[#111114] border border-white/[0.08] flex items-center justify-center">
+              <video
+                ref={videoRef}
+                playsInline
+                muted
+                className={`w-full h-full object-cover ${cameraState === 'active' ? 'block' : 'hidden'}`}
               />
-              <RustButton type="submit" variant="primary" size="md" disabled={joining || !roomCode.trim()}>
-                Link
-              </RustButton>
+              <canvas ref={canvasRef} className="hidden" />
+
+              {/* Clean Minimal White Scan Frame */}
+              <div aria-hidden="true" className="pointer-events-none absolute inset-7">
+                <span className="absolute top-0 left-0 w-7 h-7 rounded-tl-xl border-t-2 border-l-2 border-white/85" />
+                <span className="absolute top-0 right-0 w-7 h-7 rounded-tr-xl border-t-2 border-r-2 border-white/85" />
+                <span className="absolute bottom-0 left-0 w-7 h-7 rounded-bl-xl border-b-2 border-l-2 border-white/85" />
+                <span className="absolute bottom-0 right-0 w-7 h-7 rounded-br-xl border-b-2 border-r-2 border-white/85" />
+              </div>
+
+              {cameraState !== 'active' && (
+                <div className="px-6 text-center flex flex-col items-center gap-3">
+                  {cameraState === 'starting' ? (
+                    <ScanLine className="w-7 h-7 text-zinc-400" strokeWidth={1.6} />
+                  ) : (
+                    <Camera className="w-7 h-7 text-zinc-400" strokeWidth={1.6} />
+                  )}
+                  <p className="text-xs text-zinc-400">
+                    {cameraState === 'starting'
+                      ? 'Starting camera...'
+                      : 'Camera unavailable'}
+                  </p>
+                  {cameraState === 'denied' && (
+                    <RustButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => setShowCodeEntry(true)}
+                    >
+                      Enter PC Code
+                    </RustButton>
+                  )}
+                </div>
+              )}
             </div>
-            {codeError && <p className="text-xs text-red-400 text-center">{codeError}</p>}
-          </form>
+
+            <p className="mt-5 text-sm font-medium text-white text-center">
+              {promptHint || 'Point at the QR code on your PC'}
+            </p>
+            <p className="mt-1 text-xs text-zinc-500 text-center">
+              Links over local Wi-Fi instantly
+            </p>
+          </>
         ) : (
-          <div className="mt-5">
+          <form onSubmit={handleJoinCode} className="w-full max-w-xs space-y-3">
+            <div className="text-center mb-4">
+              <p className="text-sm font-semibold text-white">Enter PC Room Code</p>
+              <p className="text-xs text-zinc-500 mt-1">Shown below the QR code on your desktop</p>
+            </div>
+            <input
+              type="text"
+              value={roomCode}
+              onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+              placeholder="e.g. A7K9P2"
+              autoComplete="off"
+              autoFocus
+              className="w-full h-12 px-4 rounded-xl bg-[#111114] border border-white/[0.08] text-center text-base font-mono tracking-[0.2em] text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/25"
+            />
+            {codeError && <p className="text-xs text-red-400 text-center">{codeError}</p>}
             <RustButton
-              variant="glass"
-              size="md"
-              onClick={() => setShowCodeEntry(true)}
+              type="submit"
+              variant="primary"
+              size="lg"
+              fullWidth
+              disabled={joining || !roomCode.trim()}
             >
-              <KeyRound className="w-4 h-4 text-[#FF8A3D]" />
-              Enter Room Code
+              {joining ? 'Linking...' : 'Link PC'}
             </RustButton>
-          </div>
+          </form>
         )}
       </main>
 
-      <div className="h-4" />
+      <div className="h-4 shrink-0" />
     </div>
   );
 };

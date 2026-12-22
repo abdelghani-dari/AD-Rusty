@@ -70,10 +70,10 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ session, selfRole }) =
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       <div className="flex items-center justify-between gap-3">
-        <span className="text-xs font-mono tabular-nums text-zinc-400">
-          {photos.length} photos
+        <span className="text-xs font-mono tabular-nums text-zinc-500">
+          {photos.length} {photos.length === 1 ? 'photo' : 'photos'}
         </span>
-        <>
+        <div>
           <input
             ref={fileRef}
             type="file"
@@ -89,37 +89,36 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ session, selfRole }) =
             <Upload className="w-3.5 h-3.5" />
             {selfRole === 'mobile' ? 'Share Photos' : 'Add Photos'}
           </RustButton>
-        </>
+        </div>
       </div>
 
-      {/* Pure Borderless Photo Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {photos.map((photo, idx) => (
           <div
             key={photo.id}
-            className="group relative aspect-[4/3] rounded-2xl overflow-hidden bg-white/[0.03]"
+            className="group relative aspect-[4/3] rounded-2xl overflow-hidden bg-[#111114]"
           >
             <button
               type="button"
               onClick={() => setLightboxIdx(idx)}
-              className="w-full h-full block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7A33]"
+              className="w-full h-full block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]"
             >
               <img
                 src={photo.url}
                 alt={photo.name}
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
               />
             </button>
 
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/75 via-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-between gap-2">
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/80 via-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-between gap-2">
               <span className="text-[11px] text-white truncate">{photo.name}</span>
               <div className="pointer-events-auto flex items-center gap-1 shrink-0">
                 <a
                   href={photo.url}
                   download={photo.name}
                   aria-label={`Download ${photo.name}`}
-                  className="w-7 h-7 rounded-lg bg-black/50 hover:bg-[#EA580C] text-white flex items-center justify-center transition-colors"
+                  className="w-7 h-7 rounded-lg bg-black/60 hover:bg-[#EA580C] text-white flex items-center justify-center transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
                 </a>
@@ -127,7 +126,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ session, selfRole }) =
                   type="button"
                   onClick={() => session.removeGalleryPhoto(photo.id)}
                   aria-label={`Remove ${photo.name}`}
-                  className="w-7 h-7 rounded-lg bg-black/50 hover:bg-red-500/80 text-white flex items-center justify-center transition-colors"
+                  className="w-7 h-7 rounded-lg bg-black/60 hover:bg-red-500/80 text-white flex items-center justify-center transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -139,7 +138,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ session, selfRole }) =
 
       {activePhoto && lightboxIdx !== null && (
         <div
-          className="fixed inset-0 z-50 bg-black/92 backdrop-blur-xl flex flex-col justify-between p-4 sm:p-6"
+          className="fixed inset-0 z-50 bg-black/94 flex flex-col justify-between p-4 sm:p-6 animate-backdrop"
           onClick={() => setLightboxIdx(null)}
         >
           <div className="flex items-center justify-between gap-3" onClick={(e) => e.stopPropagation()}>
@@ -148,7 +147,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ session, selfRole }) =
               <a
                 href={activePhoto.url}
                 download={activePhoto.name}
-                className="h-9 px-3.5 rounded-xl bg-gradient-to-r from-[#FF6B2B] to-[#EA580C] text-xs font-semibold text-white flex items-center gap-1.5"
+                className="btn-primary-rust h-9 px-3.5 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />
                 Save
@@ -157,7 +156,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ session, selfRole }) =
                 type="button"
                 onClick={() => setLightboxIdx(null)}
                 aria-label="Close"
-                className="w-9 h-9 rounded-xl bg-white/10 text-white flex items-center justify-center"
+                className="w-9 h-9 rounded-xl btn-specular text-white flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -172,7 +171,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ session, selfRole }) =
               type="button"
               onClick={() => setLightboxIdx((lightboxIdx - 1 + photos.length) % photos.length)}
               aria-label="Previous"
-              className="absolute left-2 w-10 h-10 rounded-full bg-black/60 text-white flex items-center justify-center"
+              className="absolute left-2 w-10 h-10 rounded-full bg-black/70 hover:bg-black text-white flex items-center justify-center transition-colors"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
@@ -181,14 +180,14 @@ export const GalleryView: React.FC<GalleryViewProps> = ({ session, selfRole }) =
               src={activePhoto.url}
               alt={activePhoto.name}
               referrerPolicy="no-referrer"
-              className="max-h-[78vh] max-w-[86vw] rounded-2xl object-contain"
+              className="max-h-[78vh] max-w-[86vw] rounded-xl object-contain"
             />
 
             <button
               type="button"
               onClick={() => setLightboxIdx((lightboxIdx + 1) % photos.length)}
               aria-label="Next"
-              className="absolute right-2 w-10 h-10 rounded-full bg-black/60 text-white flex items-center justify-center"
+              className="absolute right-2 w-10 h-10 rounded-full bg-black/70 hover:bg-black text-white flex items-center justify-center transition-colors"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
