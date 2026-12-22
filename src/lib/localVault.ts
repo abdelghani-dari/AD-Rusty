@@ -57,6 +57,25 @@ export async function loadLocalMessages(): Promise<ChatMessage[]> {
   });
 }
 
+export async function deleteLocalMessages(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const db = await openVault();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_MESSAGES, 'readwrite');
+      const store = tx.objectStore(STORE_MESSAGES);
+      for (const id of ids) {
+        store.delete(id);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export async function clearLocalMessages(): Promise<void> {
   const db = await openVault();
   if (!db) return;

@@ -1,0 +1,11 @@
+{
+  "appId": "com.adrusty.companion",
+  "appName": "AD Rusty",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#09090B"
+  }
+}

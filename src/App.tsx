@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MoreHorizontal, QrCode, WifiOff } from 'lucide-react';
+import { QrCode, WifiOff } from 'lucide-react';
 import { useRustySession } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import type { WorkspaceTabId } from './types/rusty';
-import { HoverSidebar, WORKSPACE_TABS } from './components/HoverSidebar';
+import { ALL_TAB_LABELS, HoverSidebar } from './components/HoverSidebar';
 import { TabQrPopover } from './components/TabQrPopover';
 import { PcLockOverlay } from './components/PcLockOverlay';
 import { MobileCompanionShell, type MobileToolId } from './components/MobileCompanionShell';
+import { LaunchOnboarding } from './components/LaunchOnboarding';
+import { ModernMenuIcon } from './components/CustomIcons';
+import { AmbientGlowBackdrop } from './components/GlassToolCard';
 import { ConnectHubView } from './views/ConnectHubView';
 import { DropChatView } from './views/DropChatView';
+import { ClipboardView } from './views/ClipboardView';
 import { TouchpadView } from './views/TouchpadView';
 import { AudioMixerView } from './views/AudioMixerView';
 import { AppsLauncherView } from './views/AppsLauncherView';
@@ -17,12 +21,15 @@ import { VideoPipView } from './views/VideoPipView';
 import { PhoneMirrorView } from './views/PhoneMirrorView';
 import { GalleryView } from './views/GalleryView';
 import { ProximityLockView } from './views/ProximityLockView';
+import { SettingsView } from './views/SettingsView';
 
 const MOBILE_PAIR_STORAGE_KEY = 'ad_rusty_mobile_pair_v1';
+const DESKTOP_TAB_STORAGE_KEY = 'ad_rusty_desktop_active_tab_v1';
 
 const VALID_TABS: WorkspaceTabId[] = [
   'connect',
   'drop',
+  'clipboard',
   'touchpad',
   'audio',
   'apps',
@@ -31,6 +38,7 @@ const VALID_TABS: WorkspaceTabId[] = [
   'mirror',
   'gallery',
   'lock',
+  'settings',
 ];
 
 function parseLaunchParams() {
@@ -41,6 +49,16 @@ function parseLaunchParams() {
   const rawTab = params.get('tab') as WorkspaceTabId | null;
   const tab: WorkspaceTabId | null = rawTab && VALID_TABS.includes(rawTab) ? rawTab : null;
   return { explicitMobile, roomId, token, tab };
+}
+
+function readSavedDesktopTab(): WorkspaceTabId {
+  try {
+    const saved = sessionStorage.getItem(DESKTOP_TAB_STORAGE_KEY) as WorkspaceTabId | null;
+    if (saved && VALID_TABS.includes(saved)) return saved;
+  } catch {
+    // Ignore
+  }
+  return 'connect';
 }
 
 function useIsMobileViewport() {
@@ -62,6 +80,7 @@ export default function App() {
   const launch = useMemo(() => parseLaunchParams(), []);
   const isMobileViewport = useIsMobileViewport();
   const isOnline = useOnlineStatus();
+  const [replayTutorial, setReplayTutorial] = useState(false);
 
   const [mobilePair, setMobilePair] = useState<{
     roomId: string;
@@ -104,55 +123,76 @@ export default function App() {
 
   const shouldUseMobileFlow = launch.explicitMobile || isMobileViewport;
 
-  if (shouldUseMobileFlow) {
-    return (
-      <>
-        <MobileCompanionShell
-          pair={mobilePair ? { roomId: mobilePair.roomId, token: mobilePair.token } : null}
-          initialTool={mobilePair?.initialTool ?? null}
-          onPaired={handleMobilePaired}
-          onClearPair={handleClearPair}
-        />
-        {!isOnline && (
-          <div className="fixed bottom-20 left-4 z-50 flex items-center gap-2 rounded-xl bg-[#EA580C] px-3 py-1.5 text-xs font-medium text-white shadow-lg">
-            <WifiOff className="w-3.5 h-3.5" />
-            Offline
-          </div>
-        )}
-      </>
-    );
-  }
+  return (
+    <>
+      <LaunchOnboarding
+        forceWalkthrough={replayTutorial}
+        onWalkthroughFinished={() => setReplayTutorial(false)}
+      />
 
-  return <DesktopWorkspace initialTab={launch.tab || 'connect'} isOnline={isOnline} />;
+      {shouldUseMobileFlow ? (
+        <>
+          <MobileCompanionShell
+            pair={mobilePair ? { roomId: mobilePair.roomId, token: mobilePair.token } : null}
+            initialTool={mobilePair?.initialTool ?? null}
+            onPaired={handleMobilePaired}
+            onClearPair={handleClearPair}
+            onReplayWalkthrough={() => setReplayTutorial(true)}
+          />
+          {!isOnline && (
+            <div className="fixed bottom-20 left-4 z-50 flex items-center gap-2 rounded-xl bg-[#EA580C] px-3 py-1.5 text-xs font-medium text-white shadow-lg">
+              <WifiOff className="w-3.5 h-3.5" />
+              Offline
+            </div>
+          )}
+        </>
+      ) : (
+        <DesktopWorkspace
+          initialTab={launch.tab || readSavedDesktopTab()}
+          isOnline={isOnline}
+          onReplayWalkthrough={() => setReplayTutorial(true)}
+        />
+      )}
+    </>
+  );
 }
 
-const DesktopWorkspace: React.FC<{ initialTab: WorkspaceTabId; isOnline: boolean }> = ({
-  initialTab,
-  isOnline,
-}) => {
-  const [activeTab, setActiveTab] = useState<WorkspaceTabId>(initialTab);
+const DesktopWorkspace: React.FC<{
+  initialTab: WorkspaceTabId;
+  isOnline: boolean;
+  onReplayWalkthrough: () => void;
+}> = ({ initialTab, isOnline, onReplayWalkthrough }) => {
+  const [activeTab, setActiveTabState] = useState<WorkspaceTabId>(initialTab);
   const [qrOpen, setQrOpen] = useState(false);
   const [toolSheetOpen, setToolSheetOpen] = useState(false);
 
   const session = useRustySession('pc');
   const pwa = usePWAInstall();
 
+  const setActiveTab = (tab: WorkspaceTabId) => {
+    setActiveTabState(tab);
+    setQrOpen(false);
+    setToolSheetOpen(false);
+    try {
+      sessionStorage.setItem(DESKTOP_TAB_STORAGE_KEY, tab);
+    } catch {
+      // Ignore
+    }
+  };
+
   const peers = session.state?.peers ?? [];
   const remotePeer = peers.find((p) => p.role === 'mobile');
-  const currentTabMeta = WORKSPACE_TABS.find((t) => t.id === activeTab) || WORKSPACE_TABS[0];
   const isFullBleedMessages = activeTab === 'drop';
   const hasToolSheet = activeTab === 'touchpad' || activeTab === 'apps';
 
   return (
-    <div className="min-h-screen bg-[#09090B] text-zinc-100 flex overflow-x-hidden">
+    <div className="relative min-h-screen bg-[#08080C] text-zinc-100 flex overflow-x-hidden">
+      <AmbientGlowBackdrop />
+
       {/* Hover-Expand Matte Sidebar */}
       <HoverSidebar
         activeTab={activeTab}
-        onSelectTab={(tab) => {
-          setActiveTab(tab);
-          setQrOpen(false);
-          setToolSheetOpen(false);
-        }}
+        onSelectTab={setActiveTab}
         remotePeer={remotePeer}
         canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
         onInstallPwa={() => void pwa.install()}
@@ -160,7 +200,7 @@ const DesktopWorkspace: React.FC<{ initialTab: WorkspaceTabId; isOnline: boolean
 
       {/* Main Canvas */}
       {isFullBleedMessages ? (
-        <div className="flex-1 pl-[68px] h-screen min-w-0 flex flex-col">
+        <div className="relative z-10 flex-1 pl-[60px] h-screen min-w-0 flex flex-col">
           <DropChatView
             session={session}
             selfRole="pc"
@@ -168,11 +208,11 @@ const DesktopWorkspace: React.FC<{ initialTab: WorkspaceTabId; isOnline: boolean
           />
         </div>
       ) : (
-        <div className="flex-1 pl-[68px] flex flex-col min-w-0">
+        <div className="relative z-10 flex-1 pl-[60px] flex flex-col min-w-0">
           {/* Ultra-Minimal Desktop Header */}
-          <header className="sticky top-0 z-30 h-[58px] px-7 bg-[#09090B]/95 border-b border-white/[0.05] flex items-center justify-between gap-4">
+          <header className="sticky top-0 z-30 h-[56px] px-7 bg-[#08080C]/80 backdrop-blur-md border-b border-white/[0.05] flex items-center justify-between gap-4">
             <h1 className="text-[15px] font-semibold text-white tracking-tight truncate">
-              {currentTabMeta.label}
+              {ALL_TAB_LABELS[activeTab]}
             </h1>
 
             <div className="flex items-center gap-2">
@@ -180,13 +220,13 @@ const DesktopWorkspace: React.FC<{ initialTab: WorkspaceTabId; isOnline: boolean
                 <button
                   type="button"
                   onClick={() => setToolSheetOpen(true)}
-                  aria-label="Options"
+                  aria-label="Menu"
                   className="btn-specular w-9 h-9 rounded-xl flex items-center justify-center text-zinc-300"
                 >
-                  <MoreHorizontal className="w-4 h-4" />
+                  <ModernMenuIcon className="w-[18px] h-[18px]" />
                 </button>
               )}
-              {activeTab !== 'connect' && (
+              {activeTab !== 'connect' && activeTab !== 'settings' && (
                 <button
                   type="button"
                   onClick={() => setQrOpen((v) => !v)}
@@ -201,7 +241,15 @@ const DesktopWorkspace: React.FC<{ initialTab: WorkspaceTabId; isOnline: boolean
 
           {/* Single-Purpose Minimalist Workspace */}
           <main className="flex-1 px-7 py-6">
-            {activeTab === 'connect' && <ConnectHubView session={session} pwa={pwa} />}
+            {activeTab === 'connect' && (
+              <ConnectHubView
+                session={session}
+                pwa={pwa}
+                onOpenSettings={() => setActiveTab('settings')}
+                onSelectTab={setActiveTab}
+              />
+            )}
+            {activeTab === 'clipboard' && <ClipboardView session={session} selfRole="pc" />}
             {activeTab === 'touchpad' && (
               <TouchpadView
                 session={session}
@@ -222,6 +270,14 @@ const DesktopWorkspace: React.FC<{ initialTab: WorkspaceTabId; isOnline: boolean
             {activeTab === 'mirror' && <PhoneMirrorView session={session} selfRole="pc" />}
             {activeTab === 'gallery' && <GalleryView session={session} selfRole="pc" />}
             {activeTab === 'lock' && <ProximityLockView session={session} />}
+            {activeTab === 'settings' && (
+              <SettingsView
+                session={session}
+                selfRole="pc"
+                pwa={pwa}
+                onReplayWalkthrough={onReplayWalkthrough}
+              />
+            )}
           </main>
         </div>
       )}

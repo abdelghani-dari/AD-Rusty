@@ -9,7 +9,9 @@ import type {
   AudioChannel,
   AudioDevice,
   ChatMessage,
+  ClipboardEntry,
   DesktopAppItem,
+  EncryptedEnvelope,
   GalleryPhoto,
   MacroItem,
   PcProcess,
@@ -26,11 +28,21 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 interface ConnectedClient {
   ws: WebSocket;
   peer: RoomPeer;
+  publicJwk?: Record<string, unknown>;
+}
+
+interface PinGrant {
+  grant: string;
+  expiresAt: number;
 }
 
 interface ActiveRoom {
   roomId: string;
   token: string;
+  pinSalt: string;
+  pinHash: string;
+  pinAttempts: number[];
+  pinGrants: Map<string, PinGrant>;
   createdAt: number;
   lastActivityAt: number;
   clients: Map<string, ConnectedClient>;
@@ -38,8 +50,9 @@ interface ActiveRoom {
 }
 
 const rooms = new Map<string, ActiveRoom>();
-const MAX_ROOM_MESSAGES = 60;
-const MAX_ROOM_GALLERY = 48;
+const MAX_ROOM_MESSAGES = 80;
+const MAX_ROOM_CLIPBOARD = 40;
+const MAX_ROOM_GALLERY = 60;
 const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
 
 function safeTokenCompare(expected: string, provided: string): boolean {
@@ -48,6 +61,35 @@ function safeTokenCompare(expected: string, provided: string): boolean {
   const b = Buffer.from(provided, 'utf8');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+function hashPin(pin: string, salt: string): string {
+  return crypto.scryptSync(pin, salt, 32).toString('hex');
+}
+
+function generateSixDigitPin(): string {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+function verifyPinAgainstRoom(room: ActiveRoom, pin: string): boolean {
+  const normalized = pin.trim();
+  if (!/^\d{4,12}$/.test(normalized)) return false;
+  const candidate = hashPin(normalized, room.pinSalt);
+  return safeTokenCompare(room.pinHash, candidate);
+}
+
+function isEnvelopeValid(env: unknown): env is EncryptedEnvelope {
+  if (!env || typeof env !== 'object') return false;
+  const e = env as Record<string, unknown>;
+  return (
+    e.v === 1 &&
+    typeof e.iv === 'string' &&
+    e.iv.length >= 12 &&
+    e.iv.length <= 64 &&
+    typeof e.ct === 'string' &&
+    e.ct.length >= 8 &&
+    (e.mode === 'ecdh' || e.mode === 'room')
+  );
 }
 
 function createInitialChannels(): AudioChannel[] {
@@ -132,6 +174,8 @@ function createInitialGallery(): GalleryPhoto[] {
       height: 1200,
       capturedAt: now - 3600_000 * 5,
       source: 'sample',
+      deviceSource: 'phone',
+      folder: 'Camera',
     },
     {
       id: 'sample-arch',
@@ -142,6 +186,8 @@ function createInitialGallery(): GalleryPhoto[] {
       height: 1200,
       capturedAt: now - 3600_000 * 14,
       source: 'sample',
+      deviceSource: 'phone',
+      folder: 'Screenshots',
     },
     {
       id: 'sample-mixer',
@@ -152,18 +198,27 @@ function createInitialGallery(): GalleryPhoto[] {
       height: 1200,
       capturedAt: now - 3600_000 * 28,
       source: 'sample',
+      deviceSource: 'pc',
+      folder: 'Downloads',
     },
   ];
 }
 
-function createRoom(): ActiveRoom {
+function createRoom(): { room: ActiveRoom; initialPin: string } {
   const roomId = crypto.randomBytes(5).toString('hex').toUpperCase();
-  const token = crypto.randomBytes(14).toString('base64url');
+  const token = crypto.randomBytes(16).toString('base64url');
+  const initialPin = generateSixDigitPin();
+  const pinSalt = crypto.randomBytes(16).toString('hex');
+  const pinHash = hashPin(initialPin, pinSalt);
   const now = Date.now();
 
   const room: ActiveRoom = {
     roomId,
     token,
+    pinSalt,
+    pinHash,
+    pinAttempts: [],
+    pinGrants: new Map(),
     createdAt: now,
     lastActivityAt: now,
     clients: new Map(),
@@ -175,6 +230,14 @@ function createRoom(): ActiveRoom {
         text: '',
         updatedBy: null,
         updatedAt: now,
+        liveSyncEnabled: true,
+        entries: [],
+      },
+      security: {
+        requirePin: true,
+        disconnectOnExit: true,
+        mutualDisconnect: true,
+        pinConfigured: true,
       },
       audio: {
         masterVolume: 78,
@@ -203,7 +266,7 @@ function createRoom(): ActiveRoom {
   };
 
   rooms.set(roomId, room);
-  return room;
+  return { room, initialPin };
 }
 
 function syncRoomPeers(room: ActiveRoom) {
@@ -220,25 +283,31 @@ function broadcast(room: ActiveRoom, payload: Record<string, unknown>, excludeCl
   }
 }
 
+function triggerMutualDisconnect(room: ActiveRoom, actorName: string, excludeClientId?: string) {
+  const payload = JSON.stringify({
+    type: 'session:mutual_disconnect',
+    actor: actorName,
+  });
+  for (const [id, client] of room.clients.entries()) {
+    if (excludeClientId && id === excludeClientId) continue;
+    if (client.ws.readyState === WebSocket.OPEN) {
+      try {
+        client.ws.send(payload);
+        client.ws.close(4010, 'Disconnected by paired device');
+      } catch {
+        // Ignore closing errors
+      }
+    }
+  }
+}
+
 function buildWindowsBridgeScript(origin: string, roomId: string, token: string): string {
-  // Strictly sanitize values interpolated into the downloadable script
   const safeOrigin = /^https?:\/\/[a-zA-Z0-9.:_-]+$/.test(origin) ? origin : 'http://localhost:3000';
-  const wsUrl = safeOrigin.replace(/^http/i, 'ws') + `/ws?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}&role=bridge&name=${encodeURIComponent('Windows Bridge')}`;
+  const wsUrl =
+    safeOrigin.replace(/^http/i, 'ws') +
+    `/ws?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}&role=bridge&name=${encodeURIComponent('Windows Bridge')}`;
 
   return `#!/usr/bin/env node
-/**
- * AD Rusty — Local Windows Bridge Agent
- * Connects your Windows PC directly to your paired AD Rusty session for:
- *  - Real Windows process list & safe termination (tasklist / taskkill)
- *  - Direct desktop app launching
- *  - Local Downloads\\AD-Rusty zero-cloud file drop saving
- *  - Native Windows workstation lock (Proximity Auto-Lock)
- *  - One-click wireless scrcpy + sndcpy phone mirror launch
- *
- * Requirements: Node.js 22+ (built-in WebSocket) or 'npm i ws' on Node 18/20.
- * Run: node ad-rusty-bridge.mjs
- */
-
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -263,10 +332,7 @@ const ALLOWED_APPS = new Map([
 
 function readWindowsProcesses() {
   return new Promise((resolve) => {
-    if (process.platform !== 'win32') {
-      resolve([]);
-      return;
-    }
+    if (process.platform !== 'win32') return resolve([]);
     execFile('tasklist', ['/FO', 'CSV', '/NH'], { timeout: 4000 }, (err, stdout) => {
       if (err || !stdout) return resolve([]);
       const rows = stdout.trim().split(/\\r?\\n/).slice(0, 28);
@@ -292,25 +358,12 @@ function readWindowsProcesses() {
   });
 }
 
-function saveDroppedFile(attachment) {
-  if (!attachment || typeof attachment.name !== 'string' || typeof attachment.dataUrl !== 'string') return;
-  const safeName = path.basename(attachment.name).replace(/[^a-zA-Z0-9._-]/g, '_');
-  const targetPath = path.resolve(DROP_DIR, Date.now() + '_' + safeName);
-  if (!targetPath.startsWith(DROP_DIR + path.sep)) return;
-  const commaIdx = attachment.dataUrl.indexOf(',');
-  if (commaIdx === -1) return;
-  const buffer = Buffer.from(attachment.dataUrl.slice(commaIdx + 1), 'base64');
-  fs.writeFileSync(targetPath, buffer);
-  console.log('[AD Rusty Bridge] Saved local file ->', targetPath);
-}
-
 async function connect() {
   const WSImpl = globalThis.WebSocket || (await import('ws')).default;
   const ws = new WSImpl(WS_URL);
 
   ws.addEventListener('open', async () => {
     console.log('[AD Rusty Bridge] Connected to Windows Host Room.');
-    console.log('[AD Rusty Bridge] Local Drop Folder:', DROP_DIR);
     const procs = await readWindowsProcesses();
     if (procs.length > 0) {
       ws.send(JSON.stringify({ type: 'process:sync', processes: procs }));
@@ -324,41 +377,34 @@ async function connect() {
         const mapped = ALLOWED_APPS.get(msg.executable);
         if (mapped && process.platform === 'win32') {
           execFile('cmd.exe', ['/c', 'start', '', mapped], { windowsHide: true }, () => {});
-          console.log('[AD Rusty Bridge] Launched app:', mapped);
         }
       } else if (msg.type === 'process:killed' && Number.isInteger(msg.pid) && msg.pid > 4) {
         if (process.platform === 'win32') {
           execFile('taskkill', ['/PID', String(msg.pid), '/F'], { windowsHide: true }, () => {});
-          console.log('[AD Rusty Bridge] Terminated PID:', msg.pid);
         }
       } else if (msg.type === 'proximity:locked' && process.platform === 'win32') {
         execFile('rundll32.exe', ['user32.dll,LockWorkStation'], { windowsHide: true }, () => {});
-        console.log('[AD Rusty Bridge] Locked Windows workstation.');
-      } else if (msg.type === 'chat:message' && msg.message?.attachment) {
-        saveDroppedFile(msg.message.attachment);
       } else if (msg.type === 'mirror:launch_scrcpy' && process.platform === 'win32') {
         execFile('scrcpy', ['--window-title', 'AD Rusty Phone Mirror'], { windowsHide: false }, () => {});
-        console.log('[AD Rusty Bridge] Triggered native scrcpy.');
       }
-    } catch {
-      // Ignore malformed payloads
-    }
+    } catch {}
   });
 
-  ws.addEventListener('close', () => {
-    console.log('[AD Rusty Bridge] Disconnected. Reconnecting in 3s...');
-    setTimeout(connect, 3000);
-  });
+  ws.addEventListener('close', () => setTimeout(connect, 3000));
 }
 
 connect();
 `;
 }
 
-// Cleanup inactive rooms periodically
+// Cleanup inactive rooms & expired PIN grants periodically
 setInterval(() => {
-  const cutoff = Date.now() - ROOM_TTL_MS;
+  const now = Date.now();
+  const cutoff = now - ROOM_TTL_MS;
   for (const [id, room] of rooms.entries()) {
+    for (const [k, v] of room.pinGrants.entries()) {
+      if (v.expiresAt < now) room.pinGrants.delete(k);
+    }
     if (room.clients.size === 0 && room.lastActivityAt < cutoff) {
       rooms.delete(id);
     }
@@ -370,17 +416,19 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
 
-  // Create a fresh ephemeral LAN pairing room
+  // Create a fresh ephemeral LAN pairing room with default random 6-digit PIN
   app.post('/api/rooms', (_req, res) => {
-    const room = createRoom();
+    const { room, initialPin } = createRoom();
     res.json({
       roomId: room.roomId,
       token: room.token,
+      initialPin,
       createdAt: room.createdAt,
+      security: room.state.security,
     });
   });
 
-  // Verify an existing pairing room & token
+  // Verify an existing pairing room & token (never returns PIN or hash)
   app.get('/api/rooms/:roomId/verify', (req, res) => {
     const roomId = String(req.params.roomId || '').toUpperCase();
     const token = String(req.query.token || '');
@@ -389,10 +437,52 @@ async function startServer() {
       res.status(404).json({ valid: false });
       return;
     }
-    res.json({ valid: true, roomId: room.roomId, peerCount: room.clients.size });
+    res.json({
+      valid: true,
+      roomId: room.roomId,
+      peerCount: room.clients.size,
+      requirePin: room.state.security.requirePin,
+    });
   });
 
-  // Join active room via short code (mobile fallback when camera is unavailable)
+  // Rate-limited 6-digit PIN verification issuing a single-use grant token
+  app.post('/api/rooms/verify-pin', (req, res) => {
+    const roomId = String(req.body?.roomId || '').toUpperCase();
+    const token = String(req.body?.token || '');
+    const pin = String(req.body?.pin || '').trim();
+    const room = rooms.get(roomId);
+
+    if (!room || !safeTokenCompare(room.token, token)) {
+      res.status(404).json({ ok: false, error: 'Room not found or expired' });
+      return;
+    }
+
+    if (!room.state.security.requirePin) {
+      const grant = crypto.randomBytes(16).toString('base64url');
+      room.pinGrants.set(grant, { grant, expiresAt: Date.now() + 5 * 60 * 1000 });
+      res.json({ ok: true, pinGrant: grant });
+      return;
+    }
+
+    const now = Date.now();
+    room.pinAttempts = room.pinAttempts.filter((t) => now - t < 60_000);
+    if (room.pinAttempts.length >= 8) {
+      res.status(429).json({ ok: false, error: 'Too many attempts. Wait a minute.' });
+      return;
+    }
+    room.pinAttempts.push(now);
+
+    if (!verifyPinAgainstRoom(room, pin)) {
+      res.status(403).json({ ok: false, error: 'Incorrect 6-digit password' });
+      return;
+    }
+
+    const grant = crypto.randomBytes(16).toString('base64url');
+    room.pinGrants.set(grant, { grant, expiresAt: now + 5 * 60 * 1000 });
+    res.json({ ok: true, pinGrant: grant });
+  });
+
+  // Join active room via short code
   app.post('/api/rooms/join-code', (req, res) => {
     const code = String(req.body?.code || '').trim().toUpperCase().replace(/[^A-F0-9]/g, '');
     if (!code || code.length < 6) {
@@ -404,7 +494,26 @@ async function startServer() {
       res.status(404).json({ error: 'Room not found or expired' });
       return;
     }
-    res.json({ roomId: room.roomId, token: room.token });
+    res.json({
+      roomId: room.roomId,
+      token: room.token,
+      requirePin: room.state.security.requirePin,
+    });
+  });
+
+  // Native release metadata (supports direct GitHub Releases .exe & .apk URLs)
+  app.get('/api/releases/info', (_req, res) => {
+    const repo = (process.env.GITHUB_RELEASES_REPO || '').trim().replace(/^\/+|\/+$/g, '');
+    const validRepo = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo) ? repo : '';
+    res.json({
+      githubRepo: validRepo || null,
+      windowsExeUrl: validRepo
+        ? `https://github.com/${validRepo}/releases/latest/download/AD-Rusty-Setup.exe`
+        : null,
+      androidApkUrl: validRepo
+        ? `https://github.com/${validRepo}/releases/latest/download/AD-Rusty.apk`
+        : null,
+    });
   });
 
   // Download pre-wired Local Windows Bridge script
@@ -427,83 +536,10 @@ async function startServer() {
     res.send(script);
   });
 
-  // Download Windows Desktop 1-Click Launcher (.bat)
-  app.get('/api/downloads/desktop-launcher', (req, res) => {
-    const roomId = String(req.query.roomId || '').toUpperCase();
-    const token = String(req.query.token || '');
-    const room = rooms.get(roomId);
-    if (!room || !safeTokenCompare(room.token, token)) {
-      res.status(403).send('Invalid pairing session token.');
-      return;
-    }
-
-    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'http';
-    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || `localhost:${PORT}`;
-    const safeOrigin = /^https?:\/\/[a-zA-Z0-9.:_-]+$/.test(`${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`)
-      ? `${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`
-      : `http://localhost:${PORT}`;
-
-    const bat = [
-      '@echo off',
-      'title AD Rusty Desktop',
-      `start "" "${safeOrigin}"`,
-      'if exist "%~dp0ad-rusty-bridge.mjs" (',
-      '  node "%~dp0ad-rusty-bridge.mjs"',
-      ') else (',
-      '  echo Place ad-rusty-bridge.mjs beside this file to enable native Windows OS control.',
-      '  pause',
-      ')',
-    ].join('\r\n');
-
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', 'attachment; filename="AD-Rusty-Desktop.bat"');
-    res.send(bat);
-  });
-
-  // Download Android Companion Installer / TWA Package Manifest
-  app.get('/api/downloads/android-pack', (req, res) => {
-    const roomId = String(req.query.roomId || '').toUpperCase();
-    const token = String(req.query.token || '');
-    const room = rooms.get(roomId);
-    if (!room || !safeTokenCompare(room.token, token)) {
-      res.status(403).send('Invalid pairing session token.');
-      return;
-    }
-
-    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'http';
-    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || `localhost:${PORT}`;
-    const safeOrigin = /^https?:\/\/[a-zA-Z0-9.:_-]+$/.test(`${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`)
-      ? `${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`
-      : `http://localhost:${PORT}`;
-    const mobileUrl = `${safeOrigin}/?mode=mobile&room=${encodeURIComponent(room.roomId)}&token=${encodeURIComponent(room.token)}`;
-
-    const manifestPack = JSON.stringify(
-      {
-        appName: 'AD Rusty',
-        packageId: 'com.adrusty.companion',
-        version: '1.0.0',
-        display: 'standalone',
-        themeColor: '#08080A',
-        backgroundColor: '#08080A',
-        startUrl: mobileUrl,
-        installInstructions: [
-          'Instant Android Install (Zero Build): Open startUrl in Chrome on Android and tap Install App to add AD Rusty as a native standalone app.',
-          'Signed APK Packaging (Optional): Run `npx @bubblewrap/cli init --manifest ' + safeOrigin + '/manifest.webmanifest` then `npx @bubblewrap/cli build` to compile app-release-signed.apk.',
-        ],
-      },
-      null,
-      2
-    );
-
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="ad-rusty-android-apk-config.json"');
-    res.send(manifestPack);
-  });
-
   const server = http.createServer(app);
   const wss = new WebSocketServer({
     noServer: true,
-    maxPayload: 25 * 1024 * 1024, // 25MB per local file drop frame
+    maxPayload: 25 * 1024 * 1024,
   });
 
   server.on('upgrade', (req, socket, head) => {
@@ -524,15 +560,28 @@ async function startServer() {
     const parsedUrl = new URL(req.url || '/ws', `http://${req.headers.host || 'localhost'}`);
     const roomId = (parsedUrl.searchParams.get('room') || '').toUpperCase();
     const token = parsedUrl.searchParams.get('token') || '';
+    const pinGrant = parsedUrl.searchParams.get('pinGrant') || '';
     const roleParam = parsedUrl.searchParams.get('role') || 'pc';
     const role: PeerRole = roleParam === 'mobile' || roleParam === 'bridge' ? roleParam : 'pc';
     const rawName = (parsedUrl.searchParams.get('name') || '').trim().slice(0, 42);
-    const defaultName = role === 'mobile' ? 'Android Phone' : role === 'bridge' ? 'Windows Bridge' : 'Windows Desktop';
+    const rawBrand = (parsedUrl.searchParams.get('brand') || '').trim().slice(0, 42);
+    const defaultName =
+      role === 'mobile' ? 'Android Phone' : role === 'bridge' ? 'Windows Bridge' : 'Windows PC';
 
     const room = rooms.get(roomId);
     if (!room || !safeTokenCompare(room.token, token)) {
       ws.close(4001, 'Invalid pairing room or token');
       return;
+    }
+
+    // Enforce 6-digit PIN gate for remote mobile connections when enabled
+    if (role === 'mobile' && room.state.security.requirePin) {
+      const grantObj = room.pinGrants.get(pinGrant);
+      if (!grantObj || grantObj.expiresAt < Date.now()) {
+        ws.close(4003, 'PIN authentication required');
+        return;
+      }
+      // Keep grant valid for short reconnects within its 5-minute window
     }
 
     const clientId = crypto.randomBytes(6).toString('hex');
@@ -541,18 +590,36 @@ async function startServer() {
       id: clientId,
       role,
       name: rawName || defaultName,
+      deviceBrand: rawBrand || defaultName,
       connectedAt: now,
       lastSeenAt: now,
     };
 
-    room.clients.set(clientId, { ws, peer });
+    const clientRecord: ConnectedClient = { ws, peer };
+    room.clients.set(clientId, clientRecord);
     room.lastActivityAt = now;
     syncRoomPeers(room);
 
     // Send full authoritative initial room snapshot
     ws.send(JSON.stringify({ type: 'room:init', clientId, state: room.state }));
-    // Broadcast updated peer list to everyone else
+
+    // Forward any already-registered peer ECDH public keys so handshake completes instantly
+    for (const [otherId, otherClient] of room.clients.entries()) {
+      if (otherId !== clientId && otherClient.publicJwk) {
+        ws.send(
+          JSON.stringify({
+            type: 'e2ee:pubkey',
+            clientId: otherId,
+            role: otherClient.peer.role,
+            publicJwk: otherClient.publicJwk,
+          })
+        );
+      }
+    }
+
     broadcast(room, { type: 'room:peers', peers: room.state.peers }, clientId);
+
+    let explicitDisconnectRequested = false;
 
     ws.on('message', (raw) => {
       try {
@@ -569,37 +636,129 @@ async function startServer() {
             break;
           }
 
+          case 'peer:rename': {
+            const nextName = String(msg.name || '').trim().slice(0, 42);
+            if (!nextName) return;
+            peer.name = nextName;
+            syncRoomPeers(room);
+            broadcast(room, { type: 'room:peers', peers: room.state.peers });
+            break;
+          }
+
+          // Zero-knowledge ECDH P-256 public key exchange
+          case 'e2ee:pubkey': {
+            if (!msg.publicJwk || typeof msg.publicJwk !== 'object') return;
+            clientRecord.publicJwk = msg.publicJwk as Record<string, unknown>;
+            broadcast(
+              room,
+              {
+                type: 'e2ee:pubkey',
+                clientId,
+                role,
+                publicJwk: msg.publicJwk,
+              },
+              clientId
+            );
+            break;
+          }
+
+          // Host security & session lifecycle settings
+          case 'security:update': {
+            if (typeof msg.requirePin === 'boolean') {
+              room.state.security.requirePin = msg.requirePin;
+            }
+            if (typeof msg.disconnectOnExit === 'boolean') {
+              room.state.security.disconnectOnExit = msg.disconnectOnExit;
+            }
+            if (typeof msg.mutualDisconnect === 'boolean') {
+              room.state.security.mutualDisconnect = msg.mutualDisconnect;
+            }
+            if (typeof msg.newPin === 'string' && /^\d{4,12}$/.test(msg.newPin.trim())) {
+              const salt = crypto.randomBytes(16).toString('hex');
+              room.pinSalt = salt;
+              room.pinHash = hashPin(msg.newPin.trim(), salt);
+              room.pinGrants.clear();
+              room.state.security.pinConfigured = true;
+            }
+            broadcast(room, { type: 'security:updated', security: room.state.security });
+            break;
+          }
+
+          case 'session:disconnect': {
+            explicitDisconnectRequested = true;
+            if (room.state.security.mutualDisconnect) {
+              triggerMutualDisconnect(room, peer.name, clientId);
+            }
+            ws.close(1000, 'User disconnected');
+            break;
+          }
+
           case 'chat:send': {
             const incoming = msg.message as ChatMessage | undefined;
             if (!incoming || typeof incoming.id !== 'string') return;
             if (room.state.messages.some((m) => m.id === incoming.id)) return;
+
+            const hasValidEnvelope = isEnvelopeValid(incoming.envelope);
             const sanitized: ChatMessage = {
               id: incoming.id.slice(0, 64),
               senderRole: role,
               senderName: peer.name,
-              text: typeof incoming.text === 'string' ? incoming.text.slice(0, 8000) : '',
+              text: hasValidEnvelope
+                ? ''
+                : typeof incoming.text === 'string'
+                  ? incoming.text.slice(0, 8000)
+                  : '',
               createdAt: typeof incoming.createdAt === 'number' ? incoming.createdAt : Date.now(),
               kind: incoming.kind === 'clipboard' || incoming.kind === 'file' ? incoming.kind : 'message',
-              attachment: incoming.attachment
-                ? {
-                    name: String(incoming.attachment.name || 'file').slice(0, 180),
-                    mimeType: String(incoming.attachment.mimeType || 'application/octet-stream').slice(0, 120),
-                    sizeBytes: Number(incoming.attachment.sizeBytes) || 0,
-                    dataUrl:
-                      typeof incoming.attachment.dataUrl === 'string' &&
-                      /^data:[a-zA-Z0-9.+/-]+;base64,/i.test(incoming.attachment.dataUrl)
-                        ? incoming.attachment.dataUrl
-                        : '',
-                    isImage: Boolean(incoming.attachment.isImage),
-                    isVideo: Boolean(incoming.attachment.isVideo),
-                  }
-                : undefined,
+              encrypted: hasValidEnvelope,
+              envelope: hasValidEnvelope ? incoming.envelope : undefined,
+              replyTo:
+                !hasValidEnvelope && incoming.replyTo
+                  ? {
+                      messageId: String(incoming.replyTo.messageId || '').slice(0, 64),
+                      senderRole: incoming.replyTo.senderRole,
+                      senderName: String(incoming.replyTo.senderName || '').slice(0, 42),
+                      text: String(incoming.replyTo.text || '').slice(0, 240),
+                      mediaKind: incoming.replyTo.mediaKind,
+                    }
+                  : undefined,
+              attachment:
+                !hasValidEnvelope && incoming.attachment
+                  ? {
+                      name: String(incoming.attachment.name || 'file').slice(0, 180),
+                      mimeType: String(incoming.attachment.mimeType || 'application/octet-stream').slice(0, 120),
+                      sizeBytes: Number(incoming.attachment.sizeBytes) || 0,
+                      dataUrl:
+                        typeof incoming.attachment.dataUrl === 'string' &&
+                        /^data:[a-zA-Z0-9.+/-]+;base64,/i.test(incoming.attachment.dataUrl)
+                          ? incoming.attachment.dataUrl
+                          : '',
+                      mediaKind: incoming.attachment.mediaKind || 'file',
+                      isImage: Boolean(incoming.attachment.isImage),
+                      isVideo: Boolean(incoming.attachment.isVideo),
+                      isAudio: Boolean(incoming.attachment.isAudio),
+                      hdQuality: Boolean(incoming.attachment.hdQuality),
+                    }
+                  : undefined,
             };
+
             room.state.messages.push(sanitized);
             if (room.state.messages.length > MAX_ROOM_MESSAGES) {
               room.state.messages = room.state.messages.slice(-MAX_ROOM_MESSAGES);
             }
             broadcast(room, { type: 'chat:message', message: sanitized });
+            break;
+          }
+
+          // Telegram-style delete for everyone on both devices
+          case 'chat:delete_everyone': {
+            const ids = Array.isArray(msg.messageIds)
+              ? msg.messageIds.filter((x: unknown): x is string => typeof x === 'string').slice(0, 100)
+              : [];
+            if (ids.length === 0) return;
+            const idSet = new Set(ids);
+            room.state.messages = room.state.messages.filter((m) => !idSet.has(m.id));
+            broadcast(room, { type: 'chat:deleted_everyone', messageIds: ids, actor: role });
             break;
           }
 
@@ -609,9 +768,68 @@ async function startServer() {
             break;
           }
 
+          // Real-time chunked encrypted media streaming relay (sender -> receiver progress)
+          case 'media:start':
+          case 'media:chunk':
+          case 'media:complete':
+          case 'media:cancel': {
+            broadcast(
+              room,
+              {
+                type: msg.type,
+                senderRole: role,
+                senderName: peer.name,
+                payload: msg.payload,
+              },
+              clientId
+            );
+            break;
+          }
+
+          // Dedicated Live Clipboard history & sync
           case 'clipboard:set': {
-            const text = typeof msg.text === 'string' ? msg.text.slice(0, 12000) : '';
-            room.state.clipboard = { text, updatedBy: role, updatedAt: Date.now() };
+            const hasEnv = isEnvelopeValid(msg.envelope);
+            const text = hasEnv ? '' : typeof msg.text === 'string' ? msg.text.slice(0, 20000) : '';
+            const id = String(msg.id || `clip-${crypto.randomBytes(4).toString('hex')}`).slice(0, 64);
+            const sourceRole: 'pc' | 'mobile' = role === 'mobile' ? 'mobile' : 'pc';
+            const entry: ClipboardEntry = {
+              id,
+              text,
+              sourceRole,
+              deviceName: peer.name,
+              createdAt: Date.now(),
+              encrypted: hasEnv,
+              envelope: hasEnv ? msg.envelope : undefined,
+            };
+            if (!room.state.clipboard.entries.some((e) => e.id === entry.id)) {
+              room.state.clipboard.entries.unshift(entry);
+              if (room.state.clipboard.entries.length > MAX_ROOM_CLIPBOARD) {
+                room.state.clipboard.entries = room.state.clipboard.entries.slice(0, MAX_ROOM_CLIPBOARD);
+              }
+            }
+            room.state.clipboard.text = text;
+            room.state.clipboard.updatedBy = role;
+            room.state.clipboard.updatedAt = entry.createdAt;
+            broadcast(room, {
+              type: 'clipboard:updated',
+              clipboard: room.state.clipboard,
+              latestEntry: entry,
+            });
+            break;
+          }
+
+          case 'clipboard:toggle_live': {
+            if (typeof msg.enabled === 'boolean') {
+              room.state.clipboard.liveSyncEnabled = msg.enabled;
+              broadcast(room, { type: 'clipboard:updated', clipboard: room.state.clipboard });
+            }
+            break;
+          }
+
+          case 'clipboard:delete': {
+            const entryId = String(msg.entryId || '');
+            if (!entryId) return;
+            room.state.clipboard.entries = room.state.clipboard.entries.filter((e) => e.id !== entryId);
             broadcast(room, { type: 'clipboard:updated', clipboard: room.state.clipboard });
             break;
           }
@@ -691,7 +909,6 @@ async function startServer() {
             const appItem = room.state.apps.find((a) => a.id === msg.appId);
             if (!appItem) return;
             appItem.lastLaunchedAt = Date.now();
-            // Ensure running process appears if not already present
             if (!room.state.processes.some((p) => p.name.toLowerCase() === appItem.executable.toLowerCase())) {
               room.state.processes.unshift({
                 pid: Math.floor(10000 + Math.random() * 29000),
@@ -796,15 +1013,22 @@ async function startServer() {
               photo.url.startsWith('/src/assets/images/');
             if (!isSafePhotoUrl) return;
             if (room.state.gallery.some((g) => g.id === photo.id)) return;
+            const devSrc: 'phone' | 'pc' =
+              photo.deviceSource === 'pc' || role === 'pc' ? 'pc' : 'phone';
+            const safeFolder = String(photo.folder || (devSrc === 'pc' ? 'Pictures' : 'Camera'))
+              .trim()
+              .slice(0, 48);
             const safePhoto: GalleryPhoto = {
               id: photo.id.slice(0, 64),
-              name: String(photo.name || 'Phone_Photo.jpg').slice(0, 140),
+              name: String(photo.name || 'Photo.jpg').slice(0, 140),
               url: photo.url,
               sizeBytes: Number(photo.sizeBytes) || 0,
               width: Number(photo.width) || 1280,
               height: Number(photo.height) || 960,
               capturedAt: Number(photo.capturedAt) || Date.now(),
-              source: 'phone',
+              source: devSrc,
+              deviceSource: devSrc,
+              folder: safeFolder || 'All',
             };
             room.state.gallery.unshift(safePhoto);
             if (room.state.gallery.length > MAX_ROOM_GALLERY) {
@@ -871,6 +1095,13 @@ async function startServer() {
       room.clients.delete(clientId);
       syncRoomPeers(room);
       broadcast(room, { type: 'room:peers', peers: room.state.peers });
+      if (!explicitDisconnectRequested && room.state.security.mutualDisconnect && room.state.security.disconnectOnExit) {
+        // Only trigger mutual disconnect if this was a real paired session (another role was connected)
+        const hasOtherRoles = Array.from(room.clients.values()).some((c) => c.peer.role !== role);
+        if (hasOtherRoles) {
+          triggerMutualDisconnect(room, peer.name, clientId);
+        }
+      }
     });
   });
 
@@ -879,6 +1110,11 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
+        allowedHosts: true,
+        ws: {
+          server,
+          path: '/__vite_ws',
+        },
         hmr: false,
       },
       appType: 'spa',

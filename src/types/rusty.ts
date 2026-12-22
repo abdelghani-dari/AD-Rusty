@@ -1,6 +1,7 @@
 export type WorkspaceTabId =
   | 'connect'
   | 'drop'
+  | 'clipboard'
   | 'touchpad'
   | 'audio'
   | 'apps'
@@ -8,14 +9,25 @@ export type WorkspaceTabId =
   | 'pip'
   | 'mirror'
   | 'gallery'
-  | 'lock';
+  | 'lock'
+  | 'settings';
 
 export type PeerRole = 'pc' | 'mobile' | 'bridge';
+
+export type MediaKind = 'image' | 'video' | 'audio' | 'file';
+
+export interface EncryptedEnvelope {
+  v: 1;
+  iv: string;
+  ct: string;
+  mode: 'ecdh' | 'room';
+}
 
 export interface RoomPeer {
   id: string;
   role: PeerRole;
   name: string;
+  deviceBrand?: string;
   connectedAt: number;
   lastSeenAt: number;
 }
@@ -25,8 +37,19 @@ export interface ChatFileAttachment {
   mimeType: string;
   sizeBytes: number;
   dataUrl: string;
+  mediaKind: MediaKind;
   isImage: boolean;
   isVideo: boolean;
+  isAudio?: boolean;
+  hdQuality?: boolean;
+}
+
+export interface ChatReplyPreview {
+  messageId: string;
+  senderRole: PeerRole;
+  senderName: string;
+  text: string;
+  mediaKind?: MediaKind;
 }
 
 export interface ChatMessage {
@@ -36,13 +59,52 @@ export interface ChatMessage {
   text: string;
   createdAt: number;
   attachment?: ChatFileAttachment;
+  replyTo?: ChatReplyPreview;
   kind?: 'message' | 'clipboard' | 'file';
+  encrypted?: boolean;
+  envelope?: EncryptedEnvelope;
+}
+
+export interface MediaTransferProgress {
+  transferId: string;
+  senderRole: PeerRole;
+  senderName: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  mediaKind: MediaKind;
+  receivedChunks: number;
+  totalChunks: number;
+  percent: number;
+  direction: 'sending' | 'receiving';
+  startedAt: number;
+  replyTo?: ChatReplyPreview;
+  hdQuality?: boolean;
+}
+
+export interface ClipboardEntry {
+  id: string;
+  text: string;
+  sourceRole: 'pc' | 'mobile';
+  deviceName: string;
+  createdAt: number;
+  encrypted?: boolean;
+  envelope?: EncryptedEnvelope;
 }
 
 export interface ClipboardState {
   text: string;
   updatedBy: PeerRole | null;
   updatedAt: number;
+  liveSyncEnabled: boolean;
+  entries: ClipboardEntry[];
+}
+
+export interface SecuritySettingsState {
+  requirePin: boolean;
+  disconnectOnExit: boolean;
+  mutualDisconnect: boolean;
+  pinConfigured: boolean;
 }
 
 export interface AudioChannel {
@@ -131,14 +193,16 @@ export interface GalleryPhoto {
   width: number;
   height: number;
   capturedAt: number;
-  source: 'phone' | 'sample';
+  source: 'phone' | 'pc' | 'sample';
+  deviceSource: 'phone' | 'pc';
+  folder: string;
 }
 
 export interface ProximityState {
   enabled: boolean;
   locked: boolean;
-  signalDbm: number; // e.g., -42 dBm (strong) to -92 dBm (far)
-  thresholdDbm: number; // auto-lock threshold e.g., -78 dBm
+  signalDbm: number;
+  thresholdDbm: number;
   autoLockDelaySec: number;
   unlockRequestPending: boolean;
   lastUnlockMethod?: 'Biometric' | 'PIN' | 'Manual';
@@ -150,6 +214,7 @@ export interface RoomStateSnapshot {
   peers: RoomPeer[];
   messages: ChatMessage[];
   clipboard: ClipboardState;
+  security: SecuritySettingsState;
   audio: AudioState;
   apps: DesktopAppItem[];
   processes: PcProcess[];

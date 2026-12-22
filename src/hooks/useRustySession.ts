@@ -1,13 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { clearLocalMessages, loadLocalMessages, saveLocalMessage } from '../lib/localVault';
+import {
+  clearLocalMessages,
+  deleteLocalMessages,
+  loadLocalMessages,
+  saveLocalMessage,
+} from '../lib/localVault';
+import {
+  decryptJsonPayload,
+  deriveEcdhSessionKey,
+  deriveRoomBaseKey,
+  encryptJsonPayload,
+  generateEcdhIdentity,
+  type LocalEcdhIdentity,
+} from '../lib/e2ee';
+import { detectDeviceIdentity, saveCustomDeviceName } from '../lib/deviceInfo';
 import type {
   ActivityToast,
   AudioChannel,
   ChatFileAttachment,
   ChatMessage,
+  ChatReplyPreview,
+  ClipboardEntry,
   DesktopAppItem,
+  EncryptedEnvelope,
   GalleryPhoto,
   MacroItem,
+  MediaKind,
+  MediaTransferProgress,
   MirrorControlPayload,
   PeerRole,
   ProximityState,
@@ -17,26 +36,108 @@ import type {
   WorkspaceTabId,
 } from '../types/rusty';
 
-const SESSION_STORAGE_KEY = 'ad_rusty_host_room_v1';
+const SESSION_STORAGE_KEY = 'ad_rusty_host_room_v2';
+const PIN_GRANT_STORAGE_KEY = 'ad_rusty_pin_grant_v1';
+const CHUNK_SIZE_CHARS = 64 * 1024;
 
 interface StoredRoomCreds {
   roomId: string;
   token: string;
+  initialPin?: string;
 }
 
-export type ConnectionPhase = 'initializing' | 'connected' | 'reconnecting' | 'error';
+export type ConnectionPhase =
+  | 'initializing'
+  | 'pin_required'
+  | 'connected'
+  | 'reconnecting'
+  | 'disconnected'
+  | 'error';
+
+export function detectMediaKind(mimeType: string, name: string): MediaKind {
+  const lower = (mimeType || '').toLowerCase();
+  const lowerName = (name || '').toLowerCase();
+  if (lower.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif)$/.test(lowerName)) {
+    return 'image';
+  }
+  if (lower.startsWith('video/') || /\.(mp4|webm|mov|mkv|m4v)$/.test(lowerName)) {
+    return 'video';
+  }
+  if (lower.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac|aac)$/.test(lowerName)) {
+    return 'audio';
+  }
+  return 'file';
+}
+
+async function compressImageIfNeeded(file: File, hdQuality: boolean): Promise<string> {
+  const rawDataUrl = await new Promise<string>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(file);
+  });
+  if (!rawDataUrl) return '';
+  if (hdQuality || !file.type.startsWith('image/') || file.type === 'image/gif' || file.size < 450_000) {
+    return rawDataUrl;
+  }
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return resolve(rawDataUrl);
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
+interface IncomingChunkBuffer {
+  meta: MediaTransferProgress;
+  chunks: string[];
+}
 
 export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds | null) {
   const [roomId, setRoomId] = useState<string>(initialCreds?.roomId || '');
   const [token, setToken] = useState<string>(initialCreds?.token || '');
+  const [localPin, setLocalPin] = useState<string>(initialCreds?.initialPin || '');
+  const [pinGrant, setPinGrant] = useState<string>(() => {
+    if (role !== 'mobile') return '';
+    try {
+      return sessionStorage.getItem(PIN_GRANT_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [clientId, setClientId] = useState<string>('');
   const [phase, setPhase] = useState<ConnectionPhase>('initializing');
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [state, setState] = useState<RoomStateSnapshot | null>(null);
   const [toasts, setToasts] = useState<ActivityToast[]>([]);
+  const [deviceName, setDeviceName] = useState<string>(role === 'mobile' ? 'Android Phone' : 'Windows PC');
+  const [deviceBrand, setDeviceBrand] = useState<string>(role === 'mobile' ? 'Android Phone' : 'Windows PC');
+  const [identityReady, setIdentityReady] = useState(false);
+  const [e2eeFingerprint, setE2eeFingerprint] = useState<string>('');
+  const [e2eeMode, setE2eeMode] = useState<'ecdh' | 'room'>('room');
+  const [activeTransfers, setActiveTransfers] = useState<MediaTransferProgress[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
+  const ecdhIdentityRef = useRef<LocalEcdhIdentity | null>(null);
+  const ecdhKeyRef = useRef<CryptoKey | null>(null);
+  const roomKeyRef = useRef<CryptoKey | null>(null);
+  const incomingBuffersRef = useRef<Map<string, IncomingChunkBuffer>>(new Map());
+  const localHiddenIdsRef = useRef<Set<string>>(new Set());
+  const securityRef = useRef({ disconnectOnExit: true, mutualDisconnect: true });
+
   const touchpadListenersRef = useRef<Set<(ev: TouchpadEventPayload) => void>>(new Set());
   const mirrorListenersRef = useRef<Set<(ev: MirrorControlPayload) => void>>(new Set());
   const webrtcListenersRef = useRef<Set<(ev: WebRtcSignalPayload) => void>>(new Set());
@@ -49,6 +150,107 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     }, 3400);
   }, []);
 
+  // Detect real device brand/model once
+  useEffect(() => {
+    let active = true;
+    void detectDeviceIdentity(role).then((id) => {
+      if (!active) return;
+      setDeviceName(id.name);
+      setDeviceBrand(id.brand);
+      setIdentityReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [role]);
+
+  // Keep latest security flags in ref for pagehide listener
+  useEffect(() => {
+    if (state?.security) {
+      securityRef.current = {
+        disconnectOnExit: state.security.disconnectOnExit,
+        mutualDisconnect: state.security.mutualDisconnect,
+      };
+    }
+  }, [state?.security]);
+
+  const getActiveCryptoKey = useCallback(async (): Promise<{
+    key: CryptoKey | null;
+    mode: 'ecdh' | 'room';
+  }> => {
+    if (ecdhKeyRef.current) return { key: ecdhKeyRef.current, mode: 'ecdh' };
+    if (roomKeyRef.current) return { key: roomKeyRef.current, mode: 'room' };
+    if (roomId && token && typeof crypto !== 'undefined' && crypto.subtle) {
+      const derived = await deriveRoomBaseKey(roomId, token);
+      roomKeyRef.current = derived;
+      return { key: derived, mode: 'room' };
+    }
+    return { key: null, mode: 'room' };
+  }, [roomId, token]);
+
+  const decryptEnvelopeAuto = useCallback(
+    async <T,>(envelope: EncryptedEnvelope): Promise<T | null> => {
+      try {
+        if (envelope.mode === 'ecdh' && ecdhKeyRef.current) {
+          return await decryptJsonPayload<T>(ecdhKeyRef.current, envelope);
+        }
+        if (roomKeyRef.current) {
+          return await decryptJsonPayload<T>(roomKeyRef.current, envelope);
+        }
+        if (roomId && token) {
+          const rk = await deriveRoomBaseKey(roomId, token);
+          roomKeyRef.current = rk;
+          return await decryptJsonPayload<T>(rk, envelope);
+        }
+      } catch {
+        // Try alternate key in case of handshake timing edge
+        try {
+          if (envelope.mode === 'room' && ecdhKeyRef.current) {
+            return await decryptJsonPayload<T>(ecdhKeyRef.current, envelope);
+          }
+          if (envelope.mode === 'ecdh' && roomKeyRef.current) {
+            return await decryptJsonPayload<T>(roomKeyRef.current, envelope);
+          }
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    },
+    [roomId, token]
+  );
+
+  const decryptMessageIfNeeded = useCallback(
+    async (msg: ChatMessage): Promise<ChatMessage> => {
+      if (!msg.encrypted || !msg.envelope) return msg;
+      const decoded = await decryptEnvelopeAuto<{
+        text?: string;
+        replyTo?: ChatReplyPreview;
+        attachment?: ChatFileAttachment;
+      }>(msg.envelope);
+      if (!decoded) {
+        return { ...msg, text: 'Encrypted message' };
+      }
+      return {
+        ...msg,
+        text: typeof decoded.text === 'string' ? decoded.text : '',
+        replyTo: decoded.replyTo,
+        attachment: decoded.attachment,
+      };
+    },
+    [decryptEnvelopeAuto]
+  );
+
+  const decryptClipboardEntryIfNeeded = useCallback(
+    async (entry: ClipboardEntry): Promise<ClipboardEntry> => {
+      if (!entry.encrypted || !entry.envelope) return entry;
+      const decoded = await decryptEnvelopeAuto<{ text?: string }>(entry.envelope);
+      if (!decoded) return { ...entry, text: '' };
+      return { ...entry, text: typeof decoded.text === 'string' ? decoded.text : '' };
+    },
+    [decryptEnvelopeAuto]
+  );
+
   const createFreshRoom = useCallback(async () => {
     setPhase('initializing');
     setErrorMsg('');
@@ -59,6 +261,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(data));
       setRoomId(data.roomId);
       setToken(data.token);
+      setLocalPin(data.initialPin || '');
       return data;
     } catch {
       setPhase('error');
@@ -78,9 +281,16 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
             `/api/rooms/${encodeURIComponent(initialCreds.roomId)}/verify?token=${encodeURIComponent(initialCreds.token)}`
           );
           if (check.ok) {
+            const info = (await check.json()) as {
+              valid: boolean;
+              requirePin?: boolean;
+            };
             if (!cancelled) {
               setRoomId(initialCreds.roomId.toUpperCase());
               setToken(initialCreds.token);
+              if (role === 'mobile' && info.requirePin && !pinGrant) {
+                setPhase('pin_required');
+              }
             }
             return;
           }
@@ -107,12 +317,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 if (!cancelled) {
                   setRoomId(parsed.roomId);
                   setToken(parsed.token);
+                  if (parsed.initialPin) setLocalPin(parsed.initialPin);
                 }
                 return;
               }
             }
           } catch {
-            // Create new room
+            // Fall through
           }
         }
         if (!cancelled) {
@@ -121,233 +332,744 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       }
     }
 
-    initCreds();
+    void initCreds();
     return () => {
       cancelled = true;
     };
-  }, [role, initialCreds?.roomId, initialCreds?.token, createFreshRoom]);
+  }, [role, initialCreds?.roomId, initialCreds?.token, createFreshRoom, pinGrant]);
 
-  // Connect WebSocket once credentials exist
-  useEffect(() => {
-    if (!roomId || !token) return;
+  const sendRaw = useCallback((payload: Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }, []);
 
-    let active = true;
-    let attempts = 0;
-
-    function connectSocket() {
-      if (!active) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const deviceName =
-        role === 'mobile'
-          ? /android/i.test(navigator.userAgent)
-            ? 'Android Phone'
-            : /iphone|ipad/i.test(navigator.userAgent)
-              ? 'iPhone Companion'
-              : 'Mobile Companion'
-          : 'Windows PC';
-
-      const wsUrl = `${protocol}//${window.location.host}/ws?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}&role=${role}&name=${encodeURIComponent(deviceName)}`;
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (!active) return;
-        attempts = 0;
-        setPhase('connected');
-        setErrorMsg('');
-      };
-
-      ws.onmessage = async (event) => {
-        if (!active) return;
+  // Submit 6-digit PIN from mobile before connecting WS
+  const submitPairingPin = useCallback(
+    async (pin: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!roomId || !token) return { ok: false, error: 'Missing room credentials' };
+      try {
+        const res = await fetch('/api/rooms/verify-pin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomId, token, pin: pin.trim() }),
+        });
+        const data = (await res.json()) as { ok?: boolean; pinGrant?: string; error?: string };
+        if (!res.ok || !data.ok || !data.pinGrant) {
+          return { ok: false, error: data.error || 'Incorrect password' };
+        }
         try {
-          const msg = JSON.parse(String(event.data));
-          if (!msg || typeof msg.type !== 'string') return;
-
-          switch (msg.type) {
-            case 'room:init': {
-              setClientId(msg.clientId || '');
-              const serverState = msg.state as RoomStateSnapshot;
-              const cachedMsgs = await loadLocalMessages();
-              // Merge local IndexedDB history with active room messages idempotently
-              const mergedMap = new Map<string, ChatMessage>();
-              for (const m of cachedMsgs) mergedMap.set(m.id, m);
-              for (const m of serverState.messages) mergedMap.set(m.id, m);
-              const mergedMessages = Array.from(mergedMap.values()).sort(
-                (a, b) => a.createdAt - b.createdAt
-              );
-              setState({ ...serverState, messages: mergedMessages });
-              break;
-            }
-            case 'room:peers': {
-              setState((prev) => (prev ? { ...prev, peers: msg.peers } : prev));
-              break;
-            }
-            case 'chat:message': {
-              const incoming = msg.message as ChatMessage;
-              void saveLocalMessage(incoming);
-              setState((prev) => {
-                if (!prev) return prev;
-                if (prev.messages.some((m) => m.id === incoming.id)) return prev;
-                return { ...prev, messages: [...prev.messages, incoming] };
-              });
-              break;
-            }
-            case 'chat:cleared': {
-              void clearLocalMessages();
-              setState((prev) => (prev ? { ...prev, messages: [] } : prev));
-              break;
-            }
-            case 'clipboard:updated': {
-              setState((prev) => (prev ? { ...prev, clipboard: msg.clipboard } : prev));
-              if (msg.clipboard?.updatedBy && msg.clipboard.updatedBy !== role) {
-                pushToast('Clipboard synced', msg.clipboard.text.slice(0, 60), 'accent');
-              }
-              break;
-            }
-            case 'audio:updated': {
-              setState((prev) => (prev ? { ...prev, audio: msg.audio } : prev));
-              if (msg.switchedDevice && msg.actor !== role) {
-                pushToast(
-                  `${msg.switchedDevice.host === 'pc' ? 'PC' : 'Phone'} ${msg.switchedDevice.kind} switched`,
-                  msg.switchedDevice.name,
-                  'accent'
-                );
-              }
-              break;
-            }
-            case 'apps:updated': {
-              setState((prev) => (prev ? { ...prev, apps: msg.apps } : prev));
-              break;
-            }
-            case 'app:launched': {
-              setState((prev) => (prev ? { ...prev, apps: msg.apps } : prev));
-              pushToast(`Launched ${msg.name}`, msg.executable, 'accent');
-              break;
-            }
-            case 'processes:updated': {
-              setState((prev) => (prev ? { ...prev, processes: msg.processes } : prev));
-              break;
-            }
-            case 'process:killed': {
-              setState((prev) => (prev ? { ...prev, processes: msg.processes } : prev));
-              pushToast(`Ended ${msg.name}`, `PID ${msg.pid}`, 'warning');
-              break;
-            }
-            case 'macros:updated': {
-              setState((prev) => (prev ? { ...prev, macros: msg.macros } : prev));
-              break;
-            }
-            case 'touchpad:event': {
-              const payload = msg.payload as TouchpadEventPayload;
-              touchpadListenersRef.current.forEach((fn) => fn(payload));
-              break;
-            }
-            case 'mirror:control': {
-              const payload = msg.payload as MirrorControlPayload;
-              mirrorListenersRef.current.forEach((fn) => fn(payload));
-              break;
-            }
-            case 'mirror:launch_scrcpy': {
-              pushToast('Wireless scrcpy requested', 'Forwarded to Windows Bridge', 'accent');
-              break;
-            }
-            case 'webrtc:signal': {
-              const payload = msg.payload as WebRtcSignalPayload;
-              webrtcListenersRef.current.forEach((fn) => fn(payload));
-              break;
-            }
-            case 'gallery:updated': {
-              setState((prev) => (prev ? { ...prev, gallery: msg.gallery } : prev));
-              if (msg.addedId) {
-                pushToast('Phone photo synced', 'Added to PC gallery', 'accent');
-              }
-              break;
-            }
-            case 'proximity:updated': {
-              setState((prev) => (prev ? { ...prev, proximity: msg.proximity } : prev));
-              break;
-            }
-            case 'proximity:locked': {
-              setState((prev) => (prev ? { ...prev, proximity: msg.proximity } : prev));
-              pushToast('PC Locked', 'Proximity guard engaged', 'warning');
-              break;
-            }
-            case 'proximity:unlocked': {
-              setState((prev) => (prev ? { ...prev, proximity: msg.proximity } : prev));
-              pushToast('PC Unlocked', `Approved via ${msg.proximity?.lastUnlockMethod || 'Phone'}`, 'accent');
-              break;
-            }
-          }
+          sessionStorage.setItem(PIN_GRANT_STORAGE_KEY, data.pinGrant);
         } catch {
-          // Ignore invalid JSON frames
+          // Ignore storage error
         }
-      };
+        setPinGrant(data.pinGrant);
+        setPhase('initializing');
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Connection failed' };
+      }
+    },
+    [roomId, token]
+  );
 
-      ws.onclose = (ev) => {
-        if (!active) return;
-        if (ev.code === 4001) {
-          if (role === 'pc') {
-            sessionStorage.removeItem(SESSION_STORAGE_KEY);
-            void createFreshRoom();
-          } else {
-            setPhase('error');
-            setErrorMsg('Session expired. Scan a fresh QR code from your PC.');
-          }
-          return;
+  // Establish WebSocket + ECDH P-256 End-to-End Encryption handshake
+  useEffect(() => {
+    if (!roomId || !token || !identityReady) return;
+    if (phase === 'pin_required' || phase === 'disconnected') return;
+
+    let disposed = false;
+    ecdhKeyRef.current = null;
+    roomKeyRef.current = null;
+    setE2eeMode('room');
+    setE2eeFingerprint('');
+
+    async function setupCryptoAndConnect() {
+      try {
+        if (typeof crypto !== 'undefined' && crypto.subtle) {
+          roomKeyRef.current = await deriveRoomBaseKey(roomId, token);
+          ecdhIdentityRef.current = await generateEcdhIdentity();
         }
-        setPhase('reconnecting');
-        attempts += 1;
-        const delay = Math.min(5000, 600 * attempts);
-        reconnectTimerRef.current = window.setTimeout(connectSocket, delay);
-      };
+      } catch {
+        // Subtle crypto unavailable on insecure non-localhost origin
+      }
+
+      if (disposed) return;
+
+      function connect() {
+        if (disposed) return;
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const params = new URLSearchParams({
+          room: roomId,
+          token,
+          role,
+          name: deviceName,
+          brand: deviceBrand,
+        });
+        if (pinGrant) params.set('pinGrant', pinGrant);
+        const wsUrl = `${wsProto}//${window.location.host}/ws?${params.toString()}`;
+        const ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
+
+        ws.addEventListener('open', () => {
+          if (disposed) return;
+          setPhase('connected');
+          setErrorMsg('');
+          if (ecdhIdentityRef.current) {
+            ws.send(
+              JSON.stringify({
+                type: 'e2ee:pubkey',
+                publicJwk: ecdhIdentityRef.current.publicJwk,
+              })
+            );
+          }
+        });
+
+        ws.addEventListener('message', async (ev) => {
+          if (disposed) return;
+          try {
+            const msg = JSON.parse(String(ev.data));
+            if (!msg || typeof msg.type !== 'string') return;
+
+            switch (msg.type) {
+              case 'e2ee:pubkey': {
+                if (msg.publicJwk && ecdhIdentityRef.current) {
+                  try {
+                    const derived = await deriveEcdhSessionKey(
+                      ecdhIdentityRef.current.keyPair.privateKey,
+                      ecdhIdentityRef.current.publicJwk,
+                      msg.publicJwk as JsonWebKey,
+                      roomId
+                    );
+                    ecdhKeyRef.current = derived.key;
+                    setE2eeMode('ecdh');
+                    setE2eeFingerprint(derived.fingerprint);
+                  } catch {
+                    // Ignore malformed key
+                  }
+                }
+                break;
+              }
+
+              case 'room:init': {
+                setClientId(msg.clientId || '');
+                const snapshot = msg.state as RoomStateSnapshot;
+                const localMsgs = await loadLocalMessages();
+                const decryptedRemote = await Promise.all(
+                  snapshot.messages.map((m) => decryptMessageIfNeeded(m))
+                );
+                const mergedMap = new Map<string, ChatMessage>();
+                for (const m of localMsgs) {
+                  if (!localHiddenIdsRef.current.has(m.id)) mergedMap.set(m.id, m);
+                }
+                for (const m of decryptedRemote) {
+                  if (!localHiddenIdsRef.current.has(m.id)) mergedMap.set(m.id, m);
+                }
+                const mergedMessages = Array.from(mergedMap.values()).sort(
+                  (a, b) => a.createdAt - b.createdAt
+                );
+                const decryptedClipEntries = await Promise.all(
+                  (snapshot.clipboard.entries || []).map((e) => decryptClipboardEntryIfNeeded(e))
+                );
+                setState({
+                  ...snapshot,
+                  messages: mergedMessages,
+                  clipboard: {
+                    ...snapshot.clipboard,
+                    entries: decryptedClipEntries,
+                    text: decryptedClipEntries[0]?.text || snapshot.clipboard.text || '',
+                  },
+                });
+                break;
+              }
+
+              case 'room:peers': {
+                setState((prev) => (prev ? { ...prev, peers: msg.peers } : prev));
+                break;
+              }
+
+              case 'security:updated': {
+                setState((prev) => (prev ? { ...prev, security: msg.security } : prev));
+                break;
+              }
+
+              case 'session:mutual_disconnect': {
+                disposed = true;
+                try {
+                  sessionStorage.removeItem(PIN_GRANT_STORAGE_KEY);
+                } catch {
+                  // Ignore
+                }
+                setPhase('disconnected');
+                pushToast('Disconnected', `${msg.actor || 'Paired device'} ended the session`, 'warning');
+                break;
+              }
+
+              case 'chat:message': {
+                const rawIncoming = msg.message as ChatMessage;
+                const incoming = await decryptMessageIfNeeded(rawIncoming);
+                if (localHiddenIdsRef.current.has(incoming.id)) break;
+                void saveLocalMessage(incoming);
+                setState((prev) => {
+                  if (!prev) return prev;
+                  if (prev.messages.some((m) => m.id === incoming.id)) return prev;
+                  return { ...prev, messages: [...prev.messages, incoming] };
+                });
+                break;
+              }
+
+              case 'chat:deleted_everyone': {
+                const ids = Array.isArray(msg.messageIds) ? (msg.messageIds as string[]) : [];
+                if (ids.length === 0) break;
+                const idSet = new Set(ids);
+                void deleteLocalMessages(ids);
+                setState((prev) =>
+                  prev ? { ...prev, messages: prev.messages.filter((m) => !idSet.has(m.id)) } : prev
+                );
+                break;
+              }
+
+              case 'chat:cleared': {
+                void clearLocalMessages();
+                setState((prev) => (prev ? { ...prev, messages: [] } : prev));
+                break;
+              }
+
+              case 'media:start': {
+                const p = msg.payload as {
+                  transferId: string;
+                  name: string;
+                  mimeType: string;
+                  sizeBytes: number;
+                  mediaKind: MediaKind;
+                  totalChunks: number;
+                  replyTo?: ChatReplyPreview;
+                  hdQuality?: boolean;
+                };
+                if (!p?.transferId) break;
+                const meta: MediaTransferProgress = {
+                  transferId: p.transferId,
+                  senderRole: msg.senderRole as PeerRole,
+                  senderName: String(msg.senderName || 'Peer'),
+                  name: p.name,
+                  mimeType: p.mimeType,
+                  sizeBytes: p.sizeBytes,
+                  mediaKind: p.mediaKind,
+                  receivedChunks: 0,
+                  totalChunks: Math.max(1, p.totalChunks),
+                  percent: 2,
+                  direction: 'receiving',
+                  startedAt: Date.now(),
+                  replyTo: p.replyTo,
+                  hdQuality: p.hdQuality,
+                };
+                incomingBuffersRef.current.set(p.transferId, {
+                  meta,
+                  chunks: new Array(meta.totalChunks).fill(''),
+                });
+                setActiveTransfers((prev) => [
+                  ...prev.filter((t) => t.transferId !== p.transferId),
+                  meta,
+                ]);
+                break;
+              }
+
+              case 'media:chunk': {
+                const p = msg.payload as {
+                  transferId: string;
+                  chunkIndex: number;
+                  envelope?: EncryptedEnvelope;
+                  chunk?: string;
+                };
+                const entry = incomingBuffersRef.current.get(p?.transferId);
+                if (!entry) break;
+                let chunkData = p.chunk || '';
+                if (p.envelope) {
+                  const dec = await decryptEnvelopeAuto<{ chunk: string }>(p.envelope);
+                  if (dec && typeof dec.chunk === 'string') chunkData = dec.chunk;
+                }
+                entry.chunks[p.chunkIndex] = chunkData;
+                entry.meta.receivedChunks = entry.chunks.filter(Boolean).length;
+                entry.meta.percent = Math.min(
+                  99,
+                  Math.max(4, Math.round((entry.meta.receivedChunks / entry.meta.totalChunks) * 100))
+                );
+                const updatedMeta = { ...entry.meta };
+                setActiveTransfers((prev) =>
+                  prev.map((t) => (t.transferId === p.transferId ? updatedMeta : t))
+                );
+                break;
+              }
+
+              case 'media:complete': {
+                const p = msg.payload as { transferId: string; messageId: string; createdAt: number };
+                const entry = incomingBuffersRef.current.get(p?.transferId);
+                if (!entry) break;
+                const fullDataUrl = entry.chunks.join('');
+                incomingBuffersRef.current.delete(p.transferId);
+                setActiveTransfers((prev) => prev.filter((t) => t.transferId !== p.transferId));
+                if (/^data:[a-zA-Z0-9.+/-]+;base64,/i.test(fullDataUrl)) {
+                  const assembled: ChatMessage = {
+                    id: p.messageId || `msg-${p.transferId}`,
+                    senderRole: entry.meta.senderRole,
+                    senderName: entry.meta.senderName,
+                    text: '',
+                    createdAt: p.createdAt || Date.now(),
+                    kind: 'file',
+                    encrypted: true,
+                    replyTo: entry.meta.replyTo,
+                    attachment: {
+                      name: entry.meta.name,
+                      mimeType: entry.meta.mimeType,
+                      sizeBytes: entry.meta.sizeBytes,
+                      dataUrl: fullDataUrl,
+                      mediaKind: entry.meta.mediaKind,
+                      isImage: entry.meta.mediaKind === 'image',
+                      isVideo: entry.meta.mediaKind === 'video',
+                      isAudio: entry.meta.mediaKind === 'audio',
+                      hdQuality: entry.meta.hdQuality,
+                    },
+                  };
+                  void saveLocalMessage(assembled);
+                  setState((prev) => {
+                    if (!prev) return prev;
+                    if (prev.messages.some((m) => m.id === assembled.id)) return prev;
+                    return { ...prev, messages: [...prev.messages, assembled] };
+                  });
+                }
+                break;
+              }
+
+              case 'media:cancel': {
+                const p = msg.payload as { transferId: string };
+                if (p?.transferId) {
+                  incomingBuffersRef.current.delete(p.transferId);
+                  setActiveTransfers((prev) => prev.filter((t) => t.transferId !== p.transferId));
+                }
+                break;
+              }
+
+              case 'clipboard:updated': {
+                const incomingClip = msg.clipboard as RoomStateSnapshot['clipboard'];
+                const decryptedEntries = await Promise.all(
+                  (incomingClip.entries || []).map((e) => decryptClipboardEntryIfNeeded(e))
+                );
+                const latestText = decryptedEntries[0]?.text || incomingClip.text || '';
+                setState((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        clipboard: {
+                          ...incomingClip,
+                          entries: decryptedEntries,
+                          text: latestText,
+                        },
+                      }
+                    : prev
+                );
+                // If Live Auto-Sync is enabled and the update came from the remote peer, write to local clipboard silently if focused
+                if (
+                  incomingClip.liveSyncEnabled &&
+                  msg.latestEntry &&
+                  msg.latestEntry.sourceRole !== (role === 'mobile' ? 'mobile' : 'pc') &&
+                  latestText &&
+                  document.hasFocus()
+                ) {
+                  void navigator.clipboard?.writeText(latestText).catch(() => {});
+                }
+                break;
+              }
+
+              case 'audio:updated': {
+                setState((prev) => (prev ? { ...prev, audio: msg.audio } : prev));
+                if (msg.switchedDevice && msg.actor !== role) {
+                  pushToast(
+                    `${msg.switchedDevice.host === 'pc' ? 'PC' : 'Phone'} ${msg.switchedDevice.kind}`,
+                    msg.switchedDevice.name,
+                    'accent'
+                  );
+                }
+                break;
+              }
+
+              case 'apps:updated': {
+                setState((prev) => (prev ? { ...prev, apps: msg.apps } : prev));
+                break;
+              }
+
+              case 'app:launched': {
+                setState((prev) => (prev ? { ...prev, apps: msg.apps || prev.apps } : prev));
+                pushToast(`Launched ${msg.name}`, msg.executable, 'accent');
+                break;
+              }
+
+              case 'processes:updated': {
+                setState((prev) => (prev ? { ...prev, processes: msg.processes } : prev));
+                break;
+              }
+
+              case 'process:killed': {
+                setState((prev) => (prev ? { ...prev, processes: msg.processes } : prev));
+                pushToast(`Closed ${msg.name}`, `PID ${msg.pid}`, 'warning');
+                break;
+              }
+
+              case 'macros:updated': {
+                setState((prev) => (prev ? { ...prev, macros: msg.macros } : prev));
+                break;
+              }
+
+              case 'touchpad:event': {
+                const payload = msg.payload as TouchpadEventPayload;
+                touchpadListenersRef.current.forEach((fn) => fn(payload));
+                break;
+              }
+
+              case 'mirror:control': {
+                const payload = msg.payload as MirrorControlPayload;
+                mirrorListenersRef.current.forEach((fn) => fn(payload));
+                break;
+              }
+
+              case 'mirror:launch_scrcpy': {
+                pushToast('Native scrcpy triggered', 'Windows Bridge launching', 'accent');
+                break;
+              }
+
+              case 'webrtc:signal': {
+                const payload = msg.payload as WebRtcSignalPayload;
+                webrtcListenersRef.current.forEach((fn) => fn(payload));
+                break;
+              }
+
+              case 'gallery:updated': {
+                setState((prev) => (prev ? { ...prev, gallery: msg.gallery } : prev));
+                break;
+              }
+
+              case 'proximity:updated': {
+                setState((prev) => (prev ? { ...prev, proximity: msg.proximity } : prev));
+                break;
+              }
+
+              case 'proximity:locked': {
+                setState((prev) => (prev ? { ...prev, proximity: msg.proximity } : prev));
+                pushToast('PC Locked', 'Proximity guard engaged', 'warning');
+                break;
+              }
+
+              case 'proximity:unlocked': {
+                setState((prev) => (prev ? { ...prev, proximity: msg.proximity } : prev));
+                pushToast('PC Unlocked', msg.proximity?.lastUnlockMethod || 'Approved', 'accent');
+                break;
+              }
+            }
+          } catch {
+            // Ignore non-JSON frames
+          }
+        });
+
+        ws.addEventListener('close', (ev) => {
+          if (disposed) return;
+          if (ev.code === 4003) {
+            try {
+              sessionStorage.removeItem(PIN_GRANT_STORAGE_KEY);
+            } catch {
+              // Ignore
+            }
+            setPinGrant('');
+            setPhase('pin_required');
+            return;
+          }
+          if (ev.code === 4010) {
+            setPhase('disconnected');
+            return;
+          }
+          if (ev.code === 4001) {
+            if (role === 'pc') {
+              void createFreshRoom();
+            } else {
+              setPhase('error');
+              setErrorMsg('Session expired. Scan the latest QR code on your PC.');
+            }
+            return;
+          }
+          setPhase('reconnecting');
+          reconnectTimerRef.current = window.setTimeout(connect, 1800);
+        });
+      }
+
+      connect();
     }
 
-    connectSocket();
+    void setupCryptoAndConnect();
+
+    const handlePageHide = () => {
+      if (securityRef.current.disconnectOnExit && wsRef.current?.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.send(JSON.stringify({ type: 'session:disconnect' }));
+        } catch {
+          // Ignore
+        }
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
 
     const pingInterval = window.setInterval(() => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'ping' }));
       }
-    }, 15000);
+    }, 20_000);
 
     return () => {
-      active = false;
+      disposed = true;
+      window.removeEventListener('pagehide', handlePageHide);
       window.clearInterval(pingInterval);
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
-      if (wsRef.current) {
-        wsRef.current.onclose = null;
-        wsRef.current.close();
-      }
+      wsRef.current?.close();
+      wsRef.current = null;
     };
-  }, [roomId, token, role, createFreshRoom, pushToast]);
+  }, [
+    roomId,
+    token,
+    pinGrant,
+    role,
+    deviceName,
+    deviceBrand,
+    identityReady,
+    phase === 'pin_required',
+    phase === 'disconnected',
+    createFreshRoom,
+    decryptClipboardEntryIfNeeded,
+    decryptEnvelopeAuto,
+    decryptMessageIfNeeded,
+    pushToast,
+  ]);
 
-  const sendRaw = useCallback((payload: Record<string, unknown>) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(payload));
-    }
-  }, []);
+  const buildPairingUrl = useCallback(
+    (tab: WorkspaceTabId | 'all' = 'all') => {
+      const origin = window.location.origin;
+      const params = new URLSearchParams({
+        mode: 'mobile',
+        room: roomId,
+        token,
+      });
+      if (tab !== 'all') params.set('tab', tab);
+      return `${origin}/?${params.toString()}`;
+    },
+    [roomId, token]
+  );
 
   const sendChatMessage = useCallback(
-    (text: string, attachment?: ChatFileAttachment, kind: ChatMessage['kind'] = 'message') => {
-      const id = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const message: ChatMessage = {
+    async (text: string, options?: { replyTo?: ChatReplyPreview; kind?: ChatMessage['kind'] }) => {
+      const id = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const createdAt = Date.now();
+      const plainMessage: ChatMessage = {
         id,
         senderRole: role,
-        senderName: role === 'mobile' ? 'Phone' : 'Windows PC',
+        senderName: deviceName,
         text,
-        createdAt: Date.now(),
-        attachment,
-        kind: attachment ? 'file' : kind,
+        createdAt,
+        replyTo: options?.replyTo,
+        kind: options?.kind || 'message',
+        encrypted: true,
       };
-      void saveLocalMessage(message);
+
+      void saveLocalMessage(plainMessage);
       setState((prev) =>
-        prev && !prev.messages.some((m) => m.id === id)
-          ? { ...prev, messages: [...prev.messages, message] }
-          : prev
+        prev ? { ...prev, messages: [...prev.messages, plainMessage] } : prev
       );
-      sendRaw({ type: 'chat:send', message });
+
+      const { key, mode } = await getActiveCryptoKey();
+      if (key) {
+        const envelope = await encryptJsonPayload(
+          key,
+          { text, replyTo: options?.replyTo },
+          mode
+        );
+        sendRaw({
+          type: 'chat:send',
+          message: {
+            id,
+            senderRole: role,
+            senderName: deviceName,
+            text: '',
+            createdAt,
+            kind: plainMessage.kind,
+            encrypted: true,
+            envelope,
+          },
+        });
+      } else {
+        sendRaw({ type: 'chat:send', message: plainMessage });
+      }
     },
-    [role, sendRaw]
+    [role, deviceName, getActiveCryptoKey, sendRaw]
+  );
+
+  // Real-time chunked encrypted media streaming with live sender + receiver progress rings
+  const sendMediaFile = useCallback(
+    async (
+      file: File,
+      options?: { hdQuality?: boolean; replyTo?: ChatReplyPreview }
+    ): Promise<void> => {
+      if (file.size > 18 * 1024 * 1024) {
+        pushToast('File exceeds 18 MB LAN relay limit', file.name, 'warning');
+        return;
+      }
+
+      const hdQuality = options?.hdQuality ?? true;
+      const mediaKind = detectMediaKind(file.type, file.name);
+      const transferId = `tr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const messageId = `msg-${transferId}`;
+      const startedAt = Date.now();
+
+      // Immediately show processing skeleton on sender
+      const initialTransfer: MediaTransferProgress = {
+        transferId,
+        senderRole: role,
+        senderName: deviceName,
+        name: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        mediaKind,
+        receivedChunks: 0,
+        totalChunks: 1,
+        percent: 5,
+        direction: 'sending',
+        startedAt,
+        replyTo: options?.replyTo,
+        hdQuality,
+      };
+      setActiveTransfers((prev) => [...prev, initialTransfer]);
+
+      const dataUrl = await compressImageIfNeeded(file, hdQuality);
+      if (!dataUrl) {
+        setActiveTransfers((prev) => prev.filter((t) => t.transferId !== transferId));
+        return;
+      }
+
+      const totalChunks = Math.max(1, Math.ceil(dataUrl.length / CHUNK_SIZE_CHARS));
+      sendRaw({
+        type: 'media:start',
+        payload: {
+          transferId,
+          name: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+          mediaKind,
+          totalChunks,
+          replyTo: options?.replyTo,
+          hdQuality,
+        },
+      });
+
+      const { key, mode } = await getActiveCryptoKey();
+
+      for (let i = 0; i < totalChunks; i++) {
+        const chunk = dataUrl.slice(i * CHUNK_SIZE_CHARS, (i + 1) * CHUNK_SIZE_CHARS);
+        if (key) {
+          const envelope = await encryptJsonPayload(key, { chunk }, mode);
+          sendRaw({
+            type: 'media:chunk',
+            payload: { transferId, chunkIndex: i, envelope },
+          });
+        } else {
+          sendRaw({
+            type: 'media:chunk',
+            payload: { transferId, chunkIndex: i, chunk },
+          });
+        }
+
+        const pct = Math.min(99, Math.max(8, Math.round(((i + 1) / totalChunks) * 100)));
+        setActiveTransfers((prev) =>
+          prev.map((t) =>
+            t.transferId === transferId ? { ...t, receivedChunks: i + 1, totalChunks, percent: pct } : t
+          )
+        );
+
+        // Yield smoothly so browser paints live progress ring ticks on multi-chunk transfers
+        await new Promise((r) => window.setTimeout(r, totalChunks <= 3 ? 65 : 22));
+      }
+
+      const createdAt = Date.now();
+      sendRaw({
+        type: 'media:complete',
+        payload: { transferId, messageId, createdAt },
+      });
+
+      const finalMsg: ChatMessage = {
+        id: messageId,
+        senderRole: role,
+        senderName: deviceName,
+        text: '',
+        createdAt,
+        kind: 'file',
+        encrypted: true,
+        replyTo: options?.replyTo,
+        attachment: {
+          name: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+          dataUrl,
+          mediaKind,
+          isImage: mediaKind === 'image',
+          isVideo: mediaKind === 'video',
+          isAudio: mediaKind === 'audio',
+          hdQuality,
+        },
+      };
+
+      void saveLocalMessage(finalMsg);
+      setActiveTransfers((prev) => prev.filter((t) => t.transferId !== transferId));
+      setState((prev) => {
+        if (!prev) return prev;
+        if (prev.messages.some((m) => m.id === finalMsg.id)) return prev;
+        return { ...prev, messages: [...prev.messages, finalMsg] };
+      });
+    },
+    [role, deviceName, getActiveCryptoKey, pushToast, sendRaw]
+  );
+
+  // Send a synced gallery photo directly into Messages (in-app gallery multi-send)
+  const sendGalleryPhotoToChat = useCallback(
+    async (photo: GalleryPhoto, replyTo?: ChatReplyPreview) => {
+      try {
+        const res = await fetch(photo.url);
+        const blob = await res.blob();
+        const file = new File([blob], photo.name, { type: blob.type || 'image/jpeg' });
+        await sendMediaFile(file, { hdQuality: true, replyTo });
+      } catch {
+        pushToast('Unable to attach photo', photo.name, 'warning');
+      }
+    },
+    [pushToast, sendMediaFile]
+  );
+
+  // Telegram-style delete for me only
+  const deleteMessagesForMe = useCallback((messageIds: string[]) => {
+    if (messageIds.length === 0) return;
+    const idSet = new Set(messageIds);
+    messageIds.forEach((id) => localHiddenIdsRef.current.add(id));
+    void deleteLocalMessages(messageIds);
+    setState((prev) =>
+      prev ? { ...prev, messages: prev.messages.filter((m) => !idSet.has(m.id)) } : prev
+    );
+  }, []);
+
+  // Telegram-style delete for everyone (both PC & Phone)
+  const deleteMessagesForEveryone = useCallback(
+    (messageIds: string[]) => {
+      if (messageIds.length === 0) return;
+      const idSet = new Set(messageIds);
+      void deleteLocalMessages(messageIds);
+      setState((prev) =>
+        prev ? { ...prev, messages: prev.messages.filter((m) => !idSet.has(m.id)) } : prev
+      );
+      sendRaw({ type: 'chat:delete_everyone', messageIds });
+    },
+    [sendRaw]
   );
 
   const clearChat = useCallback(() => {
@@ -356,16 +1078,113 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     sendRaw({ type: 'chat:clear' });
   }, [sendRaw]);
 
+  // Encrypted Live Clipboard push
   const pushClipboard = useCallback(
-    (text: string) => {
-      setState((prev) =>
-        prev ? { ...prev, clipboard: { text, updatedBy: role, updatedAt: Date.now() } } : prev
-      );
-      sendRaw({ type: 'clipboard:set', text });
-      pushToast('Clipboard pushed', 'Synced across linked devices', 'accent');
+    async (text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      const id = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const { key, mode } = await getActiveCryptoKey();
+      if (key) {
+        const envelope = await encryptJsonPayload(key, { text: clean }, mode);
+        sendRaw({ type: 'clipboard:set', id, envelope });
+      } else {
+        sendRaw({ type: 'clipboard:set', id, text: clean });
+      }
     },
-    [role, sendRaw, pushToast]
+    [getActiveCryptoKey, sendRaw]
   );
+
+  const toggleLiveClipboard = useCallback(
+    (enabled: boolean) => {
+      setState((prev) =>
+        prev ? { ...prev, clipboard: { ...prev.clipboard, liveSyncEnabled: enabled } } : prev
+      );
+      sendRaw({ type: 'clipboard:toggle_live', enabled });
+    },
+    [sendRaw]
+  );
+
+  const deleteClipboardEntry = useCallback(
+    (entryId: string) => {
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              clipboard: {
+                ...prev.clipboard,
+                entries: prev.clipboard.entries.filter((e) => e.id !== entryId),
+              },
+            }
+          : prev
+      );
+      sendRaw({ type: 'clipboard:delete', entryId });
+    },
+    [sendRaw]
+  );
+
+  const updateSecuritySettings = useCallback(
+    (patch: {
+      requirePin?: boolean;
+      disconnectOnExit?: boolean;
+      mutualDisconnect?: boolean;
+      newPin?: string;
+    }) => {
+      if (patch.newPin && /^\d{4,12}$/.test(patch.newPin.trim())) {
+        const cleanPin = patch.newPin.trim();
+        setLocalPin(cleanPin);
+        try {
+          const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as StoredRoomCreds;
+            sessionStorage.setItem(
+              SESSION_STORAGE_KEY,
+              JSON.stringify({ ...parsed, initialPin: cleanPin })
+            );
+          }
+        } catch {
+          // Ignore
+        }
+      }
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              security: {
+                ...prev.security,
+                requirePin: patch.requirePin ?? prev.security.requirePin,
+                disconnectOnExit: patch.disconnectOnExit ?? prev.security.disconnectOnExit,
+                mutualDisconnect: patch.mutualDisconnect ?? prev.security.mutualDisconnect,
+              },
+            }
+          : prev
+      );
+      sendRaw({ type: 'security:update', ...patch });
+    },
+    [sendRaw]
+  );
+
+  const renameDevice = useCallback(
+    (nextName: string) => {
+      const clean = nextName.trim().slice(0, 36);
+      if (!clean) return;
+      saveCustomDeviceName(clean);
+      setDeviceName(clean);
+      sendRaw({ type: 'peer:rename', name: clean });
+      pushToast('Device name saved', clean, 'neutral');
+    },
+    [pushToast, sendRaw]
+  );
+
+  const disconnectSession = useCallback(() => {
+    sendRaw({ type: 'session:disconnect' });
+    setPhase('disconnected');
+    wsRef.current?.close();
+  }, [sendRaw]);
+
+  const reconnectSession = useCallback(() => {
+    setPhase('initializing');
+  }, []);
 
   const updateAudioChannel = useCallback(
     (channelId: string, patch: Partial<Pick<AudioChannel, 'volume' | 'muted' | 'solo'>>) => {
@@ -375,9 +1194,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           ...prev,
           audio: {
             ...prev.audio,
-            channels: prev.audio.channels.map((ch) =>
-              ch.id === channelId ? { ...ch, ...patch } : ch
-            ),
+            channels: prev.audio.channels.map((c) => (c.id === channelId ? { ...c, ...patch } : c)),
           },
         };
       });
@@ -422,14 +1239,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
   const togglePinApp = useCallback(
     (appId: string) => {
-      setState((prev) =>
-        prev
-          ? {
-              ...prev,
-              apps: prev.apps.map((a) => (a.id === appId ? { ...a, pinned: !a.pinned } : a)),
-            }
-          : prev
-      );
+      setState((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          apps: prev.apps.map((a) => (a.id === appId ? { ...a, pinned: !a.pinned } : a)),
+        };
+      });
       sendRaw({ type: 'app:toggle_pin', appId });
     },
     [sendRaw]
@@ -443,7 +1259,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [sendRaw]
   );
 
-  const launchApp = useCallback(
+  const launchDesktopApp = useCallback(
     (appId: string) => {
       sendRaw({ type: 'app:launch', appId });
     },
@@ -452,16 +1268,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
   const killProcess = useCallback(
     (pid: number) => {
-      setState((prev) =>
-        prev ? { ...prev, processes: prev.processes.filter((p) => p.pid !== pid) } : prev
-      );
       sendRaw({ type: 'process:kill', pid });
     },
     [sendRaw]
   );
 
   const addMacro = useCallback(
-    (label: string, shortcut: string, category: MacroItem['category'] = 'System') => {
+    (label: string, shortcut: string, category: MacroItem['category']) => {
       const id = `mac-${Date.now().toString(36)}`;
       sendRaw({ type: 'macro:add', id, label, shortcut, category });
     },
@@ -470,9 +1283,6 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
   const deleteMacro = useCallback(
     (macroId: string) => {
-      setState((prev) =>
-        prev ? { ...prev, macros: prev.macros.filter((m) => m.id !== macroId) } : prev
-      );
       sendRaw({ type: 'macro:delete', macroId });
     },
     [sendRaw]
@@ -505,11 +1315,6 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
   const addGalleryPhoto = useCallback(
     (photo: GalleryPhoto) => {
-      setState((prev) =>
-        prev && !prev.gallery.some((g) => g.id === photo.id)
-          ? { ...prev, gallery: [photo, ...prev.gallery] }
-          : prev
-      );
       sendRaw({ type: 'gallery:add', photo });
     },
     [sendRaw]
@@ -517,9 +1322,6 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
   const removeGalleryPhoto = useCallback(
     (photoId: string) => {
-      setState((prev) =>
-        prev ? { ...prev, gallery: prev.gallery.filter((g) => g.id !== photoId) } : prev
-      );
       sendRaw({ type: 'gallery:remove', photoId });
     },
     [sendRaw]
@@ -527,45 +1329,21 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
   const updateProximity = useCallback(
     (patch: Partial<Pick<ProximityState, 'enabled' | 'thresholdDbm' | 'signalDbm' | 'autoLockDelaySec'>>) => {
-      setState((prev) =>
-        prev ? { ...prev, proximity: { ...prev.proximity, ...patch } } : prev
-      );
       sendRaw({ type: 'proximity:update', ...patch });
     },
     [sendRaw]
   );
 
   const lockPc = useCallback(() => {
-    setState((prev) =>
-      prev ? { ...prev, proximity: { ...prev.proximity, locked: true } } : prev
-    );
     sendRaw({ type: 'proximity:lock' });
   }, [sendRaw]);
 
   const requestUnlock = useCallback(() => {
-    setState((prev) =>
-      prev
-        ? { ...prev, proximity: { ...prev.proximity, unlockRequestPending: true } }
-        : prev
-    );
     sendRaw({ type: 'proximity:request_unlock' });
   }, [sendRaw]);
 
   const approveUnlock = useCallback(
-    (method: 'Biometric' | 'PIN' | 'Manual') => {
-      setState((prev) =>
-        prev
-          ? {
-              ...prev,
-              proximity: {
-                ...prev.proximity,
-                locked: false,
-                unlockRequestPending: false,
-                lastUnlockMethod: method,
-              },
-            }
-          : prev
-      );
+    (method: 'Biometric' | 'PIN' | 'Manual' = 'Biometric') => {
       sendRaw({ type: 'proximity:approve_unlock', method });
     },
     [sendRaw]
@@ -592,59 +1370,50 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     };
   }, []);
 
-  const buildPairingUrl = useCallback(
-    (tab?: WorkspaceTabId | 'all') => {
-      if (!roomId || !token) return window.location.origin;
-      const url = new URL(window.location.origin);
-      url.searchParams.set('mode', 'mobile');
-      url.searchParams.set('room', roomId);
-      url.searchParams.set('token', token);
-      if (tab && tab !== 'all') {
-        url.searchParams.set('tab', tab);
-      }
-      return url.toString();
-    },
-    [roomId, token]
-  );
-
   const bridgeDownloadUrl =
     roomId && token
       ? `/api/bridge/download?roomId=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}`
       : '#';
 
-  const desktopLauncherUrl =
-    roomId && token
-      ? `/api/downloads/desktop-launcher?roomId=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}`
-      : '#';
-
-  const androidPackUrl =
-    roomId && token
-      ? `/api/downloads/android-pack?roomId=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}`
-      : '#';
-
   return {
     roomId,
     token,
+    localPin,
     clientId,
     phase,
     errorMsg,
     state,
     toasts,
-    pushToast,
-    regenerateRoom: createFreshRoom,
-    buildPairingUrl,
+    deviceName,
+    deviceBrand,
+    e2eeFingerprint,
+    e2eeMode,
+    activeTransfers,
     bridgeDownloadUrl,
-    desktopLauncherUrl,
-    androidPackUrl,
+    pushToast,
+    buildPairingUrl,
+    regenerateRoom: createFreshRoom,
+    submitPairingPin,
+    updateSecuritySettings,
+    renameDevice,
+    disconnectSession,
+    reconnectSession,
     sendChatMessage,
+    sendMediaFile,
+    sendGalleryPhotoToChat,
+    deleteMessagesForMe,
+    deleteMessagesForEveryone,
     clearChat,
     pushClipboard,
+    toggleLiveClipboard,
+    deleteClipboardEntry,
     updateAudioChannel,
     updateMasterAudio,
     selectAudioDevice,
     togglePinApp,
     addCustomApp,
-    launchApp,
+    launchApp: launchDesktopApp,
+    launchDesktopApp,
     killProcess,
     addMacro,
     deleteMacro,
