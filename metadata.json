@@ -1,0 +1,12 @@
+{
+  "name": "AD Rusty",
+  "description": "Instant zero-cloud LAN bridge linking your Windows PC and Android phone via dark-orange QR codes for direct chat, file drop, wireless trackpad, per-app audio mixer, desktop app launcher, process manager, video PiP, phone gallery, screen mirror, and proximity auto-lock.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone",
+    "display-capture"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

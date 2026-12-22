@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --bg-canvas: #09090b;
+    --bg-surface: #121215;
+    --bg-elevated: #18181c;
+    --border-hairline: rgba(255, 255, 255, 0.07);
+    --rust-bright: #ff7a33;
+    --rust-core: #ea580c;
+    --rust-deep: #9a3412;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: var(--bg-canvas);
+    color: #f4f4f5;
+    font-family: var(--font-sans);
+    letter-spacing: 0.005em;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+/* Custom slim industrial dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(234, 88, 12, 0.45);
+}
+
+/* Precision Rust Audio Slider Styling */
+input[type="range"].rusty-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].rusty-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+input[type="range"].rusty-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5.5px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ff853d 0%, #ea580c 55%, #9a3412 100%);
+  border: 2px solid #09090b;
+  box-shadow: 0 0 0 1px rgba(255, 122, 51, 0.45), 0 2px 8px rgba(0, 0, 0, 0.65);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].rusty-slider:hover::-webkit-slider-thumb,
+input[type="range"].rusty-slider:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.14);
+}
+
+input[type="range"].rusty-slider::-moz-range-track {
+  height: 5px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+input[type="range"].rusty-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ff853d 0%, #ea580c 55%, #9a3412 100%);
+  border: 2px solid #09090b;
+  box-shadow: 0 0 0 1px rgba(255, 122, 51, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
