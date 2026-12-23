@@ -432,9 +432,29 @@ const PairedMobileWorkspaceInner: React.FC<
 
   const peers = session.state?.peers ?? [];
   const pcPeer = peers.find((p) => p.role === 'pc');
-  // Sticky connection state: never flickers disconnected during pull-to-refresh or transient reconnects
-  const connected =
+  const rawConnected =
     (session.phase === 'connected' || session.phase === 'reconnecting') && Boolean(pcPeer);
+  const [connected, setConnected] = useState<boolean>(rawConnected);
+
+  // Sticky connection state: never flickers disconnected during brief peer hiccups or transient reconnects
+  useEffect(() => {
+    if (rawConnected) {
+      setConnected(true);
+      return;
+    }
+    if (
+      session.phase === 'disconnected' ||
+      session.phase === 'error' ||
+      session.phase === 'pin_required'
+    ) {
+      setConnected(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setConnected(false);
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [rawConnected, session.phase]);
   const pcLocked = Boolean(session.state?.proximity.locked);
   const phoneLocked = Boolean(session.state?.proximity.phoneLocked);
 

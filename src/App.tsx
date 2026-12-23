@@ -475,7 +475,7 @@ const DesktopWorkspaceInner: React.FC<{
   const hasToolSheet = activeTab === 'apps' || activeTab === 'gallery';
 
   return (
-    <div className="relative h-screen overflow-hidden app-canvas flex p-3 gap-3 select-none">
+    <div className="relative h-screen overflow-hidden app-canvas flex p-3.5 gap-3.5 select-none">
       <AmbientGlowBackdrop />
       <DesktopRemoteCursor session={session} />
 
@@ -490,7 +490,7 @@ const DesktopWorkspaceInner: React.FC<{
       />
 
       {/* Framed Height-Matched Desktop Workspace Box (Header + Internal Scroll Pane) */}
-      <div className="relative z-10 flex-1 min-w-0 h-full rounded-[22px] desktop-workspace-box overflow-hidden flex flex-col">
+      <div className="relative z-10 flex-1 min-w-0 h-full rounded-[24px] desktop-workspace-box overflow-hidden flex flex-col">
         {isFullBleedMessages ? (
           <div key="desk-drop" className="relative flex-1 min-h-0 min-w-0 flex flex-col section-transition">
             <DropChatView

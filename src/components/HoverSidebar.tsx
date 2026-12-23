@@ -83,7 +83,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         }
       }}
       style={{ width: expanded ? 224 : 68 }}
-      className="relative h-full shrink-0 z-30 hidden md:flex flex-col justify-between floating-sidebar rounded-[22px] transition-[width] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] select-none overflow-hidden"
+      className="relative h-full shrink-0 z-30 hidden md:flex flex-col justify-between floating-sidebar rounded-[24px] transition-[width] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] select-none overflow-hidden"
       aria-label="Workspace Navigation"
     >
       {/* Subtle low-opacity inner sheen */}
@@ -100,9 +100,9 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         </defs>
       </svg>
 
-      <div className="relative z-10 flex flex-col min-h-0">
+      <div className="relative z-10 flex-1 flex flex-col min-h-0">
         {/* Clean Brand Logo Header */}
-        <div className="h-[60px] flex items-center px-[18px] shrink-0">
+        <div className="h-[62px] flex items-center px-[18px] shrink-0">
           <button
             type="button"
             onClick={() => onSelectTab('connect')}
@@ -121,8 +121,11 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           </button>
         </div>
 
-        {/* Workspace Navigation — zero background pill on active item, icon-only orange gradient */}
-        <nav className="py-1.5 px-2.5 space-y-1">
+        {/* Clean separator below top logo */}
+        <div className="mx-3.5 h-px bg-white/[0.08] shrink-0" />
+
+        {/* Top-aligned Workspace Navigation — zero background pill on active item, icon-only orange gradient */}
+        <nav className="pt-2.5 pb-1.5 px-2.5 space-y-1 overflow-y-auto">
           {WORKSPACE_TABS.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;

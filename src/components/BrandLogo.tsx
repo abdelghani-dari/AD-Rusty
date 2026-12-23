@@ -5,24 +5,21 @@ interface BrandLogoProps {
   className?: string;
   /** Enable kinetic staggered A + D sweep animation (used in Launch splash). */
   animated?: boolean;
-  /** Force bright silver D arc on always-dark surfaces (e.g. floating dark sidebar). */
+  /** Force bright silver/white styling (kept for prop compatibility). */
   forceLight?: boolean;
 }
 
 /**
- * Clean, background-free geometric AD Rusty emblem faithfully preserving
- * the exact slanted A (dark-orange Rust gradient) and theme-adaptive beveled D
- * (brushed silver-white on dark themes, deep obsidian-black on Daylight/Light theme).
+ * Zoomed AD Rusty brand emblem: warm orange gradient rounded-square badge,
+ * pure white geometric A + D monogram, and subtle winter snow sparkle accents.
  */
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   size = 32,
   className = '',
   animated = false,
-  forceLight = false,
 }) => {
   const uid = useId().replace(/:/g, '');
-  const gradA = `ad-rust-a-${uid}`;
-  const gradD = `ad-silver-d-${uid}`;
+  const bgGrad = `ad-rust-bg-${uid}`;
 
   return (
     <svg
@@ -35,41 +32,38 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       className={`shrink-0 ${className}`}
     >
       <defs>
-        <linearGradient id={gradA} x1="16" y1="14" x2="42" y2="88" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FF853D" />
-          <stop offset="48%" stopColor="#EA580C" />
-          <stop offset="100%" stopColor="#7C1D05" />
-        </linearGradient>
-        <linearGradient id={gradD} x1="48" y1="14" x2="90" y2="86" gradientUnits="userSpaceOnUse">
-          <stop
-            offset="0%"
-            style={forceLight ? { stopColor: '#FAFAFA' } : { stopColor: 'var(--logo-d-start, #FAFAFA)' }}
-          />
-          <stop
-            offset="100%"
-            style={forceLight ? { stopColor: '#D4D4D8' } : { stopColor: 'var(--logo-d-end, #D4D4D8)' }}
-          />
+        <linearGradient id={bgGrad} x1="8" y1="6" x2="92" y2="94" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FF9442" />
+          <stop offset="52%" stopColor="#EA580C" />
+          <stop offset="100%" stopColor="#9A3412" />
         </linearGradient>
       </defs>
 
-      {/* Left Geometric A in dark-orange Rust gradient */}
-      <path
-        d="M12 16C12 14.9 12.9 14 14 14H35.5C36.5 14 37.3 14.7 37.5 15.7L49.5 84.3C49.7 85.4 48.8 86.5 47.6 86.5H34.2C33.2 86.5 32.4 85.8 32.2 84.8L26.4 51.5L25.5 84.6C25.5 85.7 24.6 86.5 23.5 86.5H14C12.9 86.5 12 85.6 12 84.5V16Z"
-        fill={`url(#${gradA})`}
-        className={animated ? 'animate-splash-a' : undefined}
-      />
+      {/* Rounded-square orange gradient badge */}
+      <rect x="0" y="0" width="100" height="100" rx="22.5" fill={`url(#${bgGrad})`} />
 
-      {/* Right Theme-Adaptive Beveled D Arc */}
-      <g className={animated ? 'animate-splash-d' : undefined}>
+      {/* Subtle clean winter snow/sparkle accents */}
+      <g stroke="#FFFFFF" strokeOpacity="0.62" strokeWidth="1.5" strokeLinecap="round">
+        <line x1="77.2" y1="16.4" x2="82.8" y2="22.0" />
+        <line x1="82.8" y1="16.4" x2="77.2" y2="22.0" />
+        <line x1="80.0" y1="15.2" x2="80.0" y2="23.2" />
+      </g>
+      <circle cx="17.5" cy="80.5" r="1.4" fill="#FFFFFF" fillOpacity="0.52" />
+      <circle cx="84.5" cy="77.5" r="1.6" fill="#FFFFFF" fillOpacity="0.58" />
+      <circle cx="16.5" cy="17.5" r="1.2" fill="#FFFFFF" fillOpacity="0.48" />
+
+      {/* Zoomed pure white geometric A + D */}
+      <g transform="translate(50 50) scale(0.94) translate(-50 -50)">
+        <path
+          d="M13 14.5H36L49.2 85.5H33.5L26.6 50.5L25.2 85.5H13V14.5Z"
+          fill="#FFFFFF"
+          className={animated ? 'animate-splash-a' : undefined}
+        />
         <path
           d="M44 15.2C66.5 10.2 88.5 24.8 88.5 50.2C88.5 75.8 66.8 89.8 49.5 85.8L46.4 68.4C58.8 70.6 70.5 63.4 70.5 50.2C70.5 36.8 59 29.8 46.8 32.2L44 15.2Z"
-          fill={`url(#${gradD})`}
-        />
-        {/* Subtle inner bevel shadow adapting to Light/Dark themes */}
-        <path
-          d="M46.2 18.6C65.2 14.8 83.2 27.6 83.2 50.2C83.2 72.4 65.8 84.2 51.6 81.6L52.6 85.6C67.8 88.4 86.5 74.6 86.5 50.2C86.5 26 66 11.8 45.2 16L46.2 18.6Z"
-          style={forceLight ? { fill: '#71717A' } : { fill: 'var(--logo-d-bevel, #71717A)' }}
-          fillOpacity="0.45"
+          fill="#FFFFFF"
+          fillOpacity="0.97"
+          className={animated ? 'animate-splash-d' : undefined}
         />
       </g>
     </svg>

@@ -158,11 +158,22 @@ jobs:
           cp native/android/MainActivity.java android/app/src/main/java/com/adrusty/companion/MainActivity.java
           cp native/android/proguard-rules.pro android/app/proguard-rules.pro
 
-          export KEYSTORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-$(openssl rand -hex 16)}"
+          export KEYSTORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-adrusty-release-key}"
           export KEY_ALIAS="${ANDROID_KEY_ALIAS:-adrusty}"
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
-          else
+          fi
+      - name: Restore or create persistent Android release keystore
+        if: env.ANDROID_KEYSTORE_BASE64 == ''
+        uses: actions/cache@v4
+        with:
+          path: android/app/release.keystore
+          key: android-release-keystore-v1
+      - name: Ensure Android keystore and build APK
+        run: |
+          export KEYSTORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-adrusty-release-key}"
+          export KEY_ALIAS="${ANDROID_KEY_ALIAS:-adrusty}"
+          if [ ! -f android/app/release.keystore ]; then
             keytool -genkeypair -v -storetype PKCS12 \
               -keystore android/app/release.keystore \
               -alias "$KEY_ALIAS" \

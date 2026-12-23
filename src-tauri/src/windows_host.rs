@@ -30,10 +30,11 @@ mod win {
     use super::*;
     use std::ffi::c_void;
     use std::fs::File;
-    use std::io::Write;
+    use std::io::{BufRead, BufReader, Write};
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
-    use std::process::Command;
+    use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+    use std::sync::{Mutex, OnceLock};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const SM_CXSCREEN: i32 = 0;
@@ -642,9 +643,11 @@ $procs | ConvertTo-Json -Compress
                  $pidToWait = {pid}\n\
                  for ($i = 0; $i -lt 30; $i++) {{\n\
                    if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}\n\
-                   Start-Sleep -Milliseconds 350\n\
+                   Start-Sleep -Milliseconds 250\n\
                  }}\n\
-                 $installer = '{installer}'\n\
+                 Get-Process -Name 'ad-rusty' -ErrorAction SilentlyContinue | Stop-Process -Force\n\
+                 Start-Sleep -Milliseconds 300\n\
+                 $installer = '{installer}'\n\\
                  $appExe = '{app_exe}'\n\
                  Start-Process -FilePath $installer -ArgumentList '/S' -Wait\n\
                  Start-Sleep -Milliseconds 400\n\
@@ -955,36 +958,116 @@ public class AdRustyAudio {
 }
 "#;
 
-    pub fn get_audio_and_brightness_snapshot() -> Option<Value> {
-        let script = format!(
-            "$ErrorActionPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n{}\n'@ -ErrorAction SilentlyContinue; \
-             $snap = [AdRustyAudio]::GetSnapshot(); \
-             $br = 75; try {{ $m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1; if ($m -and $null -ne $m.CurrentBrightness) {{ $br = [int]$m.CurrentBrightness }} }} catch {{}}; \
-             $snap['brightness'] = $br; \
-             $snap | ConvertTo-Json -Depth 5 -Compress",
+    struct AudioWorker {
+        _child: Child,
+        stdin: ChildStdin,
+        stdout: BufReader<ChildStdout>,
+    }
+
+    static AUDIO_WORKER: OnceLock<Mutex<Option<AudioWorker>>> = OnceLock::new();
+
+    fn spawn_audio_worker() -> Option<AudioWorker> {
+        let init_script = format!(
+            "$ErrorActionPreference='SilentlyContinue'; \
+             Add-Type -TypeDefinition @'\n{}\n'@ -ErrorAction SilentlyContinue; \
+             $script:briMethods = $null; \
+             try {{ $script:briMethods = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods | Select-Object -First 1 }} catch {{}}; \
+             while ($null -ne ($line = [Console]::In.ReadLine())) {{ \
+               $parts = $line.Split(' '); \
+               $cmd = $parts[0]; \
+               if ($cmd -eq 'VOL' -and $parts.Length -ge 3) {{ \
+                 [AdRustyAudio]::SetMaster([int]$parts[1], [int]$parts[2]); \
+               }} elseif ($cmd -eq 'MIC' -and $parts.Length -ge 2) {{ \
+                 [AdRustyAudio]::SetMicMute([int]$parts[1]) | Out-Null; \
+               }} elseif ($cmd -eq 'APP' -and $parts.Length -ge 4) {{ \
+                 [AdRustyAudio]::SetAppVolume([int]$parts[1], [int]$parts[2], [int]$parts[3]); \
+               }} elseif ($cmd -eq 'DEV' -and $parts.Length -ge 2) {{ \
+                 $devId = $line.Substring(4); \
+                 [AdRustyAudio]::SetDefaultDevice($devId); \
+               }} elseif ($cmd -eq 'BRI' -and $parts.Length -ge 2) {{ \
+                 if (-not $script:briMethods) {{ try {{ $script:briMethods = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods | Select-Object -First 1 }} catch {{}} }}; \
+                 if ($script:briMethods) {{ $script:briMethods.WmiSetBrightness(0, [int]$parts[1]) | Out-Null }}; \
+               }} elseif ($cmd -eq 'SNAP') {{ \
+                 $snap = [AdRustyAudio]::GetSnapshot(); \
+                 $br = 75; \
+                 try {{ $m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1; if ($m -and $null -ne $m.CurrentBrightness) {{ $br = [int]$m.CurrentBrightness }} }} catch {{}}; \
+                 $snap['brightness'] = $br; \
+                 [Console]::Out.WriteLine(($snap | ConvertTo-Json -Depth 5 -Compress)); \
+                 [Console]::Out.Flush(); \
+               }} \
+             }}",
             CORE_AUDIO_CS
         );
-        let raw = run_powershell_silent(&script)?;
+
+        let mut child = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &init_script,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .ok()?;
+
+        let stdin = child.stdin.take()?;
+        let stdout = BufReader::new(child.stdout.take()?);
+        Some(AudioWorker {
+            _child: child,
+            stdin,
+            stdout,
+        })
+    }
+
+    fn send_worker_line(line: &str, expect_reply: bool) -> Option<String> {
+        let cell = AUDIO_WORKER.get_or_init(|| Mutex::new(None));
+        let mut guard = cell.lock().ok()?;
+        if guard.is_none() {
+            *guard = spawn_audio_worker();
+        }
+        let worker = guard.as_mut()?;
+        if writeln!(worker.stdin, "{}", line).is_err() || worker.stdin.flush().is_err() {
+            *guard = spawn_audio_worker();
+            let w2 = guard.as_mut()?;
+            writeln!(w2.stdin, "{}", line).ok()?;
+            w2.stdin.flush().ok()?;
+            if expect_reply {
+                let mut buf = String::new();
+                w2.stdout.read_line(&mut buf).ok()?;
+                return Some(buf.trim().to_string());
+            }
+            return None;
+        }
+        if expect_reply {
+            let mut buf = String::new();
+            if worker.stdout.read_line(&mut buf).is_err() || buf.trim().is_empty() {
+                *guard = None;
+                return None;
+            }
+            return Some(buf.trim().to_string());
+        }
+        None
+    }
+
+    pub fn get_audio_and_brightness_snapshot() -> Option<Value> {
+        let raw = send_worker_line("SNAP", true)?;
         serde_json::from_str::<Value>(&raw).ok()
     }
 
     pub fn set_master_volume(volume: Option<u64>, muted: Option<bool>) {
         let vol_arg = volume.map(|v| v.min(100) as i32).unwrap_or(-1);
         let mute_arg = muted.map(|m| if m { 1 } else { 0 }).unwrap_or(-1);
-        let script = format!(
-            "$ErrorActionPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n{}\n'@ -ErrorAction SilentlyContinue; [AdRustyAudio]::SetMaster({}, {});",
-            CORE_AUDIO_CS, vol_arg, mute_arg
-        );
-        let _ = run_powershell_silent(&script);
+        let _ = send_worker_line(&format!("VOL {} {}", vol_arg, mute_arg), false);
     }
 
     pub fn set_mic_mute(muted: Option<bool>) {
         let mute_arg = muted.map(|m| if m { 1 } else { 0 }).unwrap_or(-1);
-        let script = format!(
-            "$ErrorActionPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n{}\n'@ -ErrorAction SilentlyContinue; [AdRustyAudio]::SetMicMute({}) | Out-Null;",
-            CORE_AUDIO_CS, mute_arg
-        );
-        let _ = run_powershell_silent(&script);
+        let _ = send_worker_line(&format!("MIC {}", mute_arg), false);
     }
 
     pub fn set_app_channel_volume(channel_id: &str, volume: Option<u64>, muted: Option<bool>) {
@@ -994,31 +1077,20 @@ public class AdRustyAudio {
         };
         let vol_arg = volume.map(|v| v.min(100) as i32).unwrap_or(-1);
         let mute_arg = muted.map(|m| if m { 1 } else { 0 }).unwrap_or(-1);
-        let script = format!(
-            "$ErrorActionPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n{}\n'@ -ErrorAction SilentlyContinue; [AdRustyAudio]::SetAppVolume({}, {}, {});",
-            CORE_AUDIO_CS, pid, vol_arg, mute_arg
-        );
-        let _ = run_powershell_silent(&script);
+        let _ = send_worker_line(&format!("APP {} {} {}", pid, vol_arg, mute_arg), false);
     }
 
     pub fn set_default_audio_device(device_id: &str) {
-        let safe = device_id.replace('\'', "''");
-        let script = format!(
-            "$ErrorActionPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n{}\n'@ -ErrorAction SilentlyContinue; [AdRustyAudio]::SetDefaultDevice('{}');",
-            CORE_AUDIO_CS, safe
-        );
-        let _ = run_powershell_silent(&script);
+        let clean = device_id.replace(['\r', '\n'], "");
+        if clean.is_empty() {
+            return;
+        }
+        let _ = send_worker_line(&format!("DEV {}", clean), false);
     }
 
     pub fn set_brightness(pct: u64) {
         let clamped = pct.min(100);
-        let script = format!(
-            "$ErrorActionPreference='SilentlyContinue'; \
-             $m = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods | Select-Object -First 1; \
-             if ($m) {{ $m.WmiSetBrightness(0, {}) | Out-Null }}",
-            clamped
-        );
-        let _ = run_powershell_silent(&script);
+        let _ = send_worker_line(&format!("BRI {}", clamped), false);
     }
 
     pub fn focus_app_window(target: &str) {

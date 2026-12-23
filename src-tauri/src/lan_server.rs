@@ -34,6 +34,8 @@ const MAX_ROOM_GALLERY: usize = 60;
 const ROOM_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const DEFAULT_GITHUB_REPO: &str = "abdelghani-dari/AD-Rusty";
 
+static LAST_AUDIO_WRITE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[derive(RustEmbed)]
 #[folder = "../dist"]
 struct DistAssets;
@@ -2039,6 +2041,7 @@ fn handle_ws_message(
                 }
             }
             if req_vol.is_some() || req_muted.is_some() {
+                LAST_AUDIO_WRITE_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
                 std::thread::spawn(move || {
                     windows_host::set_master_volume(req_vol, req_muted);
                 });
@@ -2069,6 +2072,7 @@ fn handle_ws_message(
                 if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
                     audio.insert("brightness".to_string(), json!(clamped));
                 }
+                LAST_AUDIO_WRITE_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
                 std::thread::spawn(move || {
                     windows_host::set_brightness(clamped);
                 });
@@ -2685,14 +2689,17 @@ pub async fn run_lan_server(
                     }
                 }
 
-                // 3. Live Windows CoreAudio & Monitor Brightness Snapshot (~every 6.3s when clients connected)
-                if tick == 1 || tick % 7 == 0 {
+                // 3. Live Windows CoreAudio & Monitor Brightness Snapshot (every ~0.9s when clients connected)
+                {
                     let has_clients = st_bg
                         .rooms
                         .read()
                         .map(|g| g.values().any(|r| !r.clients.is_empty()))
                         .unwrap_or(false);
-                    if has_clients {
+                    let recently_written = now_ms().saturating_sub(
+                        LAST_AUDIO_WRITE_MS.load(std::sync::atomic::Ordering::Relaxed),
+                    ) < 1200;
+                    if has_clients && !recently_written {
                         if let Some(snap) = windows_host::get_audio_and_brightness_snapshot() {
                             if let Ok(mut guard) = st_bg.rooms.write() {
                                 for room in guard.values_mut() {
