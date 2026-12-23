@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AppWindow, Link2, MoreVertical, Play, QrCode, Radio, Tv, WifiOff, X } from 'lucide-react';
 import { useRustySession, type RustySessionApi } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
-import { AppPreferencesProvider } from './hooks/useAppPreferences';
+import { AppPreferencesProvider, useAppPreferences } from './hooks/useAppPreferences';
 import { RemoteFilesProvider, useRemoteFiles } from './hooks/useRemoteFiles';
 import { MirrorStreamProvider, useMirrorStream } from './hooks/useMirrorStream';
 import { useBackHandler, isNativeCapacitorApp } from './hooks/useBackStack';
@@ -49,6 +49,7 @@ const VALID_TABS: WorkspaceTabId[] = [
   'pip',
   'mirror',
   'gallery',
+  'network',
   'lock',
   'settings',
 ];
