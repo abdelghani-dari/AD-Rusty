@@ -3,20 +3,18 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
-  Gamepad2,
   Globe,
   Laptop,
-  Play,
   RefreshCw,
   Router,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
-  Video,
   Wifi,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import { RustButton } from '../components/RustButton';
+import { ArcSpinner } from '../components/CustomIcons';
 
 interface NetworkDevice {
   ip: string;
@@ -370,15 +368,14 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   );
 
   const running = speedPhase !== 'idle' && speedPhase !== 'done';
-  const dlScore = downloadMbps ?? 0;
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5 pb-6">
-      {/* Orange Speed Test Gauge Card (Speedtest-inspired layout) */}
-      <div className="rounded-[22px] surface-card p-5 sm:p-6 space-y-5">
-        {/* Top Download / Upload / Ping Row */}
-        <div className="grid grid-cols-2 gap-4 text-center border-b border-[var(--border-hairline)] pb-4">
-          <div className="space-y-1">
+    <div className="max-w-3xl mx-auto space-y-4 pb-6">
+      {/* Minimalist Orange Speed Test Gauge Card */}
+      <div className="rounded-[22px] surface-card p-5 space-y-4">
+        {/* Top Download / Upload Row */}
+        <div className="grid grid-cols-2 gap-4 text-center border-b border-[var(--border-hairline)] pb-3.5">
+          <div className="space-y-0.5">
             <div className="flex items-center justify-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--text-secondary)]">
               <ArrowDown className="w-3.5 h-3.5 text-[#FF9442]" />
               Download <span className="opacity-60">Mbps</span>
@@ -387,7 +384,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               {downloadMbps !== null ? downloadMbps.toFixed(2) : '— —'}
             </p>
           </div>
-          <div className="space-y-1">
+          <div className="space-y-0.5">
             <div className="flex items-center justify-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--text-secondary)]">
               <ArrowUp className="w-3.5 h-3.5 text-[#EA580C]" />
               Upload <span className="opacity-60">Mbps</span>
@@ -398,7 +395,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
           </div>
         </div>
 
-        {/* Ping + Capability Dots */}
+        {/* Ping Row */}
         <div className="flex flex-wrap items-center justify-center gap-5 text-xs text-[var(--text-secondary)]">
           <span className="font-medium">Ping ms</span>
           <span className="flex items-center gap-1.5 tabular-nums">
@@ -415,31 +412,8 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
           </span>
         </div>
 
-        <div className="flex items-center justify-center gap-6 text-[var(--text-secondary)]">
-          {[
-            { Icon: Globe, active: dlScore >= 5, label: 'Web' },
-            { Icon: Gamepad2, active: (pingIdle ?? 999) < 80 && dlScore >= 15, label: 'Gaming' },
-            { Icon: Play, active: dlScore >= 25, label: '4K Video' },
-            { Icon: Video, active: (uploadMbps ?? dlScore) >= 5, label: 'Calls' },
-          ].map(({ Icon, active, label }) => (
-            <div key={label} title={label} className="flex flex-col items-center gap-1.5">
-              <Icon className={`w-5 h-5 ${active ? 'text-[#FF9442]' : 'opacity-45'}`} />
-              <div className="flex gap-0.5">
-                {[0, 1, 2, 3, 4].map((dot) => (
-                  <span
-                    key={dot}
-                    className={`w-1 h-1 rounded-full ${
-                      active ? 'bg-[#EA580C]' : 'bg-white/20'
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-
         {/* SVG Semicircular Orange Speedometer Gauge */}
-        <div className="relative flex flex-col items-center justify-center pt-2">
+        <div className="relative flex flex-col items-center justify-center pt-1">
           <svg viewBox="0 0 260 215" className="w-[250px] sm:w-[275px] overflow-visible">
             <defs>
               <linearGradient id="speed-orange-grad" x1="0%" y1="100%" x2="100%" y2="0%">
@@ -498,12 +472,13 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               );
             })}
 
-            {/* Needle */}
+            {/* Needle (lower opacity for clean minimal feel) */}
             <g
               transform={`rotate(${needleAngle + 90} 130 125)`}
               style={{ transition: 'transform 140ms ease-out' }}
+              opacity="0.68"
             >
-              <polygon points="127,125 133,125 130,48" fill="url(#speed-orange-grad)" opacity="0.92" />
+              <polygon points="127,125 133,125 130,48" fill="url(#speed-orange-grad)" />
               <circle cx="130" cy="125" r="7" fill="#EA580C" />
             </g>
 
@@ -528,8 +503,12 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
 
           <div className="mt-2 flex items-center gap-3">
             <RustButton variant="primary" size="md" onClick={() => void runSpeedTest()}>
-              <Activity className="w-4 h-4" />
-              {running ? 'Stop Test' : speedPhase === 'done' ? 'Test Again' : 'Start Speed Test'}
+              {running ? (
+                <ArcSpinner className="w-4 h-4 opacity-70" />
+              ) : (
+                <Activity className="w-4 h-4" />
+              )}
+              {running ? 'Testing...' : speedPhase === 'done' ? 'Test Again' : 'Start Speed Test'}
             </RustButton>
             {testMode === 'lan' && speedPhase !== 'idle' && (
               <span className="text-[11px] text-[var(--text-muted)]">LAN Throughput Mode</span>

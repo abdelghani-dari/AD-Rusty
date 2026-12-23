@@ -1124,32 +1124,62 @@ $cfg = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -ne $null -
 $localIp = if ($cfg -and $cfg.IPv4Address) { $cfg.IPv4Address[0].IPAddress } else { '' }
 $gwIp = if ($cfg -and $cfg.IPv4DefaultGateway) { $cfg.IPv4DefaultGateway[0].NextHop } else { '' }
 $ifaceAlias = if ($cfg) { $cfg.InterfaceAlias } else { '' }
+$ifaceIdx = if ($cfg) { $cfg.InterfaceIndex } else { $null }
 if ($localIp -match '^(\d+\.\d+\.\d+)\.') {
   $prefix = $matches[1]
   try {
-    $ping = New-Object System.Net.NetworkInformation.Ping
-    $tasks = 1..254 | ForEach-Object { $ping.SendPingAsync("$prefix.$_", 120) }
-    [System.Threading.Tasks.Task]::WaitAll($tasks, 900) | Out-Null
+    $tasks = New-Object System.Collections.Generic.List[System.Threading.Tasks.Task]
+    $udp = New-Object System.Net.Sockets.UdpClient
+    $probeBytes = [byte[]]@(0x00)
+    1..254 | ForEach-Object {
+      $target = "$prefix.$_"
+      $p = New-Object System.Net.NetworkInformation.Ping
+      $tasks.Add($p.SendPingAsync($target, 160))
+      try { $tasks.Add($udp.SendAsync($probeBytes, 1, $target, 5353)) } catch {}
+    }
+    [System.Threading.Tasks.Task]::WaitAll($tasks.ToArray(), 2200) | Out-Null
+    $udp.Close()
   } catch {}
 }
-$neigh = @()
+$seen = @{}
+$neigh = New-Object System.Collections.Generic.List[object]
 try {
-  $arpRows = Get-NetNeighbor -AddressFamily IPv4 | Where-Object { $_.State -in @('Reachable','Stale','Permanent','Delay') -and $_.IPAddress -notlike '224.*' -and $_.IPAddress -notlike '239.*' -and $_.IPAddress -ne '255.255.255.255' -and $_.LinkLayerAddress -and $_.LinkLayerAddress -ne '00-00-00-00-00-00' -and $_.LinkLayerAddress -ne 'FF-FF-FF-FF-FF-FF' }
+  $arpRows = Get-NetNeighbor -AddressFamily IPv4 | Where-Object {
+    (!$ifaceIdx -or $_.InterfaceIndex -eq $ifaceIdx) -and
+    $_.State -in @('Reachable','Stale','Permanent','Delay','Probe') -and
+    $_.IPAddress -notlike '224.*' -and $_.IPAddress -notlike '239.*' -and
+    $_.IPAddress -ne '255.255.255.255' -and
+    $_.LinkLayerAddress -and $_.LinkLayerAddress -ne '00-00-00-00-00-00' -and $_.LinkLayerAddress -ne 'FF-FF-FF-FF-FF-FF'
+  }
   foreach ($r in $arpRows) {
     $ip = $r.IPAddress
     $mac = ($r.LinkLayerAddress -replace '-', ':').ToUpper()
+    if ($seen.ContainsKey($ip)) { continue }
+    $seen[$ip] = $true
     $hn = ''
     try { $hn = ([System.Net.Dns]::GetHostEntry($ip)).HostName } catch {}
-    $neigh += [pscustomobject]@{
+    $neigh.Add([pscustomobject]@{
       ip = $ip
       mac = $mac
       hostname = $hn
       isGateway = ($ip -eq $gwIp)
       isSelf = ($ip -eq $localIp)
-      online = ($r.State -eq 'Reachable' -or $ip -eq $gwIp -or $ip -eq $localIp)
-    }
+      online = ($r.State -eq 'Reachable' -or $r.State -eq 'Delay' -or $ip -eq $gwIp -or $ip -eq $localIp)
+    })
   }
 } catch {}
+if ($localIp -and -not $seen.ContainsKey($localIp)) {
+  $selfMac = ''
+  try { $selfMac = ((Get-NetAdapter -InterfaceIndex $ifaceIdx).MacAddress -replace '-', ':').ToUpper() } catch {}
+  $neigh.Add([pscustomobject]@{
+    ip = $localIp
+    mac = $selfMac
+    hostname = $env:COMPUTERNAME
+    isGateway = $false
+    isSelf = $true
+    online = $true
+  })
+}
 [pscustomobject]@{
   ssid = $ssid
   interfaceName = $ifaceAlias

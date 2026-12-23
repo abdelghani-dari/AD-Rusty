@@ -464,6 +464,9 @@ const DesktopWorkspaceInner: React.FC<{
         }
       } else if (signal.channel === 'pip' && signal.signalType === 'stop') {
         setPipRequestBanner(false);
+      } else if (signal.channel === 'mirror' && signal.signalType === 'request-phone-mirror' && signal.senderRole === 'mobile') {
+        setActiveTab('mirror');
+        session.triggerNativeScrcpy();
       } else if (signal.channel === 'mirror' && signal.signalType === 'request' && signal.senderRole === 'mobile') {
         setWindowStreamReq(signal.appName || signal.windowTitle || 'Desktop Window');
       }

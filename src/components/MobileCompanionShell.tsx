@@ -169,6 +169,11 @@ const PhoneLockShield: React.FC<{ onUnlock: () => void; pcName?: string }> = ({
   </div>
 );
 
+const UnpairedRootBackGuard: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+  useRootBackHandler(onBack);
+  return null;
+};
+
 export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   pair,
   initialTool = null,
@@ -195,9 +200,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
     setUnpairedSettingsOpen(false);
   });
 
-  // Root hardware Back when unpaired: require double-back to exit (never closes while editing Home!)
-  useRootBackHandler(() => {
-    if (pair) return;
+  const handleUnpairedRootBack = useCallback(() => {
     const now = Date.now();
     if (now - lastUnpairedBackRef.current < 2000) {
       exitNativeApp();
@@ -213,7 +216,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
         // Ignore
       }
     }
-  });
+  }, []);
 
   const handlePairedFromScanner = (creds: {
     roomId: string;
@@ -321,6 +324,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
 
   return (
     <>
+      <UnpairedRootBackGuard onBack={handleUnpairedRootBack} />
       <MobileHomeView
         connected={false}
         pcPeer={undefined}
@@ -699,6 +703,7 @@ const PairedMobileWorkspaceInner: React.FC<
 
   return (
     <>
+      <UnpairedRootBackGuard onBack={handleUnpairedRootBack} />
       <MobileHomeView
         connected={connected}
         pcPeer={pcPeer}
@@ -1807,7 +1812,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <Smartphone className="w-[19px] h-[19px]" strokeWidth={1.8} />
+            <Smartphone className="w-5 h-5" strokeWidth={1.85} />
             <TabDotBadge show={Boolean(badges?.dots.mirror)} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Mirror</span>
@@ -1819,7 +1824,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <Clipboard className="w-[19px] h-[19px]" strokeWidth={1.8} />
+            <Clipboard className="w-5 h-5" strokeWidth={1.85} />
             <TabDotBadge show={Boolean(badges?.dots.clipboard)} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Clipboard</span>
@@ -1843,7 +1848,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   aria-label={centerSpec.label}
                   className="-mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
                 >
-                  <CenterIcon className="w-[22px] h-[22px] text-white" strokeWidth={2} />
+                  <CenterIcon className="w-5 h-5 text-white" strokeWidth={2} />
                 </button>
               );
             })()
@@ -1854,7 +1859,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               aria-label="Scan PC QR Code"
               className="-mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
             >
-              <QrCode className="w-[22px] h-[22px] text-white" strokeWidth={2} />
+              <QrCode className="w-5 h-5 text-white" strokeWidth={2} />
             </button>
           )}
         </div>
@@ -1865,7 +1870,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <MessagesChatIcon className="w-[19px] h-[19px]" strokeWidth={1.85} />
+            <MessagesChatIcon className="w-5 h-5" strokeWidth={1.85} />
             <TabCountBadge count={badges?.messagesCount ?? 0} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Messages</span>
@@ -1877,7 +1882,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <Settings className="w-[19px] h-[19px]" strokeWidth={1.8} />
+            <Settings className="w-5 h-5" strokeWidth={1.85} />
             <TabDotBadge show={Boolean(badges?.dots.settings)} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Settings</span>

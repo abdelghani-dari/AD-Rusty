@@ -1215,6 +1215,29 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         } catch {
           // Ignore
         }
+        // On mobile with Live Sync enabled, auto-read clipboard when app returns to foreground
+        if (role === 'mobile' && navigator.clipboard?.readText) {
+          void navigator.clipboard
+            .readText()
+            .then(async (clipText) => {
+              const clean = (clipText || '').trim();
+              if (!clean || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+              const id = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+              const contentHash = await computeClipHash(clean);
+              const { key, mode } = await getActiveCryptoKey();
+              if (key) {
+                const envelope = await encryptJsonPayload(key, { text: clean }, mode);
+                wsRef.current.send(
+                  JSON.stringify({ type: 'clipboard:set', id, contentHash, envelope })
+                );
+              } else {
+                wsRef.current.send(
+                  JSON.stringify({ type: 'clipboard:set', id, contentHash, text: clean })
+                );
+              }
+            })
+            .catch(() => {});
+        }
       } else if (!cur || cur.readyState === WebSocket.CLOSED) {
         if (reconnectTimerRef.current) {
           window.clearTimeout(reconnectTimerRef.current);

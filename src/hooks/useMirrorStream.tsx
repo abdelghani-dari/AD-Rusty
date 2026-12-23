@@ -235,13 +235,13 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
       if (selfRole === 'mobile') {
         session.sendWebRtcSignal({
           channel: 'mirror',
-          signalType: 'request',
+          signalType: 'request-phone-mirror',
           senderRole: 'mobile',
           appName: 'Phone Screen (scrcpy)',
         });
         session.pushToast(
-          'Requested PC Mirror (scrcpy)',
-          'Approve on your PC to mirror phone screen',
+          'Launching Phone Mirror on PC',
+          'Starting scrcpy on your connected PC',
           'accent'
         );
       } else {

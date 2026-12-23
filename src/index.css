@@ -883,6 +883,33 @@ input[type="range"].rusty-audio-slider::-moz-range-thumb {
   background-color: rgba(220, 38, 38, 0.22);
 }
 
+@keyframes logoSnowFall {
+  0% {
+    transform: translateY(-4px);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.78;
+  }
+  80% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateY(22px);
+    opacity: 0;
+  }
+}
+
+.animate-logo-snow-1 {
+  animation: logoSnowFall 3.8s ease-in-out infinite;
+}
+.animate-logo-snow-2 {
+  animation: logoSnowFall 4.6s ease-in-out 1.4s infinite;
+}
+.animate-logo-snow-3 {
+  animation: logoSnowFall 4.1s ease-in-out 0.7s infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

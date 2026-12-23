@@ -291,16 +291,18 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             </span>
 
             <div className="flex items-center gap-1.5 pointer-events-auto">
-              <button
-                type="button"
-                onClick={() => rotateScreen(false)}
-                aria-label="Rotate screen"
-                title={`Rotate (${rotation}°)`}
-                className="h-9 px-3 rounded-xl bg-black/65 hover:bg-black/85 backdrop-blur-md text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
-              >
-                <RotateCw className="w-3.5 h-3.5" />
-                <span className="font-mono text-[11px]">{rotation}°</span>
-              </button>
+              {selfRole === 'mobile' && (
+                <button
+                  type="button"
+                  onClick={() => rotateScreen(false)}
+                  aria-label="Rotate screen"
+                  title={`Rotate (${rotation}°)`}
+                  className="h-9 px-3 rounded-xl bg-black/65 hover:bg-black/85 backdrop-blur-md text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span className="font-mono text-[11px]">{rotation}°</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void enterFullscreenMode()}
@@ -550,14 +552,16 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => rotateScreen(true)}
-                aria-label={`Rotate (${rotation}°)`}
-                className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white flex items-center justify-center"
-              >
-                <RotateCw className="w-4 h-4" />
-              </button>
+              {selfRole === 'mobile' && (
+                <button
+                  type="button"
+                  onClick={() => rotateScreen(true)}
+                  aria-label={`Rotate (${rotation}°)`}
+                  className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white flex items-center justify-center"
+                >
+                  <RotateCw className="w-4 h-4" />
+                </button>
+              )}
 
               <button
                 type="button"

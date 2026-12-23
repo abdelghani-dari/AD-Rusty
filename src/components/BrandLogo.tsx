@@ -13,7 +13,7 @@ interface BrandLogoProps {
  * Clean, background-free geometric AD Rusty emblem:
  * - Warm orange Rust gradient slanted A
  * - Theme-adaptive beveled D (bright silver-white on dark, deep obsidian on light)
- * - Subtle minimalist winter star/snow accent
+ * - Subtle animated falling snow dots & winter frost accent
  */
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   size = 32,
@@ -33,7 +33,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-label="AD Rusty"
-      className={`shrink-0 ${className}`}
+      className={`shrink-0 overflow-visible ${className}`}
     >
       <defs>
         <linearGradient id={gradA} x1="16" y1="14" x2="42" y2="88" gradientUnits="userSpaceOnUse">
@@ -53,13 +53,23 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         </linearGradient>
       </defs>
 
-      {/* Subtle minimalist winter sparkle accent */}
-      <g opacity="0.72">
-        <path
-          d="M84 11L85.1 14.9L89 16L85.1 17.1L84 21L82.9 17.1L79 16L82.9 14.9L84 11Z"
-          style={forceLight ? { fill: '#FAFAFA' } : { fill: 'var(--logo-d-start, #FAFAFA)' }}
+      {/* Subtle animated falling winter snow dots */}
+      <g className="pointer-events-none">
+        <circle
+          cx="22"
+          cy="8"
+          r="1.6"
+          style={forceLight ? { fill: '#FFFFFF' } : { fill: 'var(--logo-d-start, #FFFFFF)' }}
+          className="animate-logo-snow-1"
         />
-        <circle cx="91" cy="24" r="1.4" fill="#FF8A3D" fillOpacity="0.85" />
+        <circle
+          cx="76"
+          cy="10"
+          r="1.8"
+          style={forceLight ? { fill: '#FFFFFF' } : { fill: 'var(--logo-d-start, #FFFFFF)' }}
+          className="animate-logo-snow-2"
+        />
+        <circle cx="52" cy="5" r="1.3" fill="#FF9442" className="animate-logo-snow-3" />
       </g>
 
       {/* Left Geometric A in warm orange Rust gradient */}

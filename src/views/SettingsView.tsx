@@ -16,6 +16,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { PeerRole } from '../types/rusty';
@@ -469,13 +470,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </span>
                 </div>
                 {granted ? (
-                  <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-emerald-500 shrink-0">
-                    <Check className="w-3.5 h-3.5" />
-                    Allowed
+                  <span
+                    aria-label="Allowed"
+                    className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0"
+                  >
+                    <Check className="w-3.5 h-3.5" strokeWidth={2.8} />
                   </span>
                 ) : (
                   <button
                     type="button"
+                    aria-label={blocked && permissions.isNativeAndroid ? 'Open settings' : 'Request permission'}
                     onClick={() => {
                       if (blocked && permissions.isNativeAndroid) {
                         permissions.openSettings();
@@ -483,9 +487,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         void permissions.request(key);
                       }
                     }}
-                    className="h-7 px-3 rounded-lg bg-[#EA580C] hover:brightness-110 text-[11px] font-semibold text-white shrink-0 transition-all"
+                    className="w-7 h-7 rounded-full hover:bg-white/[0.08] text-zinc-500 hover:text-zinc-300 flex items-center justify-center shrink-0 transition-colors"
                   >
-                    {blocked && permissions.isNativeAndroid ? 'Settings' : 'Allow'}
+                    <X className="w-4 h-4" strokeWidth={2.2} />
                   </button>
                 )}
               </div>

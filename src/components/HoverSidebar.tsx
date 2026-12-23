@@ -19,7 +19,7 @@ import { MessagesChatIcon, TabCountBadge, TabDotBadge } from './CustomIcons';
 export interface NavTabDefinition {
   id: WorkspaceTabId;
   label: string;
-  icon: React.FC<{ className?: string; stroke?: string }>;
+  icon: React.FC<{ className?: string; stroke?: string; fill?: string }>;
 }
 
 /**
@@ -76,7 +76,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   const isSettingsActive = activeTab === 'settings';
 
   return (
-    <aside
+    <div
       onMouseEnter={() => setExpanded(true)}
       onMouseLeave={() => setExpanded(false)}
       onFocus={() => setExpanded(true)}
@@ -85,10 +85,13 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           setExpanded(false);
         }
       }}
-      style={{ width: expanded ? 224 : 68 }}
-      className="relative h-full shrink-0 z-30 hidden md:flex flex-col justify-between floating-sidebar rounded-[24px] transition-[width] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] select-none overflow-hidden"
-      aria-label="Workspace Navigation"
+      className="relative h-full shrink-0 z-30 hidden md:flex pl-3.5 -ml-3.5"
     >
+      <aside
+        style={{ width: expanded ? 224 : 68 }}
+        className="relative h-full flex flex-col justify-between floating-sidebar rounded-[24px] transition-[width] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] select-none overflow-hidden"
+        aria-label="Workspace Navigation"
+      >
       {/* Subtle low-opacity inner sheen */}
       <div className="floating-sidebar-glow" aria-hidden="true" />
 
@@ -148,10 +151,11 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
                     : 'text-[#8E93A6] hover:text-white/95 hover:bg-white/[0.045]'
                 }`}
               >
-                <span className="relative w-6 h-6 flex items-center justify-center shrink-0 overflow-visible">
+                <span className="relative w-5 h-5 flex items-center justify-center shrink-0 overflow-visible">
                   <Icon
-                    className="w-[20px] h-[20px] transition-transform duration-150 group-hover:scale-[1.06]"
+                    className="w-5 h-5 transition-transform duration-150 group-hover:scale-[1.06]"
                     stroke={isActive ? 'url(#rusty-icon-grad)' : 'currentColor'}
+                    fill={isActive ? 'rgba(255, 255, 255, 0.12)' : 'none'}
                   />
                   {badgeCount > 0 ? (
                     <TabCountBadge count={badgeCount} ringColor="#14151C" />
@@ -181,8 +185,8 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
             title={expanded ? undefined : 'Install App'}
             className="w-full h-[40px] rounded-xl flex items-center px-3 gap-3.5 text-[#8E93A6] hover:text-white hover:bg-white/[0.045] outline-none focus:outline-none transition-colors"
           >
-            <span className="w-6 h-6 flex items-center justify-center shrink-0">
-              <Download className="w-[19px] h-[19px]" />
+            <span className="w-5 h-5 flex items-center justify-center shrink-0">
+              <Download className="w-5 h-5" />
             </span>
             <span
               className={`text-[13px] font-medium whitespace-nowrap transition-opacity duration-200 ${
@@ -205,10 +209,11 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
               : 'text-[#8E93A6] hover:text-white hover:bg-white/[0.045]'
           }`}
         >
-          <span className="relative w-6 h-6 flex items-center justify-center shrink-0 overflow-visible">
+          <span className="relative w-5 h-5 flex items-center justify-center shrink-0 overflow-visible">
             <Settings
-              className="w-[20px] h-[20px]"
+              className="w-5 h-5"
               stroke={isSettingsActive ? 'url(#rusty-icon-grad)' : 'currentColor'}
+              fill={isSettingsActive ? 'rgba(255, 255, 255, 0.12)' : 'none'}
             />
             {badges?.settings === true && <TabDotBadge show ringColor="#14151C" />}
           </span>
@@ -221,6 +226,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           </span>
         </button>
       </div>
-    </aside>
+      </aside>
+    </div>
   );
 };
