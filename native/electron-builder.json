@@ -1,13 +1,15 @@
 {
   "appId": "com.adrusty.desktop",
   "productName": "AD Rusty",
+  "npmRebuild": false,
   "directories": {
     "output": "release-win"
   },
   "files": [
     "dist/**/*",
     "native/**/*",
-    "package.json"
+    "package.json",
+    "!node_modules/**/*"
   ],
   "extraMetadata": {
     "name": "ad-rusty",

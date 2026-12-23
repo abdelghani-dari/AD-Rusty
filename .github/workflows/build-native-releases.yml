@@ -2,6 +2,8 @@ name: Build Windows .exe & Android .apk Releases
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -9,9 +11,16 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-windows-exe:
     runs-on: windows-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      CI: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,11 +30,12 @@ jobs:
         shell: bash
         run: npm install --legacy-peer-deps --no-audit --no-fund
       - name: Build web bundle
+        shell: bash
         run: npm run build
       - name: Build Windows NSIS Setup (.exe)
         shell: bash
         run: |
-          npm install -D --legacy-peer-deps --no-audit --no-fund electron electron-builder
+          npm install -D --legacy-peer-deps --no-audit --no-fund electron@35 electron-builder@25
           npx electron-builder --win nsis --x64 --config native/electron-builder.json --publish never
       - uses: actions/upload-artifact@v4
         with:
@@ -34,6 +44,8 @@ jobs:
 
   build-android-apk:
     runs-on: ubuntu-latest
+    env:
+      CI: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,7 +62,7 @@ jobs:
       - name: Build Android APK via Capacitor
         run: |
           cp native/capacitor.config.json capacitor.config.json
-          npm install --legacy-peer-deps --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android
+          npm install --legacy-peer-deps --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           rm -rf android
           npx cap add android
           npx cap sync android
