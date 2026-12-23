@@ -1597,7 +1597,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         onClick={() => {
           if (editMode) setSelectedEditId(null);
         }}
-        className="relative z-10 flex-1 min-h-0 px-3.5 pt-1 pb-4 overflow-y-auto overflow-x-hidden no-scrollbar"
+        className="relative z-10 flex-1 min-h-0 px-3.5 pt-1 pb-24 overflow-y-auto overflow-x-hidden no-scrollbar"
       >
         {/* Native-APK-Only Floating GPU-Composited Pull-to-Refresh Spinner */}
         {isNativeApk && (
@@ -1843,11 +1843,11 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         </div>
       </main>
 
-      {/* Permanently Sticky Pinned 5-Slot Bottom Navigation Bar */}
+      {/* Transparent Floating 5-Slot Bottom Navigation Bar — cards remain visible scrolling behind it */}
       <nav
         aria-label="Mobile Navigation"
         data-snow-surface="bar"
-        className="relative z-30 shrink-0 h-[64px] pb-[env(safe-area-inset-bottom)] app-header border-t grid grid-cols-5 items-center px-1.5"
+        className="fixed bottom-0 inset-x-0 z-30 h-[66px] pb-[env(safe-area-inset-bottom)] bg-gradient-to-t from-[var(--bg-canvas)]/70 via-[var(--bg-canvas)]/28 to-transparent grid grid-cols-5 items-center px-1.5"
       >
         <button
           type="button"

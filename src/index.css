@@ -212,29 +212,29 @@
   box-shadow: 0 10px 26px -18px rgba(15, 23, 42, 0.12);
 }
 
-/* Light-theme adaptation for Home Bento glass cards */
+/* Light-theme adaptation for Home Bento glass cards — keep illustrations rich & crisp with white text */
 [data-theme="light"] .glass-bento-card {
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.92) 0%, rgba(241, 245, 249, 0.94) 100%) !important;
-  color: #0f172a !important;
+  background: linear-gradient(145deg, rgba(241, 245, 249, 0.92) 0%, rgba(226, 232, 240, 0.94) 100%) !important;
+  color: #ffffff !important;
   border-color: rgba(15, 23, 42, 0.08) !important;
-  box-shadow: 0 6px 20px -10px rgba(15, 23, 42, 0.1) !important;
+  box-shadow: 0 8px 24px -10px rgba(15, 23, 42, 0.18) !important;
 }
 [data-theme="light"] .glass-bento-card .glass-bento-overlay,
 [data-theme="light"] .glass-bento-card > div[class*="bg-gradient"] {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.48) 0%, rgba(248, 250, 252, 0.84) 100%) !important;
+  background: linear-gradient(165deg, rgba(15, 23, 42, 0.08) 0%, rgba(15, 23, 42, 0.56) 100%) !important;
 }
 [data-theme="light"] .glass-bento-card > img {
-  opacity: 0.36 !important;
-  filter: brightness(1.08) saturate(0.88);
+  opacity: 0.82 !important;
+  filter: brightness(1.06) saturate(1.04);
 }
 [data-theme="light"] .glass-bento-card .text-white {
-  color: #0f172a !important;
+  color: #ffffff !important;
 }
 [data-theme="light"] .glass-bento-card .text-white\/65,
 [data-theme="light"] .glass-bento-card .text-white\/62,
 [data-theme="light"] .glass-bento-card .text-white\/60,
 [data-theme="light"] .glass-bento-card .text-zinc-300 {
-  color: #475569 !important;
+  color: rgba(255, 255, 255, 0.82) !important;
 }
 
 /* Ultra-low-opacity ambient dark depth (barely perceptible, clean & refined) */

@@ -12,7 +12,6 @@ interface Flake {
   r: number;
   alpha: number;
   phase: number;
-  sliding: boolean;
 }
 
 interface SurfaceTracker {
@@ -22,20 +21,22 @@ interface SurfaceTracker {
   width: number;
   height: number;
   isCircle: boolean;
-  /** Snow height (px) per 3px horizontal bin along the top edge */
   bins: Float32Array;
 }
 
 const BIN_PX = 3;
-const MAX_PILE_PX = 10;
-const MELT_RATE_PER_SEC = 0.085; // ~2 minutes for a full 10px drift to melt naturally
+const MAX_PILE_PX = 7.5;
+const MELT_RATE_PER_SEC = 0.014; // Very slow natural melting (~9 minutes)
+
+// Persist snow piles across tool navigation so entering a card doesn't wipe snow from other cards
+const persistedPiles = new Map<string, { width: number; bins: Float32Array }>();
 
 /**
  * Lightweight 60fps physics-based snow canvas:
- * - Multi-depth falling flakes (varying size & opacity for near/far parallax)
- * - Collides ONLY with exposed top edges of [data-tool-tile] & [data-snow-surface]
- * - Slides off rounded corners and circular buttons (e.g. center nav circle)
- * - Clears snow immediately when a card moves/resizes, and melts naturally over ~2 minutes
+ * - Multi-depth smaller, softer flakes (far vs. close depth)
+ * - Localized snow patches ONLY where flakes actually land (no full-width top bars)
+ * - Slips & slides off curved edges and the center circular navbar button
+ * - Persists piles across navigation; clears a card's snow only if its layout position moved
  */
 export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enabled }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -86,14 +87,14 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         const isCircle = el.dataset.snowSurface === 'circle';
         const binCount = Math.max(4, Math.ceil(rect.width / BIN_PX));
         const existing = surfaceMap.get(key);
+        const saved = persistedPiles.get(key);
 
-        // If card moved/resized significantly, clear its old snow pile!
-        if (
-          !existing ||
-          Math.abs(existing.left - rect.left) > 3 ||
-          Math.abs(existing.top - rect.top) > 3 ||
-          Math.abs(existing.width - rect.width) > 4
-        ) {
+        if (!existing) {
+          const bins =
+            saved && Math.abs(saved.width - rect.width) <= 4 && saved.bins.length === binCount
+              ? saved.bins
+              : new Float32Array(binCount);
+          persistedPiles.set(key, { width: rect.width, bins });
           surfaceMap.set(key, {
             key,
             left: rect.left,
@@ -101,9 +102,20 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
             width: rect.width,
             height: rect.height,
             isCircle,
-            bins: new Float32Array(binCount),
+            bins,
           });
+        } else if (Math.abs(existing.width - rect.width) > 4 || Math.abs(existing.left - rect.left) > 8) {
+          // Card was dragged/moved horizontally or resized: shake off its snow
+          const fresh = new Float32Array(binCount);
+          persistedPiles.set(key, { width: rect.width, bins: fresh });
+          existing.left = rect.left;
+          existing.top = rect.top;
+          existing.width = rect.width;
+          existing.height = rect.height;
+          existing.bins = fresh;
         } else {
+          existing.left = rect.left;
+          existing.top = rect.top;
           existing.height = rect.height;
         }
       });
@@ -117,18 +129,17 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     syncSurfaces();
 
-    const flakeCount = Math.min(72, Math.max(36, Math.round(width / 16)));
+    const flakeCount = Math.min(58, Math.max(30, Math.round(width / 18)));
     const makeFlake = (randomY: boolean): Flake => {
       const depth = Math.random(); // 0 = far, 1 = close
       return {
         x: Math.random() * width,
-        y: randomY ? Math.random() * height : -8 - Math.random() * 40,
-        vx: (Math.random() - 0.5) * 0.25,
-        vy: 0.55 + depth * 1.15,
-        r: 1.0 + depth * 2.2,
-        alpha: 0.22 + depth * 0.65,
+        y: randomY ? Math.random() * height : -8 - Math.random() * 45,
+        vx: (Math.random() - 0.5) * 0.2,
+        vy: 0.42 + depth * 0.82,
+        r: 0.75 + depth * 1.45,
+        alpha: 0.16 + depth * 0.48,
         phase: Math.random() * Math.PI * 2,
-        sliding: false,
       };
     };
 
@@ -147,7 +158,6 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         if (Math.abs(dx) >= r - 2) return null;
         return s.top + (r - Math.sqrt(r * r - dx * dx));
       }
-      // Rounded corner slope (14px radius)
       const corner = 14;
       if (relX < corner) {
         const dx = corner - relX;
@@ -164,7 +174,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       const dt = Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
       lastTs = now;
 
-      if (now - lastSurfaceSync > 140) {
+      if (now - lastSurfaceSync > 120) {
         lastSurfaceSync = now;
         syncSurfaces();
       }
@@ -173,66 +183,72 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
       const surfaces = Array.from(surfaceMap.values()).sort((a, b) => a.top - b.top);
 
-      // Slowly melt & smooth existing snow piles
+      // Slowly melt & draw ONLY localized contiguous snow patches (no full-width bar)
       for (const s of surfaces) {
+        if (s.isCircle) continue; // Snow slips off circular button instead of piling
         const bins = s.bins;
         for (let i = 0; i < bins.length; i++) {
           if (bins[i] > 0) {
             bins[i] = Math.max(0, bins[i] - MELT_RATE_PER_SEC * dt);
           }
         }
-        // Subtle lateral settling so snow forms realistic soft drifts
-        for (let i = 1; i < bins.length - 1; i++) {
-          const avg = (bins[i - 1] + bins[i] * 4 + bins[i + 1]) / 6;
-          bins[i] = avg;
-        }
 
-        // Draw accumulated snow along exposed top edge
-        let hasSnow = false;
-        for (let i = 0; i < bins.length; i++) {
-          if (bins[i] > 0.25) {
-            hasSnow = true;
-            break;
+        // Draw each contiguous patch separately where bins[i] >= 0.45
+        let i = 0;
+        while (i < bins.length) {
+          if (bins[i] < 0.45) {
+            i++;
+            continue;
           }
-        }
-        if (!hasSnow) continue;
-
-        ctx.beginPath();
-        const startX = s.left;
-        const basePoints: Array<[number, number]> = [];
-        const topPoints: Array<[number, number]> = [];
-
-        for (let i = 0; i < bins.length; i++) {
-          const px = startX + i * BIN_PX + BIN_PX * 0.5;
-          const surfY = getSurfaceTopAt(s, px);
-          if (surfY === null) continue;
-          const h = bins[i];
-          basePoints.push([px, surfY + 1]);
-          topPoints.push([px, surfY - h]);
-        }
-
-        if (topPoints.length >= 2) {
-          ctx.moveTo(basePoints[0][0], basePoints[0][1]);
-          for (const [px, py] of topPoints) {
-            ctx.lineTo(px, py);
+          const segStart = i;
+          while (i < bins.length && bins[i] >= 0.45) {
+            i++;
           }
-          for (let i = basePoints.length - 1; i >= 0; i--) {
-            ctx.lineTo(basePoints[i][0], basePoints[i][1]);
+          const segEnd = i - 1;
+
+          const topPts: Array<[number, number]> = [];
+          const botPts: Array<[number, number]> = [];
+          const leftEdgeX = s.left + segStart * BIN_PX;
+          const leftEdgeY = getSurfaceTopAt(s, leftEdgeX);
+          if (leftEdgeY !== null) {
+            topPts.push([leftEdgeX, leftEdgeY]);
+            botPts.push([leftEdgeX, leftEdgeY + 0.5]);
           }
-          ctx.closePath();
-          const grad = ctx.createLinearGradient(0, s.top - MAX_PILE_PX, 0, s.top + 2);
-          grad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
-          grad.addColorStop(1, 'rgba(220, 232, 248, 0.68)');
-          ctx.fillStyle = grad;
-          ctx.fill();
+          for (let j = segStart; j <= segEnd; j++) {
+            const px = s.left + j * BIN_PX + BIN_PX * 0.5;
+            const sy = getSurfaceTopAt(s, px);
+            if (sy === null) continue;
+            topPts.push([px, sy - bins[j]]);
+            botPts.push([px, sy + 0.6]);
+          }
+          const rightEdgeX = s.left + (segEnd + 1) * BIN_PX;
+          const rightEdgeY = getSurfaceTopAt(s, rightEdgeX);
+          if (rightEdgeY !== null) {
+            topPts.push([rightEdgeX, rightEdgeY]);
+            botPts.push([rightEdgeX, rightEdgeY + 0.5]);
+          }
+
+          if (topPts.length >= 3) {
+            ctx.beginPath();
+            ctx.moveTo(botPts[0][0], botPts[0][1]);
+            for (const [px, py] of topPts) {
+              ctx.lineTo(px, py);
+            }
+            for (let k = botPts.length - 1; k >= 0; k--) {
+              ctx.lineTo(botPts[k][0], botPts[k][1]);
+            }
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(244, 248, 255, 0.78)';
+            ctx.fill();
+          }
         }
       }
 
       // Update & draw falling flakes
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i];
-        f.phase += dt * 1.8;
-        const wind = Math.sin(f.phase) * 0.35;
+        f.phase += dt * 1.5;
+        const wind = Math.sin(f.phase) * 0.28;
         const prevY = f.y;
         f.x += (f.vx + wind) * (dt * 60);
         f.y += f.vy * (dt * 60);
@@ -240,38 +256,43 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         if (f.x < -10) f.x = width + 8;
         if (f.x > width + 10) f.x = -8;
 
-        // Check collision with the topmost exposed surface at f.x
         let hitHandled = false;
         for (const s of surfaces) {
           const surfY = getSurfaceTopAt(s, f.x);
           if (surfY === null) continue;
+
+          if (s.isCircle) {
+            // Circular center button: snow always slips & slides off the curve!
+            if (prevY <= surfY + 3 && f.y >= surfY) {
+              const dir = f.x < s.left + s.width / 2 ? -1 : 1;
+              f.x += dir * 2.8;
+              f.y = surfY + 2.0;
+              f.vx = dir * 0.85;
+            }
+            break;
+          }
+
           const binIdx = Math.max(
             0,
             Math.min(s.bins.length - 1, Math.floor((f.x - s.left) / BIN_PX))
           );
           const pileY = surfY - s.bins[binIdx];
 
-          if (prevY <= pileY + 3 && f.y >= pileY) {
-            // Check slope: on circles or corners, snow slides off!
+          if (prevY <= pileY + 2.5 && f.y >= pileY) {
             const relX = f.x - s.left;
-            const onEdge =
-              s.isCircle
-                ? Math.abs(relX - s.width / 2) > s.width * 0.28
-                : relX < 14 || relX > s.width - 14;
-
-            if (onEdge || s.bins[binIdx] >= MAX_PILE_PX) {
-              // Slide along edge and keep falling
+            const onCorner = relX < 14 || relX > s.width - 14;
+            if (onCorner || s.bins[binIdx] >= MAX_PILE_PX) {
               const dir = relX < s.width / 2 ? -1 : 1;
               f.x += dir * 2.2;
               f.y = surfY + 1.5;
-              f.vx = dir * 0.7;
+              f.vx = dir * 0.65;
             } else {
-              // Accumulate on this exposed bin & neighbors
-              const add = 0.55 + f.r * 0.35;
+              // Localized micro-mound only at landing spot
+              const add = 0.45 + f.r * 0.3;
               s.bins[binIdx] = Math.min(MAX_PILE_PX, s.bins[binIdx] + add);
-              if (binIdx > 0) s.bins[binIdx - 1] = Math.min(MAX_PILE_PX, s.bins[binIdx - 1] + add * 0.45);
+              if (binIdx > 0) s.bins[binIdx - 1] = Math.min(MAX_PILE_PX, s.bins[binIdx - 1] + add * 0.35);
               if (binIdx < s.bins.length - 1) {
-                s.bins[binIdx + 1] = Math.min(MAX_PILE_PX, s.bins[binIdx + 1] + add * 0.45);
+                s.bins[binIdx + 1] = Math.min(MAX_PILE_PX, s.bins[binIdx + 1] + add * 0.35);
               }
               flakes[i] = makeFlake(false);
               hitHandled = true;
