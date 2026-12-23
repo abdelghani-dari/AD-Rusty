@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MoreVertical, Play, QrCode, Tv, WifiOff, X } from 'lucide-react';
-import { useRustySession } from './hooks/useRustySession';
+import { MoreVertical, Play, QrCode, Radio, Tv, WifiOff, X } from 'lucide-react';
+import { useRustySession, type RustySessionApi } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider } from './hooks/useAppPreferences';
-import { RemoteFilesProvider } from './hooks/useRemoteFiles';
+import { RemoteFilesProvider, useRemoteFiles } from './hooks/useRemoteFiles';
+import { MirrorStreamProvider, useMirrorStream } from './hooks/useMirrorStream';
 import { useBackHandler } from './hooks/useBackStack';
 import { primeStartupPermissions, sanitizeServerOrigin } from './lib/nativePermissions';
 import type { WorkspaceTabId } from './types/rusty';
-import { ALL_TAB_LABELS, HoverSidebar } from './components/HoverSidebar';
+import { ALL_TAB_LABELS, HoverSidebar, type TabBadgeMap } from './components/HoverSidebar';
 import { TabQrPopover } from './components/TabQrPopover';
 import { PcLockOverlay } from './components/PcLockOverlay';
 import { MobileCompanionShell, type MobileToolId } from './components/MobileCompanionShell';
@@ -246,19 +247,94 @@ const DesktopWorkspace: React.FC<{
   isOnline: boolean;
   onReplayWalkthrough: () => void;
 }> = ({ initialTab, isOnline, onReplayWalkthrough }) => {
+  const session = useRustySession('pc');
+  const pwa = usePWAInstall();
+
+  return (
+    <RemoteFilesProvider session={session} selfRole="pc">
+      <MirrorStreamProvider session={session} selfRole="pc">
+        <DesktopWorkspaceInner
+          initialTab={initialTab}
+          isOnline={isOnline}
+          onReplayWalkthrough={onReplayWalkthrough}
+          session={session}
+          pwa={pwa}
+        />
+      </MirrorStreamProvider>
+    </RemoteFilesProvider>
+  );
+};
+
+const DesktopWorkspaceInner: React.FC<{
+  initialTab: WorkspaceTabId;
+  isOnline: boolean;
+  onReplayWalkthrough: () => void;
+  session: RustySessionApi;
+  pwa: ReturnType<typeof usePWAInstall>;
+}> = ({ initialTab, isOnline, onReplayWalkthrough, session, pwa }) => {
   const [activeTab, setActiveTabState] = useState<WorkspaceTabId>(initialTab);
   const [qrOpen, setQrOpen] = useState(false);
   const [toolSheetOpen, setToolSheetOpen] = useState(false);
   const [pipRequestBanner, setPipRequestBanner] = useState(false);
   const [autoStartPip, setAutoStartPip] = useState(false);
+  const [lastSeenChatTs, setLastSeenChatTs] = useState<number>(() => Date.now());
+  const [lastSeenClipTs, setLastSeenClipTs] = useState<number>(() => Date.now());
 
-  const session = useRustySession('pc');
-  const pwa = usePWAInstall();
+  const remoteFiles = useRemoteFiles();
+  const mirror = useMirrorStream();
 
   // Desktop Escape key cleanly dismisses active popovers/sheets/banners in LIFO order
   useBackHandler(pipRequestBanner && activeTab !== 'pip', () => setPipRequestBanner(false));
   useBackHandler(toolSheetOpen, () => setToolSheetOpen(false));
   useBackHandler(qrOpen, () => setQrOpen(false));
+
+  const messages = session.state?.messages ?? [];
+  const clipEntries = session.state?.clipboard.entries ?? [];
+
+  useEffect(() => {
+    if (activeTab === 'drop') {
+      const latest = messages.reduce((acc, m) => Math.max(acc, m.createdAt), Date.now());
+      setLastSeenChatTs(latest);
+    }
+  }, [activeTab, messages]);
+
+  useEffect(() => {
+    if (activeTab === 'clipboard') {
+      const latest = clipEntries.reduce((acc, c) => Math.max(acc, c.createdAt), Date.now());
+      setLastSeenClipTs(latest);
+    }
+  }, [activeTab, clipEntries]);
+
+  const badges = useMemo<TabBadgeMap>(() => {
+    const unreadMsgs =
+      activeTab === 'drop'
+        ? 0
+        : messages.filter((m) => m.senderRole === 'mobile' && m.createdAt > lastSeenChatTs).length;
+    const hasNewClip =
+      activeTab !== 'clipboard' &&
+      clipEntries.some((c) => c.sourceRole === 'mobile' && c.createdAt > lastSeenClipTs);
+    return {
+      drop: unreadMsgs > 0 ? unreadMsgs : undefined,
+      clipboard: hasNewClip ? true : undefined,
+      gallery: activeTab !== 'gallery' && remoteFiles.hasPendingRequest ? true : undefined,
+      pip: activeTab !== 'pip' && pipRequestBanner ? true : undefined,
+      mirror: activeTab !== 'mirror' && mirror.active ? true : undefined,
+      lock:
+        activeTab !== 'lock' && Boolean(session.state?.proximity.unlockRequestPending)
+          ? true
+          : undefined,
+    };
+  }, [
+    activeTab,
+    messages,
+    lastSeenChatTs,
+    clipEntries,
+    lastSeenClipTs,
+    remoteFiles.hasPendingRequest,
+    pipRequestBanner,
+    mirror.active,
+    session.state?.proximity.unlockRequestPending,
+  ]);
 
   const setActiveTab = (tab: WorkspaceTabId) => {
     const safeTab = tab === 'touchpad' || tab === 'processes' ? 'connect' : tab;
@@ -292,7 +368,6 @@ const DesktopWorkspace: React.FC<{
   const hasToolSheet = activeTab === 'apps' || activeTab === 'gallery';
 
   return (
-    <RemoteFilesProvider session={session} selfRole="pc">
     <div className="relative min-h-screen app-canvas flex overflow-x-hidden">
       <AmbientGlowBackdrop />
       <DesktopRemoteCursor session={session} />
@@ -302,6 +377,7 @@ const DesktopWorkspace: React.FC<{
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         remotePeer={remotePeer}
+        badges={badges}
         canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
         onInstallPwa={() => void pwa.install()}
       />
@@ -327,6 +403,17 @@ const DesktopWorkspace: React.FC<{
             </h1>
 
             <div className="flex items-center gap-2">
+              {mirror.active && activeTab !== 'mirror' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('mirror')}
+                  className="h-9 px-3 rounded-xl bg-[#EA580C] hover:bg-[#FF7A33] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                  <Radio className="w-3.5 h-3.5" />
+                  Live Mirror
+                </button>
+              )}
               {hasToolSheet && (
                 <button
                   type="button"
@@ -483,6 +570,5 @@ const DesktopWorkspace: React.FC<{
         </div>
       )}
     </div>
-    </RemoteFilesProvider>
   );
 };

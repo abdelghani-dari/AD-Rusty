@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { RoomPeer, WorkspaceTabId } from '../types/rusty';
 import { BrandLogo } from './BrandLogo';
-import { MessagesChatIcon } from './CustomIcons';
+import { MessagesChatIcon, TabCountBadge, TabDotBadge } from './CustomIcons';
 
 export interface NavTabDefinition {
   id: WorkspaceTabId;
@@ -53,10 +53,13 @@ export const ALL_TAB_LABELS: Record<WorkspaceTabId, string> = {
   settings: 'Settings',
 };
 
+export type TabBadgeMap = Partial<Record<WorkspaceTabId, number | boolean>>;
+
 interface HoverSidebarProps {
   activeTab: WorkspaceTabId;
   onSelectTab: (tab: WorkspaceTabId) => void;
   remotePeer?: RoomPeer;
+  badges?: TabBadgeMap;
   canInstallPwa?: boolean;
   onInstallPwa?: () => void;
 }
@@ -65,6 +68,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   activeTab,
   onSelectTab,
   remotePeer,
+  badges,
   canInstallPwa,
   onInstallPwa,
 }) => {
@@ -127,6 +131,9 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           {WORKSPACE_TABS.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
+            const badge = badges?.[tab.id];
+            const badgeCount = typeof badge === 'number' ? badge : 0;
+            const showDot = badge === true;
             return (
               <button
                 key={tab.id}
@@ -134,17 +141,22 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
                 onClick={() => onSelectTab(tab.id)}
                 title={expanded ? undefined : tab.label}
                 aria-current={isActive ? 'page' : undefined}
-                className={`group w-full h-[34px] rounded-lg flex items-center px-2.5 gap-3 overflow-hidden transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${
+                className={`group w-full h-[36px] rounded-lg flex items-center px-2.5 gap-3 overflow-hidden transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${
                   isActive
                     ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                 }`}
               >
-                <span className="w-5 h-5 flex items-center justify-center shrink-0">
+                <span className="relative w-5 h-5 flex items-center justify-center shrink-0">
                   <Icon
                     className="w-[17px] h-[17px]"
                     stroke={isActive ? 'url(#rusty-icon-grad)' : 'currentColor'}
                   />
+                  {badgeCount > 0 ? (
+                    <TabCountBadge count={badgeCount} />
+                  ) : showDot ? (
+                    <TabDotBadge show />
+                  ) : null}
                 </span>
                 <span
                   className={`text-[12.5px] font-medium whitespace-nowrap transition-opacity duration-150 ${

@@ -11,11 +11,11 @@ import {
   Home,
   LayoutDashboard,
   LayoutGrid,
-  Link2,
   MoreVertical,
   PictureInPicture2,
   Pointer,
   QrCode,
+  Radio,
   RotateCcw,
   Rows3,
   ScanLine,
@@ -40,14 +40,20 @@ import {
   useBackHandler,
   useRootBackHandler,
 } from '../hooks/useBackStack';
-import { RemoteFilesProvider } from '../hooks/useRemoteFiles';
+import { RemoteFilesProvider, useRemoteFiles } from '../hooks/useRemoteFiles';
+import { MirrorStreamProvider, useMirrorStream } from '../hooks/useMirrorStream';
 import type { RoomPeer, WorkspaceTabId } from '../types/rusty';
 import { BrandLogo } from './BrandLogo';
 import { RustButton } from './RustButton';
 import { ActionSheet, SheetOptionRow } from './ActionSheet';
 import { MobileQrScanner } from './MobileQrScanner';
 import { PinUnlockModal } from './PinUnlockModal';
-import { MessagesChatIcon, OrangeCheckCircle } from './CustomIcons';
+import {
+  MessagesChatIcon,
+  OrangeCheckCircle,
+  TabCountBadge,
+  TabDotBadge,
+} from './CustomIcons';
 import {
   AmbientGlowBackdrop,
   GlassToolCard,
@@ -141,7 +147,7 @@ const NeutralSpinner: React.FC<{ progress?: number; spinning?: boolean }> = ({
   <svg
     viewBox="0 0 24 24"
     fill="none"
-    className={`w-[18px] h-[18px] text-[var(--text-primary)] opacity-45 ${
+    className={`w-[23px] h-[23px] text-[var(--text-primary)] opacity-55 ${
       spinning ? 'animate-spin' : ''
     }`}
     style={!spinning ? { transform: `rotate(${Math.round(progress * 260)}deg)` } : undefined}
@@ -152,12 +158,12 @@ const NeutralSpinner: React.FC<{ progress?: number; spinning?: boolean }> = ({
       r="9"
       stroke="currentColor"
       strokeOpacity="0.22"
-      strokeWidth="2.2"
+      strokeWidth="2.3"
     />
     <path
       d="M21 12a9 9 0 0 0-9-9"
       stroke="currentColor"
-      strokeWidth="2.2"
+      strokeWidth="2.3"
       strokeLinecap="round"
     />
   </svg>
@@ -291,28 +297,113 @@ interface PairedMobileWorkspaceProps {
   onReplayWalkthrough?: () => void;
 }
 
-const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
+const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = (props) => {
+  const session = useRustySession('mobile', props.pair);
+
+  if (session.phase === 'pin_required') {
+    return (
+      <PinUnlockModal
+        roomId={props.pair.roomId}
+        onSubmitPin={session.submitPairingPin}
+        onCancel={props.onDisconnect}
+      />
+    );
+  }
+
+  return (
+    <RemoteFilesProvider session={session} selfRole="mobile">
+      <MirrorStreamProvider session={session} selfRole="mobile">
+        <PairedMobileWorkspaceInner {...props} session={session} />
+      </MirrorStreamProvider>
+    </RemoteFilesProvider>
+  );
+};
+
+interface MobileBadgeState {
+  messagesCount: number;
+  dots: Partial<Record<ToolCardId, boolean>>;
+}
+
+const PairedMobileWorkspaceInner: React.FC<
+  PairedMobileWorkspaceProps & { session: RustySessionApi }
+> = ({
   pair,
   initialTool,
   onOpenScanner,
   onDisconnect,
   pwa,
   onReplayWalkthrough,
+  session,
 }) => {
   const [activeTool, setActiveToolState] = useState<MobileToolId | null>(initialTool);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [linkSheetOpen, setLinkSheetOpen] = useState(false);
   const [exitToast, setExitToast] = useState(false);
+
+  const remoteFiles = useRemoteFiles();
+  const mirror = useMirrorStream();
+
+  // Track unread incoming PC messages & clipboard updates while outside those tools
+  const [lastSeenChatTs, setLastSeenChatTs] = useState<number>(() => Date.now());
+  const [lastSeenClipTs, setLastSeenClipTs] = useState<number>(() => Date.now());
 
   const lastBackHomeTsRef = useRef<number>(0);
   const activeToolRef = useRef(activeTool);
   activeToolRef.current = activeTool;
 
-  const session = useRustySession('mobile', pair);
   const peers = session.state?.peers ?? [];
   const pcPeer = peers.find((p) => p.role === 'pc');
-  const connected = session.phase === 'connected' && Boolean(pcPeer);
+  // Sticky connection state: never flickers disconnected during pull-to-refresh or transient reconnects
+  const connected =
+    (session.phase === 'connected' || session.phase === 'reconnecting') && Boolean(pcPeer);
   const pcLocked = Boolean(session.state?.proximity.locked);
+
+  const messages = session.state?.messages ?? [];
+  const clipEntries = session.state?.clipboard.entries ?? [];
+
+  useEffect(() => {
+    if (activeTool === 'drop') {
+      const latestTs = messages.reduce((acc, m) => Math.max(acc, m.createdAt), Date.now());
+      setLastSeenChatTs(latestTs);
+    }
+  }, [activeTool, messages]);
+
+  useEffect(() => {
+    if (activeTool === 'clipboard') {
+      const latestTs = clipEntries.reduce((acc, c) => Math.max(acc, c.createdAt), Date.now());
+      setLastSeenClipTs(latestTs);
+    }
+  }, [activeTool, clipEntries]);
+
+  const badges = useMemo<MobileBadgeState>(() => {
+    const unreadMsgs =
+      activeTool === 'drop'
+        ? 0
+        : messages.filter((m) => m.senderRole === 'pc' && m.createdAt > lastSeenChatTs).length;
+    const hasNewClip =
+      activeTool !== 'clipboard' &&
+      clipEntries.some((c) => c.sourceRole === 'pc' && c.createdAt > lastSeenClipTs);
+    return {
+      messagesCount: unreadMsgs,
+      dots: {
+        clipboard: hasNewClip,
+        gallery: activeTool !== 'gallery' && remoteFiles.hasPendingRequest,
+        mirror: activeTool !== 'mirror' && mirror.active,
+        lock:
+          activeTool !== 'lock' &&
+          (pcLocked || Boolean(session.state?.proximity.unlockRequestPending)),
+      },
+    };
+  }, [
+    activeTool,
+    messages,
+    lastSeenChatTs,
+    clipEntries,
+    lastSeenClipTs,
+    remoteFiles.hasPendingRequest,
+    mirror.active,
+    pcLocked,
+    session.state?.proximity.unlockRequestPending,
+  ]);
 
   const setActiveTool = useCallback((tool: MobileToolId | null, pushHistory = true) => {
     setActiveToolState(tool);
@@ -364,41 +455,44 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
     }
   });
 
-  if (session.phase === 'pin_required') {
+  const liveMirrorPill =
+    mirror.active && activeTool !== 'mirror' ? (
+      <button
+        type="button"
+        onClick={() => setActiveTool('mirror', true)}
+        className="fixed bottom-[76px] right-3.5 z-40 h-9 px-3 rounded-full bg-[#EA580C] text-white text-xs font-semibold shadow-lg flex items-center gap-1.5 active:scale-95 transition-transform"
+      >
+        <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+        <Radio className="w-3.5 h-3.5" />
+        Live Mirror
+      </button>
+    ) : null;
+
+  if (activeTool === 'drop') {
     return (
-      <PinUnlockModal
-        roomId={pair.roomId}
-        onSubmitPin={session.submitPairingPin}
-        onCancel={onDisconnect}
-      />
+      <div key="tool-drop" className="h-dvh w-full app-canvas section-transition overflow-hidden">
+        <DropChatView
+          session={session}
+          selfRole="mobile"
+          onBack={() => setActiveTool(null, false)}
+          onOpenQr={onOpenScanner}
+        />
+        {liveMirrorPill}
+      </div>
     );
   }
 
-  const content = (() => {
-    if (activeTool === 'drop') {
-      return (
-        <div key="tool-drop" className="h-dvh w-full app-canvas section-transition overflow-hidden">
-          <DropChatView
-            session={session}
-            selfRole="mobile"
-            onBack={() => setActiveTool(null, false)}
-            onOpenQr={onOpenScanner}
-          />
-        </div>
-      );
-    }
+  if (activeTool !== null) {
+    const usesBuiltInSheet =
+      activeTool === 'touchpad' || activeTool === 'apps' || activeTool === 'gallery';
 
-    if (activeTool !== null) {
-      const usesBuiltInSheet =
-        activeTool === 'touchpad' || activeTool === 'apps' || activeTool === 'gallery';
-
-      return (
-        <div
-          key={`tool-${activeTool}`}
-          className="min-h-dvh w-full app-canvas flex flex-col overflow-x-hidden section-transition"
-        >
-          <header className="sticky top-0 z-30 mobile-status-safe-top app-header border-b shrink-0 no-mobile-select">
-            <div className="h-[52px] px-3 flex items-center justify-between gap-3">
+    return (
+      <div
+        key={`tool-${activeTool}`}
+        className="min-h-dvh w-full app-canvas flex flex-col overflow-x-hidden section-transition"
+      >
+        <header className="sticky top-0 z-30 mobile-status-safe-top app-header border-b shrink-0 no-mobile-select">
+          <div className="h-[52px] px-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
@@ -422,97 +516,91 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
               aria-label="Tool options"
               className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
             >
-              <MoreVertical className="w-5 h-5" />
+              <MoreVertical className="w-5 h-5" strokeWidth={2.4} />
             </button>
-            </div>
-          </header>
-
-          <main className="flex-1 px-4 py-4 w-full max-w-full overflow-x-hidden no-scrollbar">
-            {session.phase === 'error' || session.phase === 'disconnected' ? (
-              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center gap-4 px-4">
-                <p className="text-sm font-semibold">
-                  {session.phase === 'disconnected' ? 'Disconnected' : 'Session Expired'}
-                </p>
-                <RustButton variant="primary" size="md" onClick={onOpenScanner}>
-                  <ScanLine className="w-4 h-4" />
-                  Scan PC QR
-                </RustButton>
-              </div>
-            ) : (
-              <ActiveToolBody
-                tool={activeTool}
-                session={session}
-                menuOpen={menuOpen}
-                onCloseMenu={() => setMenuOpen(false)}
-                pwa={pwa}
-                onReplayWalkthrough={onReplayWalkthrough}
-              />
-            )}
-          </main>
-
-          {!usesBuiltInSheet && (
-            <ActionSheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Options">
-              <div className="space-y-2">
-                <SheetOptionRow
-                  icon={<ScanLine className="w-[18px] h-[18px]" />}
-                  label="Scan New PC QR"
-                  showChevron
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenScanner();
-                  }}
-                />
-                <SheetOptionRow
-                  icon={<Unlink2 className="w-[18px] h-[18px]" />}
-                  label="Disconnect PC"
-                  danger
-                  onClick={() => {
-                    setMenuOpen(false);
-                    session.disconnectSession();
-                    onDisconnect();
-                  }}
-                />
-              </div>
-            </ActionSheet>
-          )}
-        </div>
-      );
-    }
-
-    return (
-      <>
-        <MobileHomeView
-          connected={connected}
-          pcPeer={pcPeer}
-          roomId={pair.roomId}
-          e2eeActive={session.e2eeMode === 'ecdh' || Boolean(session.e2eeFingerprint)}
-          pcLocked={pcLocked}
-          onApproveUnlock={() => session.approveUnlock('Biometric')}
-          onSelectTool={(toolId) => setActiveTool(toolId, true)}
-          onOpenScanner={onOpenScanner}
-          onRefreshSession={() => session.reconnectSession()}
-          onDisconnect={() => {
-            session.disconnectSession();
-            onDisconnect();
-          }}
-          externalLinkSheetOpen={linkSheetOpen}
-          onExternalLinkSheetChange={setLinkSheetOpen}
-          canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
-          onInstallPwa={() => void pwa.install()}
-        />
-        {exitToast && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full surface-elevated text-xs font-medium shadow-xl whitespace-nowrap animate-backdrop">
-            Press back again to exit
           </div>
+        </header>
+
+        <main className="flex-1 px-4 py-4 w-full max-w-full overflow-x-hidden no-scrollbar">
+          {session.phase === 'error' || session.phase === 'disconnected' ? (
+            <div className="min-h-[65vh] flex flex-col items-center justify-center text-center gap-4 px-4">
+              <p className="text-sm font-semibold">
+                {session.phase === 'disconnected' ? 'Disconnected' : 'Session Expired'}
+              </p>
+              <RustButton variant="primary" size="md" onClick={onOpenScanner}>
+                <ScanLine className="w-4 h-4" />
+                Scan PC QR
+              </RustButton>
+            </div>
+          ) : (
+            <ActiveToolBody
+              tool={activeTool}
+              session={session}
+              menuOpen={menuOpen}
+              onCloseMenu={() => setMenuOpen(false)}
+              pwa={pwa}
+              onReplayWalkthrough={onReplayWalkthrough}
+            />
+          )}
+        </main>
+
+        {!usesBuiltInSheet && (
+          <ActionSheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Options">
+            <div className="space-y-2">
+              <SheetOptionRow
+                icon={<ScanLine className="w-[18px] h-[18px]" />}
+                label="Scan New PC QR"
+                showChevron
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenScanner();
+                }}
+              />
+              <SheetOptionRow
+                icon={<Unlink2 className="w-[18px] h-[18px]" />}
+                label="Disconnect PC"
+                danger
+                onClick={() => {
+                  setMenuOpen(false);
+                  session.disconnectSession();
+                  onDisconnect();
+                }}
+              />
+            </div>
+          </ActionSheet>
         )}
-      </>
+        {liveMirrorPill}
+      </div>
     );
-  })();
+  }
 
   return (
-    <RemoteFilesProvider session={session} selfRole="mobile">
-      {content}
-    </RemoteFilesProvider>
+    <>
+      <MobileHomeView
+        connected={connected}
+        pcPeer={pcPeer}
+        roomId={pair.roomId}
+        e2eeActive={session.e2eeMode === 'ecdh' || Boolean(session.e2eeFingerprint)}
+        pcLocked={pcLocked}
+        badges={badges}
+        onApproveUnlock={() => session.approveUnlock('Biometric')}
+        onSelectTool={(toolId) => setActiveTool(toolId, true)}
+        onOpenScanner={onOpenScanner}
+        onRefreshSession={() => session.refreshSession()}
+        onDisconnect={() => {
+          session.disconnectSession();
+          onDisconnect();
+        }}
+        canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
+        onInstallPwa={() => void pwa.install()}
+      />
+      {liveMirrorPill}
+      {exitToast && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full surface-elevated text-xs font-medium shadow-xl whitespace-nowrap animate-backdrop">
+          Press back again to exit
+        </div>
+      )}
+    </>
   );
 };
 
@@ -568,13 +656,12 @@ interface MobileHomeViewProps {
   roomId: string | null;
   e2eeActive: boolean;
   pcLocked: boolean;
+  badges?: MobileBadgeState;
   onApproveUnlock?: () => void;
   onSelectTool: (tool: MobileToolId) => void;
   onOpenScanner: () => void;
   onRefreshSession?: () => void;
   onDisconnect?: () => void;
-  externalLinkSheetOpen?: boolean;
-  onExternalLinkSheetChange?: (open: boolean) => void;
   canInstallPwa: boolean;
   onInstallPwa: () => void;
 }
@@ -585,13 +672,12 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   roomId,
   e2eeActive,
   pcLocked,
+  badges,
   onApproveUnlock,
   onSelectTool,
   onOpenScanner,
   onRefreshSession,
   onDisconnect,
-  externalLinkSheetOpen,
-  onExternalLinkSheetChange,
   canInstallPwa,
   onInstallPwa,
 }) => {
@@ -608,7 +694,6 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     centerNavAction,
   } = useAppPreferences();
 
-  const [internalLinkOpen, setInternalLinkOpen] = useState(false);
   const [layoutSheetOpen, setLayoutSheetOpen] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [selectedEditId, setSelectedEditId] = useState<ToolCardId | null>(null);
@@ -764,11 +849,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     prevRectsRef.current = new Map();
   }, [bentoLayout]);
 
-  const linkSheetOpen = externalLinkSheetOpen ?? internalLinkOpen;
-  const setLinkSheetOpen = onExternalLinkSheetChange ?? setInternalLinkOpen;
-
-  const ViewModeIcon =
-    homeViewMode === 'bento' ? LayoutDashboard : homeViewMode === 'grid' ? LayoutGrid : Rows3;
+  const getTileBadgeProps = (toolId: ToolCardId) => ({
+    badgeCount: toolId === 'drop' ? badges?.messagesCount ?? 0 : undefined,
+    showBadgeDot: toolId !== 'drop' ? Boolean(badges?.dots[toolId]) : false,
+  });
 
   const clearLongPress = () => {
     if (longPressRef.current) {
@@ -1150,27 +1234,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => setLayoutSheetOpen(true)}
-                aria-label="Appearance and layout"
-                className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors active:scale-95"
+                aria-label="Home menu"
+                className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center transition-colors active:scale-95"
               >
-                <ViewModeIcon className="w-[18px] h-[18px]" strokeWidth={1.85} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setLinkSheetOpen(true)}
-                aria-label={connected ? 'Connected device info' : 'Connection status'}
-                className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors active:scale-95 ${
-                  connected
-                    ? 'bg-[#EA580C] text-white'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {connected ? (
-                  <Link2 className="w-[19px] h-[19px]" strokeWidth={2.2} />
-                ) : (
-                  <Unlink2 className="w-[19px] h-[19px]" strokeWidth={1.9} />
-                )}
+                <MoreVertical className="w-[21px] h-[21px]" strokeWidth={2.5} />
               </button>
             </div>
           </>
@@ -1262,6 +1329,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     isDragging={isDraggingThis}
                     isDropTarget={dropTargetId === tile.id}
                     onStartResize={(edge, ev) => startResizeDrag(tile, edge, ev)}
+                    {...getTileBadgeProps(tile.id)}
                   />
                 </div>
               );
@@ -1304,6 +1372,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     isSelectedInEdit={selectedEditId === tile.id}
                     isDragging={isDraggingThis}
                     isDropTarget={dropTargetId === tile.id}
+                    {...getTileBadgeProps(tile.id)}
                   />
                 </div>
               );
@@ -1345,6 +1414,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     isSelectedInEdit={selectedEditId === tile.id}
                     isDragging={isDraggingThis}
                     isDropTarget={dropTargetId === tile.id}
+                    {...getTileBadgeProps(tile.id)}
                   />
                 </div>
               );
@@ -1389,7 +1459,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           onClick={() => onSelectTool('mirror')}
           className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
-          <Smartphone className="w-[19px] h-[19px]" strokeWidth={1.8} />
+          <span className="relative inline-flex">
+            <Smartphone className="w-[19px] h-[19px]" strokeWidth={1.8} />
+            <TabDotBadge show={Boolean(badges?.dots.mirror)} />
+          </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Mirror</span>
         </button>
 
@@ -1398,7 +1471,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           onClick={() => onSelectTool('clipboard')}
           className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
-          <Clipboard className="w-[19px] h-[19px]" strokeWidth={1.8} />
+          <span className="relative inline-flex">
+            <Clipboard className="w-[19px] h-[19px]" strokeWidth={1.8} />
+            <TabDotBadge show={Boolean(badges?.dots.clipboard)} />
+          </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Clipboard</span>
         </button>
 
@@ -1418,7 +1494,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     }
                   }}
                   aria-label={centerSpec.label}
-                  className="-mt-6 w-[52px] h-[52px] rounded-full btn-primary-rust ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
+                  className="-mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
                 >
                   <CenterIcon className="w-[22px] h-[22px] text-white" strokeWidth={2} />
                 </button>
@@ -1429,7 +1505,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               type="button"
               onClick={onOpenScanner}
               aria-label="Scan PC QR Code"
-              className="-mt-6 w-[52px] h-[52px] rounded-full btn-primary-rust ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
+              className="-mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
             >
               <QrCode className="w-[22px] h-[22px] text-white" strokeWidth={2} />
             </button>
@@ -1441,7 +1517,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           onClick={() => onSelectTool('drop')}
           className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
-          <MessagesChatIcon className="w-[19px] h-[19px]" strokeWidth={1.85} />
+          <span className="relative inline-flex">
+            <MessagesChatIcon className="w-[19px] h-[19px]" strokeWidth={1.85} />
+            <TabCountBadge count={badges?.messagesCount ?? 0} />
+          </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Messages</span>
         </button>
 
@@ -1455,14 +1534,14 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         </button>
       </nav>
 
-      {/* Clean Headerless Layout & Illustrated Theme Bottom Sheet (Zero labels, zero solid-orange card fills) */}
+      {/* Unified 3-Dot Menu Bottom Sheet: Layout + Theme + Connection Info */}
       <ActionSheet
         open={layoutSheetOpen}
         onClose={() => setLayoutSheetOpen(false)}
         title="Home & Appearance"
       >
         <div className="space-y-3">
-          {/* 3-way View Switcher: Active uses soft luminance + orange icon & checkmark (no orange card fill!) */}
+          {/* 3-way View Switcher */}
           <div className="grid grid-cols-3 gap-2">
             {(
               [
@@ -1483,7 +1562,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   onClick={() => setHomeViewMode(id)}
                   className={`relative h-[62px] rounded-[15px] flex flex-col items-center justify-center gap-1.5 text-xs font-semibold transition-all active:scale-95 ${
                     active
-                      ? 'bg-white/[0.11] text-[var(--text-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                      ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
                       : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -1509,7 +1588,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             }}
           />
 
-          {/* Illustrated App Theme Cards (artwork previews + compact orange checkmark badge) */}
+          {/* Illustrated App Theme Cards */}
           <div className="grid grid-cols-2 gap-2.5 pt-0.5">
             {APP_THEMES.map((t) => {
               const active = appTheme === t.id;
@@ -1521,7 +1600,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   onClick={() => setAppTheme(t.id)}
                   className={`group relative h-[76px] rounded-[16px] overflow-hidden text-left transition-all active:scale-[0.98] ${
                     active
-                      ? 'shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_8px_22px_-10px_rgba(0,0,0,0.65)]'
+                      ? 'ring-2 ring-[#EA580C]/80 shadow-md'
                       : 'opacity-85 hover:opacity-100'
                   }`}
                 >
@@ -1553,61 +1632,57 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               );
             })}
           </div>
-        </div>
-      </ActionSheet>
 
-      {/* Clean Headerless Connected Device Info Sheet */}
-      <ActionSheet
-        open={linkSheetOpen}
-        onClose={() => setLinkSheetOpen(false)}
-        title="Connection"
-      >
-        <div className="space-y-2.5">
-          {connected && pcPeer ? (
-            <>
-              <div className="rounded-[15px] bg-[var(--bg-subtle)] px-4 py-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="font-display text-[14.5px] font-semibold truncate">{pcPeer.name}</p>
-                  <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
-                    {pcPeer.deviceBrand || 'Windows PC'} · {e2eeActive ? 'E2EE' : 'LAN'} · {roomId}
-                  </p>
+          {/* Connection Controls inside 3-Dot Menu */}
+          <div className="pt-2 border-t border-[var(--border-hairline)] space-y-2">
+            {connected && pcPeer ? (
+              <>
+                <div className="rounded-[15px] bg-[var(--bg-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-display text-[13.5px] font-semibold truncate">
+                      {pcPeer.name}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                      {pcPeer.deviceBrand || 'Windows PC'} · {e2eeActive ? 'E2EE' : 'LAN'} · {roomId}
+                    </p>
+                  </div>
+                  <OrangeCheckCircle checked size="sm" />
                 </div>
-                <OrangeCheckCircle checked size="sm" />
-              </div>
 
+                <SheetOptionRow
+                  icon={<ScanLine className="w-[18px] h-[18px]" />}
+                  label="Switch Desktop PC"
+                  showChevron
+                  onClick={() => {
+                    setLayoutSheetOpen(false);
+                    onOpenScanner();
+                  }}
+                />
+
+                {onDisconnect && (
+                  <SheetOptionRow
+                    icon={<Unlink2 className="w-[18px] h-[18px]" />}
+                    label="Disconnect Device"
+                    danger
+                    onClick={() => {
+                      setLayoutSheetOpen(false);
+                      onDisconnect();
+                    }}
+                  />
+                )}
+              </>
+            ) : (
               <SheetOptionRow
-                icon={<ScanLine className="w-[18px] h-[18px]" />}
-                label="Switch Desktop PC"
+                icon={<QrCode className="w-[18px] h-[18px]" />}
+                label="Scan PC QR Code"
                 showChevron
                 onClick={() => {
-                  setLinkSheetOpen(false);
+                  setLayoutSheetOpen(false);
                   onOpenScanner();
                 }}
               />
-
-              {onDisconnect && (
-                <SheetOptionRow
-                  icon={<Unlink2 className="w-[18px] h-[18px]" />}
-                  label="Disconnect Device"
-                  danger
-                  onClick={() => {
-                    setLinkSheetOpen(false);
-                    onDisconnect();
-                  }}
-                />
-              )}
-            </>
-          ) : (
-            <SheetOptionRow
-              icon={<QrCode className="w-[18px] h-[18px]" />}
-              label="Scan PC QR Code"
-              showChevron
-              onClick={() => {
-                setLinkSheetOpen(false);
-                onOpenScanner();
-              }}
-            />
-          )}
+            )}
+          </div>
         </div>
       </ActionSheet>
     </div>

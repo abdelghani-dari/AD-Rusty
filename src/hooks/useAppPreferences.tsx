@@ -242,9 +242,9 @@ export const BUBBLE_SHAPES: BubbleShapeMeta[] = [
   {
     id: 'tail',
     label: 'Classic',
-    mineRadius: 'rounded-[10px] rounded-tr-[2px]',
-    otherRadius: 'rounded-[10px] rounded-tl-[2px]',
-    mediaRadius: 'rounded-[10px]',
+    mineRadius: 'rounded-[12px]',
+    otherRadius: 'rounded-[12px]',
+    mediaRadius: 'rounded-[9px]',
     showTail: true,
   },
   {

@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   ArrowLeft,
   Camera,
-  Check,
-  CheckCheck,
   CheckSquare,
   ChevronDown,
   ChevronUp,
@@ -23,6 +21,7 @@ import {
   Search,
   Smartphone,
   Sparkles,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -41,6 +40,7 @@ import type {
 } from '../types/rusty';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import {
+  DoubleCheckIcon,
   MessagesChatIcon,
   OrangeCheckCircle,
   SharpSendIcon,
@@ -56,6 +56,9 @@ interface DropChatViewProps {
 
 const INITIAL_VISIBLE_COUNT = 35;
 const LOAD_MORE_STEP = 50;
+const SWIPE_DEADZONE_PX = 14;
+const SWIPE_TRIGGER_PX = 54;
+const SWIPE_MAX_PX = 72;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -109,7 +112,7 @@ const NeutralTopSpinner: React.FC = () => (
   <svg
     viewBox="0 0 24 24"
     fill="none"
-    className="w-4 h-4 text-[var(--text-primary)] opacity-40 animate-spin"
+    className="w-5 h-5 text-[var(--text-primary)] opacity-45 animate-spin"
   >
     <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.2" />
     <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
@@ -222,6 +225,28 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
   );
 }
 
+/**
+ * Flush WhatsApp-accurate top-outer corner tail SVG:
+ * - Outgoing (isMine): vertical stem flush against bubble's right edge, beak curving top-right (`-scale-x-100`).
+ * - Incoming (!isMine): vertical stem flush against bubble's left edge, beak curving top-left.
+ */
+const BubbleTailSvg: React.FC<{ isMine: boolean; fill: string }> = ({ isMine, fill }) => (
+  <svg
+    viewBox="0 0 8 13"
+    width="8"
+    height="13"
+    aria-hidden="true"
+    className={`pointer-events-none absolute top-0 ${
+      isMine ? '-right-[7px] -scale-x-100' : '-left-[7px]'
+    }`}
+  >
+    <path
+      d="M1.533 2.568L8 11.193V0H2.812C1.042 0 .474 1.156 1.533 2.568z"
+      fill={fill}
+    />
+  </svg>
+);
+
 export const DropChatView: React.FC<DropChatViewProps> = ({
   session,
   selfRole,
@@ -240,6 +265,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const [draft, setDraft] = useState('');
   const [dragging, setDragging] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
   const [hdQuality, setHdQuality] = useState(true);
 
@@ -247,16 +273,22 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const [jumpHighlightId, setJumpHighlightId] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Progressive pagination: start with last 35 messages, prepend +50 on scroll-to-top
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
-  // Reply, multi-select, long-press context menu, delete & clear confirm sheets, lightbox
+  // Reply, multi-select, mobile ActionSheet context menu, PC floating popover, delete & clear confirm sheets, lightbox
   const [replyTo, setReplyTo] = useState<ChatReplyPreview | null>(null);
   const [selectedMsgIds, setSelectedMsgIds] = useState<string[]>([]);
   const [contextMsg, setContextMsg] = useState<ChatMessage | null>(null);
+  const [desktopPopover, setDesktopPopover] = useState<{
+    msg: ChatMessage;
+    x: number;
+    y: number;
+  } | null>(null);
   const [deleteTargetIds, setDeleteTargetIds] = useState<string[] | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [lightboxMedia, setLightboxMedia] = useState<{
@@ -264,12 +296,26 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     name: string;
     isVideo: boolean;
   } | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // WhatsApp-style left-to-right swipe-to-reply gesture state
+  const [swipeActiveId, setSwipeActiveId] = useState<string | null>(null);
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const swipeTrackRef = useRef<{
+    msg: ChatMessage;
+    startX: number;
+    startY: number;
+    engaged: boolean;
+    cancelled: boolean;
+    buzzed: boolean;
+    offset: number;
+  } | null>(null);
+  const lastTapRef = useRef<{ id: string; time: number } | null>(null);
 
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const hasAnchoredInitialRef = useRef(false);
   const mountedAtRef = useRef<number>(Date.now());
@@ -283,14 +329,34 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const peers = session.state?.peers ?? [];
   const remotePeer = peers.find((p) => p.role !== selfRole && p.role !== 'bridge');
   const selectMode = selectedMsgIds.length > 0;
+  const starredMessages = useMemo(
+    () => messages.filter((m) => Boolean(m.starred)).slice().reverse(),
+    [messages]
+  );
 
-  // Hardware Back dismisses overlays inside Messages in LIFO order before going to Home
+  // Hardware Back dismisses overlays inside Messages in LIFO order before leaving Messages
+  useBackHandler(Boolean(desktopPopover), () => setDesktopPopover(null));
   useBackHandler(Boolean(lightboxMedia), () => setLightboxMedia(null));
   useBackHandler(searchOpen, () => {
     setSearchOpen(false);
     setSearchQuery('');
   });
   useBackHandler(selectMode, () => setSelectedMsgIds([]));
+
+  // Dismiss PC right-click popover on Escape or outside scroll/click
+  useEffect(() => {
+    if (!desktopPopover) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDesktopPopover(null);
+    };
+    const onClose = () => setDesktopPopover(null);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onClose);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onClose);
+    };
+  }, [desktopPopover]);
 
   // Search matches across full conversation
   const searchMatches = useMemo(() => {
@@ -309,7 +375,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     return matchedIds;
   }, [messages, searchQuery]);
 
-  const effectiveVisibleCount = searchQuery.trim() ? messages.length : visibleCount;
+  const effectiveVisibleCount = searchQuery.trim() || jumpHighlightId ? messages.length : visibleCount;
   const hasOlderMessages = !searchQuery.trim() && messages.length > effectiveVisibleCount;
 
   const visibleMessages = useMemo(() => {
@@ -321,6 +387,27 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
+  }, []);
+
+  /**
+   * Scroll strictly inside scrollRef (NEVER window.scrollIntoView!) so searching or
+   * jumping to a starred message never shifts the outer viewport or phone status bar.
+   */
+  const scrollToMessageSafe = useCallback((id: string) => {
+    const container = scrollRef.current;
+    const node = messageNodeMapRef.current.get(id);
+    if (!container || !node) return;
+    const containerRect = container.getBoundingClientRect();
+    const nodeRect = node.getBoundingClientRect();
+    const targetTop =
+      container.scrollTop +
+      (nodeRect.top - containerRect.top) -
+      container.clientHeight / 2 +
+      nodeRect.height / 2;
+    container.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: 'smooth',
+    });
   }, []);
 
   const handleInlineMediaLoaded = useCallback(() => {
@@ -368,20 +455,21 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     prevTotalCountRef.current = messages.length;
   }, [messages, visibleMessages.length, transfers.length, selfRole, pinToBottom]);
 
-  // Jump to active search match
+  // Jump to active search match safely inside scrollRef only
   useEffect(() => {
     if (!searchOpen || searchMatches.length === 0) return;
     const safeIdx = Math.min(activeMatchIdx, searchMatches.length - 1);
     const id = searchMatches[safeIdx];
-    const node = messageNodeMapRef.current.get(id);
-    if (node) {
-      node.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [activeMatchIdx, searchMatches, searchOpen]);
+    const raf = window.requestAnimationFrame(() => {
+      scrollToMessageSafe(id);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeMatchIdx, searchMatches, searchOpen, scrollToMessageSafe]);
 
   const handleFeedScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    if (desktopPopover) setDesktopPopover(null);
     isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
     if (loadingOlder || !hasOlderMessages) return;
     if (el.scrollTop <= 28) {
@@ -394,7 +482,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         setLoadingOlder(false);
       }, 220);
     }
-  }, [hasOlderMessages, loadingOlder]);
+  }, [desktopPopover, hasOlderMessages, loadingOlder]);
 
   const groupedTimeline = useMemo(() => {
     const items: Array<
@@ -447,7 +535,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     const win = window as Window & {
       showOpenFilePicker?: (opts?: { multiple?: boolean }) => Promise<Array<{ getFile: () => Promise<File> }>>;
     };
-    // On desktop/Chromium browsers supporting File System Access API, open OS file manager directly
     if (typeof win.showOpenFilePicker === 'function') {
       try {
         const handles = await win.showOpenFilePicker({ multiple: true });
@@ -458,7 +545,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         if ((err as DOMException)?.name === 'AbortError') return;
       }
     }
-    // On Android/mobile, non-camera MIME accept list launches system Files directly instead of Camera/Camcorder
     docInputRef.current?.click();
   };
 
@@ -477,36 +563,148 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       mediaKind: m.attachment?.mediaKind,
     });
     setContextMsg(null);
+    setDesktopPopover(null);
     setSelectedMsgIds([]);
+    window.setTimeout(() => composerInputRef.current?.focus(), 40);
   };
 
-  const handleCopyText = async (text: string, id?: string) => {
+  const handleToggleStar = (m: ChatMessage) => {
+    session.toggleStarMessage(m.id);
+    if (navigator.vibrate) navigator.vibrate(10);
+  };
+
+  const handleCopyText = async (text: string) => {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
-      if (id) {
-        setCopiedId(id);
-        window.setTimeout(() => setCopiedId(null), 1400);
-      }
       session.pushToast('Copied', undefined, 'neutral');
     } catch {
       // Ignore clipboard deny
     }
   };
 
-  const handleLongPressStart = (m: ChatMessage) => {
-    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
-    longPressTimerRef.current = window.setTimeout(() => {
-      if (navigator.vibrate) navigator.vibrate(14);
-      setContextMsg(m);
-    }, 420);
-  };
-
-  const handleLongPressEnd = () => {
+  const cancelLongPress = () => {
     if (longPressTimerRef.current) {
       window.clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
     }
+  };
+
+  const handleRowTouchStart = (e: React.TouchEvent<HTMLDivElement>, m: ChatMessage) => {
+    if (selectMode) return;
+    const t = e.touches[0];
+    if (!t) return;
+    swipeTrackRef.current = {
+      msg: m,
+      startX: t.clientX,
+      startY: t.clientY,
+      engaged: false,
+      cancelled: false,
+      buzzed: false,
+      offset: 0,
+    };
+    cancelLongPress();
+    longPressTimerRef.current = window.setTimeout(() => {
+      if (swipeTrackRef.current?.engaged) return;
+      if (navigator.vibrate) navigator.vibrate(14);
+      setContextMsg(m);
+    }, 440);
+  };
+
+  const handleRowTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const track = swipeTrackRef.current;
+    const t = e.touches[0];
+    if (!track || !t || track.cancelled) return;
+
+    const dx = t.clientX - track.startX;
+    const dy = t.clientY - track.startY;
+
+    if (!track.engaged) {
+      // Cancel long press on any meaningful movement
+      if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
+        cancelLongPress();
+      }
+      // If vertical scroll or right-to-left drag, ignore swipe-to-reply completely
+      if (Math.abs(dy) > 12 && Math.abs(dy) >= dx * 0.75) {
+        track.cancelled = true;
+        return;
+      }
+      if (dx < -10) {
+        track.cancelled = true;
+        return;
+      }
+      if (dx > SWIPE_DEADZONE_PX && dx > Math.abs(dy) * 1.65) {
+        track.engaged = true;
+        setSwipeActiveId(track.msg.id);
+      } else {
+        return;
+      }
+    }
+
+    const rawOffset = Math.max(0, dx - SWIPE_DEADZONE_PX);
+    // Smooth progressive resistance so it feels weighty and never annoying
+    const eased = Math.min(SWIPE_MAX_PX, rawOffset * 0.68);
+    track.offset = eased;
+    setSwipeOffsetX(eased);
+
+    if (eased >= SWIPE_TRIGGER_PX && !track.buzzed) {
+      track.buzzed = true;
+      if (navigator.vibrate) navigator.vibrate(12);
+    }
+  };
+
+  const handleRowTouchEnd = () => {
+    cancelLongPress();
+    const track = swipeTrackRef.current;
+    swipeTrackRef.current = null;
+    if (!track) return;
+
+    if (track.engaged && track.offset >= SWIPE_TRIGGER_PX) {
+      startReplyTo(track.msg);
+    }
+    setSwipeOffsetX(0);
+    setSwipeActiveId(null);
+  };
+
+  const handleBubbleTapMobile = (m: ChatMessage, e: React.MouseEvent) => {
+    if (selectMode) return;
+    // Don't hijack media lightbox button or audio controls
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('button, a, audio, video')) return;
+
+    if (selfRole === 'mobile') {
+      const now = Date.now();
+      if (lastTapRef.current && lastTapRef.current.id === m.id && now - lastTapRef.current.time < 290) {
+        lastTapRef.current = null;
+        handleToggleStar(m);
+      } else {
+        lastTapRef.current = { id: m.id, time: now };
+      }
+    }
+  };
+
+  const openDesktopContextMenu = (e: React.MouseEvent, m: ChatMessage) => {
+    e.preventDefault();
+    if (selfRole === 'pc') {
+      const menuW = 196;
+      const menuH = m.attachment?.dataUrl ? 256 : 216;
+      const x = Math.max(12, Math.min(window.innerWidth - menuW - 12, e.clientX));
+      const y = Math.max(12, Math.min(window.innerHeight - menuH - 12, e.clientY));
+      setDesktopPopover({ msg: m, x, y });
+    } else {
+      setContextMsg(m);
+    }
+  };
+
+  const jumpToStarredMessage = (id: string) => {
+    setFavoritesOpen(false);
+    setJumpHighlightId(id);
+    window.setTimeout(() => {
+      scrollToMessageSafe(id);
+    }, 180);
+    window.setTimeout(() => {
+      setJumpHighlightId((cur) => (cur === id ? null : cur));
+    }, 2200);
   };
 
   const peerTitle = remotePeer
@@ -527,7 +725,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         setDragging(false);
         void handleFilesSelected(e.dataTransfer.files);
       }}
-      className="relative flex flex-col w-full h-full app-canvas overflow-hidden"
+      className="relative flex flex-col w-full h-full app-canvas overflow-hidden select-none"
     >
       {/* Subtle low-opacity wallpaper pattern + chat theme tint */}
       <div
@@ -540,169 +738,182 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         className="pointer-events-none absolute inset-0 z-0 chat-wallpaper-pattern"
       />
 
+      {/* Dedicated Status-Bar Safe Area Strip on Mobile (stays locked even during Search/Keyboard) */}
+      {selfRole === 'mobile' && (
+        <div aria-hidden="true" className="relative z-20 mobile-status-bar-strip w-full shrink-0" />
+      )}
+
       {/* Slim Clean Top Navbar — Peer Name Only + WhatsApp 3-Vertical-Dots Menu */}
-      <header
-        className={`relative z-20 app-header border-b shrink-0 no-mobile-select ${
-          selfRole === 'mobile' ? 'mobile-status-safe-top' : ''
-        }`}
-      >
+      <header className="relative z-20 app-header border-b shrink-0 no-mobile-select">
         <div className="h-[54px] px-3 sm:px-5 flex items-center justify-between gap-2.5">
-        {searchOpen ? (
-          <div className="flex items-center gap-2 w-full">
-            <button
-              type="button"
-              onClick={() => {
-                setSearchOpen(false);
-                setSearchQuery('');
-              }}
-              aria-label="Close search"
-              className="w-9 h-9 -ml-1 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center shrink-0"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-
-            <input
-              ref={searchInputRef}
-              type="text"
-              autoComplete="off"
-              name="ad_chat_search"
-              data-form-type="other"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setActiveMatchIdx(0);
-              }}
-              placeholder="Search messages..."
-              className="flex-1 min-w-0 h-9 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-            />
-
-            {searchQuery.trim() && (
-              <div className="flex items-center gap-1 shrink-0">
-                <span className="text-[11px] text-[var(--text-muted)] tabular-nums px-1">
-                  {searchMatches.length === 0
-                    ? '0/0'
-                    : `${Math.min(activeMatchIdx + 1, searchMatches.length)}/${searchMatches.length}`}
-                </span>
-                <button
-                  type="button"
-                  disabled={searchMatches.length === 0}
-                  onClick={() =>
-                    setActiveMatchIdx((i) => (i + 1) % Math.max(1, searchMatches.length))
-                  }
-                  aria-label="Previous match"
-                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center disabled:opacity-30"
-                >
-                  <ChevronUp className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={searchMatches.length === 0}
-                  onClick={() =>
-                    setActiveMatchIdx(
-                      (i) => (i - 1 + searchMatches.length) % Math.max(1, searchMatches.length)
-                    )
-                  }
-                  aria-label="Next match"
-                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center disabled:opacity-30"
-                >
-                  <ChevronDown className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-          </div>
-        ) : selectMode ? (
-          <>
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setSelectedMsgIds([])}
-                aria-label="Cancel selection"
-                className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-              <span className="text-sm font-semibold tabular-nums">
-                {selectedMsgIds.length}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1">
-              {selectedMsgIds.length === 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = messages.find((m) => m.id === selectedMsgIds[0]);
-                    if (target) startReplyTo(target);
-                  }}
-                  aria-label="Reply"
-                  className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors"
-                >
-                  <Reply className="w-[18px] h-[18px]" />
-                </button>
-              )}
+          {searchOpen ? (
+            <div className="flex items-center gap-2 w-full">
               <button
                 type="button"
                 onClick={() => {
-                  const combined = messages
-                    .filter((m) => selectedMsgIds.includes(m.id) && m.text)
-                    .map((m) => m.text)
-                    .join('\n');
-                  if (combined) void handleCopyText(combined);
-                  setSelectedMsgIds([]);
+                  setSearchOpen(false);
+                  setSearchQuery('');
                 }}
-                aria-label="Copy selected"
-                className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors"
+                aria-label="Close search"
+                className="w-9 h-9 -ml-1 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center shrink-0"
               >
-                <Copy className="w-[18px] h-[18px]" />
+                <ArrowLeft className="w-5 h-5" />
               </button>
-              <button
-                type="button"
-                onClick={() => setDeleteTargetIds([...selectedMsgIds])}
-                aria-label="Delete selected"
-                className="w-9 h-9 rounded-full bg-[#DC2626] hover:bg-[#EF4444] text-white flex items-center justify-center transition-colors"
-              >
-                <Trash2 className="w-[17px] h-[17px]" />
-              </button>
+
+              <input
+                ref={searchInputRef}
+                type="text"
+                autoComplete="off"
+                name="ad_chat_search"
+                data-form-type="other"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setActiveMatchIdx(0);
+                }}
+                placeholder="Search messages..."
+                className="flex-1 min-w-0 h-9 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              />
+
+              {searchQuery.trim() && (
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="text-[11px] text-[var(--text-muted)] tabular-nums px-1">
+                    {searchMatches.length === 0
+                      ? '0/0'
+                      : `${Math.min(activeMatchIdx + 1, searchMatches.length)}/${searchMatches.length}`}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={searchMatches.length === 0}
+                    onClick={() =>
+                      setActiveMatchIdx((i) => (i + 1) % Math.max(1, searchMatches.length))
+                    }
+                    aria-label="Previous match"
+                    className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center disabled:opacity-30"
+                  >
+                    <ChevronUp className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={searchMatches.length === 0}
+                    onClick={() =>
+                      setActiveMatchIdx(
+                        (i) => (i - 1 + searchMatches.length) % Math.max(1, searchMatches.length)
+                      )
+                    }
+                    aria-label="Next match"
+                    className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center disabled:opacity-30"
+                  >
+                    <ChevronDown className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
             </div>
-          </>
-        ) : (
-          <>
-            <div className="flex items-center gap-2.5 min-w-0">
-              {onBack && (
+          ) : selectMode ? (
+            <>
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={onBack}
-                  aria-label="Back"
-                  className="w-9 h-9 -ml-1 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors shrink-0"
+                  onClick={() => setSelectedMsgIds([])}
+                  aria-label="Cancel selection"
+                  className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors"
                 >
-                  <ArrowLeft className="w-5 h-5" />
+                  <X className="w-5 h-5" />
                 </button>
-              )}
-
-              {/* Clean Peer Device Avatar + Name Only (Zero subtitle underneath) */}
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-8 h-8 rounded-full bg-white/[0.08] text-[var(--text-primary)] flex items-center justify-center shrink-0">
-                  {selfRole === 'mobile' ? (
-                    <Laptop className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
-                  ) : (
-                    <Smartphone className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
-                  )}
+                <span className="text-sm font-semibold tabular-nums">
+                  {selectedMsgIds.length}
                 </span>
-                <p className="font-display text-[15.5px] font-semibold truncate">{peerTitle}</p>
               </div>
-            </div>
 
-            {/* WhatsApp-Style 3-Vertical-Dots Menu Icon */}
-            <button
-              type="button"
-              onClick={() => setMenuOpen(true)}
-              aria-label="Messages options"
-              className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
-            >
-              <MoreVertical className="w-5 h-5" />
-            </button>
-          </>
-        )}
+              <div className="flex items-center gap-1">
+                {selectedMsgIds.length === 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = messages.find((m) => m.id === selectedMsgIds[0]);
+                      if (target) startReplyTo(target);
+                    }}
+                    aria-label="Reply"
+                    className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors"
+                  >
+                    <Reply className="w-[18px] h-[18px]" />
+                  </button>
+                )}
+                {selectedMsgIds.length === 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = messages.find((m) => m.id === selectedMsgIds[0]);
+                      if (target) handleToggleStar(target);
+                      setSelectedMsgIds([]);
+                    }}
+                    aria-label="Star message"
+                    className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors"
+                  >
+                    <Star className="w-[18px] h-[18px]" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const combined = messages
+                      .filter((m) => selectedMsgIds.includes(m.id) && m.text)
+                      .map((m) => m.text)
+                      .join('\n');
+                    if (combined) void handleCopyText(combined);
+                    setSelectedMsgIds([]);
+                  }}
+                  aria-label="Copy selected"
+                  className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors"
+                >
+                  <Copy className="w-[18px] h-[18px]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTargetIds([...selectedMsgIds])}
+                  aria-label="Delete selected"
+                  className="w-9 h-9 rounded-full bg-[#DC2626] hover:bg-[#EF4444] text-white flex items-center justify-center transition-colors"
+                >
+                  <Trash2 className="w-[17px] h-[17px]" />
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-2.5 min-w-0">
+                {onBack && (
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    aria-label="Back"
+                    className="w-9 h-9 -ml-1 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors shrink-0"
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
+                )}
+
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-full bg-[var(--bg-icon-well)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
+                    {selfRole === 'mobile' ? (
+                      <Laptop className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
+                    ) : (
+                      <Smartphone className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
+                    )}
+                  </span>
+                  <p className="font-display text-[15.5px] font-semibold truncate">{peerTitle}</p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMenuOpen(true)}
+                aria-label="Messages options"
+                className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
+              >
+                <MoreVertical className="w-5 h-5" strokeWidth={2.4} />
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -710,7 +921,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       <div
         ref={scrollRef}
         onScroll={handleFeedScroll}
-        className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6 py-3 space-y-[3px] no-scrollbar"
+        onClick={() => {
+          if (desktopPopover) setDesktopPopover(null);
+        }}
+        className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden px-3.5 sm:px-6 py-3 space-y-[3px] no-scrollbar"
       >
         {loadingOlder && (
           <div className="flex items-center justify-center py-2.5">
@@ -739,9 +953,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               const isMine = m.senderRole === selfRole;
               const isSelected = selectedMsgIds.includes(m.id);
               const isSearchHit =
-                searchOpen &&
-                searchMatches.length > 0 &&
-                searchMatches[Math.min(activeMatchIdx, searchMatches.length - 1)] === m.id;
+                (searchOpen &&
+                  searchMatches.length > 0 &&
+                  searchMatches[Math.min(activeMatchIdx, searchMatches.length - 1)] === m.id) ||
+                jumpHighlightId === m.id;
 
               const hasVisualMedia = Boolean(
                 m.attachment?.dataUrl && (m.attachment.isImage || m.attachment.isVideo)
@@ -754,16 +969,22 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                   !m.attachment.isAudio
               );
 
-              const shapeRadius = isMine
+              const showTail = activeBubbleShape.showTail && entry.isFirstInGroup;
+              const baseShapeRadius = isMine
                 ? activeBubbleShape.mineRadius
                 : activeBubbleShape.otherRadius;
-              const showTail = activeBubbleShape.showTail && entry.isFirstInGroup;
+              // Sharp 0px top-outer corner ONLY on tailed first-in-group bubbles; clean uniform corners on stacked bubbles
+              const shapeRadius = showTail
+                ? `${baseShapeRadius} ${isMine ? 'rounded-tr-none' : 'rounded-tl-none'}`
+                : baseShapeRadius;
 
               const bubbleColors = isMine
                 ? `${activeChatTheme.mineBg} ${activeChatTheme.mineText}`
                 : `${activeChatTheme.otherBg} ${activeChatTheme.otherText}`;
 
               const timeFormatted = formatTime24(m.createdAt);
+              const isSwipingThis = swipeActiveId === m.id && swipeOffsetX > 0;
+              const swipeProgress = isSwipingThis ? Math.min(1, swipeOffsetX / SWIPE_TRIGGER_PX) : 0;
 
               return (
                 <div
@@ -772,51 +993,170 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                     if (node) messageNodeMapRef.current.set(m.id, node);
                     else messageNodeMapRef.current.delete(m.id);
                   }}
-                  onClick={() => {
-                    if (selectMode) toggleSelectMessage(m.id);
+                  onClick={(e) => {
+                    if (selectMode) {
+                      toggleSelectMessage(m.id);
+                      return;
+                    }
+                    handleBubbleTapMobile(m, e);
                   }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setContextMsg(m);
+                  onDoubleClick={(e) => {
+                    if (selectMode || selfRole === 'mobile') return;
+                    const target = e.target as HTMLElement | null;
+                    if (target && target.closest('button, a, audio, video')) return;
+                    handleToggleStar(m);
                   }}
-                  onTouchStart={() => {
-                    if (!selectMode) handleLongPressStart(m);
-                  }}
-                  onTouchEnd={handleLongPressEnd}
-                  onTouchMove={handleLongPressEnd}
-                  onTouchCancel={handleLongPressEnd}
-                  className={`group flex items-center gap-2 rounded-lg px-0.5 transition-colors no-mobile-select ${
+                  onContextMenu={(e) => openDesktopContextMenu(e, m)}
+                  onTouchStart={(e) => handleRowTouchStart(e, m)}
+                  onTouchMove={handleRowTouchMove}
+                  onTouchEnd={handleRowTouchEnd}
+                  onTouchCancel={handleRowTouchEnd}
+                  className={`group relative flex items-center gap-2 rounded-lg px-0.5 transition-colors no-mobile-select ${
                     entry.isFirstInGroup ? 'mt-2' : ''
                   } ${isMine ? 'justify-end' : 'justify-start'} ${
                     isSelected || isSearchHit ? 'bg-[#EA580C]/16' : ''
                   }`}
                 >
+                  {/* WhatsApp-style emerging Reply indicator when dragging left-to-right */}
+                  {isSwipingThis && (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        opacity: Math.min(1, swipeProgress * 1.15),
+                        transform: `scale(${0.65 + swipeProgress * 0.35})`,
+                      }}
+                      className={`pointer-events-none absolute left-1.5 z-0 w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+                        swipeProgress >= 1
+                          ? 'bg-[#EA580C] text-white'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      <Reply className="w-4 h-4" />
+                    </div>
+                  )}
+
                   {selectMode && !isMine && <OrangeCheckCircle checked={isSelected} size="sm" />}
 
-                  {/* WhatsApp-Exact Media Bubble (3px tight colored frame + floating 24h timestamp over scrim) */}
-                  {isPureVisualMedia && m.attachment ? (
-                    <div
-                      className={`relative p-[3px] max-w-[272px] sm:max-w-[310px] ${shapeRadius} ${bubbleColors}`}
-                    >
-                      {showTail && (
-                        <svg
-                          viewBox="0 0 8 13"
-                          width="8"
-                          height="13"
-                          aria-hidden="true"
-                          className={`pointer-events-none absolute top-0 ${
-                            isMine ? '-right-[6px]' : '-left-[6px] -scale-x-100'
-                          }`}
-                        >
-                          <path
-                            d="M1.533 2.568L8 11.193V0H2.812C1.042 0 .474 1.156 1.533 2.568z"
+                  {/* Sliding Bubble Wrapper */}
+                  <div
+                    style={{
+                      transform: isSwipingThis ? `translate3d(${swipeOffsetX}px, 0, 0)` : 'translate3d(0, 0, 0)',
+                      transition: isSwipingThis ? 'none' : 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    }}
+                    className={`relative z-10 flex ${
+                      isMine ? 'justify-end' : 'justify-start'
+                    } max-w-[85%] sm:max-w-[66%]`}
+                  >
+                    {/* WhatsApp-Exact Media Bubble */}
+                    {isPureVisualMedia && m.attachment ? (
+                      <div
+                        className={`relative p-[3px] max-w-[272px] sm:max-w-[310px] ${shapeRadius} ${bubbleColors}`}
+                      >
+                        {showTail && (
+                          <BubbleTailSvg
+                            isMine={isMine}
                             fill={isMine ? activeChatTheme.mineTailHex : activeChatTheme.otherTailHex}
                           />
-                        </svg>
-                      )}
+                        )}
 
-                      <div className={`relative overflow-hidden ${activeBubbleShape.mediaRadius}`}>
-                        {m.attachment.isImage ? (
+                        <div className={`relative overflow-hidden ${activeBubbleShape.mediaRadius}`}>
+                          {m.attachment.isImage ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                if (selectMode) return;
+                                e.stopPropagation();
+                                setLightboxMedia({
+                                  url: m.attachment!.dataUrl,
+                                  name: m.attachment!.name,
+                                  isVideo: false,
+                                });
+                              }}
+                              className="block w-full focus-visible:outline-none"
+                            >
+                              <img
+                                src={m.attachment.dataUrl}
+                                alt={m.attachment.name}
+                                referrerPolicy="no-referrer"
+                                onLoad={handleInlineMediaLoaded}
+                                className="block max-w-[266px] sm:max-w-[304px] max-h-[340px] w-auto h-auto object-cover"
+                              />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                if (selectMode) return;
+                                e.stopPropagation();
+                                setLightboxMedia({
+                                  url: m.attachment!.dataUrl,
+                                  name: m.attachment!.name,
+                                  isVideo: true,
+                                });
+                              }}
+                              className="relative block bg-black focus-visible:outline-none"
+                            >
+                              <video
+                                src={m.attachment.dataUrl}
+                                playsInline
+                                muted
+                                preload="metadata"
+                                onLoadedMetadata={handleInlineMediaLoaded}
+                                className="block max-w-[266px] sm:max-w-[304px] max-h-[320px] w-auto h-auto object-cover"
+                              />
+                              <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                                <span className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center">
+                                  <Play className="w-5 h-5 fill-white ml-0.5" />
+                                </span>
+                              </span>
+                            </button>
+                          )}
+
+                          {/* Bottom-right gradient scrim + star + 24h timestamp & equal double ticks */}
+                          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-9 bg-gradient-to-t from-black/65 via-black/20 to-transparent flex items-end justify-end px-2 pb-1.5 gap-1">
+                            {m.starred && (
+                              <Star
+                                className="w-2.5 h-2.5 fill-white text-white opacity-70 mb-[1px]"
+                                aria-label="Starred"
+                              />
+                            )}
+                            <span className="text-[11px] font-sans tabular-nums text-white/95 leading-none drop-shadow-sm">
+                              {timeFormatted}
+                            </span>
+                            {isMine && <DoubleCheckIcon className="w-[15px] h-[11px] text-[#53BDEB]" />}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      /* WhatsApp-Exact Text / Captioned Media / Document Bubble */
+                      <div
+                        className={`relative min-w-[82px] ${shapeRadius} ${bubbleColors} ${
+                          hasVisualMedia ? 'p-[3px]' : isDocument ? 'p-[5px]' : 'px-[10px] pt-[6px] pb-[7px]'
+                        }`}
+                      >
+                        {showTail && (
+                          <BubbleTailSvg
+                            isMine={isMine}
+                            fill={isMine ? activeChatTheme.mineTailHex : activeChatTheme.otherTailHex}
+                          />
+                        )}
+
+                        {/* Quoted Reply Strip */}
+                        {m.replyTo && (
+                          <div
+                            className={`${
+                              hasVisualMedia ? 'm-1 mb-1.5' : 'mb-1.5'
+                            } px-2.5 py-1.5 rounded-[7px] bg-black/22 border-l-[3px] ${activeChatTheme.replyBorder} text-left`}
+                          >
+                            <p className={`text-[11.5px] font-semibold truncate ${activeChatTheme.replyName}`}>
+                              {m.replyTo.senderName}
+                            </p>
+                            <p className="text-[12px] opacity-80 truncate">{m.replyTo.text}</p>
+                          </div>
+                        )}
+
+                        {/* Captioned Image */}
+                        {m.attachment && m.attachment.isImage && m.attachment.dataUrl && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -828,17 +1168,20 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                                 isVideo: false,
                               });
                             }}
-                            className="block w-full focus-visible:outline-none"
+                            className={`block w-full overflow-hidden ${activeBubbleShape.mediaRadius} focus-visible:outline-none`}
                           >
                             <img
                               src={m.attachment.dataUrl}
                               alt={m.attachment.name}
                               referrerPolicy="no-referrer"
                               onLoad={handleInlineMediaLoaded}
-                              className="block max-w-[266px] sm:max-w-[304px] max-h-[340px] w-auto h-auto object-cover"
+                              className="block w-full max-w-[290px] max-h-[300px] object-cover"
                             />
                           </button>
-                        ) : (
+                        )}
+
+                        {/* Captioned Video */}
+                        {m.attachment && m.attachment.isVideo && m.attachment.dataUrl && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -850,7 +1193,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                                 isVideo: true,
                               });
                             }}
-                            className="relative block bg-black focus-visible:outline-none"
+                            className={`relative block w-full bg-black overflow-hidden ${activeBubbleShape.mediaRadius} focus-visible:outline-none`}
                           >
                             <video
                               src={m.attachment.dataUrl}
@@ -858,204 +1201,102 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               muted
                               preload="metadata"
                               onLoadedMetadata={handleInlineMediaLoaded}
-                              className="block max-w-[266px] sm:max-w-[304px] max-h-[320px] w-auto h-auto object-cover"
+                              className="block w-full max-w-[290px] max-h-[280px] object-cover"
                             />
                             <span className="absolute inset-0 flex items-center justify-center bg-black/25">
-                              <span className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center">
-                                <Play className="w-5 h-5 fill-white ml-0.5" />
+                              <span className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center">
+                                <Play className="w-4 h-4 fill-white ml-0.5" />
                               </span>
                             </span>
                           </button>
                         )}
 
-                        {/* Bottom-right gradient scrim + WhatsApp normal-font 24h timestamp & ticks */}
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-9 bg-gradient-to-t from-black/65 via-black/20 to-transparent flex items-end justify-end px-2 pb-1.5 gap-1">
-                          <span className="text-[11px] font-sans tabular-nums text-white/95 leading-none drop-shadow-sm">
-                            {timeFormatted}
-                          </span>
-                          {isMine && <CheckCheck className="w-3.5 h-3.5 text-[#53BDEB]" />}
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    /* WhatsApp-Exact Text / Captioned Media / Document Bubble */
-                    <div
-                      className={`relative min-w-[82px] max-w-[84%] sm:max-w-[66%] ${shapeRadius} ${bubbleColors} ${
-                        hasVisualMedia ? 'p-[3px]' : isDocument ? 'p-[5px]' : 'px-[10px] pt-[6px] pb-[7px]'
-                      }`}
-                    >
-                      {showTail && (
-                        <svg
-                          viewBox="0 0 8 13"
-                          width="8"
-                          height="13"
-                          aria-hidden="true"
-                          className={`pointer-events-none absolute top-0 ${
-                            isMine ? '-right-[6px]' : '-left-[6px] -scale-x-100'
-                          }`}
-                        >
-                          <path
-                            d="M1.533 2.568L8 11.193V0H2.812C1.042 0 .474 1.156 1.533 2.568z"
-                            fill={isMine ? activeChatTheme.mineTailHex : activeChatTheme.otherTailHex}
-                          />
-                        </svg>
-                      )}
+                        {/* Audio */}
+                        {m.attachment && m.attachment.isAudio && m.attachment.dataUrl && (
+                          <div className="mb-1 w-[225px] max-w-full">
+                            <audio src={m.attachment.dataUrl} controls className="w-full h-9" />
+                          </div>
+                        )}
 
-                      {/* Quoted Reply Strip */}
-                      {m.replyTo && (
-                        <div
-                          className={`${
-                            hasVisualMedia ? 'm-1 mb-1.5' : 'mb-1.5'
-                          } px-2.5 py-1.5 rounded-[7px] bg-black/22 border-l-[3px] ${activeChatTheme.replyBorder} text-left`}
-                        >
-                          <p className={`text-[11.5px] font-semibold truncate ${activeChatTheme.replyName}`}>
-                            {m.replyTo.senderName}
-                          </p>
-                          <p className="text-[12px] opacity-80 truncate">{m.replyTo.text}</p>
-                        </div>
-                      )}
-
-                      {/* Captioned Image */}
-                      {m.attachment && m.attachment.isImage && m.attachment.dataUrl && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            if (selectMode) return;
-                            e.stopPropagation();
-                            setLightboxMedia({
-                              url: m.attachment!.dataUrl,
-                              name: m.attachment!.name,
-                              isVideo: false,
-                            });
-                          }}
-                          className={`block w-full overflow-hidden ${activeBubbleShape.mediaRadius} focus-visible:outline-none`}
-                        >
-                          <img
-                            src={m.attachment.dataUrl}
-                            alt={m.attachment.name}
-                            referrerPolicy="no-referrer"
-                            onLoad={handleInlineMediaLoaded}
-                            className="block w-full max-w-[290px] max-h-[300px] object-cover"
-                          />
-                        </button>
-                      )}
-
-                      {/* Captioned Video */}
-                      {m.attachment && m.attachment.isVideo && m.attachment.dataUrl && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            if (selectMode) return;
-                            e.stopPropagation();
-                            setLightboxMedia({
-                              url: m.attachment!.dataUrl,
-                              name: m.attachment!.name,
-                              isVideo: true,
-                            });
-                          }}
-                          className={`relative block w-full bg-black overflow-hidden ${activeBubbleShape.mediaRadius} focus-visible:outline-none`}
-                        >
-                          <video
-                            src={m.attachment.dataUrl}
-                            playsInline
-                            muted
-                            preload="metadata"
-                            onLoadedMetadata={handleInlineMediaLoaded}
-                            className="block w-full max-w-[290px] max-h-[280px] object-cover"
-                          />
-                          <span className="absolute inset-0 flex items-center justify-center bg-black/25">
-                            <span className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center">
-                              <Play className="w-4 h-4 fill-white ml-0.5" />
-                            </span>
-                          </span>
-                        </button>
-                      )}
-
-                      {/* Audio */}
-                      {m.attachment && m.attachment.isAudio && m.attachment.dataUrl && (
-                        <div className="mb-1 w-[225px] max-w-full">
-                          <audio src={m.attachment.dataUrl} controls className="w-full h-9" />
-                        </div>
-                      )}
-
-                      {/* WhatsApp-Exact Document / PDF Card */}
-                      {isDocument && m.attachment && (() => {
-                        const badge = getFileExtensionBadge(m.attachment.name);
-                        return (
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-3 px-3 py-2.5 rounded-[8px] bg-black/20 min-w-[210px] max-w-[290px]">
-                              <span
-                                className="w-9 h-10 rounded-[6px] flex items-center justify-center text-[10px] font-bold text-white shrink-0 shadow-sm"
-                                style={{ backgroundColor: badge.color }}
-                              >
-                                {badge.ext}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-[13.5px] font-medium leading-snug break-all line-clamp-2">
-                                  {renderHighlightedText(m.attachment.name, searchQuery)}
-                                </p>
-                                <p className="text-[11px] opacity-65 mt-0.5 tabular-nums">
-                                  {badge.ext} · {formatBytes(m.attachment.sizeBytes)}
-                                </p>
+                        {/* WhatsApp-Exact Document / PDF Card */}
+                        {isDocument && m.attachment && (() => {
+                          const badge = getFileExtensionBadge(m.attachment.name);
+                          return (
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-3 px-3 py-2.5 rounded-[8px] bg-black/20 min-w-[210px] max-w-[290px]">
+                                <span
+                                  className="w-9 h-10 rounded-[6px] flex items-center justify-center text-[10px] font-bold text-white shrink-0 shadow-sm"
+                                  style={{ backgroundColor: badge.color }}
+                                >
+                                  {badge.ext}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-[13.5px] font-medium leading-snug break-all line-clamp-2">
+                                    {renderHighlightedText(m.attachment.name, searchQuery)}
+                                  </p>
+                                  <p className="text-[11px] opacity-65 mt-0.5 tabular-nums">
+                                    {badge.ext} · {formatBytes(m.attachment.sizeBytes)}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex items-center justify-end gap-1 px-1 pb-0.5">
+                                {m.starred && (
+                                  <Star
+                                    className="w-2.5 h-2.5 fill-current opacity-50"
+                                    aria-label="Starred"
+                                  />
+                                )}
+                                <span className="text-[11px] font-sans tabular-nums opacity-65 leading-none">
+                                  {timeFormatted}
+                                </span>
+                                {isMine && <DoubleCheckIcon className="w-[15px] h-[11px] text-[#53BDEB]" />}
                               </div>
                             </div>
-                            <div className="flex items-center justify-end gap-1 px-1 pb-0.5">
-                              <span className="text-[11px] font-sans tabular-nums opacity-65 leading-none">
-                                {timeFormatted}
-                              </span>
-                              {isMine && <CheckCheck className="w-3.5 h-3.5 text-[#53BDEB]" />}
-                            </div>
-                          </div>
-                        );
-                      })()}
+                          );
+                        })()}
 
-                      {/* Inline Text + WhatsApp Right-Floated Timestamp (ZERO wasted bottom padding!) */}
-                      {!isDocument && (
-                        <div className={hasVisualMedia ? 'px-2 pt-1.5 pb-1 relative' : 'relative'}>
-                          {m.text ? (
-                            <p className="text-[14.2px] leading-[1.36] whitespace-pre-wrap break-words">
-                              {renderHighlightedText(m.text, searchQuery)}
-                              {/* Invisible inline trailing spacer keeps timestamp on same line whenever space allows */}
-                              <span
-                                aria-hidden="true"
-                                className={`inline-block align-bottom h-0 ${
-                                  isMine ? 'w-[60px]' : 'w-[42px]'
-                                }`}
-                              />
-                            </p>
-                          ) : (
-                            <span className="inline-block w-[58px] h-3" />
-                          )}
-
-                          <span
-                            className={`pointer-events-none absolute ${
-                              hasVisualMedia ? 'bottom-[3px] right-[6px]' : 'bottom-[-1px] right-0'
-                            } inline-flex items-center gap-1 text-[11px] font-sans tabular-nums opacity-65 leading-none select-none`}
-                          >
-                            {m.text && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleCopyText(m.text, m.id);
-                                }}
-                                aria-label="Copy message"
-                                className="pointer-events-auto opacity-0 group-hover:opacity-100 hover:opacity-100 transition-opacity hidden sm:inline-flex mr-0.5"
-                              >
-                                {copiedId === m.id ? (
-                                  <Check className="w-3 h-3" />
-                                ) : (
-                                  <Copy className="w-3 h-3" />
-                                )}
-                              </button>
+                        {/* Inline Text + WhatsApp Right-Floated Timestamp + Subtle Star (Zero direct copy icon!) */}
+                        {!isDocument && (
+                          <div className={hasVisualMedia ? 'px-2 pt-1.5 pb-1 relative' : 'relative'}>
+                            {m.text ? (
+                              <p className="text-[14.2px] leading-[1.36] whitespace-pre-wrap break-words">
+                                {renderHighlightedText(m.text, searchQuery)}
+                                <span
+                                  aria-hidden="true"
+                                  className={`inline-block align-bottom h-0 ${
+                                    isMine
+                                      ? m.starred
+                                        ? 'w-[74px]'
+                                        : 'w-[60px]'
+                                      : m.starred
+                                        ? 'w-[56px]'
+                                        : 'w-[42px]'
+                                  }`}
+                                />
+                              </p>
+                            ) : (
+                              <span className="inline-block w-[62px] h-3" />
                             )}
-                            <span>{timeFormatted}</span>
-                            {isMine && <CheckCheck className="w-3.5 h-3.5 text-[#53BDEB]" />}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
+
+                            <span
+                              className={`pointer-events-none absolute ${
+                                hasVisualMedia ? 'bottom-[3px] right-[6px]' : 'bottom-[-1px] right-0'
+                              } inline-flex items-center gap-1 text-[11px] font-sans tabular-nums opacity-70 leading-none select-none`}
+                            >
+                              {m.starred && (
+                                <Star
+                                  className="w-2.5 h-2.5 fill-current opacity-65"
+                                  aria-label="Starred"
+                                />
+                              )}
+                              <span>{timeFormatted}</span>
+                              {isMine && <DoubleCheckIcon className="w-[15px] h-[11px] text-[#53BDEB]" />}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
 
                   {selectMode && isMine && <OrangeCheckCircle checked={isSelected} size="sm" />}
                 </div>
@@ -1125,7 +1366,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           e.target.value = '';
         }}
       />
-      {/* Non-camera MIME accept opens Android native Files manager directly (no Camera/Camcorder prompt) */}
       <input
         ref={docInputRef}
         type="file"
@@ -1146,6 +1386,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       >
         <div className="flex-1 min-w-0 flex items-center gap-1 rounded-full bg-[var(--bg-elevated)] shadow-[0_2px_12px_rgba(0,0,0,0.22)] pl-4 pr-2 h-[46px]">
           <input
+            ref={composerInputRef}
             type="text"
             name="ad_chat_body"
             autoComplete="off"
@@ -1191,6 +1432,108 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           <SharpSendIcon className="w-[19px] h-[19px] ml-0.5" />
         </button>
       </form>
+
+      {/* Compact WhatsApp-Desktop Floating Right-Click Popover (PC ONLY — never a modal!) */}
+      {desktopPopover && (
+        <div
+          className="fixed inset-0 z-50"
+          onClick={() => setDesktopPopover(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setDesktopPopover(null);
+          }}
+        >
+          <div
+            role="menu"
+            aria-label="Message actions"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              left: `${desktopPopover.x}px`,
+              top: `${desktopPopover.y}px`,
+            }}
+            className="fixed w-[192px] rounded-[13px] desktop-popover p-1.5 animate-popover-pop select-none"
+          >
+            <button
+              type="button"
+              onClick={() => startReplyTo(desktopPopover.msg)}
+              className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium flex items-center gap-2.5 text-left transition-colors"
+            >
+              <Reply className="w-4 h-4 text-[var(--text-secondary)]" />
+              <span>Reply</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                handleToggleStar(desktopPopover.msg);
+                setDesktopPopover(null);
+              }}
+              className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium flex items-center gap-2.5 text-left transition-colors"
+            >
+              <Star
+                className={`w-4 h-4 ${
+                  desktopPopover.msg.starred
+                    ? 'fill-[#EA580C] text-[#EA580C]'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              />
+              <span>{desktopPopover.msg.starred ? 'Unstar' : 'Star'}</span>
+            </button>
+
+            {desktopPopover.msg.text && (
+              <button
+                type="button"
+                onClick={() => {
+                  void handleCopyText(desktopPopover.msg.text);
+                  setDesktopPopover(null);
+                }}
+                className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium flex items-center gap-2.5 text-left transition-colors"
+              >
+                <Copy className="w-4 h-4 text-[var(--text-secondary)]" />
+                <span>Copy</span>
+              </button>
+            )}
+
+            {desktopPopover.msg.attachment?.dataUrl && (
+              <a
+                href={desktopPopover.msg.attachment.dataUrl}
+                download={desktopPopover.msg.attachment.name}
+                onClick={() => setDesktopPopover(null)}
+                className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium flex items-center gap-2.5 text-left transition-colors"
+              >
+                <Download className="w-4 h-4 text-[var(--text-secondary)]" />
+                <span>Download</span>
+              </a>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedMsgIds([desktopPopover.msg.id]);
+                setDesktopPopover(null);
+              }}
+              className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium flex items-center gap-2.5 text-left transition-colors"
+            >
+              <CheckSquare className="w-4 h-4 text-[var(--text-secondary)]" />
+              <span>Select</span>
+            </button>
+
+            <div className="my-1 border-t border-[var(--border-hairline)]" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteTargetIds([desktopPopover.msg.id]);
+                setDesktopPopover(null);
+              }}
+              className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[#EF4444]/12 text-[#EF4444] text-[13px] font-medium flex items-center gap-2.5 text-left transition-colors"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Delete</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Clean Headerless Media Attachment Sheet */}
       <ActionSheet
@@ -1268,7 +1611,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* Clean Headerless Long-Press Message Action Sheet */}
+      {/* Mobile Long-Press Message Action Sheet */}
       <ActionSheet
         open={Boolean(contextMsg)}
         onClose={() => setContextMsg(null)}
@@ -1280,6 +1623,21 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               icon={<Reply className="w-[18px] h-[18px]" />}
               label="Reply"
               onClick={() => startReplyTo(contextMsg)}
+            />
+
+            <SheetOptionRow
+              icon={
+                <Star
+                  className={`w-[18px] h-[18px] ${
+                    contextMsg.starred ? 'fill-[#EA580C] text-[#EA580C]' : ''
+                  }`}
+                />
+              }
+              label={contextMsg.starred ? 'Remove from Starred' : 'Star Message'}
+              onClick={() => {
+                handleToggleStar(contextMsg);
+                setContextMsg(null);
+              }}
             />
 
             {contextMsg.attachment?.dataUrl && (
@@ -1298,7 +1656,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 icon={<Copy className="w-[18px] h-[18px]" />}
                 label="Copy Text"
                 onClick={() => {
-                  void handleCopyText(contextMsg.text, contextMsg.id);
+                  void handleCopyText(contextMsg.text);
                   setContextMsg(null);
                 }}
               />
@@ -1322,6 +1680,70 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 setContextMsg(null);
               }}
             />
+          </div>
+        )}
+      </ActionSheet>
+
+      {/* Starred / Favorite Messages Sheet */}
+      <ActionSheet
+        open={favoritesOpen}
+        onClose={() => setFavoritesOpen(false)}
+        title="Starred Messages"
+        subtitle={
+          starredMessages.length > 0
+            ? `${starredMessages.length} saved · Double-tap any message to star`
+            : 'Double-tap or double-click any message to save it here'
+        }
+        showHeader
+      >
+        {starredMessages.length === 0 ? (
+          <div className="py-10 flex flex-col items-center text-center gap-2">
+            <span className="w-12 h-12 rounded-2xl bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center">
+              <Star className="w-5 h-5" />
+            </span>
+            <p className="text-sm font-medium text-[var(--text-primary)]">No starred messages yet</p>
+            <p className="text-xs text-[var(--text-muted)] max-w-[240px]">
+              Double-tap on mobile or double-click on PC to star important messages.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {starredMessages.map((m) => (
+              <div
+                key={m.id}
+                onClick={() => jumpToStarredMessage(m.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') jumpToStarredMessage(m.id);
+                }}
+                className="w-full p-3 rounded-[14px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] transition-colors flex items-start justify-between gap-3 cursor-pointer"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                    <span className="font-semibold text-[var(--text-secondary)] truncate">
+                      {m.senderName}
+                    </span>
+                    <span>·</span>
+                    <span className="tabular-nums shrink-0">{formatTime24(m.createdAt)}</span>
+                  </div>
+                  <p className="text-[13.5px] text-[var(--text-primary)] mt-1 line-clamp-2 break-words">
+                    {m.text || m.attachment?.name || 'Media attachment'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleStar(m);
+                  }}
+                  aria-label="Unstar message"
+                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-icon-well)] text-[#EA580C] flex items-center justify-center shrink-0"
+                >
+                  <Star className="w-4 h-4 fill-current" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </ActionSheet>
@@ -1356,14 +1778,14 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* Clean Headerless 3-Dot Messages Sheet: Search, Illustrated Chat Themes, Bubble Shape, HD & Clear */}
+      {/* Clean Headerless 3-Dot Messages Sheet: Themes, Bubble Shape, Search, Starred, HD & Clear */}
       <ActionSheet
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
         title="Messages Options"
       >
         <div className="space-y-3">
-          {/* Illustrated Chat Theme Cards (zero solid-orange fills, compact checkmark badge) */}
+          {/* Illustrated Chat Theme Cards */}
           <div className="grid grid-cols-5 gap-2">
             {CHAT_THEMES.map((t) => {
               const active = chatTheme === t.id;
@@ -1401,7 +1823,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
             })}
           </div>
 
-          {/* Bubble Shape Selector (zero solid-orange full fills) */}
+          {/* Bubble Shape Selector */}
           <div className="grid grid-cols-4 gap-2">
             {BUBBLE_SHAPES.map((shape) => {
               const active = bubbleShape === shape.id;
@@ -1412,14 +1834,14 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                   onClick={() => setBubbleShape(shape.id)}
                   className={`relative h-[50px] rounded-[13px] flex flex-col items-center justify-center gap-1 transition-all active:scale-95 ${
                     active
-                      ? 'bg-white/[0.11] text-[var(--text-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                      ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-[var(--border-hairline)]'
                       : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <span
                     className={`w-7 h-3.5 ${shape.mineRadius} ${
-                      active ? 'bg-[#EA580C]' : 'bg-zinc-500/45'
-                    }`}
+                      shape.showTail ? 'rounded-tr-none' : ''
+                    } ${active ? 'bg-[#EA580C]' : 'bg-zinc-500/45'}`}
                   />
                   <span className="text-[10.5px] font-medium leading-none">{shape.label}</span>
                 </button>
@@ -1436,6 +1858,21 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 setMenuOpen(false);
                 setSearchOpen(true);
                 window.setTimeout(() => searchInputRef.current?.focus(), 120);
+              }}
+            />
+
+            <SheetOptionRow
+              icon={<Star className="w-[18px] h-[18px]" />}
+              label="Starred Messages"
+              description={
+                starredMessages.length > 0
+                  ? `${starredMessages.length} saved message${starredMessages.length === 1 ? '' : 's'}`
+                  : 'Double-tap a message to favorite'
+              }
+              showChevron
+              onClick={() => {
+                setMenuOpen(false);
+                setFavoritesOpen(true);
               }}
             />
 
@@ -1506,14 +1943,14 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* Fullscreen Media Lightbox with Pinch-to-Zoom (Hardware Back closes cleanly) */}
+      {/* Fullscreen Media Lightbox with Pinch-to-Zoom */}
       {lightboxMedia && (
         <div
           className="fixed inset-0 z-50 bg-black/96 flex flex-col justify-between p-4 sm:p-6 animate-backdrop"
           onClick={() => setLightboxMedia(null)}
         >
           <div
-            className="flex items-center justify-between gap-3 z-20"
+            className="flex items-center justify-between gap-3 z-20 mobile-status-safe-top"
             onClick={(e) => e.stopPropagation()}
           >
             <span className="text-xs font-medium text-zinc-200 truncate">{lightboxMedia.name}</span>

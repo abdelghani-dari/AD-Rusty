@@ -61,6 +61,7 @@ export interface ChatMessage {
   attachment?: ChatFileAttachment;
   replyTo?: ChatReplyPreview;
   kind?: 'message' | 'clipboard' | 'file';
+  starred?: boolean;
   encrypted?: boolean;
   envelope?: EncryptedEnvelope;
 }
@@ -182,9 +183,13 @@ export interface TouchpadEventPayload {
 }
 
 export interface MirrorControlPayload {
-  kind: 'tap' | 'nav';
+  kind: 'tap' | 'move' | 'click' | 'scroll' | 'nav';
   xRatio?: number;
   yRatio?: number;
+  dx?: number;
+  dy?: number;
+  button?: 'left' | 'right' | 'double';
+  scrollY?: number;
   navAction?: 'back' | 'home' | 'recents' | 'power' | 'vol_up' | 'vol_down';
   timestamp: number;
 }

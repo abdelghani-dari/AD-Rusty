@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pin, PinOff, Plus, Search } from 'lucide-react';
+import { Pin, PinOff, Plus, RefreshCw, Search } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { DesktopAppItem } from '../types/rusty';
 import { DesktopAppIcon } from '../components/DesktopAppIcon';
@@ -83,6 +83,18 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             className="w-full h-11 pl-10 pr-4 rounded-xl surface-card text-sm placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-white/20"
           />
         </div>
+        <RustButton
+          variant="secondary"
+          size="md"
+          onClick={() => {
+            session.refreshNativeApps();
+            session.pushToast('Scanning installed PC apps...', undefined, 'neutral');
+          }}
+          aria-label="Refresh installed apps"
+          className="h-11"
+        >
+          <RefreshCw className="w-4 h-4" />
+        </RustButton>
         <RustButton variant="secondary" size="md" onClick={() => setAddOpen(true)} className="h-11">
           <Plus className="w-4 h-4" />
           <span className="hidden sm:inline">Add</span>

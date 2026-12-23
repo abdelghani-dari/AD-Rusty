@@ -1,0 +1,300 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AndroidNativeBridge } from './nativePermissions';
+
+export const APP_VERSION = '1.1.0';
+const AUTO_CHECK_STORAGE_KEY = 'ad_rusty_auto_update_check_v1';
+const DEFAULT_GITHUB_REPO = 'abdelghani-dari/AD-Rusty';
+
+export interface UpdateCheckInfo {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseNotes: string;
+  publishedAt?: string;
+  releaseUrl?: string;
+  windowsExeUrl: string;
+  androidApkUrl: string;
+  supportsDirectInstall: boolean;
+}
+
+export type UpdateInstallPhase =
+  | 'idle'
+  | 'checking'
+  | 'downloading'
+  | 'installing'
+  | 'permission_required'
+  | 'error';
+
+export function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function getAndroidBridge(): AndroidNativeBridge | null {
+  if (typeof window === 'undefined') return null;
+  const b = (window as unknown as { AdRustyAndroid?: AndroidNativeBridge }).AdRustyAndroid;
+  return b || null;
+}
+
+export function getInstalledAppVersion(): string {
+  const bridge = getAndroidBridge();
+  if (bridge?.getAppVersion) {
+    try {
+      const v = bridge.getAppVersion();
+      if (v && v.trim()) return v.trim();
+    } catch {
+      // Fallback
+    }
+  }
+  return APP_VERSION;
+}
+
+export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
+  const [currentVersion] = useState<string>(() => getInstalledAppVersion());
+  const [info, setInfo] = useState<UpdateCheckInfo | null>(null);
+  const [phase, setPhase] = useState<UpdateInstallPhase>('idle');
+  const [percent, setPercent] = useState<number>(0);
+  const [statusMessage, setStatusMessage] = useState<string>('');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
+  const [autoCheck, setAutoCheckState] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem(AUTO_CHECK_STORAGE_KEY);
+      return raw === null ? true : raw === '1';
+    } catch {
+      return true;
+    }
+  });
+
+  const pollTimerRef = useRef<number | null>(null);
+
+  const setAutoCheck = useCallback((next: boolean) => {
+    setAutoCheckState(next);
+    try {
+      localStorage.setItem(AUTO_CHECK_STORAGE_KEY, next ? '1' : '0');
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  // Listen for native Android APK download/install progress events
+  useEffect(() => {
+    const onAndroidProgress = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        status?: UpdateInstallPhase;
+        percent?: number;
+        message?: string;
+        error?: string | null;
+      }>).detail;
+      if (!detail) return;
+      if (detail.status) setPhase(detail.status);
+      if (typeof detail.percent === 'number') setPercent(detail.percent);
+      if (typeof detail.message === 'string') setStatusMessage(detail.message);
+      setErrorMessage(detail.error ?? null);
+    };
+    window.addEventListener('ad-rusty-update-progress', onAndroidProgress);
+    return () => window.removeEventListener('ad-rusty-update-progress', onAndroidProgress);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+    };
+  }, []);
+
+  const checkForUpdates = useCallback(async (repoOverride?: string): Promise<UpdateCheckInfo | null> => {
+    setPhase('checking');
+    setErrorMessage(null);
+    const repo =
+      repoOverride && /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repoOverride.trim())
+        ? repoOverride.trim()
+        : DEFAULT_GITHUB_REPO;
+
+    const androidBridge = getAndroidBridge();
+    const isAndroidNative = Boolean(androidBridge?.downloadAndInstallUpdate);
+
+    // 1. Prefer local server / built-in Rust host endpoint when checking default repo on PC/web
+    if (!isAndroidNative && repo === DEFAULT_GITHUB_REPO) {
+      try {
+        const res = await fetch('/api/updates/check');
+        if (res.ok) {
+          const data = (await res.json()) as {
+            ok?: boolean;
+            currentVersion?: string;
+            latestVersion?: string;
+            releaseNotes?: string;
+            publishedAt?: string;
+            releaseUrl?: string;
+            windowsExeUrl?: string;
+            androidApkUrl?: string;
+            supportsDirectInstall?: boolean;
+          };
+          if (data.ok) {
+            const latest = (data.latestVersion || currentVersion).replace(/^v/i, '');
+            const result: UpdateCheckInfo = {
+              currentVersion,
+              latestVersion: latest,
+              updateAvailable: compareSemver(latest, currentVersion) > 0,
+              releaseNotes: data.releaseNotes || '',
+              publishedAt: data.publishedAt,
+              releaseUrl: data.releaseUrl,
+              windowsExeUrl:
+                data.windowsExeUrl ||
+                `https://github.com/${repo}/releases/latest/download/AD-Rusty-Setup.exe`,
+              androidApkUrl:
+                data.androidApkUrl ||
+                `https://github.com/${repo}/releases/latest/download/AD-Rusty.apk`,
+              supportsDirectInstall: Boolean(data.supportsDirectInstall),
+            };
+            setInfo(result);
+            setLastCheckedAt(Date.now());
+            setPhase('idle');
+            return result;
+          }
+        }
+      } catch {
+        // Fall through to direct GitHub Releases API check
+      }
+    }
+
+    // 2. Direct GitHub Releases API check (works cleanly on Android APK & custom repo)
+    try {
+      const gh = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!gh.ok) {
+        throw new Error('No published release found yet');
+      }
+      const data = (await gh.json()) as {
+        tag_name?: string;
+        body?: string;
+        published_at?: string;
+        html_url?: string;
+        assets?: Array<{ name?: string; browser_download_url?: string }>;
+      };
+      const latest = String(data.tag_name || currentVersion).replace(/^v/i, '');
+      let windowsExeUrl = `https://github.com/${repo}/releases/latest/download/AD-Rusty-Setup.exe`;
+      let androidApkUrl = `https://github.com/${repo}/releases/latest/download/AD-Rusty.apk`;
+      for (const asset of data.assets || []) {
+        const lower = (asset.name || '').toLowerCase();
+        if (lower.endsWith('.exe') && asset.browser_download_url) {
+          windowsExeUrl = asset.browser_download_url;
+        } else if (lower.endsWith('.apk') && asset.browser_download_url) {
+          androidApkUrl = asset.browser_download_url;
+        }
+      }
+      const result: UpdateCheckInfo = {
+        currentVersion,
+        latestVersion: latest,
+        updateAvailable: compareSemver(latest, currentVersion) > 0,
+        releaseNotes: String(data.body || '').slice(0, 1600),
+        publishedAt: data.published_at,
+        releaseUrl: data.html_url,
+        windowsExeUrl,
+        androidApkUrl,
+        supportsDirectInstall: isAndroidNative,
+      };
+      setInfo(result);
+      setLastCheckedAt(Date.now());
+      setPhase('idle');
+      return result;
+    } catch (err) {
+      setPhase('error');
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to check for updates');
+      return null;
+    }
+  }, [currentVersion]);
+
+  // Trigger direct in-place install (Windows .exe via built-in Rust WinINet OR Android .apk via FileProvider)
+  const installUpdateNow = useCallback(async () => {
+    const targetInfo = info || (await checkForUpdates());
+    if (!targetInfo) return;
+
+    const androidBridge = getAndroidBridge();
+    if (selfRole === 'mobile' && androidBridge?.downloadAndInstallUpdate) {
+      setPhase('downloading');
+      setPercent(2);
+      setStatusMessage('Preparing Android update...');
+      setErrorMessage(null);
+      androidBridge.downloadAndInstallUpdate(targetInfo.androidApkUrl);
+      return;
+    }
+
+    if (selfRole === 'pc' && targetInfo.supportsDirectInstall) {
+      setPhase('downloading');
+      setPercent(2);
+      setStatusMessage('Starting Windows in-place update...');
+      setErrorMessage(null);
+      try {
+        const res = await fetch('/api/updates/install', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: targetInfo.windowsExeUrl }),
+        });
+        if (!res.ok) {
+          throw new Error('Installer could not start');
+        }
+        if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+        pollTimerRef.current = window.setInterval(async () => {
+          try {
+            const stRes = await fetch('/api/updates/status');
+            if (!stRes.ok) return;
+            const st = (await stRes.json()) as {
+              status: UpdateInstallPhase;
+              percent: number;
+              message: string;
+              error: string | null;
+            };
+            setPhase(st.status);
+            setPercent(st.percent);
+            setStatusMessage(st.message);
+            if (st.error) setErrorMessage(st.error);
+            if (st.status === 'error' || st.status === 'idle') {
+              if (pollTimerRef.current) {
+                window.clearInterval(pollTimerRef.current);
+                pollTimerRef.current = null;
+              }
+            }
+          } catch {
+            // App process may be closing as NSIS silent upgrade takes over!
+          }
+        }, 350);
+      } catch (err) {
+        setPhase('error');
+        setErrorMessage(err instanceof Error ? err.message : 'Failed to start update');
+      }
+      return;
+    }
+
+    // Web browser fallback: open direct installer download
+    const url = selfRole === 'mobile' ? targetInfo.androidApkUrl : targetInfo.windowsExeUrl;
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }, [info, checkForUpdates, selfRole]);
+
+  return {
+    currentVersion,
+    info,
+    phase,
+    percent,
+    statusMessage,
+    errorMessage,
+    lastCheckedAt,
+    autoCheck,
+    setAutoCheck,
+    checkForUpdates,
+    installUpdateNow,
+    isDirectCapable:
+      Boolean(getAndroidBridge()?.downloadAndInstallUpdate) || Boolean(info?.supportsDirectInstall),
+  };
+}

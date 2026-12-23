@@ -12,7 +12,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import type { WorkspaceTabId } from '../types/rusty';
-import { MessagesChatIcon } from './CustomIcons';
+import { MessagesChatIcon, TabCountBadge, TabDotBadge } from './CustomIcons';
 
 export type ToolCardId = Exclude<WorkspaceTabId, 'connect'>;
 export type ResizeEdge = 'top' | 'right' | 'bottom' | 'left';
@@ -183,6 +183,8 @@ interface GlassToolCardProps {
   variant: 'tall' | 'compact' | 'wide' | 'grid' | 'list';
   onClick: () => void;
   className?: string;
+  badgeCount?: number;
+  showBadgeDot?: boolean;
   editMode?: boolean;
   isSelectedInEdit?: boolean;
   isDragging?: boolean;
@@ -191,18 +193,26 @@ interface GlassToolCardProps {
 }
 
 /**
- * Neutral frosted-glass icon badge: crisp white icon on subtle neutral frosted surface.
+ * Neutral frosted-glass icon badge: crisp white icon on subtle neutral frosted surface,
+ * with optional floating notification count (99+) or gradient orange dot badge.
  */
 const FrostedIconGlyph: React.FC<{
   Icon: React.FC<{ className?: string; strokeWidth?: number }>;
   size?: 'sm' | 'md';
-}> = ({ Icon, size = 'sm' }) => (
+  badgeCount?: number;
+  showBadgeDot?: boolean;
+}> = ({ Icon, size = 'sm', badgeCount, showBadgeDot }) => (
   <span
-    className={`${
+    className={`relative ${
       size === 'md' ? 'w-9 h-9 rounded-[11px]' : 'w-8 h-8 rounded-[10px]'
     } bg-white/[0.11] text-white backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] flex items-center justify-center shrink-0`}
   >
     <Icon className={size === 'md' ? 'w-[17px] h-[17px]' : 'w-[15.5px] h-[15.5px]'} strokeWidth={1.9} />
+    {typeof badgeCount === 'number' && badgeCount > 0 ? (
+      <TabCountBadge count={badgeCount} cutoutColor="#12131B" />
+    ) : showBadgeDot ? (
+      <TabDotBadge show cutoutColor="#12131B" />
+    ) : null}
   </span>
 );
 
@@ -211,6 +221,8 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
   variant,
   onClick,
   className = '',
+  badgeCount,
+  showBadgeDot,
   editMode = false,
   isSelectedInEdit = false,
   isDragging = false,
@@ -329,7 +341,7 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
           )}
 
           <div className="relative z-10 flex items-center justify-between">
-            <FrostedIconGlyph Icon={Icon} size="sm" />
+            <FrostedIconGlyph Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} />
           </div>
 
           <div className="relative z-10 min-w-0 pt-2">
@@ -376,7 +388,7 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
           )}
 
           <div className="relative z-10 flex items-center gap-3 min-w-0">
-            <FrostedIconGlyph Icon={Icon} size="md" />
+            <FrostedIconGlyph Icon={Icon} size="md" badgeCount={badgeCount} showBadgeDot={showBadgeDot} />
             <div className="min-w-0">
               <p className="font-display text-[14.5px] font-semibold text-white tracking-tight leading-snug truncate">
                 {spec.label}
@@ -422,7 +434,7 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
           )}
 
           <div className="relative z-10">
-            <FrostedIconGlyph Icon={Icon} size="md" />
+            <FrostedIconGlyph Icon={Icon} size="md" badgeCount={badgeCount} showBadgeDot={showBadgeDot} />
           </div>
 
           <div className="relative z-10 min-w-0 flex-1 pr-4">
@@ -469,7 +481,7 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
           )}
 
           <div className="relative z-10 flex items-start gap-2.5">
-            <FrostedIconGlyph Icon={Icon} size="sm" />
+            <FrostedIconGlyph Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} />
           </div>
 
           <div className="relative z-10 min-w-0 pt-2.5">
@@ -516,7 +528,7 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
         )}
 
         <div className="relative z-10">
-          <FrostedIconGlyph Icon={Icon} size="sm" />
+          <FrostedIconGlyph Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} />
         </div>
 
         <div className="relative z-10 min-w-0 flex-1">

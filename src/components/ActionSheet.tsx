@@ -14,9 +14,10 @@ interface ActionSheetProps {
 }
 
 /**
- * Smooth WhatsApp-style animated bottom sheet:
+ * Smooth native-style animated bottom sheet:
+ * - Full-surface smart drag-down from anywhere on the sheet (when inner scrollTop <= 0)
+ * - Clean >12px downward deadzone so normal card/option clicks work cleanly and never misfire
  * - Zero scrollbar flicker or viewport width shrink during open/close/drag
- * - Headerless by default (clean top drag pill + direct spacious options)
  * - Registers on global hardware-Back LIFO stack so phone Back closes it first
  */
 export const ActionSheet: React.FC<ActionSheetProps> = ({
@@ -32,9 +33,15 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
   const [dragY, setDragY] = useState(0);
   const [dragging, setDragging] = useState(false);
 
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const startXRef = useRef<number>(0);
   const startYRef = useRef<number>(0);
   const startTimeRef = useRef<number>(0);
   const pointerIdRef = useRef<number | null>(null);
+  const trackingRef = useRef<boolean>(false);
+  const isHandleDragRef = useRef<boolean>(false);
+  const didDragRef = useRef<boolean>(false);
+  const dragYRef = useRef<number>(0);
 
   // Hardware/gesture Back button closes this sheet first
   useBackHandler(open, onClose);
@@ -43,6 +50,7 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     if (open) {
       setRendered(true);
       setDragY(0);
+      dragYRef.current = 0;
       const raf = window.requestAnimationFrame(() => {
         setVisible(true);
       });
@@ -52,6 +60,7 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
       const timer = window.setTimeout(() => {
         setRendered(false);
         setDragY(0);
+        dragYRef.current = 0;
       }, 240);
       return () => window.clearTimeout(timer);
     }
@@ -81,36 +90,86 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 
   if (!rendered) return null;
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const beginTrack = (e: React.PointerEvent<HTMLDivElement>, fromHandle: boolean) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    // Never hijack range sliders or text inputs inside sheets
+    if (target && target.closest('input, textarea, select')) return;
+
     pointerIdRef.current = e.pointerId;
+    startXRef.current = e.clientX;
     startYRef.current = e.clientY;
     startTimeRef.current = performance.now();
-    setDragging(true);
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
+    trackingRef.current = true;
+    isHandleDragRef.current = fromHandle;
+    didDragRef.current = false;
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging || pointerIdRef.current !== e.pointerId) return;
-    const delta = e.clientY - startYRef.current;
-    if (delta < 0) {
-      setDragY(Math.max(-14, delta * 0.16));
-    } else {
-      setDragY(delta);
+    if (fromHandle) {
+      setDragging(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
     }
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging || pointerIdRef.current !== e.pointerId) return;
-    setDragging(false);
+  const handleSheetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!trackingRef.current || pointerIdRef.current !== e.pointerId) return;
+    const dx = e.clientX - startXRef.current;
+    const dy = e.clientY - startYRef.current;
+
+    if (!dragging) {
+      // Only engage full-surface drag when inner content is at top and gesture is clearly downward
+      const scrollTop = contentRef.current?.scrollTop ?? 0;
+      if (scrollTop > 2) {
+        trackingRef.current = false;
+        return;
+      }
+      if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy)) {
+        trackingRef.current = false;
+        return;
+      }
+      if (dy > 12 && dy > Math.abs(dx) * 1.5) {
+        didDragRef.current = true;
+        setDragging(true);
+        startYRef.current = e.clientY;
+        startTimeRef.current = performance.now();
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+      }
+      return;
+    }
+
+    didDragRef.current = true;
+    const nextY = dy < 0 ? Math.max(-14, dy * 0.16) : dy;
+    dragYRef.current = nextY;
+    setDragY(nextY);
+  };
+
+  const finishTrack = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!trackingRef.current || pointerIdRef.current !== e.pointerId) return;
+    const wasDragging = dragging;
+    trackingRef.current = false;
     pointerIdRef.current = null;
+    isHandleDragRef.current = false;
+
+    if (!wasDragging) return;
+    setDragging(false);
+
+    const currentY = dragYRef.current;
     const elapsed = Math.max(1, performance.now() - startTimeRef.current);
-    const velocity = dragY / elapsed;
-    if (dragY > 82 || velocity > 0.5) {
+    const velocity = currentY / elapsed;
+    if (currentY > 82 || velocity > 0.48) {
       setVisible(false);
       window.setTimeout(() => {
         onClose();
       }, 170);
     } else {
+      dragYRef.current = 0;
       setDragY(0);
     }
   };
@@ -134,6 +193,17 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        onClickCapture={(e) => {
+          if (didDragRef.current) {
+            e.preventDefault();
+            e.stopPropagation();
+            didDragRef.current = false;
+          }
+        }}
+        onPointerDown={(e) => beginTrack(e, false)}
+        onPointerMove={handleSheetPointerMove}
+        onPointerUp={finishTrack}
+        onPointerCancel={finishTrack}
         style={{
           transform: visible ? `translate3d(0, ${dragY}px, 0)` : 'translate3d(0, 100%, 0)',
           opacity: visible ? 1 : 0.65,
@@ -141,14 +211,14 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
             ? 'none'
             : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 210ms ease',
         }}
-        className="w-full sm:max-w-[430px] rounded-t-[26px] sm:rounded-[22px] app-sheet overflow-hidden will-change-transform"
+        className="w-full sm:max-w-[430px] rounded-t-[26px] sm:rounded-[22px] app-sheet overflow-hidden will-change-transform select-none"
       >
         {/* Swipe-down Drag Pill Handle */}
         <div
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            beginTrack(e, true);
+          }}
           className="touch-none select-none cursor-grab active:cursor-grabbing pt-3 pb-2 flex flex-col items-center"
         >
           <span className="w-10 h-1 rounded-full bg-zinc-500/35" />
@@ -164,7 +234,10 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
           )}
         </div>
 
-        <div className="px-4 pt-2 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 max-h-[78dvh] overflow-y-auto overflow-x-hidden no-scrollbar">
+        <div
+          ref={contentRef}
+          className="px-4 pt-2 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 max-h-[78dvh] overflow-y-auto overflow-x-hidden no-scrollbar"
+        >
           {children}
         </div>
       </div>
@@ -188,8 +261,8 @@ interface SheetOptionRowProps {
 
 /**
  * Clean spacious 54px+ touch menu row:
- * - Selected state uses subtle luminance + compact orange checkmark badge (no orange box fills).
- * - Danger menu items use clean neutral row surface with subtle red icon & label (no harsh red rectangle).
+ * - Selected state uses subtle theme-adaptive luminance + compact orange checkmark badge.
+ * - Danger menu items use clean neutral row surface with subtle red icon & label.
  */
 export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
   icon,
@@ -208,8 +281,8 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
     solidDanger
       ? 'bg-[#DC2626] hover:bg-[#EF4444] text-white'
       : active
-        ? 'bg-white/[0.08] text-[var(--text-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-        : 'bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-primary)]'
+        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-[var(--border-hairline)]'
+        : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-[var(--text-primary)]'
   }`;
 
   const content = (
@@ -221,8 +294,8 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
               solidDanger
                 ? 'bg-white/15 text-white'
                 : danger
-                  ? 'bg-white/[0.06] text-[#F87171]'
-                  : 'bg-white/[0.06] text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-icon-well)] text-[#EF4444]'
+                  : 'bg-[var(--bg-icon-well)] text-[var(--text-primary)]'
             }`}
           >
             {icon}
@@ -231,7 +304,7 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
         <div className="min-w-0 flex-1">
           <p
             className={`text-[14px] font-medium leading-snug truncate ${
-              danger && !solidDanger ? 'text-[#F87171]' : ''
+              danger && !solidDanger ? 'text-[#EF4444]' : ''
             }`}
           >
             {label}

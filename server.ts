@@ -55,6 +55,7 @@ const MAX_ROOM_MESSAGES = 400;
 const MAX_ROOM_CLIPBOARD = 40;
 const MAX_ROOM_GALLERY = 60;
 const ROOM_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const APP_VERSION = '1.1.0';
 const DEFAULT_GITHUB_REPO = 'abdelghani-dari/AD-Rusty';
 const STATE_FILE_PATH = path.resolve(__dirname, '.ad-rusty-state.json');
 
@@ -620,9 +621,76 @@ async function startServer() {
     const validRepo = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo) ? repo : DEFAULT_GITHUB_REPO;
     res.json({
       githubRepo: validRepo,
+      currentVersion: APP_VERSION,
       windowsExeUrl: `https://github.com/${validRepo}/releases/latest/download/AD-Rusty-Setup.exe`,
       androidApkUrl: `https://github.com/${validRepo}/releases/latest/download/AD-Rusty.apk`,
     });
+  });
+
+  // Live GitHub Releases latest version check for in-app Auto-Updater
+  app.get('/api/updates/check', async (_req, res) => {
+    const repo = (process.env.GITHUB_RELEASES_REPO || DEFAULT_GITHUB_REPO).trim().replace(/^\/+|\/+$/g, '');
+    const validRepo = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo) ? repo : DEFAULT_GITHUB_REPO;
+    const fallbackExe = `https://github.com/${validRepo}/releases/latest/download/AD-Rusty-Setup.exe`;
+    const fallbackApk = `https://github.com/${validRepo}/releases/latest/download/AD-Rusty.apk`;
+    try {
+      const ghRes = await fetch(`https://api.github.com/repos/${validRepo}/releases/latest`, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'AD-Rusty-Updater/1.1',
+        },
+      });
+      if (!ghRes.ok) {
+        res.json({
+          ok: false,
+          currentVersion: APP_VERSION,
+          latestVersion: APP_VERSION,
+          releaseNotes: '',
+          windowsExeUrl: fallbackExe,
+          androidApkUrl: fallbackApk,
+          supportsDirectInstall: false,
+        });
+        return;
+      }
+      const data = (await ghRes.json()) as {
+        tag_name?: string;
+        body?: string;
+        published_at?: string;
+        html_url?: string;
+        assets?: Array<{ name?: string; browser_download_url?: string }>;
+      };
+      let windowsExeUrl = fallbackExe;
+      let androidApkUrl = fallbackApk;
+      for (const asset of data.assets || []) {
+        const lower = (asset.name || '').toLowerCase();
+        if (lower.endsWith('.exe') && asset.browser_download_url) {
+          windowsExeUrl = asset.browser_download_url;
+        } else if (lower.endsWith('.apk') && asset.browser_download_url) {
+          androidApkUrl = asset.browser_download_url;
+        }
+      }
+      res.json({
+        ok: true,
+        currentVersion: APP_VERSION,
+        latestVersion: String(data.tag_name || APP_VERSION).replace(/^v/i, ''),
+        releaseNotes: String(data.body || '').slice(0, 1600),
+        publishedAt: data.published_at || '',
+        releaseUrl: data.html_url || '',
+        windowsExeUrl,
+        androidApkUrl,
+        supportsDirectInstall: false,
+      });
+    } catch {
+      res.json({
+        ok: false,
+        currentVersion: APP_VERSION,
+        latestVersion: APP_VERSION,
+        releaseNotes: '',
+        windowsExeUrl: fallbackExe,
+        androidApkUrl: fallbackApk,
+        supportsDirectInstall: false,
+      });
+    }
   });
 
   // Download 1-click double-clickable Windows PC Host launcher (.cmd)
@@ -742,6 +810,13 @@ async function startServer() {
           case 'ping': {
             if (ws.readyState === WebSocket.OPEN) {
               ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+            }
+            break;
+          }
+
+          case 'room:sync': {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'room:init', clientId, state: room.state }));
             }
             break;
           }
@@ -877,6 +952,18 @@ async function startServer() {
             break;
           }
 
+          case 'chat:toggle_star': {
+            const messageId = String(msg.messageId || '');
+            if (!messageId) return;
+            const target = room.state.messages.find((m) => m.id === messageId);
+            if (!target) return;
+            const nextStarred = typeof msg.starred === 'boolean' ? msg.starred : !target.starred;
+            target.starred = nextStarred;
+            schedulePersistRooms();
+            broadcast(room, { type: 'chat:starred', messageId, starred: nextStarred });
+            break;
+          }
+
           case 'chat:clear': {
             room.state.messages = [];
             schedulePersistRooms();
@@ -976,6 +1063,11 @@ async function startServer() {
             room.state.clipboard.entries = room.state.clipboard.entries.filter((e) => e.id !== entryId);
             schedulePersistRooms();
             broadcast(room, { type: 'clipboard:updated', clipboard: room.state.clipboard });
+            break;
+          }
+
+          case 'clipboard:request_sync': {
+            broadcast(room, { type: 'clipboard:request_sync', actor: role }, clientId);
             break;
           }
 
@@ -1141,6 +1233,11 @@ async function startServer() {
               actor: role,
               apps: room.state.apps,
             });
+            break;
+          }
+
+          case 'apps:refresh': {
+            broadcast(room, { type: 'apps:refresh', actor: role }, clientId);
             break;
           }
 

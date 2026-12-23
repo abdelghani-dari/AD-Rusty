@@ -107,6 +107,7 @@ interface RemoteFilesContextValue {
   remoteLoading: boolean;
   sharedRootName: string;
   sharedItemCount: number;
+  hasPendingRequest: boolean;
   thumbCache: Record<string, string>;
   fullCache: Record<string, { dataUrl: string; mimeType: string; name: string }>;
   loadingFilePath: string | null;
@@ -691,6 +692,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         remoteLoading,
         sharedRootName,
         sharedItemCount,
+        hasPendingRequest: Boolean(incomingRequest),
         thumbCache,
         fullCache,
         loadingFilePath,

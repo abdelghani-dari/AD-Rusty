@@ -16,10 +16,16 @@ import android.webkit.WebView;
 import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -168,6 +174,25 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    private static String escapeJsString(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", "");
+    }
+
+    private void notifyWebUpdateProgress(String status, int percent, String message, String error) {
+        final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-update-progress',{detail:{"
+            + "\"status\":\"" + escapeJsString(status) + "\","
+            + "\"percent\":" + percent + ","
+            + "\"message\":\"" + escapeJsString(message) + "\","
+            + "\"error\":" + (error == null ? "null" : "\"" + escapeJsString(error) + "\"")
+            + "}}));";
+        runOnUiThread(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(js, null);
+            }
+        });
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -291,6 +316,135 @@ public class MainActivity extends BridgeActivity {
             }
             sb.append("}");
             return sb.toString();
+        }
+
+        @JavascriptInterface
+        public String getAppVersion() {
+            try {
+                String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                return vn != null && !vn.isEmpty() ? vn : "1.1.0";
+            } catch (Exception e) {
+                return "1.1.0";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean canRequestPackageInstalls() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                return getPackageManager().canRequestPackageInstalls();
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void openInstallUnknownAppsSettings() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runOnUiThread(() -> {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                    intent.setData(Uri.parse("package:" + getPackageName()));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                });
+            }
+        }
+
+        @JavascriptInterface
+        public void downloadAndInstallUpdate(final String apkUrl) {
+            if (apkUrl == null || !(apkUrl.startsWith("https://github.com/abdelghani-dari/AD-Rusty/")
+                    || apkUrl.startsWith("https://objects.githubusercontent.com/")
+                    || apkUrl.startsWith("https://release-assets.githubusercontent.com/"))) {
+                notifyWebUpdateProgress("error", 0, "Invalid update link", "Untrusted APK update URL");
+                return;
+            }
+
+            if (!canRequestPackageInstalls()) {
+                notifyWebUpdateProgress("permission_required", 0, "Allow install permission to update in place", null);
+                openInstallUnknownAppsSettings();
+                return;
+            }
+
+            new Thread(() -> {
+                HttpURLConnection conn = null;
+                try {
+                    notifyWebUpdateProgress("downloading", 2, "Connecting to release server...", null);
+                    String currentUrl = apkUrl;
+                    for (int hop = 0; hop < 6; hop++) {
+                        URL url = new URL(currentUrl);
+                        conn = (HttpURLConnection) url.openConnection();
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(15000);
+                        conn.setReadTimeout(30000);
+                        conn.setRequestProperty("User-Agent", "AD-Rusty-Android/1.1");
+                        int code = conn.getResponseCode();
+                        if (code == HttpURLConnection.HTTP_MOVED_PERM
+                                || code == HttpURLConnection.HTTP_MOVED_TEMP
+                                || code == HttpURLConnection.HTTP_SEE_OTHER
+                                || code == 307 || code == 308) {
+                            String nextLoc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            if (nextLoc == null || nextLoc.isEmpty()) break;
+                            currentUrl = nextLoc;
+                            continue;
+                        }
+                        break;
+                    }
+
+                    if (conn == null || conn.getResponseCode() >= 400) {
+                        notifyWebUpdateProgress("error", 0, "Download failed", "Release file could not be downloaded");
+                        return;
+                    }
+
+                    long total = -1L;
+                    try {
+                        String cl = conn.getHeaderField("Content-Length");
+                        if (cl != null && !cl.isEmpty()) {
+                            total = Long.parseLong(cl.trim());
+                        }
+                    } catch (Exception ignored) {
+                        total = -1L;
+                    }
+                    File updatesDir = new File(getCacheDir(), "updates");
+                    if (!updatesDir.exists()) updatesDir.mkdirs();
+                    File apkFile = new File(updatesDir, "AD-Rusty-Update.apk");
+                    if (apkFile.exists()) apkFile.delete();
+
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream out = new FileOutputStream(apkFile)) {
+                        byte[] buf = new byte[16384];
+                        long downloaded = 0;
+                        long lastNotify = 0;
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                            downloaded += n;
+                            long nowMs = System.currentTimeMillis();
+                            if (nowMs - lastNotify >= 120) {
+                                lastNotify = nowMs;
+                                int pct = total > 0
+                                    ? (int) Math.min(98, (downloaded * 98) / total)
+                                    : (int) Math.min(95, downloaded / 65536);
+                                notifyWebUpdateProgress("downloading", pct, "Downloading Android update...", null);
+                            }
+                        }
+                        out.flush();
+                    }
+
+                    notifyWebUpdateProgress("installing", 100, "Opening Android installer...", null);
+                    Uri apkUri = FileProvider.getUriForFile(
+                        MainActivity.this,
+                        getPackageName() + ".fileprovider",
+                        apkFile
+                    );
+                    Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                    installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                    installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    runOnUiThread(() -> startActivity(installIntent));
+                } catch (Exception e) {
+                    notifyWebUpdateProgress("error", 0, "Update failed", e.getMessage());
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }).start();
         }
     }
 }

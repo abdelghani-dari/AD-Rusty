@@ -547,6 +547,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     if (phase === 'pin_required' || phase === 'disconnected') return;
 
     let disposed = false;
+    let triggerConnect: (() => void) | null = null;
     ecdhKeyRef.current = null;
     roomKeyRef.current = null;
     setE2eeMode('room');
@@ -703,6 +704,23 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 setState((prev) =>
                   prev ? { ...prev, messages: prev.messages.filter((m) => !idSet.has(m.id)) } : prev
                 );
+                break;
+              }
+
+              case 'chat:starred': {
+                const targetId = String(msg.messageId || '');
+                const starred = Boolean(msg.starred);
+                if (!targetId) break;
+                setState((prev) => {
+                  if (!prev) return prev;
+                  const nextMessages = prev.messages.map((m) => {
+                    if (m.id !== targetId) return m;
+                    const updated = { ...m, starred };
+                    void saveLocalMessage(updated);
+                    return updated;
+                  });
+                  return { ...prev, messages: nextMessages };
+                });
                 break;
               }
 
@@ -941,6 +959,32 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 break;
               }
 
+              case 'clipboard:request_sync': {
+                // Remote peer requested our live clipboard text — read & push if focused/permitted
+                if (msg.requesterRole !== role) {
+                  void (async () => {
+                    try {
+                      const text = await navigator.clipboard?.readText();
+                      const clean = (text || '').trim();
+                      if (!clean) return;
+                      const id = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                      const contentHash = await computeClipHash(clean);
+                      const { key, mode } = await getActiveCryptoKey();
+                      if (ws.readyState !== WebSocket.OPEN) return;
+                      if (key) {
+                        const envelope = await encryptJsonPayload(key, { text: clean }, mode);
+                        ws.send(JSON.stringify({ type: 'clipboard:set', id, contentHash, envelope }));
+                      } else {
+                        ws.send(JSON.stringify({ type: 'clipboard:set', id, contentHash, text: clean }));
+                      }
+                    } catch {
+                      // Browser denied clipboard read when unfocused; native Rust host handles PC automatically
+                    }
+                  })();
+                }
+                break;
+              }
+
               case 'audio:updated': {
                 setState((prev) => (prev ? { ...prev, audio: msg.audio } : prev));
                 if (msg.switchedDevice && msg.actor !== role) {
@@ -1062,6 +1106,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         });
       }
 
+      triggerConnect = connect;
       connect();
     }
 
@@ -1076,7 +1121,27 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         }
       }
     };
+    const handleVisibilityOrOnline = () => {
+      if (disposed) return;
+      if (document.visibilityState === 'hidden') return;
+      const cur = wsRef.current;
+      if (cur && cur.readyState === WebSocket.OPEN) {
+        try {
+          cur.send(JSON.stringify({ type: 'room:sync' }));
+        } catch {
+          // Ignore
+        }
+      } else if (!cur || cur.readyState === WebSocket.CLOSED) {
+        if (reconnectTimerRef.current) {
+          window.clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = null;
+        }
+        triggerConnect?.();
+      }
+    };
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('online', handleVisibilityOrOnline);
+    document.addEventListener('visibilitychange', handleVisibilityOrOnline);
 
     const pingInterval = window.setInterval(() => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -1087,6 +1152,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     return () => {
       disposed = true;
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('online', handleVisibilityOrOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
       window.clearInterval(pingInterval);
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       wsRef.current?.close();
@@ -1401,6 +1468,26 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [sendRaw]
   );
 
+  const toggleStarMessage = useCallback(
+    (messageId: string) => {
+      if (!messageId) return;
+      let nextStarred = true;
+      setState((prev) => {
+        if (!prev) return prev;
+        const nextMessages = prev.messages.map((m) => {
+          if (m.id !== messageId) return m;
+          nextStarred = !m.starred;
+          const updated = { ...m, starred: nextStarred };
+          void saveLocalMessage(updated);
+          return updated;
+        });
+        return { ...prev, messages: nextMessages };
+      });
+      sendRaw({ type: 'chat:toggle_star', messageId, starred: nextStarred });
+    },
+    [sendRaw]
+  );
+
   const clearChat = useCallback(() => {
     void clearLocalMessages();
     setState((prev) => (prev ? { ...prev, messages: [] } : prev));
@@ -1452,6 +1539,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     },
     [sendRaw]
   );
+
+  const requestRemoteClipboardSync = useCallback(() => {
+    sendRaw({ type: 'clipboard:request_sync' });
+  }, [sendRaw]);
 
   const updateSecuritySettings = useCallback(
     (patch: {
@@ -1505,6 +1596,19 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     setPhase('disconnected');
     wsRef.current?.close();
   }, [roomId, sendRaw]);
+
+  /** Non-destructive pull-to-refresh sync: NEVER drops connection or flashes QR! */
+  const refreshSession = useCallback(() => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'room:sync' }));
+      ws.send(JSON.stringify({ type: 'ping' }));
+      return;
+    }
+    if (phase === 'disconnected' || phase === 'error') {
+      setPhase('initializing');
+    }
+  }, [phase]);
 
   const reconnectSession = useCallback(() => {
     setPhase('initializing');
@@ -1596,6 +1700,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     },
     [sendRaw]
   );
+
+  const refreshNativeApps = useCallback(() => {
+    sendRaw({ type: 'apps:refresh' });
+  }, [sendRaw]);
 
   const killProcess = useCallback(
     (pid: number) => {
@@ -1748,16 +1856,19 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     updateSecuritySettings,
     renameDevice,
     disconnectSession,
+    refreshSession,
     reconnectSession,
     sendChatMessage,
     sendMediaFile,
     sendGalleryPhotoToChat,
     deleteMessagesForMe,
     deleteMessagesForEveryone,
+    toggleStarMessage,
     clearChat,
     pushClipboard,
     toggleLiveClipboard,
     deleteClipboardEntry,
+    requestRemoteClipboardSync,
     updateAudioChannel,
     updateMasterAudio,
     selectAudioDevice,
@@ -1766,6 +1877,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     addCustomApp,
     launchApp: launchDesktopApp,
     launchDesktopApp,
+    refreshNativeApps,
     killProcess,
     addMacro,
     deleteMacro,

@@ -5,12 +5,16 @@ export type PermissionStatus = 'granted' | 'prompt' | 'denied' | 'permanently_de
 
 export type PermissionStatusMap = Record<PermissionKey, PermissionStatus>;
 
-interface AndroidNativeBridge {
+export interface AndroidNativeBridge {
   getPermissionStatus?: (key: string) => string;
   requestPermission?: (key: string) => void;
   requestAllPermissions?: () => void;
   openAppSettings?: () => void;
   getAllStatusesJson?: () => string;
+  getAppVersion?: () => string;
+  canRequestPackageInstalls?: () => boolean;
+  openInstallUnknownAppsSettings?: () => void;
+  downloadAndInstallUpdate?: (apkUrl: string) => void;
 }
 
 const LAST_SERVER_ORIGIN_KEY = 'ad_rusty_last_server_origin_v1';

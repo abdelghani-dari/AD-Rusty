@@ -70,6 +70,71 @@ export const SharpSendIcon: React.FC<{ className?: string }> = ({ className = 'w
 );
 
 /**
+ * Custom WhatsApp-style equal-size double checkmark icon.
+ * Both ticks have identical arm proportions and stroke weight so the second tick never looks cut off.
+ */
+export const DoubleCheckIcon: React.FC<{ className?: string }> = ({
+  className = 'w-[16px] h-[11px]',
+}) => (
+  <svg
+    viewBox="0 0 20 14"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.75"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={`shrink-0 ${className}`}
+    aria-hidden="true"
+  >
+    <path d="M1.5 7.4L5.2 11.2L12.8 3.2" />
+    <path d="M6.8 7.4L10.5 11.2L18.1 3.2" />
+  </svg>
+);
+
+/**
+ * Numeric notification badge (1–99, capped at 99+) with crisp background cutout ring.
+ */
+export const TabCountBadge: React.FC<{
+  count: number;
+  className?: string;
+  cutoutColor?: string;
+}> = ({ count, className = '', cutoutColor }) => {
+  if (!count || count <= 0) return null;
+  const label = count > 99 ? '99+' : String(count);
+  return (
+    <span
+      aria-label={`${label} unread`}
+      style={{
+        boxShadow: `0 0 0 2px ${cutoutColor || 'var(--badge-cutout)'}`,
+      }}
+      className={`pointer-events-none absolute -top-1.5 -right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-gradient-to-tr from-[#C2410C] via-[#EA580C] to-[#FF8E47] text-white text-[9.5px] font-bold font-mono leading-none inline-flex items-center justify-center tracking-tight z-20 ${className}`}
+    >
+      {label}
+    </span>
+  );
+};
+
+/**
+ * Floating gradient orange activity dot with crisp background cutout ring for top-right of icons.
+ */
+export const TabDotBadge: React.FC<{
+  show?: boolean;
+  className?: string;
+  cutoutColor?: string;
+}> = ({ show = false, className = '', cutoutColor }) => {
+  if (!show) return null;
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        boxShadow: `0 0 0 2.2px ${cutoutColor || 'var(--badge-cutout)'}`,
+      }}
+      className={`pointer-events-none absolute -top-0.5 -right-0.5 w-[9px] h-[9px] rounded-full bg-gradient-to-tr from-[#C2410C] via-[#EA580C] to-[#FF8E47] z-20 ${className}`}
+    />
+  );
+};
+
+/**
  * Crisp orange circle with white checkmark for active/selected cards and multi-select items.
  */
 export const OrangeCheckCircle: React.FC<{
@@ -83,7 +148,7 @@ export const OrangeCheckCircle: React.FC<{
     return (
       <span
         aria-hidden="true"
-        className={`${dims} rounded-full border border-white/25 bg-black/25 shrink-0 inline-flex items-center justify-center transition-colors ${className}`}
+        className={`${dims} rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] shrink-0 inline-flex items-center justify-center transition-colors ${className}`}
       />
     );
   }

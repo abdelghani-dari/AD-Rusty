@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod lan_server;
+mod windows_host;
 
 use tauri::window::Color;
 use tauri::{WebviewUrl, WebviewWindowBuilder};

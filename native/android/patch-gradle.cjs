@@ -47,5 +47,7 @@ const signingBlock = [
 ].join('\n');
 
 g = g.slice(0, startIdx) + signingBlock + g.slice(endIdx);
+g = g.replace(/versionCode\s+\d+/, 'versionCode 10100');
+g = g.replace(/versionName\s+"[^"]+"/, 'versionName "1.1.0"');
 fs.writeFileSync(gradlePath, g, 'utf8');
-console.log('Patched android/app/build.gradle with R8 release signing & shrinking');
+console.log('Patched android/app/build.gradle with v1.1.0, R8 release signing & shrinking');

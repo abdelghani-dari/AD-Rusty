@@ -24,6 +24,9 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+use crate::windows_host::{self, UpdateInstallStatus};
+
+const APP_VERSION: &str = "1.1.0";
 const DEFAULT_LAN_PORT: u16 = 47321;
 const MAX_ROOM_MESSAGES: usize = 400;
 const MAX_ROOM_CLIPBOARD: usize = 40;
@@ -200,6 +203,9 @@ struct PersistedFile {
 struct AppState {
     port: u16,
     rooms: RwLock<HashMap<String, ActiveRoom>>,
+    update_status: Arc<RwLock<UpdateInstallStatus>>,
+    last_clipboard: Arc<RwLock<String>>,
+    installed_apps_cache: Arc<RwLock<Vec<Value>>>,
 }
 
 impl AppState {
@@ -401,10 +407,111 @@ fn default_proximity(now: u64) -> Value {
 }
 
 fn sync_room_peers(room: &mut ActiveRoom) {
-    let peers: Vec<Value> = room.clients.values().map(|c| c.peer.clone()).collect();
+    let mut peers: Vec<Value> = room.clients.values().map(|c| c.peer.clone()).collect();
+    if windows_host::is_supported_platform() && !room.clients.values().any(|c| c.role == "bridge") {
+        peers.push(windows_host::builtin_bridge_peer(room.created_at));
+    }
     if let Some(obj) = room.state.as_object_mut() {
         obj.insert("peers".to_string(), Value::Array(peers));
     }
+}
+
+fn push_pc_clipboard_to_room(room: &mut ActiveRoom, text: &str, now: u64) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let mut h = Sha256::new();
+    h.update(trimmed.as_bytes());
+    let content_hash: String = hex::encode(h.finalize()).chars().take(32).collect();
+
+    // Skip if latest PC entry already matches
+    if let Some(first) = room
+        .state
+        .get("clipboard")
+        .and_then(|c| c.get("entries"))
+        .and_then(|e| e.as_array())
+        .and_then(|arr| arr.iter().find(|x| x.get("sourceRole").and_then(|r| r.as_str()) == Some("pc")))
+    {
+        if first.get("contentHash").and_then(|x| x.as_str()) == Some(content_hash.as_str()) {
+            return false;
+        }
+    }
+
+    let entry = json!({
+        "id": format!("clip-{}", random_hex(4)),
+        "text": text.chars().take(20000).collect::<String>(),
+        "contentHash": content_hash,
+        "sourceRole": "pc",
+        "deviceName": "Windows PC",
+        "createdAt": now,
+        "encrypted": false
+    });
+
+    if let Some(clip) = room.state.get_mut("clipboard").and_then(|v| v.as_object_mut()) {
+        if let Some(entries) = clip.get_mut("entries").and_then(|v| v.as_array_mut()) {
+            entries.retain(|e| {
+                let same_role = e.get("sourceRole").and_then(|x| x.as_str()) == Some("pc");
+                !(same_role && e.get("contentHash").and_then(|x| x.as_str()) == Some(content_hash.as_str()))
+            });
+            entries.insert(0, entry.clone());
+            if entries.len() > MAX_ROOM_CLIPBOARD {
+                entries.truncate(MAX_ROOM_CLIPBOARD);
+            }
+        }
+        clip.insert("text".to_string(), Value::String(text.chars().take(20000).collect()));
+        clip.insert("updatedBy".to_string(), Value::String("pc".to_string()));
+        clip.insert("updatedAt".to_string(), json!(now));
+    }
+
+    let clipboard = room.state.get("clipboard").cloned().unwrap_or_else(|| default_clipboard(now));
+    broadcast_room(
+        room,
+        &json!({ "type": "clipboard:updated", "clipboard": clipboard, "latestEntry": entry }),
+        None,
+    );
+    true
+}
+
+fn merge_installed_apps_into_room(room: &mut ActiveRoom, scanned: &[Value]) {
+    if scanned.is_empty() {
+        return;
+    }
+    let pinned_names: HashSet<String> = room
+        .state
+        .get("apps")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter(|a| a.get("pinned").and_then(|p| p.as_bool()).unwrap_or(false))
+                .filter_map(|a| a.get("name").and_then(|n| n.as_str()).map(|s| s.to_ascii_lowercase()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut merged: Vec<Value> = Vec::with_capacity(scanned.len());
+    for (idx, item) in scanned.iter().enumerate() {
+        let mut cloned = item.clone();
+        if let Some(obj) = cloned.as_object_mut() {
+            let name_lower = obj
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let keep_pin = if !pinned_names.is_empty() {
+                pinned_names.contains(&name_lower) || idx < 6
+            } else {
+                idx < 8
+            };
+            obj.insert("pinned".to_string(), Value::Bool(keep_pin));
+        }
+        merged.push(cloned);
+    }
+
+    if let Some(obj) = room.state.as_object_mut() {
+        obj.insert("apps".to_string(), Value::Array(merged));
+    }
+    sync_app_running_flags(room);
 }
 
 fn broadcast_room(room: &ActiveRoom, payload: &Value, exclude_id: Option<&str>) {
@@ -501,7 +608,9 @@ async fn api_host_info(State(state): State<Arc<AppState>>) -> Json<Value> {
         "port": state.port,
         "lanOrigin": format!("http://{}:{}", lan_ip, state.port),
         "localOrigin": state.local_origin(),
-        "isNativeHost": true
+        "isNativeHost": true,
+        "appVersion": APP_VERSION,
+        "builtinBridge": windows_host::is_supported_platform()
     }))
 }
 
@@ -514,14 +623,22 @@ async fn api_create_room(State(state): State<Arc<AppState>>) -> Json<Value> {
     let now = now_ms();
     let security = default_security();
 
+    let cached_apps = state
+        .installed_apps_cache
+        .read()
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(|v| Value::Array(v.clone()))
+        .unwrap_or_else(default_apps);
+
     let room_state = json!({
         "roomId": room_id,
-        "peers": [],
+        "peers": if windows_host::is_supported_platform() { vec![windows_host::builtin_bridge_peer(now)] } else { vec![] },
         "messages": [],
         "clipboard": default_clipboard(now),
         "security": security,
         "audio": default_audio(),
-        "apps": default_apps(),
+        "apps": cached_apps,
         "processes": [],
         "macros": default_macros(),
         "gallery": [],
@@ -746,9 +863,145 @@ async fn api_join_code(
 async fn api_releases_info() -> Json<Value> {
     Json(json!({
         "githubRepo": DEFAULT_GITHUB_REPO,
+        "currentVersion": APP_VERSION,
         "windowsExeUrl": format!("https://github.com/{}/releases/latest/download/AD-Rusty-Setup.exe", DEFAULT_GITHUB_REPO),
         "androidApkUrl": format!("https://github.com/{}/releases/latest/download/AD-Rusty.apk", DEFAULT_GITHUB_REPO)
     }))
+}
+
+async fn api_updates_check() -> Response {
+    let api_url = format!("https://api.github.com/repos/{}/releases/latest", DEFAULT_GITHUB_REPO);
+    let fallback_exe = format!(
+        "https://github.com/{}/releases/latest/download/AD-Rusty-Setup.exe",
+        DEFAULT_GITHUB_REPO
+    );
+    let fallback_apk = format!(
+        "https://github.com/{}/releases/latest/download/AD-Rusty.apk",
+        DEFAULT_GITHUB_REPO
+    );
+
+    let fetched = tokio::task::spawn_blocking(move || windows_host::https_get_string(&api_url))
+        .await
+        .ok()
+        .and_then(|r| r.ok());
+
+    if let Some(raw) = fetched {
+        if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+            let tag = parsed
+                .get("tag_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(APP_VERSION)
+                .trim_start_matches('v')
+                .to_string();
+            let notes = parsed
+                .get("body")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .chars()
+                .take(1600)
+                .collect::<String>();
+            let published_at = parsed
+                .get("published_at")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let html_url = parsed
+                .get("html_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+
+            let mut exe_url = fallback_exe.clone();
+            let mut apk_url = fallback_apk.clone();
+            if let Some(assets) = parsed.get("assets").and_then(|v| v.as_array()) {
+                for a in assets {
+                    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
+                    let dl = a.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("");
+                    if name.ends_with(".exe") && !dl.is_empty() {
+                        exe_url = dl.to_string();
+                    } else if name.ends_with(".apk") && !dl.is_empty() {
+                        apk_url = dl.to_string();
+                    }
+                }
+            }
+
+            return Json(json!({
+                "ok": true,
+                "currentVersion": APP_VERSION,
+                "latestVersion": tag,
+                "releaseNotes": notes,
+                "publishedAt": published_at,
+                "releaseUrl": html_url,
+                "windowsExeUrl": exe_url,
+                "androidApkUrl": apk_url,
+                "supportsDirectInstall": windows_host::is_supported_platform()
+            }))
+            .into_response();
+        }
+    }
+
+    Json(json!({
+        "ok": false,
+        "currentVersion": APP_VERSION,
+        "latestVersion": APP_VERSION,
+        "releaseNotes": "",
+        "windowsExeUrl": fallback_exe,
+        "androidApkUrl": fallback_apk,
+        "supportsDirectInstall": windows_host::is_supported_platform(),
+        "error": "Could not reach GitHub Releases"
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct InstallUpdateBody {
+    url: Option<String>,
+}
+
+async fn api_updates_install(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<InstallUpdateBody>,
+) -> Response {
+    let url = body.url.unwrap_or_else(|| {
+        format!(
+            "https://github.com/{}/releases/latest/download/AD-Rusty-Setup.exe",
+            DEFAULT_GITHUB_REPO
+        )
+    });
+
+    let allowed = url.starts_with(&format!("https://github.com/{}/", DEFAULT_GITHUB_REPO))
+        || url.starts_with("https://objects.githubusercontent.com/")
+        || url.starts_with("https://release-assets.githubusercontent.com/");
+
+    if !allowed {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Untrusted update download URL" })),
+        )
+            .into_response();
+    }
+
+    if let Ok(guard) = state.update_status.read() {
+        if guard.status == "downloading" || guard.status == "installing" {
+            return Json(json!({ "ok": true, "alreadyRunning": true })).into_response();
+        }
+    }
+
+    let status_arc = state.update_status.clone();
+    std::thread::spawn(move || {
+        windows_host::download_and_install_update(url, status_arc);
+    });
+
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn api_updates_status(State(state): State<Arc<AppState>>) -> Json<UpdateInstallStatus> {
+    let st = state
+        .update_status
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    Json(st)
 }
 
 #[derive(Deserialize)]
@@ -1107,6 +1360,16 @@ fn handle_ws_message(
     let mut persist = false;
 
     match msg_type {
+        "room:sync" => {
+            let sync_msg = json!({
+                "type": "room:init",
+                "clientId": client_id,
+                "state": room.state
+            });
+            if let Ok(s) = serde_json::to_string(&sync_msg) {
+                let _ = tx.send(Message::Text(s));
+            }
+        }
         "peer:rename" => {
             let next: String = msg
                 .get("name")
@@ -1291,6 +1554,31 @@ fn handle_ws_message(
                 }
             }
         }
+        "chat:toggle_star" => {
+            if let Some(mid) = msg.get("messageId").and_then(|v| v.as_str()) {
+                let mut next_starred: Option<bool> = None;
+                if let Some(arr) = room.state.get_mut("messages").and_then(|v| v.as_array_mut()) {
+                    if let Some(item) = arr
+                        .iter_mut()
+                        .find(|m| m.get("id").and_then(|x| x.as_str()) == Some(mid))
+                        .and_then(|m| m.as_object_mut())
+                    {
+                        let cur = item.get("starred").and_then(|b| b.as_bool()).unwrap_or(false);
+                        let target = msg.get("starred").and_then(|b| b.as_bool()).unwrap_or(!cur);
+                        item.insert("starred".to_string(), Value::Bool(target));
+                        next_starred = Some(target);
+                    }
+                }
+                if let Some(starred) = next_starred {
+                    broadcast_room(
+                        room,
+                        &json!({ "type": "chat:starred", "messageId": mid, "starred": starred }),
+                        None,
+                    );
+                    persist = true;
+                }
+            }
+        }
         "chat:clear" => {
             if let Some(obj) = room.state.as_object_mut() {
                 obj.insert("messages".to_string(), json!([]));
@@ -1363,6 +1651,17 @@ fn handle_ws_message(
                 }
             }
 
+            let text_for_win = if role == "mobile" && !has_env && !text.trim().is_empty() {
+                Some(text.clone())
+            } else {
+                None
+            };
+            let live_sync_on = room
+                .state
+                .get("clipboard")
+                .and_then(|c| c.get("liveSyncEnabled"))
+                .and_then(|b| b.as_bool())
+                .unwrap_or(true);
             if let Some(clip) = room.state.get_mut("clipboard").and_then(|v| v.as_object_mut()) {
                 if let Some(entries) = clip.get_mut("entries").and_then(|v| v.as_array_mut()) {
                     entries.retain(|e| {
@@ -1390,6 +1689,14 @@ fn handle_ws_message(
                 clip.insert("updatedBy".to_string(), Value::String(role.to_string()));
                 clip.insert("updatedAt".to_string(), json!(now));
             }
+            if live_sync_on {
+                if let Some(t) = text_for_win {
+                    if let Ok(mut lc) = state.last_clipboard.write() {
+                        *lc = t.clone();
+                    }
+                    let _ = windows_host::write_clipboard_text(&t);
+                }
+            }
             let clipboard = room.state.get("clipboard").cloned().unwrap_or_else(|| default_clipboard(now));
             broadcast_room(
                 room,
@@ -1397,6 +1704,23 @@ fn handle_ws_message(
                 None,
             );
             persist = true;
+        }
+        "clipboard:request_sync" => {
+            if let Some(win_text) = windows_host::read_clipboard_text() {
+                if !win_text.trim().is_empty() {
+                    if let Ok(mut lc) = state.last_clipboard.write() {
+                        *lc = win_text.clone();
+                    }
+                    if push_pc_clipboard_to_room(room, &win_text, now) {
+                        persist = true;
+                    }
+                }
+            }
+            broadcast_room(
+                room,
+                &json!({ "type": "clipboard:request_sync", "actor": role }),
+                Some(client_id),
+            );
         }
         "clipboard:toggle_live" => {
             if let Some(en) = msg.get("enabled").and_then(|v| v.as_bool()) {
@@ -1675,6 +1999,7 @@ fn handle_ws_message(
                     }
                 }
                 if let Some((name, exe, aid)) = launched {
+                    windows_host::launch_app(&exe, aid.as_deref());
                     let apps = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
                     broadcast_room(
                         room,
@@ -1692,9 +2017,29 @@ fn handle_ws_message(
                 }
             }
         }
+        "apps:refresh" => {
+            let st_clone = state.clone();
+            std::thread::spawn(move || {
+                let scanned = windows_host::scan_installed_apps();
+                if scanned.is_empty() {
+                    return;
+                }
+                if let Ok(mut cache) = st_clone.installed_apps_cache.write() {
+                    *cache = scanned.clone();
+                }
+                if let Ok(mut rooms_guard) = st_clone.rooms.write() {
+                    for r in rooms_guard.values_mut() {
+                        merge_installed_apps_into_room(r, &scanned);
+                        let apps = r.state.get("apps").cloned().unwrap_or_else(|| json!([]));
+                        broadcast_room(r, &json!({ "type": "apps:updated", "apps": apps }), None);
+                    }
+                }
+            });
+        }
         "process:kill" => {
             if let Some(pid) = msg.get("pid").and_then(|v| v.as_u64()) {
                 if pid > 4 {
+                    windows_host::kill_process(pid);
                     let mut killed_name: Option<String> = None;
                     if let Some(procs) = room.state.get_mut("processes").and_then(|v| v.as_array_mut()) {
                         if let Some(pos) = procs.iter().position(|p| p.get("pid").and_then(|x| x.as_u64()) == Some(pid)) {
@@ -1780,7 +2125,20 @@ fn handle_ws_message(
                 persist = true;
             }
         }
-        "touchpad:event" | "mirror:control" => {
+        "touchpad:event" => {
+            if let Some(payload) = msg.get("payload") {
+                windows_host::handle_touchpad_payload(payload);
+            }
+            broadcast_room(
+                room,
+                &json!({ "type": msg_type, "payload": msg.get("payload").cloned().unwrap_or(Value::Null), "actor": role }),
+                Some(client_id),
+            );
+        }
+        "mirror:control" => {
+            if let Some(payload) = msg.get("payload") {
+                windows_host::handle_mirror_control_payload(payload);
+            }
             broadcast_room(
                 room,
                 &json!({ "type": msg_type, "payload": msg.get("payload").cloned().unwrap_or(Value::Null), "actor": role }),
@@ -1788,7 +2146,12 @@ fn handle_ws_message(
             );
         }
         "mirror:launch_scrcpy" => {
-            broadcast_room(room, &json!({ "type": "mirror:launch_scrcpy", "actor": role }), None);
+            let launched = windows_host::launch_scrcpy();
+            broadcast_room(
+                room,
+                &json!({ "type": "mirror:launch_scrcpy", "actor": role, "launched": launched }),
+                None,
+            );
         }
         "webrtc:signal" | "files:signal" => {
             broadcast_room(
@@ -1862,6 +2225,7 @@ fn handle_ws_message(
             persist = true;
         }
         "proximity:lock" => {
+            windows_host::lock_workstation();
             if let Some(p) = room.state.get_mut("proximity").and_then(|v| v.as_object_mut()) {
                 p.insert("locked".to_string(), Value::Bool(true));
                 p.insert("unlockRequestPending".to_string(), Value::Bool(false));
@@ -1945,8 +2309,106 @@ pub async fn run_lan_server(
     let state = Arc::new(AppState {
         port,
         rooms: RwLock::new(HashMap::new()),
+        update_status: Arc::new(RwLock::new(UpdateInstallStatus::default())),
+        last_clipboard: Arc::new(RwLock::new(String::new())),
+        installed_apps_cache: Arc::new(RwLock::new(Vec::new())),
     });
     state.load_persisted_rooms();
+
+    // Background built-in Windows Native Host worker (installed apps scan, live clipboard sync, live processes)
+    if windows_host::is_supported_platform() {
+        let st_apps = state.clone();
+        std::thread::spawn(move || {
+            let scanned = windows_host::scan_installed_apps();
+            if !scanned.is_empty() {
+                if let Ok(mut cache) = st_apps.installed_apps_cache.write() {
+                    *cache = scanned.clone();
+                }
+                if let Ok(mut guard) = st_apps.rooms.write() {
+                    for room in guard.values_mut() {
+                        merge_installed_apps_into_room(room, &scanned);
+                        let apps = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
+                        broadcast_room(room, &json!({ "type": "apps:updated", "apps": apps }), None);
+                    }
+                }
+            }
+        });
+
+        let st_bg = state.clone();
+        std::thread::spawn(move || {
+            let mut tick: u64 = 0;
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(900));
+                tick = tick.wrapping_add(1);
+
+                // 1. Live Windows Clipboard Watcher
+                if let Some(current_clip) = windows_host::read_clipboard_text() {
+                    let trimmed = current_clip.trim();
+                    if !trimmed.is_empty() {
+                        let changed = st_bg
+                            .last_clipboard
+                            .read()
+                            .map(|prev| prev.as_str() != current_clip.as_str())
+                            .unwrap_or(true);
+                        if changed {
+                            if let Ok(mut prev) = st_bg.last_clipboard.write() {
+                                *prev = current_clip.clone();
+                            }
+                            let now = now_ms();
+                            let mut any_updated = false;
+                            if let Ok(mut guard) = st_bg.rooms.write() {
+                                for room in guard.values_mut() {
+                                    let live = room
+                                        .state
+                                        .get("clipboard")
+                                        .and_then(|c| c.get("liveSyncEnabled"))
+                                        .and_then(|b| b.as_bool())
+                                        .unwrap_or(true);
+                                    if live && !room.clients.is_empty() {
+                                        if push_pc_clipboard_to_room(room, &current_clip, now) {
+                                            any_updated = true;
+                                        }
+                                    }
+                                }
+                            }
+                            if any_updated {
+                                st_bg.persist_rooms();
+                            }
+                        }
+                    }
+                }
+
+                // 2. Live Windows Running Processes Telemetry (~every 4.5s when clients connected)
+                if tick % 5 == 0 {
+                    let has_clients = st_bg
+                        .rooms
+                        .read()
+                        .map(|g| g.values().any(|r| !r.clients.is_empty()))
+                        .unwrap_or(false);
+                    if has_clients {
+                        let procs = windows_host::list_running_processes();
+                        if !procs.is_empty() {
+                            if let Ok(mut guard) = st_bg.rooms.write() {
+                                for room in guard.values_mut() {
+                                    if room.clients.is_empty() {
+                                        continue;
+                                    }
+                                    if let Some(obj) = room.state.as_object_mut() {
+                                        obj.insert("processes".to_string(), Value::Array(procs.clone()));
+                                    }
+                                    sync_app_running_flags(room);
+                                    let p_val = room.state.get("processes").cloned().unwrap_or_else(|| json!([]));
+                                    let a_val = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
+                                    broadcast_room(room, &json!({ "type": "processes:updated", "processes": p_val }), None);
+                                    broadcast_room(room, &json!({ "type": "apps:updated", "apps": a_val }), None);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
 
     let _ = port_tx.send(port);
 
@@ -1965,6 +2427,9 @@ pub async fn run_lan_server(
         .route("/api/rooms/verify-pin", post(api_verify_pin))
         .route("/api/rooms/join-code", post(api_join_code))
         .route("/api/releases/info", get(api_releases_info))
+        .route("/api/updates/check", get(api_updates_check))
+        .route("/api/updates/install", post(api_updates_install))
+        .route("/api/updates/status", get(api_updates_status))
         .route("/ws", get(ws_upgrade_handler))
         .fallback(static_embed_handler)
         .layer(cors)

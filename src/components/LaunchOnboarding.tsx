@@ -29,7 +29,7 @@ const STEPS = [
   {
     eyebrow: '03 · Full Control',
     title: 'Mirror, Browse & Control',
-    body: 'Rotate and view live screens in fullscreen, explore remote folders on demand, and customize your Home layout with drag and resize.',
+    body: 'Stream and control your PC screen in real time, explore remote folders on demand, and customize your Home layout with drag and resize.',
     artwork: '/src/assets/images/art_mirror_screen_1797972790767.jpg',
     tint: 'from-[#4F46E5]/25 via-[#101220]/70 to-[#08080C]',
   },
@@ -39,7 +39,7 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
   forceWalkthrough = false,
   onWalkthroughFinished,
 }) => {
-  const [stage, setStage] = useState<'splash' | 'walkthrough' | 'done'>('splash');
+  const [stage, setStage] = useState<'splash' | 'exiting' | 'walkthrough' | 'done'>('splash');
   const [stepIdx, setStepIdx] = useState(0);
   const swipeStartXRef = useRef<number | null>(null);
 
@@ -50,7 +50,11 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
       return;
     }
 
-    const timer = window.setTimeout(() => {
+    const exitTimer = window.setTimeout(() => {
+      setStage('exiting');
+    }, 880);
+
+    const doneTimer = window.setTimeout(() => {
       let seen = false;
       try {
         seen = localStorage.getItem(WALKTHROUGH_KEY) === '1';
@@ -58,9 +62,12 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
         // Ignore storage errors
       }
       setStage(seen ? 'done' : 'walkthrough');
-    }, 760);
+    }, 1100);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(exitTimer);
+      window.clearTimeout(doneTimer);
+    };
   }, [forceWalkthrough]);
 
   const finishWalkthrough = () => {
@@ -77,26 +84,66 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
 
   if (stage === 'done') return null;
 
-  if (stage === 'splash') {
+  if (stage === 'splash' || stage === 'exiting') {
     return (
       <div
         aria-label="Loading AD Rusty"
-        className="fixed inset-0 z-[100] bg-[#08080C] flex flex-col items-center justify-center select-none overflow-hidden"
+        className={`fixed inset-0 z-[100] app-canvas flex flex-col items-center justify-center select-none overflow-hidden transition-opacity duration-200 ${
+          stage === 'exiting' ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        }`}
       >
-        {/* Subtle restrained architectural sheen — zero harsh orange blob */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute w-[360px] h-[360px] rounded-full blur-[120px] opacity-[0.14]"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(255,255,255,0.45) 0%, rgba(234,88,12,0.38) 45%, transparent 72%)',
-          }}
-        />
-        <div className="relative flex flex-col items-center animate-logo-reveal">
-          <BrandLogo size={72} className="relative" />
-          <span className="mt-4 font-display font-bold text-lg tracking-tight text-white">
-            AD Rusty
-          </span>
+        <div className="relative flex flex-col items-center">
+          {/* Precision kinetic orbital ring */}
+          <div className="relative w-28 h-28 flex items-center justify-center">
+            <svg
+              viewBox="0 0 112 112"
+              className="absolute inset-0 w-full h-full animate-splash-ring"
+              aria-hidden="true"
+            >
+              <circle
+                cx="56"
+                cy="56"
+                r="50"
+                fill="none"
+                stroke="var(--border-hairline)"
+                strokeWidth="1.2"
+              />
+              <circle
+                cx="56"
+                cy="56"
+                r="50"
+                fill="none"
+                stroke="#EA580C"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeDasharray="68 250"
+                className="opacity-85"
+              />
+            </svg>
+
+            {/* Kinetic Staggered A + D Emblem */}
+            <div className="relative overflow-hidden rounded-2xl p-2">
+              <BrandLogo size={72} animated className="relative z-10" />
+              {/* Diagonal crisp metallic sheen pass */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-20 animate-splash-sheen"
+                style={{
+                  background:
+                    'linear-gradient(112deg, transparent 28%, rgba(255,255,255,0.28) 50%, transparent 72%)',
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="mt-5 flex flex-col items-center animate-splash-wordmark">
+            <span className="font-display font-bold text-[20px] tracking-tight text-[var(--text-primary)]">
+              AD Rusty
+            </span>
+            <span className="mt-1 text-[10.5px] font-mono uppercase tracking-[0.26em] text-[var(--text-muted)]">
+              Direct LAN Companion
+            </span>
+          </div>
         </div>
       </div>
     );
