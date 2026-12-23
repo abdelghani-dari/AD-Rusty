@@ -1,0 +1,30 @@
+{
+  "appId": "com.adrusty.desktop",
+  "productName": "AD Rusty",
+  "directories": {
+    "output": "release-win"
+  },
+  "files": [
+    "dist/**/*",
+    "native/**/*",
+    "package.json"
+  ],
+  "extraMetadata": {
+    "name": "ad-rusty",
+    "version": "1.0.0",
+    "main": "native/electron-main.cjs"
+  },
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "AD-Rusty-Setup.exe"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true
+  }
+}

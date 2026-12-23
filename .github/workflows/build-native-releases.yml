@@ -16,13 +16,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - run: npm ci
-      - run: npm run build
-      - name: Build Windows NSIS Setup (.exe)
+          node-version: 22
+      - name: Install dependencies
+        shell: bash
         run: |
-          npm install --no-save electron electron-builder
-          npx electron-builder --win nsis --x64 --config.appId=com.adrusty.desktop --config.productName="AD Rusty" --config.directories.output=release-win --config.extraMetadata.main=native/electron-main.cjs --config.files="dist/**/*" --config.files="native/**/*" --config.files="package.json" --config.win.artifactName="AD-Rusty-Setup.exe"
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps --no-audit --no-fund
+          else
+            npm install --legacy-peer-deps --no-audit --no-fund
+          fi
+      - name: Build web bundle
+        run: npm run build
+      - name: Build Windows NSIS Setup (.exe)
+        shell: bash
+        run: |
+          npm install -D --legacy-peer-deps --no-audit --no-fund electron electron-builder
+          npx electron-builder --win nsis --x64 --config native/electron-builder.json --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: windows-exe
@@ -34,21 +43,29 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - uses: actions/setup-java@v4
+          node-version: 22
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - run: npm ci
-      - run: npm run build
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps --no-audit --no-fund
+          else
+            npm install --legacy-peer-deps --no-audit --no-fund
+          fi
+      - name: Build web bundle
+        run: npm run build
       - name: Build Android APK via Capacitor
         run: |
           cp native/capacitor.config.json capacitor.config.json
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+          npm install --legacy-peer-deps --no-audit --no-fund @capacitor/core @capacitor/cli @capacitor/android
           npx cap add android
           npx cap sync android
-          cd android && ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../AD-Rusty.apk
+          chmod +x android/gradlew
+          (cd android && ./gradlew assembleDebug)
+          cp android/app/build/outputs/apk/debug/app-debug.apk AD-Rusty.apk
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
@@ -66,7 +83,7 @@ jobs:
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
           name: "AD Rusty ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}"
+          make_latest: true
           files: |
             artifacts/windows-exe/AD-Rusty-Setup.exe
             artifacts/android-apk/AD-Rusty.apk
-
