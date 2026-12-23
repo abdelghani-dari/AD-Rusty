@@ -236,7 +236,12 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     Map<string, { chunks: string[]; messageId: string; createdAt: number }>
   >(new Map());
   const localHiddenIdsRef = useRef<Set<string>>(new Set());
-  const securityRef = useRef({ disconnectOnExit: false, mutualDisconnect: false });
+  const localPinRef = useRef<string>(localPin);
+  const securityRef = useRef<{
+    disconnectOnExit: boolean;
+    mutualDisconnect: boolean;
+    requirePin?: boolean;
+  }>({ disconnectOnExit: false, mutualDisconnect: false });
 
   const touchpadListenersRef = useRef<Set<(ev: TouchpadEventPayload) => void>>(new Set());
   const mirrorListenersRef = useRef<Set<(ev: MirrorControlPayload) => void>>(new Set());
@@ -265,12 +270,17 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     };
   }, [role]);
 
-  // Keep latest security flags in ref for pagehide listener
+  // Keep latest localPin & security flags in refs for pagehide listener & room rotation
+  useEffect(() => {
+    localPinRef.current = localPin;
+  }, [localPin]);
+
   useEffect(() => {
     if (state?.security) {
       securityRef.current = {
         disconnectOnExit: state.security.disconnectOnExit,
         mutualDisconnect: state.security.mutualDisconnect,
+        requirePin: state.security.requirePin,
       };
     }
   }, [state?.security]);
@@ -407,9 +417,9 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         wsRef.current = null;
       }
 
-      const existingPin = manual ? localPin || readSavedHostRoom()?.initialPin || '' : '';
+      const existingPin = manual ? localPinRef.current || readSavedHostRoom()?.initialPin || '' : '';
       const existingRequirePin =
-        manual && state?.security ? state.security.requirePin : undefined;
+        manual ? securityRef.current.requirePin : undefined;
 
       let lastErr = '';
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -458,7 +468,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       setErrorMsg(lastErr || 'Could not reach the AD Rusty local relay.');
       return null;
     },
-    [apiBase, localPin, pushToast, refreshHostInfo, state?.security]
+    [apiBase, pushToast, refreshHostInfo]
   );
 
   // Bootstrap room credentials
