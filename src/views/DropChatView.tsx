@@ -44,6 +44,7 @@ import type {
 const EMPTY_MESSAGES: ChatMessage[] = [];
 const EMPTY_PEERS: RoomPeer[] = [];
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
+import { WhatsAppCameraModal } from '../components/WhatsAppCameraModal';
 import {
   ArcSpinner,
   DoubleCheckIcon,
@@ -179,6 +180,16 @@ const SwipeableStarredRow: React.FC<{
           {message.text || message.attachment?.name || 'Media attachment'}
         </p>
       </div>
+      {/* WhatsApp-Style In-App Camera with Snow/Ice Filter */}
+      <WhatsAppCameraModal
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCaptureFile={(file) => {
+          void session.sendMediaFile(file, { hdQuality, replyTo: replyTo || undefined });
+          setReplyTo(null);
+        }}
+        onFallbackNativeCamera={() => cameraInputRef.current?.click()}
+      />
     </div>
   );
 };
@@ -278,6 +289,16 @@ const CircularProgressRing: React.FC<{ percent: number; size?: number }> = ({
       <span className="absolute text-[10px] font-sans font-semibold tabular-nums text-white">
         {percent}%
       </span>
+      {/* WhatsApp-Style In-App Camera with Snow/Ice Filter */}
+      <WhatsAppCameraModal
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCaptureFile={(file) => {
+          void session.sendMediaFile(file, { hdQuality, replyTo: replyTo || undefined });
+          setReplyTo(null);
+        }}
+        onFallbackNativeCamera={() => cameraInputRef.current?.click()}
+      />
     </div>
   );
 };
@@ -328,6 +349,16 @@ const TransferSkeletonCard: React.FC<{
           </div>
         )}
       </div>
+      {/* WhatsApp-Style In-App Camera with Snow/Ice Filter */}
+      <WhatsAppCameraModal
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCaptureFile={(file) => {
+          void session.sendMediaFile(file, { hdQuality, replyTo: replyTo || undefined });
+          setReplyTo(null);
+        }}
+        onFallbackNativeCamera={() => cameraInputRef.current?.click()}
+      />
     </div>
   );
 };
@@ -390,6 +421,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [hdQuality, setHdQuality] = useState(true);
 
   // In-chat WhatsApp search bar
@@ -1556,7 +1588,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           {!draft.trim() && (
             <button
               type="button"
-              onClick={() => cameraInputRef.current?.click()}
+              onClick={() => setCameraOpen(true)}
               aria-label="Camera"
               className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 transition-transform active:scale-90"
             >
@@ -1708,7 +1740,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
             <button
               type="button"
-              onClick={() => cameraInputRef.current?.click()}
+              onClick={() => {
+                setAttachSheetOpen(false);
+                setCameraOpen(true);
+              }}
               className="group relative h-[98px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-br from-[#6D28D9]/30 via-[#22173B]/78 to-[#101018]/95 p-3.5 flex flex-col justify-between text-left"
             >
               <img
@@ -2117,6 +2152,16 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           </div>
         </div>
       )}
+      {/* WhatsApp-Style In-App Camera with Snow/Ice Filter */}
+      <WhatsAppCameraModal
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCaptureFile={(file) => {
+          void session.sendMediaFile(file, { hdQuality, replyTo: replyTo || undefined });
+          setReplyTo(null);
+        }}
+        onFallbackNativeCamera={() => cameraInputRef.current?.click()}
+      />
     </div>
   );
 };

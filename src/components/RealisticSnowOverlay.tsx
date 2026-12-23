@@ -23,7 +23,7 @@ interface SurfaceTracker {
   height: number;
   isCircle: boolean;
   isBar: boolean;
-  isTile: boolean;
+  isCard: boolean;
   rowRank: number;
   locked: boolean;
   opacity: number;
@@ -40,11 +40,11 @@ const persistedPiles = new Map<
 >();
 
 /**
- * Lightweight 60fps physics-based snow & frosted-ice canvas:
- * - Rounded-corner clipped ice frost ONLY on Home Bento cards ([data-tool-tile])
- * - Smooth gradual snow fade-in, continuous low-opacity bridge between patches on same card
- * - 80% -> 0% row opacity degradation from top row to last row; bottom navbar stays 78%
- * - Light theme uses subtle cool slate-tinted snow for visibility on bright backgrounds
+ * Lightweight 60fps physics-based snow & crystalline ice canvas:
+ * - Renders 3D-shaded snow (bright highlight + cool blue-slate base shadow) on cards across all tabs
+ * - Renders realistic dendritic crystalline ice corners & speckles clipped inside rounded card corners
+ * - Excludes center circular navbar button from snow & ice so it stays clean on top
+ * - 80% -> 0% row opacity degradation from top row to last row; bottom navbar stays 80%
  */
 export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enabled }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -79,7 +79,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     const syncSurfaces = () => {
       const els = document.querySelectorAll<HTMLElement>(
-        '[data-tool-tile], [data-snow-surface]'
+        '[data-tool-tile], [data-snow-surface], .surface-card'
       );
       const activeKeys = new Set<string>();
       const collected: Array<{
@@ -88,7 +88,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         key: string;
         isCircle: boolean;
         isBar: boolean;
-        isTile: boolean;
+        isCard: boolean;
       }> = [];
 
       circleExcludeSpan = null;
@@ -100,16 +100,19 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         }
         const isCircle = el.dataset.snowSurface === 'circle';
         const isBar = el.dataset.snowSurface === 'bar';
-        const isTile = Boolean(el.dataset.toolTile);
+        const isCard = !isCircle && !isBar;
         if (isCircle) {
-          circleExcludeSpan = { left: rect.left - 4, right: rect.right + 4 };
+          circleExcludeSpan = { left: rect.left - 6, right: rect.right + 6 };
         }
-        const key = el.dataset.toolTile || el.dataset.snowSurface || `surf-${idx}`;
-        collected.push({ el, rect, key, isCircle, isBar, isTile });
+        const key =
+          el.dataset.toolTile ||
+          el.dataset.snowSurface ||
+          `card-${idx}-${Math.round(rect.left)}`;
+        collected.push({ el, rect, key, isCircle, isBar, isCard });
       });
 
       const cardTops = collected
-        .filter((c) => !c.isCircle && !c.isBar)
+        .filter((c) => c.isCard)
         .map((c) => c.rect.top)
         .sort((a, b) => a - b);
 
@@ -122,11 +125,11 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       maxRowRank = Math.max(0, rowAnchors.length - 1);
 
       for (const item of collected) {
-        const { rect, key, isCircle, isBar, isTile } = item;
+        const { rect, key, isCircle, isBar, isCard } = item;
         activeKeys.add(key);
 
         let rowRank = 0;
-        if (!isCircle && !isBar) {
+        if (isCard) {
           rowRank = rowAnchors.findIndex((anchor) => Math.abs(rect.top - anchor) <= 38);
           if (rowRank < 0) rowRank = 0;
         }
@@ -150,7 +153,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
             height: rect.height,
             isCircle,
             isBar,
-            isTile,
+            isCard,
             rowRank,
             locked,
             opacity,
@@ -196,7 +199,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         vx: (Math.random() - 0.5) * 0.16,
         vy: 0.4 + depth * 0.78,
         r: 0.7 + depth * 1.2,
-        alpha: 0.15 + depth * 0.35,
+        alpha: 0.18 + depth * 0.36,
         phase: Math.random() * Math.PI * 2,
       };
     };
@@ -269,19 +272,25 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     };
 
     const getSurfaceOpacity = (s: SurfaceTracker): number => {
-      if (s.isBar) return 0.78 * s.opacity;
+      if (s.isBar) return 0.8 * s.opacity;
       const factor = maxRowRank > 0 ? Math.max(0, 1 - s.rowRank / maxRowRank) : 1;
-      return 0.8 * factor * s.opacity;
+      return 0.86 * factor * s.opacity;
     };
 
-    // Clipped strictly inside the card's 15px rounded corners; grows gradually as snow accumulates
-    const drawCornerFrost = (s: SurfaceTracker, baseAlpha: number, totalSnow: number) => {
-      if (!s.isTile || baseAlpha <= 0.04 || totalSnow < 2.0) return;
-      const progress = Math.min(1, totalSnow / 75);
-      const frostAlpha = Math.min(0.24, progress * baseAlpha * 0.45);
-      if (frostAlpha <= 0.02) return;
+    // Draw realistic crystalline dendritic ice needles & frost speckles inside rounded card corners
+    const drawCrystallineIce = (
+      s: SurfaceTracker,
+      baseAlpha: number,
+      totalSnow: number,
+      isLight: boolean
+    ) => {
+      if (!s.isCard || baseAlpha <= 0.05) return;
+      const progress = Math.min(1, 0.25 + totalSnow / 55);
+      const iceAlpha = Math.min(0.42, progress * baseAlpha * 0.55);
+      if (iceAlpha <= 0.03) return;
 
-      const spread = 24 + progress * 34;
+      const iceRgb = isLight ? '155, 182, 214' : '220, 238, 255';
+      const spread = 32 + progress * 34;
 
       ctx.save();
       ctx.beginPath();
@@ -292,21 +301,59 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       }
       ctx.clip();
 
-      // Subtle icy rim along rounded top-left & top-right corners (center stays clear)
-      const gL = ctx.createRadialGradient(s.left, s.top, 2, s.left, s.top, spread);
-      gL.addColorStop(0, `rgba(220, 236, 255, ${frostAlpha.toFixed(2)})`);
-      gL.addColorStop(0.55, `rgba(210, 230, 250, ${(frostAlpha * 0.35).toFixed(2)})`);
-      gL.addColorStop(1, 'rgba(210, 230, 250, 0)');
-      ctx.fillStyle = gL;
-      ctx.fillRect(s.left, s.top, spread, spread);
+      const drawCornerCluster = (cx: number, cy: number, dirX: number, dirY: number) => {
+        const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, spread);
+        grad.addColorStop(0, `rgba(${iceRgb}, ${(iceAlpha * 0.65).toFixed(2)})`);
+        grad.addColorStop(0.55, `rgba(${iceRgb}, ${(iceAlpha * 0.22).toFixed(2)})`);
+        grad.addColorStop(1, `rgba(${iceRgb}, 0)`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(
+          dirX > 0 ? cx : cx - spread,
+          dirY > 0 ? cy : cy - spread,
+          spread,
+          spread
+        );
 
-      const rx = s.left + s.width;
-      const gR = ctx.createRadialGradient(rx, s.top, 2, rx, s.top, spread);
-      gR.addColorStop(0, `rgba(220, 236, 255, ${frostAlpha.toFixed(2)})`);
-      gR.addColorStop(0.55, `rgba(210, 230, 250, ${(frostAlpha * 0.35).toFixed(2)})`);
-      gR.addColorStop(1, 'rgba(210, 230, 250, 0)');
-      ctx.fillStyle = gR;
-      ctx.fillRect(rx - spread, s.top, spread, spread);
+        // Dendritic ice crystal branches
+        ctx.strokeStyle = `rgba(${iceRgb}, ${(iceAlpha * 0.9).toFixed(2)})`;
+        ctx.lineWidth = 0.75;
+        ctx.beginPath();
+        const rays = [
+          [0.25, 0.95],
+          [0.65, 0.75],
+          [0.92, 0.38],
+        ];
+        for (const [rx, ry] of rays) {
+          const len = spread * 0.68;
+          const ex = cx + dirX * rx * len;
+          const ey = cy + dirY * ry * len;
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(ex, ey);
+          // Side crystal barbs
+          const mx = cx + dirX * rx * len * 0.55;
+          const my = cy + dirY * ry * len * 0.55;
+          ctx.moveTo(mx, my);
+          ctx.lineTo(mx + dirX * 5, my + dirY * 2);
+          ctx.moveTo(mx, my);
+          ctx.lineTo(mx + dirX * 2, my + dirY * 6);
+        }
+        ctx.stroke();
+
+        // Tiny deterministic frost speckles
+        ctx.fillStyle = `rgba(${iceRgb}, ${(iceAlpha * 0.85).toFixed(2)})`;
+        for (let k = 0; k < 14; k++) {
+          const ang = (k * 0.618) % 1.45;
+          const dist = 6 + ((k * 17) % Math.max(10, Math.round(spread * 0.8)));
+          const sx = cx + dirX * Math.cos(ang) * dist;
+          const sy = cy + dirY * Math.sin(ang) * dist;
+          ctx.fillRect(sx, sy, 1.1, 1.1);
+        }
+      };
+
+      drawCornerCluster(s.left, s.top, 1, 1);
+      drawCornerCluster(s.left + s.width, s.top, -1, 1);
+      drawCornerCluster(s.left + s.width, s.top + s.height, -1, -1);
+      drawCornerCluster(s.left, s.top + s.height, 1, -1);
 
       ctx.restore();
     };
@@ -320,8 +367,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       ctx.clearRect(0, 0, width, height);
 
       const isLight = document.documentElement.dataset.theme === 'light';
-      const snowRgb = isLight ? '204, 218, 238' : '242, 247, 255';
-      const flakeRgb = isLight ? '186, 204, 228' : '255, 255, 255';
+      const flakeRgb = isLight ? '170, 195, 224' : '255, 255, 255';
 
       const surfaces = Array.from(surfaceMap.values()).sort((a, b) => a.top - b.top);
 
@@ -359,34 +405,14 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           saved.opacity = s.opacity;
         }
 
-        if (firstNonZero === -1) continue;
-
         const baseAlpha = getSurfaceOpacity(s);
         if (baseAlpha <= 0.01) continue;
 
-        drawCornerFrost(s, baseAlpha, totalSnow);
+        drawCrystallineIce(s, baseAlpha, totalSnow, isLight);
 
-        // Smooth continuous low-opacity bridge linking patches on the same card
-        if (lastNonZero - firstNonZero > 2) {
-          ctx.beginPath();
-          let started = false;
-          for (let j = firstNonZero; j <= lastNonZero; j++) {
-            const px = s.left + j * BIN_PX + BIN_PX * 0.5;
-            const sy = getSurfaceTopAt(s, px);
-            if (sy === null) continue;
-            if (!started) {
-              ctx.moveTo(px, sy);
-              started = true;
-            } else {
-              ctx.lineTo(px, sy);
-            }
-          }
-          ctx.strokeStyle = `rgba(${snowRgb}, ${(baseAlpha * 0.24).toFixed(2)})`;
-          ctx.lineWidth = 0.85;
-          ctx.stroke();
-        }
+        if (firstNonZero === -1) continue;
 
-        // Draw smooth quadratic-bezier drift mounds
+        // Smooth 3D snow drifts (bright top highlight -> cool blue-slate base shadow)
         let i = firstNonZero;
         while (i <= lastNonZero) {
           if (bins[i] < 0.14) {
@@ -415,7 +441,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
             const sy = getSurfaceTopAt(s, px);
             if (sy === null) continue;
             topPts.push([px, sy - bins[j]]);
-            botPts.push([px, sy + 0.6]);
+            botPts.push([px, sy + 0.7]);
           }
           const rx = s.left + (segEnd + 1) * BIN_PX;
           const ry = getSurfaceTopAt(s, rx);
@@ -426,7 +452,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
           if (topPts.length >= 3) {
             const growthFactor = Math.min(1, peakInSeg / 2.2);
-            const patchAlpha = baseAlpha * (0.18 + 0.82 * growthFactor);
+            const patchAlpha = baseAlpha * (0.2 + 0.8 * growthFactor);
 
             ctx.beginPath();
             ctx.moveTo(botPts[0][0], botPts[0][1]);
@@ -442,7 +468,16 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
               ctx.lineTo(botPts[k][0], botPts[k][1]);
             }
             ctx.closePath();
-            ctx.fillStyle = `rgba(${snowRgb}, ${patchAlpha.toFixed(2)})`;
+
+            const snowGrad = ctx.createLinearGradient(0, s.top - MAX_PILE_PX, 0, s.top + 1.5);
+            if (isLight) {
+              snowGrad.addColorStop(0, `rgba(255, 255, 255, ${patchAlpha.toFixed(2)})`);
+              snowGrad.addColorStop(1, `rgba(176, 198, 224, ${(patchAlpha * 0.92).toFixed(2)})`);
+            } else {
+              snowGrad.addColorStop(0, `rgba(255, 255, 255, ${patchAlpha.toFixed(2)})`);
+              snowGrad.addColorStop(1, `rgba(186, 208, 234, ${(patchAlpha * 0.84).toFixed(2)})`);
+            }
+            ctx.fillStyle = snowGrad;
             ctx.fill();
           }
         }
@@ -508,7 +543,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
               f.y = surfY + 1.5;
               f.vx = dir * 0.6;
             } else {
-              const add = 0.22 + f.r * 0.16;
+              const add = 0.24 + f.r * 0.16;
               const weights = [0.12, 0.28, 0.52, 0.8, 1.0, 0.8, 0.52, 0.28, 0.12];
               for (let offset = -4; offset <= 4; offset++) {
                 const idx = binIdx + offset;

@@ -184,45 +184,49 @@ export const ArcSpinner: React.FC<{
     className={`shrink-0 ${spinning ? 'animate-spin' : ''} ${size ? '' : 'w-4 h-4'} ${className}`}
     style={!spinning ? { transform: `rotate(${Math.round(progress * 260)}deg)` } : undefined}
   >
+    {/* Trailing diminishing dots along the empty quarter */}
+    <circle cx="17.8" cy="18.2" r="0.95" fill="currentColor" fillOpacity="0.48" />
+    <circle cx="14.6" cy="20.4" r="0.72" fill="currentColor" fillOpacity="0.3" />
+    <circle cx="10.8" cy="20.8" r="0.52" fill="currentColor" fillOpacity="0.16" />
+    {/* Breathing main arc (~60% circumference) */}
     <circle
       cx="12"
       cy="12"
       r="9"
       stroke="currentColor"
-      strokeOpacity="0.22"
-      strokeWidth="2.3"
-    />
-    <path
-      d="M21 12a9 9 0 0 0-9-9"
-      stroke="currentColor"
       strokeWidth="2.3"
       strokeLinecap="round"
+      className={spinning ? 'animate-spinner-breathe' : undefined}
+      strokeDasharray="34 56.55"
     />
   </svg>
 );
 
 /**
- * Sleek modern single-arc refresh icon — spins smoothly ONLY when actively refreshing.
+ * Sleek modern single-arc refresh icon — morphs into the breathing dotted arc spinner when active.
  */
 export const RefreshArcIcon: React.FC<{
   className?: string;
   size?: number;
   spinning?: boolean;
-}> = ({ className = '', size, spinning = false }) => (
-  <svg
-    viewBox="0 0 24 24"
-    width={size}
-    height={size}
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-    className={`shrink-0 transition-transform ${spinning ? 'animate-spin' : ''} ${size ? '' : 'w-4 h-4'} ${className}`}
-  >
-    <path d="M20 12a8 8 0 1 1-2.34-5.66" />
-    <path d="M20 4v5h-5" />
-  </svg>
-);
+}> = ({ className = '', size, spinning = false }) =>
+  spinning ? (
+    <ArcSpinner className={className} size={size} spinning />
+  ) : (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={`shrink-0 transition-transform ${size ? '' : 'w-4 h-4'} ${className}`}
+    >
+      <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+      <path d="M20 4v5h-5" />
+    </svg>
+  );
 

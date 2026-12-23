@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Compass,
   Copy,
   Download,
   ExternalLink,
@@ -21,7 +22,6 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
-  User,
   X,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
@@ -675,38 +675,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Standalone Info & Updates Box — Separate from Settings Accordion */}
       <section className="surface-card rounded-[18px] p-4 space-y-3.5">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-[12px] bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
-              <BrandLogo size={26} />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <p className="font-display text-[14px] font-semibold text-[var(--text-primary)] leading-tight">
-                  AD Rusty
-                </p>
-                <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                  v{updater.currentVersion}
-                </span>
-              </div>
-              <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
-                {updater.info?.updateAvailable
-                  ? `Update v${updater.info.latestVersion} available`
-                  : updater.lastCheckedAt
-                    ? 'Up to date'
-                    : 'Direct LAN companion'}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <p className="font-display text-[14px] font-semibold text-[var(--text-primary)] leading-tight">
+                AD Rusty
               </p>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                v{updater.currentVersion}
+              </span>
             </div>
+            <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
+              {updater.info?.updateAvailable
+                ? `Update v${updater.info.latestVersion} available`
+                : updater.lastCheckedAt
+                  ? 'Up to date'
+                  : 'Direct LAN companion'}
+            </p>
           </div>
 
-          <RustButton
-            variant="secondary"
-            size="sm"
-            disabled={updater.phase === 'checking' || isUpdating}
-            onClick={() => void updater.checkForUpdates()}
-          >
-            <RefreshArcIcon size={14} spinning={updater.phase === 'checking'} />
-            <span>Check</span>
-          </RustButton>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onReplayWalkthrough && (
+              <button
+                type="button"
+                onClick={onReplayWalkthrough}
+                aria-label="App Tour"
+                title="App Tour"
+                className="w-9 h-9 rounded-xl btn-specular flex items-center justify-center"
+              >
+                <Compass className="w-4 h-4" />
+              </button>
+            )}
+            <RustButton
+              variant="secondary"
+              size="sm"
+              disabled={updater.phase === 'checking' || isUpdating}
+              onClick={() => void updater.checkForUpdates()}
+            >
+              <RefreshArcIcon size={14} spinning={updater.phase === 'checking'} />
+              <span>Check</span>
+            </RustButton>
+          </div>
         </div>
 
         {isUpdating && (
@@ -781,48 +789,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </div>
 
-        {(pwa.isInstallable && !pwa.isInstalled) || onReplayWalkthrough ? (
+        {pwa.isInstallable && !pwa.isInstalled && (
           <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center gap-2">
-            {pwa.isInstallable && !pwa.isInstalled && (
-              <RustButton
-                variant="secondary"
-                size="sm"
-                onClick={() => void pwa.install()}
-                className="flex-1"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Install App
-              </RustButton>
-            )}
-            {onReplayWalkthrough && (
-              <button
-                type="button"
-                onClick={onReplayWalkthrough}
-                className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-              >
-                App Tour
-              </button>
-            )}
+            <RustButton
+              variant="secondary"
+              size="sm"
+              onClick={() => void pwa.install()}
+              className="flex-1"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Install App
+            </RustButton>
           </div>
-        ) : null}
+        )}
       </section>
 
-      {/* About / À Propos Developer Card */}
+      {/* About Me Card — background-free BrandLogo */}
       <button
         type="button"
         onClick={() => setAboutOpen(true)}
         className="w-full surface-card rounded-[18px] p-4 flex items-center justify-between gap-3 text-left hover:brightness-105 active:scale-[0.995] transition-all"
       >
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-[12px] bg-[#EA580C]/14 text-[#FF9442] flex items-center justify-center shrink-0">
-            <User className="w-4 h-4" />
-          </div>
+          <BrandLogo size={26} />
           <div className="min-w-0">
             <p className="font-display text-[14px] font-semibold text-[var(--text-primary)] leading-tight">
-              About · AbdelGhani Dari
+              About Me
             </p>
             <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
-              Full-Stack Web Developer · Credits & Links
+              Developer · Credits & Links
             </p>
           </div>
         </div>
@@ -832,8 +827,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {aboutOpen && (() => {
         const aboutBody = (
           <div className="space-y-5 text-center">
-            <div className="relative mx-auto w-28 h-28 rounded-[26px] bg-gradient-to-br from-white/[0.08] via-white/[0.03] to-[#EA580C]/12 border border-white/[0.1] flex items-center justify-center shadow-xl overflow-hidden">
-              <BrandLogo size={76} animated />
+            <div className="mx-auto flex items-center justify-center py-1">
+              <BrandLogo size={116} animated />
             </div>
 
             <div className="space-y-1.5 px-2">

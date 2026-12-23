@@ -1842,11 +1842,11 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         </div>
       </main>
 
-      {/* Solid Pinned 5-Slot Bottom Navigation Bar (catches snow cleanly) */}
+      {/* Solid Pinned 5-Slot Bottom Navigation Bar (center button sits above snow layer) */}
       <nav
         aria-label="Mobile Navigation"
         data-snow-surface="bar"
-        className="relative z-30 shrink-0 h-[64px] pb-[env(safe-area-inset-bottom)] app-header border-t grid grid-cols-5 items-center px-1.5"
+        className="relative z-[40] shrink-0 h-[64px] pb-[env(safe-area-inset-bottom)] app-header border-t grid grid-cols-5 items-center px-1.5"
       >
         <button
           type="button"
