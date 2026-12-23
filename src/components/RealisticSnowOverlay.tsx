@@ -77,6 +77,8 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     const surfaceMap = new Map<string, SurfaceTracker>();
     let circleExcludeSpan: { left: number; right: number } | null = null;
 
+    let maxRowRank = 0;
+
     const syncSurfaces = () => {
       const els = document.querySelectorAll<HTMLElement>(
         '[data-tool-tile], [data-snow-surface], .surface-card'
@@ -121,6 +123,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           rowAnchors.push(t);
         }
       }
+      maxRowRank = Math.max(0, rowAnchors.length - 1);
 
       for (const item of collected) {
         const { rect, key, isCircle, isBar } = item;
@@ -270,9 +273,44 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     const getSurfaceOpacity = (s: SurfaceTracker): number => {
       if (s.isBar) return 0.78 * s.opacity;
-      const levels = [0.82, 0.6, 0.44, 0.32];
-      const base = levels[Math.min(levels.length - 1, s.rowRank)] ?? 0.32;
-      return base * s.opacity;
+      // Smooth degradation from 80% on top row down to 0% on the last row
+      const factor = maxRowRank > 0 ? Math.max(0, 1 - s.rowRank / maxRowRank) : 1;
+      return 0.8 * factor * s.opacity;
+    };
+
+    const drawCornerFrost = (s: SurfaceTracker, baseAlpha: number, totalSnow: number) => {
+      if (s.isBar || s.isCircle || baseAlpha <= 0.04 || totalSnow < 1.2) return;
+      const frostAlpha = Math.min(0.32, (totalSnow / 24) * baseAlpha);
+      if (frostAlpha <= 0.02) return;
+
+      const r = 28;
+      // Left-top corner crystalline frost glow + micro ice lines
+      const gL = ctx.createRadialGradient(s.left + 4, s.top + 4, 1, s.left + 4, s.top + 4, r);
+      gL.addColorStop(0, `rgba(226, 240, 255, ${frostAlpha.toFixed(2)})`);
+      gL.addColorStop(1, 'rgba(226, 240, 255, 0)');
+      ctx.fillStyle = gL;
+      ctx.fillRect(s.left, s.top, r, r);
+
+      // Right-top corner crystalline frost glow + micro ice lines
+      const rx = s.left + s.width;
+      const gR = ctx.createRadialGradient(rx - 4, s.top + 4, 1, rx - 4, s.top + 4, r);
+      gR.addColorStop(0, `rgba(226, 240, 255, ${frostAlpha.toFixed(2)})`);
+      gR.addColorStop(1, 'rgba(226, 240, 255, 0)');
+      ctx.fillStyle = gR;
+      ctx.fillRect(rx - r, s.top, r, r);
+
+      ctx.strokeStyle = `rgba(235, 245, 255, ${(frostAlpha * 0.75).toFixed(2)})`;
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(s.left + 4, s.top + 2);
+      ctx.lineTo(s.left + 13, s.top + 10);
+      ctx.moveTo(s.left + 10, s.top + 2);
+      ctx.lineTo(s.left + 4, s.top + 12);
+      ctx.moveTo(rx - 4, s.top + 2);
+      ctx.lineTo(rx - 13, s.top + 10);
+      ctx.moveTo(rx - 10, s.top + 2);
+      ctx.lineTo(rx - 4, s.top + 12);
+      ctx.stroke();
     };
 
     const tick = (now: number) => {
@@ -316,6 +354,11 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         if (!hasAny) continue;
 
         const baseAlpha = getSurfaceOpacity(s);
+        if (baseAlpha <= 0.01) continue;
+
+        let totalSnow = 0;
+        for (let k = 0; k < bins.length; k++) totalSnow += bins[k];
+        drawCornerFrost(s, baseAlpha, totalSnow);
 
         // Draw each soft drift patch; bridge tiny gaps (<= 3 bins) smoothly, never long lines
         let i = 0;
@@ -369,9 +412,9 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           }
 
           if (topPts.length >= 3) {
-            // Gradually fade in new micro-mounds so they appear softly instead of as a hard line
-            const growthFactor = Math.min(1, peakInSeg / 1.4);
-            const patchAlpha = baseAlpha * (0.45 + 0.55 * growthFactor);
+            // Smooth gradual fade-in as snow builds up (never snaps into a hard line on first flake)
+            const growthFactor = Math.min(1, peakInSeg / 2.2);
+            const patchAlpha = baseAlpha * (0.18 + 0.82 * growthFactor);
 
             ctx.beginPath();
             ctx.moveTo(botPts[0][0], botPts[0][1]);
@@ -453,7 +496,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
               f.y = surfY + 1.5;
               f.vx = dir * 0.6;
             } else {
-              const add = 0.38 + f.r * 0.26;
+              const add = 0.22 + f.r * 0.16;
               const weights = [0.12, 0.28, 0.52, 0.8, 1.0, 0.8, 0.52, 0.28, 0.12];
               for (let offset = -4; offset <= 4; offset++) {
                 const idx = binIdx + offset;
