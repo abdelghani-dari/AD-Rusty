@@ -162,7 +162,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     pinConfigured: true,
   };
 
-  const [openCategory, setOpenCategory] = useState<SettingsCategoryId | null>('appearance');
+  const [openCategory, setOpenCategory] = useState<SettingsCategoryId | null>(null);
   const [showPin, setShowPin] = useState(true);
   const [pinDraft, setPinDraft] = useState('');
   const [copiedPin, setCopiedPin] = useState(false);

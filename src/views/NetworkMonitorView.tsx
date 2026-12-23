@@ -3,18 +3,22 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  Check,
+  ChevronRight,
   Globe,
   Laptop,
   RefreshCw,
   Router,
-  ShieldAlert,
   ShieldCheck,
   Smartphone,
   Wifi,
+  X,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner } from '../components/CustomIcons';
+import { ActionSheet } from '../components/ActionSheet';
+import { useBackHandler } from '../hooks/useBackStack';
 
 interface NetworkDevice {
   ip: string;
@@ -43,6 +47,7 @@ interface IspInfo {
 type SpeedPhase = 'idle' | 'ping' | 'download' | 'upload' | 'done';
 
 const TRUSTED_MACS_KEY = 'ad_rusty_trusted_macs_v1';
+const DEVICE_NAMES_KEY = 'ad_rusty_device_names_v1';
 const GAUGE_TICKS = [0, 5, 10, 50, 100, 250, 500, 750, 1000];
 
 const OUI_VENDORS: Record<string, string> = {
@@ -108,7 +113,7 @@ function lookupVendor(mac: string, isGateway?: boolean): string {
   if (OUI_VENDORS[prefix]) return OUI_VENDORS[prefix];
   const secondHex = norm.charAt(1);
   if (secondHex === '2' || secondHex === '6' || secondHex === 'A' || secondHex === 'E') {
-    return 'Private / Randomized MAC';
+    return 'Private MAC';
   }
   return 'Network Device';
 }
@@ -137,6 +142,16 @@ function loadTrustedMacs(): Set<string> {
   }
 }
 
+function loadDeviceNames(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(DEVICE_NAMES_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
 export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ session }) => {
   const apiBase = session.serverOrigin || '';
 
@@ -149,7 +164,12 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   });
   const [scanning, setScanning] = useState(false);
   const [trustedMacs, setTrustedMacs] = useState<Set<string>>(() => loadTrustedMacs());
+  const [deviceNames, setDeviceNames] = useState<Record<string, string>>(() => loadDeviceNames());
   const [isp, setIsp] = useState<IspInfo | null>(null);
+
+  const [selectedDevice, setSelectedDevice] = useState<NetworkDevice | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [networkInfoOpen, setNetworkInfoOpen] = useState(false);
 
   const [speedPhase, setSpeedPhase] = useState<SpeedPhase>('idle');
   const [liveMbps, setLiveMbps] = useState(0);
@@ -158,8 +178,10 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   const [pingIdle, setPingIdle] = useState<number | null>(null);
   const [pingDown, setPingDown] = useState<number | null>(null);
   const [pingUp, setPingUp] = useState<number | null>(null);
-  const [testMode, setTestMode] = useState<'internet' | 'lan'>('internet');
   const abortRef = useRef<AbortController | null>(null);
+
+  useBackHandler(Boolean(selectedDevice), () => setSelectedDevice(null));
+  useBackHandler(networkInfoOpen, () => setNetworkInfoOpen(false));
 
   const runWifiScan = useCallback(async () => {
     setScanning(true);
@@ -168,7 +190,6 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
       if (res.ok) {
         const data = (await res.json()) as NetworkScanResult;
         const devs = Array.isArray(data.devices) ? data.devices : [];
-        // Auto-trust PC itself and Gateway on first scan
         setTrustedMacs((prev) => {
           const next = new Set(prev);
           let changed = false;
@@ -200,7 +221,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         });
       }
     } catch {
-      // Ignore transient errors
+      // Ignore
     } finally {
       setScanning(false);
     }
@@ -224,6 +245,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   }, [runWifiScan]);
 
   const toggleTrust = (mac: string) => {
+    if (!mac) return;
     setTrustedMacs((prev) => {
       const next = new Set(prev);
       if (next.has(mac)) next.delete(mac);
@@ -235,6 +257,30 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
       }
       return next;
     });
+  };
+
+  const saveDeviceName = (mac: string, name: string) => {
+    if (!mac) return;
+    const clean = name.trim();
+    setDeviceNames((prev) => {
+      const next = { ...prev };
+      if (clean) next[mac] = clean;
+      else delete next[mac];
+      try {
+        localStorage.setItem(DEVICE_NAMES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  };
+
+  const getDeviceDisplayName = (dev: NetworkDevice): string => {
+    if (dev.mac && deviceNames[dev.mac]) return deviceNames[dev.mac];
+    if (dev.isSelf) return 'This PC';
+    if (dev.isGateway) return 'Wi-Fi Router';
+    if (dev.hostname && dev.hostname.trim()) return dev.hostname.replace(/\.local$/i, '');
+    return dev.ip;
   };
 
   const runSpeedTest = async () => {
@@ -255,7 +301,6 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
     setLiveMbps(0);
 
     try {
-      // 1. Measure Idle Ping
       setSpeedPhase('ping');
       let useInternet = true;
       const samples: number[] = [];
@@ -273,16 +318,13 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         }
       }
       if (!useInternet) {
-        setTestMode('lan');
         const t0 = performance.now();
         await fetch(`${apiBase}/api/host/info`, { cache: 'no-store', signal: ac.signal });
         setPingIdle(Math.max(1, Math.round(performance.now() - t0)));
       } else {
-        setTestMode('internet');
         setPingIdle(Math.max(1, Math.min(...samples)));
       }
 
-      // 2. Measure Download Speed (streaming progress)
       setSpeedPhase('download');
       const dlUrl = useInternet
         ? `https://speed.cloudflare.com/__down?bytes=16000000&r=${Math.random()}`
@@ -310,7 +352,6 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         setDownloadMbps(curMbps);
       }
 
-      // Measure loaded download ping
       if (useInternet) {
         const pt0 = performance.now();
         await fetch(`https://speed.cloudflare.com/__down?bytes=0&r=${Math.random()}`, {
@@ -320,7 +361,6 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         setPingDown(Math.max(1, Math.round(performance.now() - pt0)));
       }
 
-      // 3. Measure Upload Speed
       setSpeedPhase('upload');
       setLiveMbps(0);
       const upBytes = useInternet ? 4 * 1024 * 1024 : 2 * 1024 * 1024;
@@ -361,24 +401,119 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   const needleAngle = startAngle + progress * sweepAngle;
   const arcLen = 2 * Math.PI * 102 * (sweepAngle / 360);
   const dashOffset = arcLen * (1 - progress);
+  const running = speedPhase !== 'idle' && speedPhase !== 'done';
 
   const unknownCount = useMemo(
     () => scan.devices.filter((d) => !d.isSelf && !d.isGateway && !trustedMacs.has(d.mac)).length,
     [scan.devices, trustedMacs]
   );
 
-  const running = speedPhase !== 'idle' && speedPhase !== 'done';
+  // Build subtle tick lines: major ticks at labeled numbers + minor ticks between them
+  const subDivisions = (GAUGE_TICKS.length - 1) * 4;
+
+  const deviceModalContent = selectedDevice ? (
+    <div className="space-y-4">
+      <div className="space-y-1.5">
+        <label className="text-[11px] font-medium text-[var(--text-muted)]">Device Name</label>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={renameDraft}
+            onChange={(e) => setRenameDraft(e.target.value)}
+            placeholder={getDeviceDisplayName(selectedDevice)}
+            className="flex-1 h-10 px-3 rounded-xl bg-[var(--bg-input)] text-sm text-[var(--text-primary)] outline-none focus:bg-[#EA580C]/15"
+          />
+          <RustButton
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              saveDeviceName(selectedDevice.mac, renameDraft);
+              setSelectedDevice(null);
+            }}
+          >
+            Save
+          </RustButton>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2.5 text-xs">
+        <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+          <span className="text-[10.5px] text-[var(--text-muted)]">IP Address</span>
+          <p className="font-mono font-semibold truncate">{selectedDevice.ip}</p>
+        </div>
+        <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+          <span className="text-[10.5px] text-[var(--text-muted)]">MAC Address</span>
+          <p className="font-mono font-semibold truncate">{selectedDevice.mac || '—'}</p>
+        </div>
+        <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+          <span className="text-[10.5px] text-[var(--text-muted)]">Brand / Vendor</span>
+          <p className="font-semibold truncate">
+            {lookupVendor(selectedDevice.mac, selectedDevice.isGateway)}
+          </p>
+        </div>
+        <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+          <span className="text-[10.5px] text-[var(--text-muted)]">Hostname</span>
+          <p className="font-semibold truncate">{selectedDevice.hostname || 'Unknown'}</p>
+        </div>
+      </div>
+
+      {!selectedDevice.isSelf && !selectedDevice.isGateway && selectedDevice.mac && (
+        <button
+          type="button"
+          onClick={() => toggleTrust(selectedDevice.mac)}
+          className="w-full h-10 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold flex items-center justify-center gap-2 transition-all"
+        >
+          <ShieldCheck
+            className={`w-4 h-4 ${
+              trustedMacs.has(selectedDevice.mac) ? 'text-emerald-400' : 'text-[#FF9442]'
+            }`}
+          />
+          {trustedMacs.has(selectedDevice.mac) ? 'Trusted Device (Tap to Untrust)' : 'Mark as Trusted'}
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  const networkInfoContent = (
+    <div className="grid grid-cols-2 gap-2.5 text-xs">
+      <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+        <span className="text-[10.5px] text-[var(--text-muted)]">ISP</span>
+        <p className="font-semibold truncate">{isp?.isp || 'Local Network'}</p>
+      </div>
+      <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+        <span className="text-[10.5px] text-[var(--text-muted)]">Public IP</span>
+        <p className="font-mono font-semibold truncate">{isp?.ip || '—'}</p>
+      </div>
+      <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+        <span className="text-[10.5px] text-[var(--text-muted)]">Wi-Fi Network</span>
+        <p className="font-semibold truncate">{scan.ssid || scan.interfaceName || 'LAN'}</p>
+      </div>
+      <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+        <span className="text-[10.5px] text-[var(--text-muted)]">Location</span>
+        <p className="font-semibold truncate">
+          {isp?.city ? `${isp.city}, ${isp.country}` : 'Local'}
+        </p>
+      </div>
+      <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+        <span className="text-[10.5px] text-[var(--text-muted)]">PC Local IP</span>
+        <p className="font-mono font-semibold truncate">{scan.localIp || '—'}</p>
+      </div>
+      <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+        <span className="text-[10.5px] text-[var(--text-muted)]">Router Gateway</span>
+        <p className="font-mono font-semibold truncate">{scan.gatewayIp || '—'}</p>
+      </div>
+    </div>
+  );
 
   return (
-    <div className="max-w-3xl mx-auto space-y-4 pb-6">
-      {/* Minimalist Orange Speed Test Gauge Card */}
+    <div className="max-w-3xl mx-auto space-y-5 pb-6">
+      {/* Minimalist Speed Test Card */}
       <div className="rounded-[22px] surface-card p-5 space-y-4">
-        {/* Top Download / Upload Row */}
-        <div className="grid grid-cols-2 gap-4 text-center border-b border-[var(--border-hairline)] pb-3.5">
+        <div className="grid grid-cols-2 gap-4 text-center pb-3 border-b border-white/[0.04]">
           <div className="space-y-0.5">
             <div className="flex items-center justify-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--text-secondary)]">
               <ArrowDown className="w-3.5 h-3.5 text-[#FF9442]" />
-              Download <span className="opacity-60">Mbps</span>
+              Download <span className="opacity-55">Mbps</span>
             </div>
             <p className="font-display text-2xl font-bold tabular-nums">
               {downloadMbps !== null ? downloadMbps.toFixed(2) : '— —'}
@@ -387,7 +522,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
           <div className="space-y-0.5">
             <div className="flex items-center justify-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--text-secondary)]">
               <ArrowUp className="w-3.5 h-3.5 text-[#EA580C]" />
-              Upload <span className="opacity-60">Mbps</span>
+              Upload <span className="opacity-55">Mbps</span>
             </div>
             <p className="font-display text-2xl font-bold tabular-nums">
               {uploadMbps !== null ? uploadMbps.toFixed(2) : '— —'}
@@ -395,11 +530,10 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
           </div>
         </div>
 
-        {/* Ping Row */}
         <div className="flex flex-wrap items-center justify-center gap-5 text-xs text-[var(--text-secondary)]">
-          <span className="font-medium">Ping ms</span>
+          <span className="font-medium opacity-75">Ping ms</span>
           <span className="flex items-center gap-1.5 tabular-nums">
-            <span className="w-2 h-2 rounded-full bg-[#F59E0B]" />
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80" />
             {pingIdle ?? '—'}
           </span>
           <span className="flex items-center gap-1.5 tabular-nums">
@@ -412,14 +546,15 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
           </span>
         </div>
 
-        {/* SVG Semicircular Orange Speedometer Gauge */}
+        {/* SVG Semicircular Speedometer Gauge */}
         <div className="relative flex flex-col items-center justify-center pt-1">
           <svg viewBox="0 0 260 215" className="w-[250px] sm:w-[275px] overflow-visible">
             <defs>
+              {/* Darker orange at start -> lighter warm orange at progressing head */}
               <linearGradient id="speed-orange-grad" x1="0%" y1="100%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#FF9442" />
-                <stop offset="55%" stopColor="#EA580C" />
-                <stop offset="100%" stopColor="#F97316" />
+                <stop offset="0%" stopColor="#9A3412" />
+                <stop offset="50%" stopColor="#EA580C" />
+                <stop offset="100%" stopColor="#FF9A52" />
               </linearGradient>
             </defs>
 
@@ -430,8 +565,8 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               r="102"
               fill="none"
               stroke="currentColor"
-              strokeOpacity="0.1"
-              strokeWidth="18"
+              strokeOpacity="0.09"
+              strokeWidth="17"
               strokeLinecap="round"
               strokeDasharray={`${arcLen} 999`}
               transform="rotate(145 130 125)"
@@ -444,7 +579,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               r="102"
               fill="none"
               stroke="url(#speed-orange-grad)"
-              strokeWidth="18"
+              strokeWidth="17"
               strokeLinecap="round"
               strokeDasharray={`${arcLen} 999`}
               strokeDashoffset={dashOffset}
@@ -452,12 +587,34 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               style={{ transition: 'stroke-dashoffset 140ms ease-out' }}
             />
 
+            {/* Subtle Clock-style Radial Divider Ticks (barely visible) */}
+            {Array.from({ length: subDivisions + 1 }).map((_, idx) => {
+              const isMajor = idx % 4 === 0;
+              const frac = idx / subDivisions;
+              const ang = ((startAngle + frac * sweepAngle) * Math.PI) / 180;
+              const rOuter = 90;
+              const rInner = isMajor ? 83 : 86;
+              return (
+                <line
+                  key={idx}
+                  x1={130 + Math.cos(ang) * rInner}
+                  y1={125 + Math.sin(ang) * rInner}
+                  x2={130 + Math.cos(ang) * rOuter}
+                  y2={125 + Math.sin(ang) * rOuter}
+                  stroke="currentColor"
+                  strokeOpacity={isMajor ? 0.22 : 0.1}
+                  strokeWidth={isMajor ? 1.4 : 1}
+                  strokeLinecap="round"
+                />
+              );
+            })}
+
             {/* Scale Tick Labels */}
             {GAUGE_TICKS.map((tick, idx) => {
               const frac = idx / (GAUGE_TICKS.length - 1);
               const ang = ((startAngle + frac * sweepAngle) * Math.PI) / 180;
-              const tx = 130 + Math.cos(ang) * 76;
-              const ty = 125 + Math.sin(ang) * 76;
+              const tx = 130 + Math.cos(ang) * 72;
+              const ty = 125 + Math.sin(ang) * 72;
               return (
                 <text
                   key={tick}
@@ -465,21 +622,24 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                   y={ty}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  className="fill-current opacity-55 text-[10px] font-semibold"
+                  className="fill-current opacity-50 text-[9.5px] font-semibold"
                 >
                   {tick}
                 </text>
               );
             })}
 
-            {/* Needle (lower opacity for clean minimal feel) */}
+            {/* Needle: theme color when idle, orange only while scanning */}
             <g
               transform={`rotate(${needleAngle + 90} 130 125)`}
               style={{ transition: 'transform 140ms ease-out' }}
-              opacity="0.68"
+              opacity={running ? 0.78 : 0.42}
             >
-              <polygon points="127,125 133,125 130,48" fill="url(#speed-orange-grad)" />
-              <circle cx="130" cy="125" r="7" fill="#EA580C" />
+              <polygon
+                points="127.5,125 132.5,125 130,50"
+                fill={running ? 'url(#speed-orange-grad)' : 'currentColor'}
+              />
+              <circle cx="130" cy="125" r="6.5" fill={running ? '#EA580C' : 'currentColor'} />
             </g>
 
             {/* Live Mbps Readout */}
@@ -495,155 +655,210 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               x="130"
               y="188"
               textAnchor="middle"
-              className="fill-current opacity-65 text-[12px] font-medium"
+              className="fill-current opacity-60 text-[12px] font-medium"
             >
               {speedPhase === 'upload' ? '↑ Mbps' : '↓ Mbps'}
             </text>
           </svg>
 
-          <div className="mt-2 flex items-center gap-3">
+          <div className="mt-2">
             <RustButton variant="primary" size="md" onClick={() => void runSpeedTest()}>
               {running ? (
-                <ArcSpinner className="w-4 h-4 opacity-70" />
+                <ArcSpinner className="w-4 h-4 opacity-80" />
               ) : (
                 <Activity className="w-4 h-4" />
               )}
-              {running ? 'Testing...' : speedPhase === 'done' ? 'Test Again' : 'Start Speed Test'}
+              Start Speed Test
             </RustButton>
-            {testMode === 'lan' && speedPhase !== 'idle' && (
-              <span className="text-[11px] text-[var(--text-muted)]">LAN Throughput Mode</span>
-            )}
           </div>
         </div>
 
-        {/* Bottom ISP & Local Wi-Fi Info */}
-        <div className="pt-3 border-t border-[var(--border-hairline)] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[#EA580C]/14 text-[#FF9442] flex items-center justify-center shrink-0">
-              <Globe className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <p className="font-semibold truncate">{isp?.isp || 'Local Network'}</p>
-              <p className="text-[11px] text-[var(--text-muted)] font-mono truncate">
-                {isp ? `${isp.ip}${isp.city ? ` · ${isp.city}` : ''}` : scan.localIp || 'Connected'}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-white/[0.06] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+        {/* Minimalist Clickable Network Info Bar */}
+        <button
+          type="button"
+          onClick={() => setNetworkInfoOpen(true)}
+          className="w-full pt-3 border-t border-white/[0.04] flex items-center justify-between gap-3 text-left group"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-white/[0.05] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
               <Wifi className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <p className="font-semibold truncate">{scan.ssid || scan.interfaceName || 'Wi-Fi LAN'}</p>
-              <p className="text-[11px] text-[var(--text-muted)] font-mono truncate">
-                PC {scan.localIp || '—'} · Router {scan.gatewayIp || '—'}
+              <p className="text-xs font-semibold truncate">
+                {scan.ssid || 'Wi-Fi'} · {isp?.isp || 'Local Network'}
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)] truncate">
+                {isp?.city ? `${isp.city} · ` : ''}Tap for network details
               </p>
             </div>
           </div>
-        </div>
+          <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--text-primary)] shrink-0 transition-colors" />
+        </button>
       </div>
 
-      {/* Connected Devices on My Wi-Fi (NetCut / ElmoCut Monitor Style) */}
-      <div className="rounded-[22px] surface-card p-5 space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="font-display text-[15px] font-semibold flex items-center gap-2">
-              My Wi-Fi Devices
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white/[0.08]">
-                {scan.devices.length}
+      {/* Connected Devices — Clean Minimalist Cards (No outer container background) */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-3 px-1">
+          <div className="flex items-center gap-2.5">
+            <h2 className="font-display text-[15px] font-semibold">Wi-Fi Devices</h2>
+            <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
+              {scan.devices.length}
+            </span>
+            {unknownCount > 0 && (
+              <span className="text-[11px] font-medium text-[#FF9442]">
+                · {unknownCount} new
               </span>
-              {unknownCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#EA580C]/20 text-[#FF9442] flex items-center gap-1">
-                  <ShieldAlert className="w-3 h-3" />
-                  {unknownCount} New
-                </span>
-              )}
-            </h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              Monitor every device connected to your Wi-Fi and spot unknown connections
-            </p>
+            )}
           </div>
-          <RustButton
-            variant="secondary"
-            size="sm"
-            loading={scanning}
+          <button
+            type="button"
             onClick={() => void runWifiScan()}
+            aria-label="Scan Wi-Fi"
+            className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-secondary)] flex items-center justify-center transition-all"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
-            Scan
-          </RustButton>
+            <RefreshCw className={`w-4 h-4 ${scanning ? 'animate-spin opacity-75' : ''}`} />
+          </button>
         </div>
 
         {scan.devices.length === 0 ? (
           <div className="py-8 text-center text-xs text-[var(--text-muted)]">
-            {scanning ? 'Scanning your Wi-Fi subnet...' : 'Tap Scan to list devices on your Wi-Fi'}
+            {scanning ? 'Scanning Wi-Fi...' : 'No devices found yet'}
           </div>
         ) : (
           <div className="space-y-2">
             {scan.devices.map((dev) => {
               const trusted = dev.isSelf || dev.isGateway || trustedMacs.has(dev.mac);
-              const vendor = lookupVendor(dev.mac, dev.isGateway);
-              const Icon = dev.isGateway
-                ? Router
-                : dev.isSelf
-                  ? Laptop
-                  : Smartphone;
+              const displayName = getDeviceDisplayName(dev);
+              const Icon = dev.isGateway ? Router : dev.isSelf ? Laptop : Smartphone;
               return (
                 <div
                   key={`${dev.ip}-${dev.mac}`}
-                  className="rounded-[15px] bg-[var(--bg-subtle)] px-3.5 py-3 flex items-center justify-between gap-3"
+                  onClick={() => {
+                    setSelectedDevice(dev);
+                    setRenameDraft(deviceNames[dev.mac] || '');
+                  }}
+                  className="w-full rounded-[16px] surface-card px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer hover:brightness-105 active:scale-[0.995] transition-all"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                         trusted
-                          ? 'bg-emerald-500/15 text-emerald-400'
-                          : 'bg-[#EA580C]/18 text-[#FF9442]'
+                          ? 'bg-emerald-500/12 text-emerald-400'
+                          : 'bg-[#EA580C]/14 text-[#FF9442]'
                       }`}
                     >
                       <Icon className="w-4 h-4" />
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="text-xs font-semibold truncate">
-                          {dev.isSelf
-                            ? 'This PC'
-                            : dev.isGateway
-                              ? 'Wi-Fi Router'
-                              : dev.hostname || vendor}
-                        </p>
-                        {!trusted && (
-                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[#EA580C]/20 text-[#FF9442]">
-                            Unknown
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-[var(--text-muted)] font-mono truncate">
-                        {dev.ip} · {dev.mac} · {vendor}
-                      </p>
-                    </div>
+                    <p className="text-[13.5px] font-semibold truncate">{displayName}</p>
                   </div>
 
-                  {!dev.isSelf && !dev.isGateway && (
-                    <button
-                      type="button"
-                      onClick={() => toggleTrust(dev.mac)}
-                      className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors ${
-                        trusted
-                          ? 'bg-emerald-500/12 text-emerald-400 hover:bg-emerald-500/20'
-                          : 'bg-[#EA580C]/18 text-[#FF9442] hover:bg-[#EA580C]/28'
-                      }`}
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      {trusted ? 'Trusted' : 'Trust'}
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {!dev.isSelf && !dev.isGateway && dev.mac && (
+                      <button
+                        type="button"
+                        aria-label={trusted ? 'Trusted device' : 'Trust device'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleTrust(dev.mac);
+                        }}
+                        className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
+                          trusted
+                            ? 'text-emerald-400 hover:bg-emerald-500/10'
+                            : 'text-[#FF9442] hover:bg-[#EA580C]/12'
+                        }`}
+                      >
+                        {trusted ? (
+                          <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                        ) : (
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
+                    <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
+                  </div>
                 </div>
               );
             })}
           </div>
         )}
       </div>
+
+      {/* Mobile Bottom Sheet / Desktop Modal for Device Rename & Info */}
+      {selectedDevice && (
+        <>
+          <div className="md:hidden">
+            <ActionSheet
+              open={Boolean(selectedDevice)}
+              onClose={() => setSelectedDevice(null)}
+              title={getDeviceDisplayName(selectedDevice)}
+            >
+              {deviceModalContent}
+            </ActionSheet>
+          </div>
+          <div
+            onClick={() => setSelectedDevice(null)}
+            className="hidden md:flex fixed inset-0 z-50 bg-black/60 backdrop-blur-sm items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-[22px] surface-elevated p-5 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-[15px] font-semibold">
+                  {getDeviceDisplayName(selectedDevice)}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDevice(null)}
+                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {deviceModalContent}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Mobile Bottom Sheet / Desktop Modal for Network Details */}
+      {networkInfoOpen && (
+        <>
+          <div className="md:hidden">
+            <ActionSheet
+              open={networkInfoOpen}
+              onClose={() => setNetworkInfoOpen(false)}
+              title="Network Details"
+            >
+              {networkInfoContent}
+            </ActionSheet>
+          </div>
+          <div
+            onClick={() => setNetworkInfoOpen(false)}
+            className="hidden md:flex fixed inset-0 z-50 bg-black/60 backdrop-blur-sm items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-[22px] surface-elevated p-5 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-[15px] font-semibold flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-[#FF9442]" />
+                  Network Details
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setNetworkInfoOpen(false)}
+                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {networkInfoContent}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 };

@@ -267,7 +267,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
         key="tool-settings-unpaired"
         className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
       >
-        <header className="shrink-0 z-30 mobile-status-safe-top app-header border-b no-mobile-select">
+        <header className="shrink-0 z-30 mobile-status-safe-top app-header no-mobile-select">
           <div className="h-[52px] px-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <button
@@ -614,7 +614,7 @@ const PairedMobileWorkspaceInner: React.FC<
         key={`tool-${activeTool}`}
         className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
       >
-        <header className="shrink-0 z-30 mobile-status-safe-top app-header border-b no-mobile-select">
+        <header className="shrink-0 z-30 mobile-status-safe-top app-header no-mobile-select">
           <div className="h-[52px] px-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <button
@@ -1068,13 +1068,46 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     }
 
     clearLongPress();
+    const cardEl = e.currentTarget;
+    const rect = cardEl.getBoundingClientRect();
+    const grabOffsetX = e.clientX - rect.left;
+    const grabOffsetY = e.clientY - rect.top;
+    const pointerId = e.pointerId;
     longPressOriginRef.current = { x: e.clientX, y: e.clientY };
     longPressRef.current = window.setTimeout(() => {
       if (navigator.vibrate) navigator.vibrate(14);
       setEditMode(true);
       setSelectedEditId(toolId);
+      const origin = longPressOriginRef.current;
+      dragSessionRef.current = {
+        id: toolId,
+        pointerId,
+        grabOffsetX,
+        grabOffsetY,
+        lastPointerX: origin?.x ?? rect.left + grabOffsetX,
+        lastPointerY: origin?.y ?? rect.top + grabOffsetY,
+        lastSwapAt: 0,
+        moved: false,
+      };
+      setDraggingId(toolId);
+      setDragDelta({ x: 0, y: 0 });
+      setDropTargetId(null);
+      if (homeViewMode === 'bento' && bentoGridRef.current) {
+        const gridRect = bentoGridRef.current.getBoundingClientRect();
+        setBentoDragPos({
+          left: rect.left - gridRect.left,
+          top: rect.top - gridRect.top,
+        });
+      } else {
+        setBentoDragPos(null);
+      }
+      try {
+        cardEl.setPointerCapture(pointerId);
+      } catch {
+        // Ignore
+      }
       longPressRef.current = null;
-    }, 420);
+    }, 380);
   };
 
   const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1087,7 +1120,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     }
 
     const drag = dragSessionRef.current;
-    if (editMode && drag && drag.pointerId === e.pointerId) {
+    if (drag && drag.pointerId === e.pointerId) {
       drag.lastPointerX = e.clientX;
       drag.lastPointerY = e.clientY;
 

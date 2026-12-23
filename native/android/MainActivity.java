@@ -2,16 +2,36 @@ package com.adrusty.companion;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.util.Base64;
+import android.util.DisplayMetrics;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebSettings;
@@ -42,10 +62,47 @@ public class MainActivity extends BridgeActivity {
     private static final int REQ_WEBVIEW_PERMISSIONS = 4102;
     private static final int REQ_JS_PERMISSIONS = 4103;
     private static final int REQ_PICK_FOLDER = 4105;
+    private static final int REQ_SCREEN_CAST = 4106;
     private static final String PREFS_NAME = "ad_rusty_perm_prefs";
 
     private PermissionRequest pendingWebViewRequest = null;
     private Uri sharedTreeUri = null;
+    private MediaProjection mediaProjection = null;
+    private VirtualDisplay virtualDisplay = null;
+    private ImageReader screenImageReader = null;
+    private HandlerThread screenCastThread = null;
+    private long lastScreenFrameMs = 0L;
+
+    public static class ScreenCastService extends Service {
+        @Override
+        public int onStartCommand(Intent intent, int flags, int startId) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel ch = new NotificationChannel(
+                    "ad_rusty_cast",
+                    "AD Rusty Screen Share",
+                    NotificationManager.IMPORTANCE_LOW
+                );
+                NotificationManager nm = getSystemService(NotificationManager.class);
+                if (nm != null) nm.createNotificationChannel(ch);
+                Notification notif = new Notification.Builder(this, "ad_rusty_cast")
+                    .setContentTitle("AD Rusty Screen Share")
+                    .setContentText("Sharing phone screen to your PC")
+                    .setSmallIcon(android.R.drawable.presence_video_online)
+                    .build();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(4106, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                } else {
+                    startForeground(4106, notif);
+                }
+            }
+            return START_NOT_STICKY;
+        }
+
+        @Override
+        public IBinder onBind(Intent intent) {
+            return null;
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -305,7 +362,122 @@ public class MainActivity extends BridgeActivity {
             } else {
                 notifyWebFolderPicked(false, "");
             }
+        } else if (requestCode == REQ_SCREEN_CAST) {
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                startMediaProjectionCapture(resultCode, data);
+            } else {
+                notifyScreenCastState(false);
+            }
         }
+    }
+
+    private void notifyScreenCastState(boolean active) {
+        runOnUiThread(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('ad-rusty-screen-cast-state',{detail:{active:" + active + "}}));",
+                    null
+                );
+            }
+        });
+    }
+
+    private void startMediaProjectionCapture(int resultCode, Intent data) {
+        try {
+            Intent svc = new Intent(this, ScreenCastService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svc);
+            } else {
+                startService(svc);
+            }
+            MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            if (mpm == null) {
+                notifyScreenCastState(false);
+                return;
+            }
+            mediaProjection = mpm.getMediaProjection(resultCode, data);
+            if (mediaProjection == null) {
+                notifyScreenCastState(false);
+                return;
+            }
+            DisplayMetrics dm = new DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+            int width = Math.min(540, Math.max(320, dm.widthPixels / 2));
+            int height = Math.max(480, (int) Math.round((double) width * dm.heightPixels / Math.max(1, dm.widthPixels)));
+            int density = dm.densityDpi;
+
+            screenCastThread = new HandlerThread("AdRustyScreenCast");
+            screenCastThread.start();
+            Handler handler = new Handler(screenCastThread.getLooper());
+
+            screenImageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+            screenImageReader.setOnImageAvailableListener(reader -> {
+                Image img = null;
+                try {
+                    img = reader.acquireLatestImage();
+                    if (img == null) return;
+                    long now = System.currentTimeMillis();
+                    if (now - lastScreenFrameMs < 75) return;
+                    lastScreenFrameMs = now;
+
+                    Image.Plane[] planes = img.getPlanes();
+                    if (planes.length == 0) return;
+                    java.nio.ByteBuffer buf = planes[0].getBuffer();
+                    int pixelStride = planes[0].getPixelStride();
+                    int rowStride = planes[0].getRowStride();
+                    int rowPadding = rowStride - pixelStride * width;
+                    Bitmap rawBmp = Bitmap.createBitmap(
+                        width + rowPadding / Math.max(1, pixelStride),
+                        height,
+                        Bitmap.Config.ARGB_8888
+                    );
+                    rawBmp.copyPixelsFromBuffer(buf);
+                    Bitmap cropped = Bitmap.createBitmap(rawBmp, 0, 0, width, height);
+                    rawBmp.recycle();
+
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    cropped.compress(Bitmap.CompressFormat.JPEG, 58, baos);
+                    cropped.recycle();
+                    String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                    final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-screen-frame',{detail:\"data:image/jpeg;base64," + b64 + "\"}));";
+                    runOnUiThread(() -> {
+                        if (getBridge() != null && getBridge().getWebView() != null) {
+                            getBridge().getWebView().evaluateJavascript(js, null);
+                        }
+                    });
+                } catch (Exception ignored) {
+                } finally {
+                    if (img != null) img.close();
+                }
+            }, handler);
+
+            virtualDisplay = mediaProjection.createVirtualDisplay(
+                "AdRustyMirror",
+                width,
+                height,
+                density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                screenImageReader.getSurface(),
+                null,
+                handler
+            );
+            notifyScreenCastState(true);
+        } catch (Exception e) {
+            stopMediaProjectionCapture();
+            notifyScreenCastState(false);
+        }
+    }
+
+    private void stopMediaProjectionCapture() {
+        try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Exception ignored) {}
+        virtualDisplay = null;
+        try { if (screenImageReader != null) screenImageReader.close(); } catch (Exception ignored) {}
+        screenImageReader = null;
+        try { if (mediaProjection != null) mediaProjection.stop(); } catch (Exception ignored) {}
+        mediaProjection = null;
+        try { if (screenCastThread != null) screenCastThread.quitSafely(); } catch (Exception ignored) {}
+        screenCastThread = null;
+        try { stopService(new Intent(this, ScreenCastService.class)); } catch (Exception ignored) {}
     }
 
     private String resolveTreeDisplayName(Uri treeUri) {
@@ -925,6 +1097,56 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception e) {
                 return "{\"ok\":false,\"error\":\"" + escapeJsString(e.getMessage()) + "\"}";
             }
+        }
+
+        @JavascriptInterface
+        public String readClipboardText() {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null || !cm.hasPrimaryClip()) return "";
+                ClipData clip = cm.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) return "";
+                CharSequence seq = clip.getItemAt(0).coerceToText(MainActivity.this);
+                return seq != null ? seq.toString() : "";
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean writeClipboardText(String text) {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null || text == null) return false;
+                cm.setPrimaryClip(ClipData.newPlainText("AD Rusty", text));
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void startScreenCast() {
+            runOnUiThread(() -> {
+                try {
+                    MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                    if (mpm != null) {
+                        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_SCREEN_CAST);
+                    } else {
+                        notifyScreenCastState(false);
+                    }
+                } catch (Exception e) {
+                    notifyScreenCastState(false);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopScreenCast() {
+            runOnUiThread(() -> {
+                stopMediaProjectionCapture();
+                notifyScreenCastState(false);
+            });
         }
     }
 }

@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { RustySessionApi } from './useRustySession';
 import type { PeerRole } from '../types/rusty';
+import { getAndroidNativeBridge } from '../lib/nativePermissions';
 
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
@@ -19,6 +20,7 @@ interface MirrorStreamContextValue {
   interactiveControl: boolean;
   tapDot: { x: number; y: number } | null;
   hasStream: boolean;
+  remoteFrameUrl: string;
   setMuted: React.Dispatch<React.SetStateAction<boolean>>;
   setVolume: (vol: number) => void;
   setRotation: React.Dispatch<React.SetStateAction<MirrorRotationAngle>>;
@@ -54,6 +56,7 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
 }) => {
   const [streaming, setStreaming] = useState(false);
   const [receiving, setReceiving] = useState(false);
+  const [remoteFrameUrl, setRemoteFrameUrl] = useState<string>('');
   const [muted, setMuted] = useState(false);
   const [volume, setVolumeState] = useState(1);
   const [rotation, setRotation] = useState<MirrorRotationAngle>(0);
@@ -149,6 +152,7 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     syncStreamToAllVideos(null);
+    setRemoteFrameUrl('');
     setStreaming(false);
     setReceiving(false);
   }, [syncStreamToAllVideos]);
@@ -185,6 +189,11 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
       try {
         if (signal.signalType === 'stop') {
           cleanup();
+          return;
+        }
+        if (signal.signalType === 'frame' && typeof (signal as { frame?: string }).frame === 'string') {
+          setReceiving(true);
+          setRemoteFrameUrl((signal as { frame?: string }).frame || '');
           return;
         }
         if (signal.signalType === 'offer' && signal.sdp) {
@@ -229,8 +238,42 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     });
   }, [session, selfRole, cleanup, syncStreamToAllVideos]);
 
+  useEffect(() => {
+    if (selfRole !== 'mobile') return;
+    const onFrame = (ev: Event) => {
+      const dataUrl = (ev as CustomEvent<string>).detail;
+      if (!dataUrl) return;
+      setRemoteFrameUrl(dataUrl);
+      session.sendWebRtcSignal({
+        channel: 'mirror',
+        signalType: 'frame',
+        frame: dataUrl,
+        senderRole: 'mobile',
+      } as unknown as Parameters<typeof session.sendWebRtcSignal>[0]);
+    };
+    const onCastState = (ev: Event) => {
+      const active = Boolean((ev as CustomEvent<{ active?: boolean }>).detail?.active);
+      setStreaming(active);
+      if (!active) {
+        setRemoteFrameUrl('');
+        session.sendWebRtcSignal({ channel: 'mirror', signalType: 'stop', senderRole: 'mobile' });
+      }
+    };
+    window.addEventListener('ad-rusty-screen-frame', onFrame);
+    window.addEventListener('ad-rusty-screen-cast-state', onCastState);
+    return () => {
+      window.removeEventListener('ad-rusty-screen-frame', onFrame);
+      window.removeEventListener('ad-rusty-screen-cast-state', onCastState);
+    };
+  }, [selfRole, session]);
+
   const startScreenShare = useCallback(async () => {
     cleanup();
+    const androidBridge = selfRole === 'mobile' ? getAndroidNativeBridge() : null;
+    if (androidBridge?.startScreenCast) {
+      androidBridge.startScreenCast();
+      return;
+    }
     if (!navigator.mediaDevices?.getDisplayMedia) {
       if (selfRole === 'mobile') {
         session.sendWebRtcSignal({
@@ -293,6 +336,9 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
   }, [cleanup, selfRole, session, syncStreamToAllVideos]);
 
   const stopMirror = useCallback(() => {
+    if (selfRole === 'mobile') {
+      getAndroidNativeBridge()?.stopScreenCast?.();
+    }
     session.sendWebRtcSignal({ channel: 'mirror', signalType: 'stop', senderRole: selfRole });
     cleanup();
   }, [cleanup, selfRole, session]);
@@ -363,7 +409,7 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     [session]
   );
 
-  const active = streaming || receiving;
+  const active = streaming || receiving || Boolean(remoteFrameUrl);
 
   return (
     <MirrorStreamContext.Provider
@@ -371,6 +417,7 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
         streaming,
         receiving,
         active,
+        remoteFrameUrl,
         muted,
         volume,
         rotation,

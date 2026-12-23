@@ -506,7 +506,7 @@ const DesktopWorkspaceInner: React.FC<{
         ) : (
           <>
             {/* Locked Non-Scrolling Header Inside Framed Box */}
-            <header className="shrink-0 z-30 h-[56px] px-6 app-header border-b flex items-center justify-between gap-4">
+            <header className="shrink-0 z-30 h-[56px] px-6 app-header flex items-center justify-between gap-4">
               <h1 className="font-display text-[15px] font-semibold tracking-tight truncate">
                 {ALL_TAB_LABELS[activeTab]}
               </h1>

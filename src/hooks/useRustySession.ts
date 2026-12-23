@@ -19,7 +19,7 @@ import {
   getStableDeviceUid,
   saveCustomDeviceName,
 } from '../lib/deviceInfo';
-import { sanitizeServerOrigin } from '../lib/nativePermissions';
+import { getAndroidNativeBridge, sanitizeServerOrigin } from '../lib/nativePermissions';
 import type {
   ActivityToast,
   AudioChannel,
@@ -231,6 +231,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const roomKeyRef = useRef<CryptoKey | null>(null);
   const pairIdRef = useRef<string>('');
   const pairKeyRef = useRef<CryptoKey | null>(null);
+  const devicePairKeyRef = useRef<CryptoKey | null>(null);
+  const devicePairScopeRef = useRef<string>('');
   const incomingBuffersRef = useRef<Map<string, IncomingChunkBuffer>>(new Map());
   const outgoingChunksRef = useRef<
     Map<string, { chunks: string[]; messageId: string; createdAt: number }>
@@ -302,14 +304,34 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   }, []);
 
   const getVaultScopeId = useCallback(
-    () => pairIdRef.current || roomId || undefined,
+    () => devicePairScopeRef.current || pairIdRef.current || roomId || undefined,
     [roomId]
+  );
+
+  const ensureDevicePairKey = useCallback(
+    async (peers?: Array<{ role: string; deviceUid?: string }>) => {
+      if (!peers || typeof crypto === 'undefined' || !crypto.subtle) return;
+      const pcUid = peers.find((p) => p.role === 'pc')?.deviceUid;
+      const mobUid = peers.find((p) => p.role === 'mobile')?.deviceUid;
+      if (!pcUid || !mobUid) return;
+      const scope = [pcUid, mobUid].sort().join('::');
+      if (devicePairScopeRef.current === scope && devicePairKeyRef.current) return;
+      try {
+        const key = await derivePairKey(`device-pair:${scope}`);
+        devicePairScopeRef.current = scope;
+        devicePairKeyRef.current = key;
+      } catch {
+        // Ignore
+      }
+    },
+    []
   );
 
   const getActiveCryptoKey = useCallback(async (): Promise<{
     key: CryptoKey | null;
     mode: 'ecdh' | 'room' | 'pair';
   }> => {
+    if (devicePairKeyRef.current) return { key: devicePairKeyRef.current, mode: 'pair' };
     if (pairKeyRef.current) return { key: pairKeyRef.current, mode: 'pair' };
     if (ecdhKeyRef.current) return { key: ecdhKeyRef.current, mode: 'ecdh' };
     if (roomKeyRef.current) return { key: roomKeyRef.current, mode: 'room' };
@@ -325,11 +347,11 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     async <T,>(envelope: EncryptedEnvelope): Promise<T | null> => {
       const candidates: Array<CryptoKey | null> = [];
       if (envelope.mode === 'pair') {
-        candidates.push(pairKeyRef.current, ecdhKeyRef.current, roomKeyRef.current);
+        candidates.push(devicePairKeyRef.current, pairKeyRef.current, ecdhKeyRef.current, roomKeyRef.current);
       } else if (envelope.mode === 'ecdh') {
-        candidates.push(ecdhKeyRef.current, pairKeyRef.current, roomKeyRef.current);
+        candidates.push(ecdhKeyRef.current, devicePairKeyRef.current, pairKeyRef.current, roomKeyRef.current);
       } else {
-        candidates.push(roomKeyRef.current, pairKeyRef.current, ecdhKeyRef.current);
+        candidates.push(roomKeyRef.current, devicePairKeyRef.current, pairKeyRef.current, ecdhKeyRef.current);
       }
       if (!roomKeyRef.current && roomId && token && typeof crypto !== 'undefined' && crypto.subtle) {
         try {
@@ -693,7 +715,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 if (snapshot.pairId) {
                   await ensurePairKey(snapshot.pairId);
                 }
-                const vaultScope = snapshot.pairId || snapshot.roomId || roomId;
+                await ensureDevicePairKey(snapshot.peers);
+                const vaultScope = devicePairScopeRef.current || snapshot.pairId || snapshot.roomId || roomId;
                 const localMsgs = await loadLocalMessages(vaultScope);
                 const decryptedRemote = await Promise.all(
                   snapshot.messages.map((m) => decryptMessageIfNeeded(m))
@@ -704,8 +727,14 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 }
                 for (const m of decryptedRemote) {
                   if (!localHiddenIdsRef.current.has(m.id)) {
+                    const existing = mergedMap.get(m.id);
+                    if (existing && m.text === 'Encrypted message' && existing.text && existing.text !== 'Encrypted message') {
+                      continue;
+                    }
                     mergedMap.set(m.id, m);
-                    void saveLocalMessage(m, vaultScope);
+                    if (m.text !== 'Encrypted message') {
+                      void saveLocalMessage(m, vaultScope);
+                    }
                   }
                 }
                 const mergedMessages = Array.from(mergedMap.values()).sort(
@@ -729,6 +758,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
               }
 
               case 'room:peers': {
+                void ensureDevicePairKey(msg.peers);
                 setState((prev) => (prev ? { ...prev, peers: msg.peers } : prev));
                 break;
               }
@@ -1041,6 +1071,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ text: latestText }),
                     }).catch(() => {});
+                  } else {
+                    getAndroidNativeBridge()?.writeClipboardText?.(latestText);
                   }
                   if (document.hasFocus()) {
                     void navigator.clipboard?.writeText(latestText).catch(() => {});
@@ -1050,11 +1082,14 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
               }
 
               case 'clipboard:request_sync': {
-                // Remote peer requested our live clipboard text — read & push if focused/permitted
+                // Remote peer requested our live clipboard text — use native Android bridge or browser API
                 if ((msg.actor || msg.requesterRole) !== role) {
                   void (async () => {
                     try {
-                      const text = await navigator.clipboard?.readText();
+                      const nativeClip = role === 'mobile' ? getAndroidNativeBridge()?.readClipboardText?.() : '';
+                      const text = nativeClip && nativeClip.trim()
+                        ? nativeClip
+                        : await navigator.clipboard?.readText();
                       const clean = (text || '').trim();
                       if (!clean) return;
                       const id = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1234,10 +1269,11 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           // Ignore
         }
         // On mobile with Live Sync enabled, auto-read clipboard when app returns to foreground
-        if (role === 'mobile' && navigator.clipboard?.readText) {
-          void navigator.clipboard
-            .readText()
-            .then(async (clipText) => {
+        if (role === 'mobile') {
+          void (async () => {
+            try {
+              const nativeClip = getAndroidNativeBridge()?.readClipboardText?.() || '';
+              const clipText = nativeClip.trim() ? nativeClip : await navigator.clipboard?.readText();
               const clean = (clipText || '').trim();
               if (!clean || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
               const id = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1253,8 +1289,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                   JSON.stringify({ type: 'clipboard:set', id, contentHash, text: clean })
                 );
               }
-            })
-            .catch(() => {});
+            } catch {
+              // Ignore
+            }
+          })();
         }
       } else if (!cur || cur.readyState === WebSocket.CLOSED) {
         if (reconnectTimerRef.current) {

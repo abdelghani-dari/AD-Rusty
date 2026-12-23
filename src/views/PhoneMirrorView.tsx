@@ -37,6 +37,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     streaming,
     receiving,
     active,
+    remoteFrameUrl,
     muted,
     volume,
     rotation,
@@ -265,18 +266,28 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           }}
           className="absolute inset-0 flex items-center justify-center"
         >
-          <video
-            ref={(el) => {
-              mainVideoElRef.current = el;
-              attachVideo(el);
-            }}
-            autoPlay
-            playsInline
-            muted={muted || streaming}
-            className={`w-full h-full ${
-              fillMode === 'cover' ? 'object-cover' : 'object-contain'
-            } bg-black ${active ? 'block' : 'hidden'}`}
-          />
+          {remoteFrameUrl ? (
+            <img
+              src={remoteFrameUrl}
+              alt="Live phone screen"
+              className={`w-full h-full ${
+                fillMode === 'cover' ? 'object-cover' : 'object-contain'
+              } bg-black`}
+            />
+          ) : (
+            <video
+              ref={(el) => {
+                mainVideoElRef.current = el;
+                attachVideo(el);
+              }}
+              autoPlay
+              playsInline
+              muted={muted || streaming}
+              className={`w-full h-full ${
+                fillMode === 'cover' ? 'object-cover' : 'object-contain'
+              } bg-black ${active ? 'block' : 'hidden'}`}
+            />
+          )}
         </div>
 
         {/* Live Status + Neutral Quick Overlays */}

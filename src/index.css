@@ -202,38 +202,36 @@
 /* Framed desktop workspace container matching sidebar vertical height */
 .desktop-workspace-box {
   background-color: var(--bg-canvas);
-  border: 1px solid var(--border-hairline);
-  box-shadow:
-    0 14px 32px -18px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-
-.desktop-workspace-box::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 24px;
-  right: 24px;
-  height: 2px;
-  border-radius: 9999px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.26) 28%,
-    rgba(255, 255, 255, 0.36) 50%,
-    rgba(255, 255, 255, 0.24) 72%,
-    transparent 100%
-  );
-  pointer-events: none;
-  z-index: 40;
+  border: 1px solid rgba(255, 255, 255, 0.045);
+  box-shadow: 0 12px 28px -18px rgba(0, 0, 0, 0.48);
 }
 
 [data-theme="light"] .desktop-workspace-box {
   background-color: #f8f9fb;
-  border: 1px solid rgba(15, 23, 42, 0.09);
-  box-shadow:
-    0 12px 32px -18px rgba(15, 23, 42, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(15, 23, 42, 0.065);
+  box-shadow: 0 10px 26px -18px rgba(15, 23, 42, 0.12);
+}
+
+/* Light-theme adaptation for Home Bento glass cards */
+[data-theme="light"] .glass-bento-card {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.94) 0%, rgba(241, 245, 249, 0.96) 100%) !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.07) !important;
+  box-shadow: 0 6px 20px -10px rgba(15, 23, 42, 0.12) !important;
+}
+[data-theme="light"] .glass-bento-card .glass-bento-overlay,
+[data-theme="light"] .glass-bento-card > div[class*="bg-gradient"] {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.72) 0%, rgba(248, 250, 252, 0.88) 100%) !important;
+}
+[data-theme="light"] .glass-bento-card > img {
+  opacity: 0.16 !important;
+}
+[data-theme="light"] .glass-bento-card .text-white {
+  color: #0f172a !important;
+}
+[data-theme="light"] .glass-bento-card .text-white\/60,
+[data-theme="light"] .glass-bento-card .text-zinc-300 {
+  color: #475569 !important;
 }
 
 /* Ultra-low-opacity ambient dark depth (barely perceptible, clean & refined) */
@@ -251,53 +249,22 @@
 
 /* Relative sleek dark desktop sidebar in both Dark and Light themes */
 .floating-sidebar {
-  background: linear-gradient(
-    165deg,
-    rgba(28, 22, 24, 0.96) 0%,
-    rgba(14, 15, 22, 0.98) 46%,
-    rgba(19, 15, 18, 0.98) 100%
-  );
+  background: linear-gradient(172deg, #12131a 0%, #0b0c11 65%, #0d0d13 100%);
   color: #f4f4f5;
-  border: 1px solid rgba(255, 255, 255, 0.095);
-  box-shadow:
-    0 14px 32px -16px rgba(0, 0, 0, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.048);
+  box-shadow: 0 12px 28px -16px rgba(0, 0, 0, 0.5);
   will-change: width;
 }
 
-.floating-sidebar::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 14px;
-  right: 14px;
-  height: 2px;
-  border-radius: 9999px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.42) 30%,
-    rgba(255, 255, 255, 0.58) 50%,
-    rgba(255, 255, 255, 0.38) 72%,
-    transparent 100%
-  );
-  pointer-events: none;
-  z-index: 20;
-}
-
 [data-theme="light"] .floating-sidebar {
-  background: linear-gradient(168deg, #191b24 0%, #111219 60%, #15141c 100%);
+  background: linear-gradient(172deg, #181a22 0%, #101118 65%, #13141c 100%);
   color: #f8fafc;
-  border: 1px solid rgba(15, 23, 42, 0.14);
-  box-shadow:
-    0 14px 32px -16px rgba(15, 23, 42, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow: 0 12px 28px -16px rgba(15, 23, 42, 0.22);
 }
 
 .floating-sidebar-glow {
-  background:
-    radial-gradient(circle at 22% 8%, rgba(234, 88, 12, 0.16) 0%, transparent 56%),
-    radial-gradient(circle at 82% 92%, rgba(255, 148, 66, 0.09) 0%, transparent 52%);
+  background: radial-gradient(circle at 22% 10%, rgba(234, 88, 12, 0.07) 0%, transparent 55%);
 }
 
 /* Subtle low-opacity processing shimmer overlay inside buttons (no text mutation) */

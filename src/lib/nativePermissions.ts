@@ -19,6 +19,10 @@ export interface AndroidNativeBridge {
   pickSharedFolder?: () => void;
   listSharedFolder?: (relPath: string) => string;
   readSharedFileBase64?: (relPath: string) => string;
+  readClipboardText?: () => string;
+  writeClipboardText?: (text: string) => boolean;
+  startScreenCast?: () => void;
+  stopScreenCast?: () => void;
 }
 
 const LAST_SERVER_ORIGIN_KEY = 'ad_rusty_last_server_origin_v1';

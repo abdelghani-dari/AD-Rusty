@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Lock,
+  Mic,
+  MicOff,
   Monitor,
   Pause,
   Play,
@@ -83,6 +85,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   const audio = session.state?.audio;
   const masterVolume = audio?.masterVolume ?? 50;
   const masterMuted = Boolean(audio?.masterMuted);
+  const micMuted = Boolean(audio?.micMuted);
   const brightness = audio?.brightness ?? 75;
 
   const customMacros = (session.state?.macros ?? []).filter((m) => {
@@ -378,6 +381,21 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             <VolumeX className="w-[18px] h-[18px]" strokeWidth={2} />
           ) : (
             <Volume2 className="w-[18px] h-[18px]" strokeWidth={1.9} />
+          )}
+        </button>
+
+        <button
+          type="button"
+          aria-label={micMuted ? 'Unmute PC microphone' : 'Mute PC microphone'}
+          onClick={() => session.togglePcMicMute()}
+          className={`h-11 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center active:scale-95 transition-all ${
+            micMuted ? 'text-[#EA580C]' : 'text-[var(--text-primary)]'
+          }`}
+        >
+          {micMuted ? (
+            <MicOff className="w-[18px] h-[18px]" strokeWidth={2} />
+          ) : (
+            <Mic className="w-[18px] h-[18px]" strokeWidth={1.9} />
           )}
         </button>
       </div>
