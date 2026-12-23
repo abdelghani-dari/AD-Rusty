@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{Path, Query, State, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, Path, Query, State, WebSocketUpgrade};
 use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -2780,10 +2780,13 @@ async fn api_clipboard_write(Json(body): Json<Value>) -> Response {
     Json(json!({ "ok": ok })).into_response()
 }
 
-async fn api_network_scan() -> Response {
-    let result = tokio::task::spawn_blocking(windows_host::scan_wifi_network)
+async fn api_network_scan(ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
+    let mut result = tokio::task::spawn_blocking(windows_host::scan_wifi_network)
         .await
         .unwrap_or_else(|_| json!({ "ssid": "", "interfaceName": "", "localIp": "", "gatewayIp": "", "devices": [] }));
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("callerIp".to_string(), json!(addr.ip().to_string()));
+    }
     Json(result).into_response()
 }
 
@@ -2822,6 +2825,10 @@ async fn api_network_speedtest_upload(_body: axum::body::Bytes) -> Response {
         .layer(cors)
         .with_state(state);
 
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

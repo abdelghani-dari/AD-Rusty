@@ -214,24 +214,56 @@
 
 /* Light-theme adaptation for Home Bento glass cards */
 [data-theme="light"] .glass-bento-card {
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.94) 0%, rgba(241, 245, 249, 0.96) 100%) !important;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.92) 0%, rgba(241, 245, 249, 0.94) 100%) !important;
   color: #0f172a !important;
-  border-color: rgba(15, 23, 42, 0.07) !important;
-  box-shadow: 0 6px 20px -10px rgba(15, 23, 42, 0.12) !important;
+  border-color: rgba(15, 23, 42, 0.08) !important;
+  box-shadow: 0 6px 20px -10px rgba(15, 23, 42, 0.1) !important;
 }
 [data-theme="light"] .glass-bento-card .glass-bento-overlay,
 [data-theme="light"] .glass-bento-card > div[class*="bg-gradient"] {
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.72) 0%, rgba(248, 250, 252, 0.88) 100%) !important;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.48) 0%, rgba(248, 250, 252, 0.84) 100%) !important;
 }
 [data-theme="light"] .glass-bento-card > img {
-  opacity: 0.16 !important;
+  opacity: 0.36 !important;
+  filter: brightness(1.08) saturate(0.88);
 }
 [data-theme="light"] .glass-bento-card .text-white {
   color: #0f172a !important;
 }
+[data-theme="light"] .glass-bento-card .text-white\/65,
+[data-theme="light"] .glass-bento-card .text-white\/62,
 [data-theme="light"] .glass-bento-card .text-white\/60,
 [data-theme="light"] .glass-bento-card .text-zinc-300 {
   color: #475569 !important;
+}
+
+/* Realistic subtle snow accumulation cap along top edge & corners of Home cards */
+.card-snow-cap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 7px;
+  pointer-events: none;
+  z-index: 25;
+  border-top-left-radius: 15px;
+  border-top-right-radius: 15px;
+  background: radial-gradient(
+      95% 110% at 18% 0%,
+      rgba(255, 255, 255, 0.42) 0%,
+      rgba(255, 255, 255, 0.12) 48%,
+      transparent 75%
+    ),
+    radial-gradient(
+      85% 110% at 84% 0%,
+      rgba(255, 255, 255, 0.38) 0%,
+      rgba(255, 255, 255, 0.1) 46%,
+      transparent 74%
+    ),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.04) 65%, transparent 100%);
+}
+[data-theme="light"] .card-snow-cap {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85) 0%, rgba(226, 232, 240, 0.28) 70%, transparent 100%);
 }
 
 /* Ultra-low-opacity ambient dark depth (barely perceptible, clean & refined) */

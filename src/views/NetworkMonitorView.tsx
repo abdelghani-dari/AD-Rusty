@@ -34,6 +34,7 @@ interface NetworkScanResult {
   interfaceName: string;
   localIp: string;
   gatewayIp: string;
+  callerIp?: string;
   devices: NetworkDevice[];
 }
 
@@ -48,6 +49,7 @@ type SpeedPhase = 'idle' | 'ping' | 'download' | 'upload' | 'done';
 
 const TRUSTED_MACS_KEY = 'ad_rusty_trusted_macs_v1';
 const DEVICE_NAMES_KEY = 'ad_rusty_device_names_v1';
+const OUI_CACHE_KEY = 'ad_rusty_oui_cache_v1';
 const GAUGE_TICKS = [0, 5, 10, 50, 100, 250, 500, 750, 1000];
 
 const OUI_VENDORS: Record<string, string> = {
@@ -56,6 +58,7 @@ const OUI_VENDORS: Record<string, string> = {
   '08:00:27': 'VirtualBox',
   '0C:8B:FD': 'Intel',
   '10:02:B5': 'Intel',
+  'DC:97:BA': 'Intel',
   '14:AB:C5': 'Apple',
   '18:65:90': 'Apple',
   '1C:36:BB': 'Apple',
@@ -88,6 +91,7 @@ const OUI_VENDORS: Record<string, string> = {
   '04:C0:6F': 'Huawei',
   '24:09:95': 'Huawei',
   '48:46:FB': 'Huawei',
+  '68:58:A0': 'Honor',
   '70:72:3C': 'Huawei',
   '88:CE:FA': 'Huawei',
   'D4:6E:0E': 'TP-Link',
@@ -97,6 +101,7 @@ const OUI_VENDORS: Record<string, string> = {
   'B0:4E:26': 'TP-Link',
   'C0:25:E9': 'TP-Link',
   '18:D6:C7': 'TP-Link',
+  '84:93:B2': 'Sagemcom',
   '00:E0:4C': 'Realtek',
   '52:54:00': 'QEMU/KVM',
   'B8:27:EB': 'Raspberry Pi',
@@ -106,14 +111,25 @@ const OUI_VENDORS: Record<string, string> = {
   'A4:CF:12': 'Espressif',
 };
 
-function lookupVendor(mac: string, isGateway?: boolean): string {
+function loadOuiCache(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(OUI_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function lookupVendor(mac: string, isGateway: boolean | undefined, ouiCache: Record<string, string>): string {
   if (isGateway) return 'Wi-Fi Router';
+  if (!mac) return 'Network Device';
   const norm = mac.toUpperCase().replace(/-/g, ':');
   const prefix = norm.slice(0, 8);
   if (OUI_VENDORS[prefix]) return OUI_VENDORS[prefix];
+  if (ouiCache[prefix]) return ouiCache[prefix];
   const secondHex = norm.charAt(1);
   if (secondHex === '2' || secondHex === '6' || secondHex === 'A' || secondHex === 'E') {
-    return 'Private MAC';
+    return 'Private MAC (Phone/Tablet)';
   }
   return 'Network Device';
 }
@@ -165,6 +181,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   const [scanning, setScanning] = useState(false);
   const [trustedMacs, setTrustedMacs] = useState<Set<string>>(() => loadTrustedMacs());
   const [deviceNames, setDeviceNames] = useState<Record<string, string>>(() => loadDeviceNames());
+  const [ouiCache, setOuiCache] = useState<Record<string, string>>(() => loadOuiCache());
   const [isp, setIsp] = useState<IspInfo | null>(null);
 
   const [selectedDevice, setSelectedDevice] = useState<NetworkDevice | null>(null);
@@ -213,12 +230,59 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
           interfaceName: data.interfaceName || '',
           localIp: data.localIp || '',
           gatewayIp: data.gatewayIp || '',
+          callerIp: data.callerIp || '',
           devices: devs.sort((a, b) => {
             if (a.isGateway !== b.isGateway) return a.isGateway ? -1 : 1;
             if (a.isSelf !== b.isSelf) return a.isSelf ? -1 : 1;
             return (a.online ? 0 : 1) - (b.online ? 0 : 1);
           }),
         });
+
+        // Resolve unknown MAC vendors asynchronously via maclookup.app & cache locally
+        const prefixesToLookup = Array.from(
+          new Set(
+            devs
+              .map((d) => d.mac?.toUpperCase().replace(/-/g, ':').slice(0, 8) || '')
+              .filter((p) => {
+                if (!p || OUI_VENDORS[p] || ouiCache[p]) return false;
+                const second = p.charAt(1);
+                return second !== '2' && second !== '6' && second !== 'A' && second !== 'E';
+              })
+          )
+        ).slice(0, 8);
+
+        if (prefixesToLookup.length > 0) {
+          void Promise.all(
+            prefixesToLookup.map(async (prefix) => {
+              try {
+                const r = await fetch(`https://api.maclookup.app/v2/macs/${encodeURIComponent(prefix)}`, {
+                  cache: 'force-cache',
+                });
+                if (!r.ok) return null;
+                const j = (await r.json()) as { found?: boolean; company?: string };
+                if (j.found && j.company) {
+                  return [prefix, j.company.split(/[,\s]+/)[0]] as const;
+                }
+              } catch {
+                // Ignore offline/rate-limit
+              }
+              return null;
+            })
+          ).then((resolved) => {
+            const entries = resolved.filter((x): x is readonly [string, string] => Boolean(x));
+            if (entries.length === 0) return;
+            setOuiCache((prev) => {
+              const next = { ...prev };
+              for (const [k, v] of entries) next[k] = v;
+              try {
+                localStorage.setItem(OUI_CACHE_KEY, JSON.stringify(next));
+              } catch {
+                // Ignore
+              }
+              return next;
+            });
+          });
+        }
       }
     } catch {
       // Ignore
@@ -275,11 +339,20 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
     });
   };
 
+  const isPhoneCaller = Boolean(scan.callerIp && scan.callerIp !== '127.0.0.1' && scan.callerIp !== '::1' && scan.callerIp !== scan.localIp);
+
   const getDeviceDisplayName = (dev: NetworkDevice): string => {
     if (dev.mac && deviceNames[dev.mac]) return deviceNames[dev.mac];
-    if (dev.isSelf) return 'This PC';
+    if (scan.callerIp && dev.ip === scan.callerIp && !dev.isSelf) return 'This Phone';
+    if (dev.isSelf) return isPhoneCaller ? 'Host PC' : 'This PC';
     if (dev.isGateway) return 'Wi-Fi Router';
-    if (dev.hostname && dev.hostname.trim()) return dev.hostname.replace(/\.local$/i, '');
+    if (dev.hostname && dev.hostname.trim() && dev.hostname.trim() !== dev.ip) {
+      return dev.hostname.replace(/\.local$/i, '');
+    }
+    const brand = lookupVendor(dev.mac, dev.isGateway, ouiCache);
+    if (brand !== 'Network Device' && !brand.startsWith('Private MAC')) {
+      return `${brand} · ${dev.ip.split('.').pop()}`;
+    }
     return dev.ip;
   };
 
@@ -421,7 +494,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
             placeholder={getDeviceDisplayName(selectedDevice)}
-            className="flex-1 h-10 px-3 rounded-xl bg-[var(--bg-input)] text-sm text-[var(--text-primary)] outline-none focus:bg-[#EA580C]/15"
+            className="flex-1 h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[#EA580C]/60 focus:bg-[#EA580C]/10 transition-colors"
           />
           <RustButton
             variant="primary"
@@ -448,7 +521,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
           <span className="text-[10.5px] text-[var(--text-muted)]">Brand / Vendor</span>
           <p className="font-semibold truncate">
-            {lookupVendor(selectedDevice.mac, selectedDevice.isGateway)}
+            {lookupVendor(selectedDevice.mac, selectedDevice.isGateway, ouiCache)}
           </p>
         </div>
         <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
@@ -550,11 +623,18 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         <div className="relative flex flex-col items-center justify-center pt-1">
           <svg viewBox="0 0 260 215" className="w-[250px] sm:w-[275px] overflow-visible">
             <defs>
-              {/* Darker orange at start -> lighter warm orange at progressing head */}
-              <linearGradient id="speed-orange-grad" x1="0%" y1="100%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#9A3412" />
-                <stop offset="50%" stopColor="#EA580C" />
-                <stop offset="100%" stopColor="#FF9A52" />
+              {/* Darker orange at 0 (bottom-left) -> lighter warm orange at progressing head */}
+              <linearGradient
+                id="speed-orange-grad"
+                gradientUnits="userSpaceOnUse"
+                x1="46"
+                y1="190"
+                x2="214"
+                y2="65"
+              >
+                <stop offset="0%" stopColor="#7C2D12" />
+                <stop offset="48%" stopColor="#EA580C" />
+                <stop offset="100%" stopColor="#FFA366" />
               </linearGradient>
             </defs>
 
@@ -629,17 +709,22 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               );
             })}
 
-            {/* Needle: theme color when idle, orange only while scanning */}
+            {/* Needle: low-opacity theme color only when idle, orange when testing or finished */}
             <g
               transform={`rotate(${needleAngle + 90} 130 125)`}
               style={{ transition: 'transform 140ms ease-out' }}
-              opacity={running ? 0.78 : 0.42}
+              opacity={speedPhase === 'idle' ? 0.34 : 0.86}
             >
               <polygon
                 points="127.5,125 132.5,125 130,50"
-                fill={running ? 'url(#speed-orange-grad)' : 'currentColor'}
+                fill={speedPhase === 'idle' ? 'currentColor' : 'url(#speed-orange-grad)'}
               />
-              <circle cx="130" cy="125" r="6.5" fill={running ? '#EA580C' : 'currentColor'} />
+              <circle
+                cx="130"
+                cy="125"
+                r="6.5"
+                fill={speedPhase === 'idle' ? 'currentColor' : '#EA580C'}
+              />
             </g>
 
             {/* Live Mbps Readout */}

@@ -1077,7 +1077,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     longPressRef.current = window.setTimeout(() => {
       if (navigator.vibrate) navigator.vibrate(14);
       setEditMode(true);
-      setSelectedEditId(toolId);
+      setSelectedEditId(null);
       const origin = longPressOriginRef.current;
       dragSessionRef.current = {
         id: toolId,
@@ -1107,7 +1107,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         // Ignore
       }
       longPressRef.current = null;
-    }, 380);
+    }, 360);
   };
 
   const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1237,7 +1237,9 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   const handleCardPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     clearLongPress();
     const drag = dragSessionRef.current;
-    if (editMode && drag && drag.pointerId === e.pointerId) {
+    if (drag && drag.pointerId === e.pointerId) {
+      const didMove = drag.moved;
+      const draggedId = drag.id;
       // Capture current visual positions (including the floating dragged card) so FLIP glides it smoothly into its bay!
       captureTileRects();
       dragSessionRef.current = null;
@@ -1245,6 +1247,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       setDraggingId(null);
       setDragDelta({ x: 0, y: 0 });
       setDropTargetId(null);
+
+      if (!didMove) {
+        setSelectedEditId(draggedId);
+      }
 
       if (homeViewMode === 'bento') {
         compactBentoLayout();
@@ -1699,9 +1705,11 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   onPointerDown={(e) => handleCardPointerDown(tile.id, e)}
                   onPointerMove={handleCardPointerMove}
                   onPointerUp={handleCardPointerUp}
-                  onPointerCancel={handleCardPointerUp}
+                  onPointerCancel={(e) => {
+                    if (!dragSessionRef.current) handleCardPointerUp(e);
+                  }}
                   style={tileStyle}
-                  className={editMode ? 'touch-none' : ''}
+                  className={editMode || draggingId === tile.id ? 'touch-none' : 'touch-pan-y'}
                 >
                   <GlassToolCard
                     toolId={tile.id}
@@ -1709,7 +1717,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     onClick={() => onSelectTool(tile.id)}
                     className="w-full h-full"
                     editMode={editMode}
-                    isSelectedInEdit={selectedEditId === tile.id}
+                    isSelectedInEdit={selectedEditId === tile.id && !draggingId}
                     isDragging={isDraggingThis}
                     isDropTarget={dropTargetId === tile.id}
                     onStartResize={(edge, ev) => startResizeDrag(tile, edge, ev)}

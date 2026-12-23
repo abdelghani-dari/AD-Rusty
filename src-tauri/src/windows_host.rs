@@ -454,11 +454,34 @@ $procs | ConvertTo-Json -Compress
     }
 
     pub fn launch_scrcpy() -> bool {
-        Command::new("scrcpy")
+        if Command::new("scrcpy")
             .args(["--stay-awake"])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .is_ok()
+        {
+            return true;
+        }
+        let mut candidates: Vec<PathBuf> = vec![
+            PathBuf::from(r"C:\scrcpy\scrcpy.exe"),
+            PathBuf::from(r"C:\Program Files\scrcpy\scrcpy.exe"),
+        ];
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            candidates.push(PathBuf::from(&local).join(r"Microsoft\WinGet\Links\scrcpy.exe"));
+            candidates.push(PathBuf::from(&local).join(r"scrcpy\scrcpy.exe"));
+        }
+        for path in candidates {
+            if path.exists()
+                && Command::new(&path)
+                    .args(["--stay-awake"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .is_ok()
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn https_get_string(url: &str) -> Result<String, String> {
@@ -646,7 +669,7 @@ $procs | ConvertTo-Json -Compress
                    Start-Sleep -Milliseconds 250\n\
                  }}\n\
                  Get-Process -Name 'ad-rusty' -ErrorAction SilentlyContinue | Stop-Process -Force\n\
-                 Start-Sleep -Milliseconds 300\n\
+                 Start-Sleep -Milliseconds 900\n\
                  $installer = '{installer}'\n\\
                  $appExe = '{app_exe}'\n\
                  Start-Process -FilePath $installer -ArgumentList '/S' -Wait\n\
