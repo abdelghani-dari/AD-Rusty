@@ -119,11 +119,90 @@ function useIsMobileViewport() {
   return isMobile;
 }
 
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null; updating: boolean; statusText: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null, updating: false, statusText: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="min-h-dvh w-full bg-[#08080C] text-white flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-[22px] bg-[#12131A] border border-white/[0.08] p-6 space-y-4 shadow-2xl">
+          <div className="space-y-1">
+            <h1 className="font-display text-base font-semibold text-white">
+              Something went wrong
+            </h1>
+            <p className="text-xs text-zinc-400">
+              AD Rusty hit a rendering error instead of loading cleanly.
+            </p>
+          </div>
+          <pre className="p-3 rounded-xl bg-black/45 text-[11px] font-mono text-red-300 whitespace-pre-wrap break-words max-h-36 overflow-y-auto">
+            {this.state.error.message || String(this.state.error)}
+          </pre>
+          {this.state.statusText && (
+            <p className="text-xs text-[#FF9442]">{this.state.statusText}</p>
+          )}
+          <div className="flex flex-wrap gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="h-9 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white transition-colors"
+            >
+              Reload
+            </button>
+            <button
+              type="button"
+              disabled={this.state.updating}
+              onClick={async () => {
+                this.setState({ updating: true, statusText: 'Checking for latest release...' });
+                try {
+                  const res = await fetch('/api/updates/check');
+                  if (res.ok) {
+                    const info = (await res.json()) as { windowsExeUrl?: string; latestVersion?: string };
+                    if (info.windowsExeUrl) {
+                      this.setState({ statusText: `Installing v${info.latestVersion || 'latest'}...` });
+                      await fetch('/api/updates/install', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ url: info.windowsExeUrl }),
+                      });
+                      return;
+                    }
+                  }
+                  window.open('https://github.com/abdelghani-dari/AD-Rusty/releases/latest', '_blank');
+                } catch {
+                  window.open('https://github.com/abdelghani-dari/AD-Rusty/releases/latest', '_blank');
+                } finally {
+                  this.setState({ updating: false });
+                }
+              }}
+              className="h-9 px-4 rounded-xl bg-[#EA580C] hover:bg-[#FF7A33] text-xs font-semibold text-white transition-colors disabled:opacity-60"
+            >
+              {this.state.updating ? 'Updating...' : 'Update to Latest'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
+
 export default function App() {
   return (
-    <AppPreferencesProvider>
-      <AppRoot />
-    </AppPreferencesProvider>
+    <AppErrorBoundary>
+      <AppPreferencesProvider>
+        <AppRoot />
+      </AppPreferencesProvider>
+    </AppErrorBoundary>
   );
 }
 
@@ -347,7 +426,7 @@ const DesktopWorkspace: React.FC<{
     <RemoteFilesProvider session={session} selfRole="pc">
       <MirrorStreamProvider session={session} selfRole="pc">
         <DesktopWorkspaceInner
-          initialTab={initialDesktopTab}
+          initialTab={initialTab}
           isOnline={isOnline}
           isNativeDesktop={isNativeDesktop}
           onReplayWalkthrough={onReplayWalkthrough}
