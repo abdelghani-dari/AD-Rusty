@@ -128,46 +128,7 @@ jobs:
           fi
 
           # Enable R8 minification, resource shrinking, PNG crunching, and release signing
-          node -e '
-            const fs = require("fs");
-            const gradlePath = "android/app/build.gradle";
-            let g = fs.readFileSync(gradlePath, "utf8");
-            const startIdx = g.indexOf("buildTypes");
-            if (startIdx === -1) throw new Error("buildTypes block not found in android/app/build.gradle");
-            const openBrace = g.indexOf("{", startIdx);
-            let depth = 0;
-            let endIdx = -1;
-            for (let i = openBrace; i < g.length; i++) {
-              if (g[i] === "{") depth++;
-              else if (g[i] === "}") {
-                depth--;
-                if (depth === 0) {
-                  endIdx = i + 1;
-                  break;
-                }
-              }
-            }
-            if (endIdx === -1) throw new Error("Unbalanced buildTypes braces");
-            const signingBlock = `signingConfigs {
-        release {
-            storeFile file("release.keystore")
-            storePassword System.getenv("KEYSTORE_PASS")
-            keyAlias System.getenv("KEY_ALIAS")
-            keyPassword System.getenv("KEYSTORE_PASS")
-        }
-    }
-    buildTypes {
-        release {
-            signingConfig signingConfigs.release
-            minifyEnabled true
-            shrinkResources true
-            crunchPngs true
-            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
-        }
-    }`;
-            g = g.slice(0, startIdx) + signingBlock + g.slice(endIdx);
-            fs.writeFileSync(gradlePath, g, "utf8");
-          '
+          node native/android/patch-gradle.cjs
 
           chmod +x android/gradlew
           (cd android && ./gradlew assembleRelease --no-daemon)
