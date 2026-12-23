@@ -15,6 +15,7 @@ export interface AndroidNativeBridge {
   canRequestPackageInstalls?: () => boolean;
   openInstallUnknownAppsSettings?: () => void;
   downloadAndInstallUpdate?: (apkUrl: string) => void;
+  downloadAndApplyLiveUpdate?: (zipUrl: string, targetVersion: string) => void;
   pickSharedFolder?: () => void;
   listSharedFolder?: (relPath: string) => string;
   readSharedFileBase64?: (relPath: string) => string;

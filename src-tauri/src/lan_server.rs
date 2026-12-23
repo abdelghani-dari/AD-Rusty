@@ -1074,6 +1074,10 @@ async fn api_updates_check() -> Response {
 
             let mut exe_url = fallback_exe.clone();
             let mut apk_url = fallback_apk.clone();
+            let mut web_zip_url = format!(
+                "https://github.com/{}/releases/latest/download/AD-Rusty-web.zip",
+                DEFAULT_GITHUB_REPO
+            );
             if let Some(assets) = parsed.get("assets").and_then(|v| v.as_array()) {
                 for a in assets {
                     let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
@@ -1082,6 +1086,8 @@ async fn api_updates_check() -> Response {
                         exe_url = dl.to_string();
                     } else if name.ends_with(".apk") && !dl.is_empty() {
                         apk_url = dl.to_string();
+                    } else if name.ends_with(".zip") && name.contains("web") && !dl.is_empty() {
+                        web_zip_url = dl.to_string();
                     }
                 }
             }
@@ -1095,6 +1101,7 @@ async fn api_updates_check() -> Response {
                 "releaseUrl": html_url,
                 "windowsExeUrl": exe_url,
                 "androidApkUrl": apk_url,
+                "webZipUrl": web_zip_url,
                 "supportsDirectInstall": windows_host::is_supported_platform()
             }))
             .into_response();

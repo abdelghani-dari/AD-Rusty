@@ -624,16 +624,68 @@ $procs | ConvertTo-Json -Compress
                 return;
             }
 
-            set_status("installing", 100, "Installing update in place...", None);
+            set_status("installing", 100, "Updating and restarting AD Rusty...", None);
 
-            // Launch NSIS installer silently (/S) to upgrade in-place without uninstalling or wiping settings
-            let spawn_res = Command::new(&dest_path).arg("/S").spawn();
-            if spawn_res.is_err() {
-                set_status("error", 100, "Install failed", Some("Could not launch installer".to_string()));
+            // Spawn detached hidden helper that waits for this process to exit, runs NSIS /S in-place,
+            // and automatically relaunches the updated AD Rusty without wizard clicks or manual reinstall.
+            let current_exe = std::env::current_exe().ok();
+            let current_pid = std::process::id();
+            let script_path = std::env::temp_dir().join("ad-rusty-apply-update.ps1");
+            let installer_escaped = dest_path.to_string_lossy().replace('\'', "''");
+            let exe_escaped = current_exe
+                .as_ref()
+                .map(|p| p.to_string_lossy().replace('\'', "''"))
+                .unwrap_or_default();
+
+            let script_body = format!(
+                "$ErrorActionPreference = 'SilentlyContinue'\n\
+                 $pidToWait = {pid}\n\
+                 for ($i = 0; $i -lt 30; $i++) {{\n\
+                   if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}\n\
+                   Start-Sleep -Milliseconds 350\n\
+                 }}\n\
+                 $installer = '{installer}'\n\
+                 $appExe = '{app_exe}'\n\
+                 Start-Process -FilePath $installer -ArgumentList '/S' -Wait\n\
+                 Start-Sleep -Milliseconds 400\n\
+                 if ($appExe -and (Test-Path $appExe)) {{\n\
+                   Start-Process -FilePath $appExe\n\
+                 }} else {{\n\
+                   $fallback = Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'\n\
+                   if (Test-Path $fallback) {{ Start-Process -FilePath $fallback }}\n\
+                 }}\n\
+                 Remove-Item -Force $installer -ErrorAction SilentlyContinue\n\
+                 Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n",
+                pid = current_pid,
+                installer = installer_escaped,
+                app_exe = exe_escaped
+            );
+
+            let launched = if std::fs::write(&script_path, script_body).is_ok() {
+                Command::new("powershell.exe")
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                        &script_path.to_string_lossy(),
+                    ])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .is_ok()
+            } else {
+                Command::new(&dest_path).arg("/S").spawn().is_ok()
+            };
+
+            if !launched {
+                set_status("error", 100, "Install failed", Some("Could not launch silent updater".to_string()));
                 return;
             }
 
-            std::thread::sleep(std::time::Duration::from_millis(650));
+            std::thread::sleep(std::time::Duration::from_millis(550));
             std::process::exit(0);
         }
     }

@@ -129,9 +129,20 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
-    updateFromClientY(e.clientY, true);
+    const el = trackRef.current;
+    const wasTap = !movedRef.current;
     draggingRef.current = false;
     setDragging(false);
+
+    if (wasTap && onIconClick && el) {
+      const rect = el.getBoundingClientRect();
+      // Quick stationary tap on the bottom icon area toggles mute without interfering with sliding
+      if (e.clientY >= rect.bottom - 44) {
+        onIconClick();
+        return;
+      }
+    }
+    updateFromClientY(e.clientY, true);
   };
 
   const clamped = Math.max(0, Math.min(100, localVal));
@@ -178,9 +189,9 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
         className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#C2410C]/80 via-[#EA580C]/72 to-[#FB923C]/65 will-change-transform"
       />
 
-      {/* Low-opacity numeric percentage inside top */}
+      {/* Low-opacity numeric percentage inside top (never blocks touch sliding) */}
       <span
-        className={`relative z-10 text-[10px] font-mono font-semibold tabular-nums leading-none pointer-events-none transition-colors ${
+        className={`relative z-10 text-[10px] font-mono font-semibold tabular-nums leading-none pointer-events-none select-none transition-colors ${
           clamped >= 86
             ? 'text-white/90'
             : 'text-[var(--text-primary)] opacity-55'
@@ -189,28 +200,17 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
         {clamped}%
       </span>
 
-      {/* Icon seated cleanly inside bottom */}
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-label={onIconClick ? `Toggle ${label}` : label}
-        onPointerDown={(e) => {
-          if (onIconClick) e.stopPropagation();
-        }}
-        onClick={(e) => {
-          if (onIconClick && !movedRef.current) {
-            e.stopPropagation();
-            onIconClick();
-          }
-        }}
-        className={`relative z-10 w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+      {/* Visual icon seated cleanly inside bottom (pointer-events-none so dragging over icon always slides smoothly) */}
+      <span
+        aria-hidden="true"
+        className={`relative z-10 w-8 h-8 rounded-lg flex items-center justify-center pointer-events-none select-none transition-colors ${
           clamped >= 22
             ? 'text-white'
             : 'text-[var(--text-primary)] opacity-80'
         }`}
       >
         {icon}
-      </button>
+      </span>
     </div>
   );
 };

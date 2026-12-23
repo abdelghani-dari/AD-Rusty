@@ -34,6 +34,8 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 public class MainActivity extends BridgeActivity {
     private static final int REQ_STARTUP_PERMISSIONS = 4101;
@@ -63,10 +65,67 @@ public class MainActivity extends BridgeActivity {
                     runOnUiThread(() -> handleWebViewPermissionRequest(request));
                 }
             });
+
+            // If a live OTA web bundle newer than the bundled APK exists, serve it cleanly in-place
+            applyStoredOtaIfNewer();
         }
 
         // Request core permissions cleanly upon entering the app if not yet granted
         requestMissingStartupPermissions();
+    }
+
+    private String getApkVersionName() {
+        try {
+            String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return vn != null && !vn.isEmpty() ? vn.replaceFirst("^[vV]", "") : "1.2.0";
+        } catch (Exception e) {
+            return "1.2.0";
+        }
+    }
+
+    private static int compareSemverStrings(String a, String b) {
+        String[] pa = (a == null ? "0" : a.replaceFirst("^[vV]", "")).split("\\.");
+        String[] pb = (b == null ? "0" : b.replaceFirst("^[vV]", "")).split("\\.");
+        for (int i = 0; i < 3; i++) {
+            int va = 0;
+            int vb = 0;
+            try { if (i < pa.length) va = Integer.parseInt(pa[i].replaceAll("[^0-9]", "")); } catch (Exception ignored) {}
+            try { if (i < pb.length) vb = Integer.parseInt(pb[i].replaceAll("[^0-9]", "")); } catch (Exception ignored) {}
+            if (va != vb) return va - vb;
+        }
+        return 0;
+    }
+
+    private static void deleteRecursive(File target) {
+        if (target == null || !target.exists()) return;
+        if (target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File child : children) deleteRecursive(child);
+            }
+        }
+        target.delete();
+    }
+
+    private void applyStoredOtaIfNewer() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            String otaVer = prefs.getString("ota_web_version", "");
+            File otaDir = new File(getFilesDir(), "ota_web");
+            File indexFile = new File(otaDir, "index.html");
+            if (otaVer != null && !otaVer.isEmpty() && indexFile.exists()) {
+                if (compareSemverStrings(otaVer, getApkVersionName()) > 0) {
+                    if (getBridge() != null) {
+                        getBridge().setServerBasePath(otaDir.getAbsolutePath());
+                    }
+                } else {
+                    // Bundled APK is now same or newer than stored OTA — clean up old OTA files
+                    deleteRecursive(otaDir);
+                    prefs.edit().remove("ota_web_version").apply();
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private String[] getPermissionsForKey(String key) {
@@ -473,12 +532,160 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public String getAppVersion() {
+            String apkVer = getApkVersionName();
             try {
-                String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-                return vn != null && !vn.isEmpty() ? vn : "1.1.0";
-            } catch (Exception e) {
-                return "1.1.0";
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                String otaVer = prefs.getString("ota_web_version", "");
+                File otaIndex = new File(new File(getFilesDir(), "ota_web"), "index.html");
+                if (otaVer != null && !otaVer.isEmpty() && otaIndex.exists()
+                        && compareSemverStrings(otaVer, apkVer) > 0) {
+                    return otaVer;
+                }
+            } catch (Exception ignored) {
             }
+            return apkVer;
+        }
+
+        @JavascriptInterface
+        public void downloadAndApplyLiveUpdate(final String zipUrl, final String targetVersion) {
+            if (zipUrl == null || !(zipUrl.startsWith("https://github.com/abdelghani-dari/AD-Rusty/")
+                    || zipUrl.startsWith("https://objects.githubusercontent.com/")
+                    || zipUrl.startsWith("https://release-assets.githubusercontent.com/"))) {
+                notifyWebUpdateProgress("error", 0, "Invalid update link", "Untrusted OTA update URL");
+                return;
+            }
+
+            new Thread(() -> {
+                HttpURLConnection conn = null;
+                File stagingDir = new File(getFilesDir(), "ota_staging");
+                File zipFile = new File(getCacheDir(), "AD-Rusty-web-update.zip");
+                try {
+                    notifyWebUpdateProgress("downloading", 4, "Fetching live update...", null);
+                    String currentUrl = zipUrl;
+                    for (int hop = 0; hop < 6; hop++) {
+                        URL url = new URL(currentUrl);
+                        conn = (HttpURLConnection) url.openConnection();
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(15000);
+                        conn.setReadTimeout(30000);
+                        conn.setRequestProperty("User-Agent", "AD-Rusty-Android/1.2");
+                        int code = conn.getResponseCode();
+                        if (code == HttpURLConnection.HTTP_MOVED_PERM
+                                || code == HttpURLConnection.HTTP_MOVED_TEMP
+                                || code == HttpURLConnection.HTTP_SEE_OTHER
+                                || code == 307 || code == 308) {
+                            String nextLoc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            if (nextLoc == null || nextLoc.isEmpty()) break;
+                            currentUrl = nextLoc;
+                            continue;
+                        }
+                        break;
+                    }
+
+                    if (conn == null || conn.getResponseCode() >= 400) {
+                        notifyWebUpdateProgress("error", 0, "Live update unavailable", "Could not download web bundle");
+                        return;
+                    }
+
+                    long total = -1L;
+                    try {
+                        String cl = conn.getHeaderField("Content-Length");
+                        if (cl != null && !cl.isEmpty()) total = Long.parseLong(cl.trim());
+                    } catch (Exception ignored) {
+                        total = -1L;
+                    }
+
+                    if (zipFile.exists()) zipFile.delete();
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream out = new FileOutputStream(zipFile)) {
+                        byte[] buf = new byte[16384];
+                        long downloaded = 0;
+                        long lastNotify = 0;
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                            downloaded += n;
+                            long nowMs = System.currentTimeMillis();
+                            if (nowMs - lastNotify >= 80) {
+                                lastNotify = nowMs;
+                                int pct = total > 0
+                                    ? (int) Math.min(82, (downloaded * 82) / total)
+                                    : (int) Math.min(78, downloaded / 8192);
+                                notifyWebUpdateProgress("downloading", Math.max(8, pct), "Downloading live update...", null);
+                            }
+                        }
+                        out.flush();
+                    }
+
+                    notifyWebUpdateProgress("installing", 88, "Applying update in place...", null);
+                    deleteRecursive(stagingDir);
+                    stagingDir.mkdirs();
+                    String canonicalRoot = stagingDir.getCanonicalPath() + File.separator;
+
+                    try (ZipInputStream zis = new ZipInputStream(new java.io.FileInputStream(zipFile))) {
+                        ZipEntry entry;
+                        byte[] buf = new byte[16384];
+                        while ((entry = zis.getNextEntry()) != null) {
+                            File outFile = new File(stagingDir, entry.getName());
+                            String canonicalOut = outFile.getCanonicalPath();
+                            if (!canonicalOut.startsWith(canonicalRoot)) {
+                                throw new SecurityException("Blocked invalid archive path");
+                            }
+                            if (entry.isDirectory()) {
+                                outFile.mkdirs();
+                            } else {
+                                File parent = outFile.getParentFile();
+                                if (parent != null && !parent.exists()) parent.mkdirs();
+                                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                    int len;
+                                    while ((len = zis.read(buf)) > 0) {
+                                        fos.write(buf, 0, len);
+                                    }
+                                }
+                            }
+                            zis.closeEntry();
+                        }
+                    }
+
+                    File stagedIndex = new File(stagingDir, "index.html");
+                    if (!stagedIndex.exists()) {
+                        deleteRecursive(stagingDir);
+                        notifyWebUpdateProgress("error", 0, "Invalid update bundle", "Missing index.html in live update");
+                        return;
+                    }
+
+                    File otaDir = new File(getFilesDir(), "ota_web");
+                    deleteRecursive(otaDir);
+                    if (!stagingDir.renameTo(otaDir)) {
+                        notifyWebUpdateProgress("error", 0, "Apply failed", "Could not activate live update folder");
+                        return;
+                    }
+                    zipFile.delete();
+
+                    String cleanVer = targetVersion == null ? "" : targetVersion.replaceFirst("^[vV]", "").trim();
+                    if (!cleanVer.isEmpty()) {
+                        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                            .edit()
+                            .putString("ota_web_version", cleanVer)
+                            .apply();
+                    }
+
+                    notifyWebUpdateProgress("installing", 100, "Reloading updated app...", null);
+                    final String finalBasePath = otaDir.getAbsolutePath();
+                    runOnUiThread(() -> {
+                        if (getBridge() != null) {
+                            getBridge().setServerBasePath(finalBasePath);
+                        }
+                    });
+                } catch (Exception e) {
+                    deleteRecursive(stagingDir);
+                    notifyWebUpdateProgress("error", 0, "Update failed", e.getMessage());
+                } finally {
+                    if (zipFile.exists()) zipFile.delete();
+                    if (conn != null) conn.disconnect();
+                }
+            }).start();
         }
 
         @JavascriptInterface

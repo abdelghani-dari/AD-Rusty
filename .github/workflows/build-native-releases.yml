@@ -53,11 +53,16 @@ jobs:
         run: |
           npm run build
           rm -rf dist/assets/aistudio
-          du -sh dist
+          (cd dist && zip -r -9 ../AD-Rusty-web.zip .)
+          du -sh dist AD-Rusty-web.zip
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist
           path: dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-bundle-zip
+          path: AD-Rusty-web.zip
 
   build-windows-exe:
     needs: [build-web]
@@ -194,3 +199,4 @@ jobs:
           files: |
             artifacts/windows-exe/AD-Rusty-Setup.exe
             artifacts/android-apk/AD-Rusty.apk
+            artifacts/web-bundle-zip/AD-Rusty-web.zip

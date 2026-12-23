@@ -18,6 +18,7 @@ export interface UpdateCheckInfo {
   releaseUrl?: string;
   windowsExeUrl: string;
   androidApkUrl: string;
+  webZipUrl?: string;
   supportsDirectInstall: boolean;
 }
 
@@ -176,6 +177,7 @@ export function useAppUpdater(
             releaseUrl?: string;
             windowsExeUrl?: string;
             androidApkUrl?: string;
+            webZipUrl?: string;
             supportsDirectInstall?: boolean;
           };
           if (data.ok) {
@@ -193,6 +195,7 @@ export function useAppUpdater(
               androidApkUrl:
                 data.androidApkUrl ||
                 `https://github.com/${repo}/releases/latest/download/AD-Rusty.apk`,
+              webZipUrl: data.webZipUrl,
               supportsDirectInstall: Boolean(data.supportsDirectInstall),
             };
             setInfo(result);
@@ -225,12 +228,15 @@ export function useAppUpdater(
       const latest = String(data.tag_name || currentVersion).replace(/^v/i, '');
       let windowsExeUrl = `https://github.com/${repo}/releases/latest/download/AD-Rusty-Setup.exe`;
       let androidApkUrl = `https://github.com/${repo}/releases/latest/download/AD-Rusty.apk`;
+      let webZipUrl: string | undefined;
       for (const asset of data.assets || []) {
         const lower = (asset.name || '').toLowerCase();
         if (lower.endsWith('.exe') && asset.browser_download_url) {
           windowsExeUrl = asset.browser_download_url;
         } else if (lower.endsWith('.apk') && asset.browser_download_url) {
           androidApkUrl = asset.browser_download_url;
+        } else if (lower.endsWith('.zip') && lower.includes('web') && asset.browser_download_url) {
+          webZipUrl = asset.browser_download_url;
         }
       }
       const result: UpdateCheckInfo = {
@@ -242,6 +248,7 @@ export function useAppUpdater(
         releaseUrl: data.html_url,
         windowsExeUrl,
         androidApkUrl,
+        webZipUrl,
         supportsDirectInstall: isAndroidNative,
       };
       setInfo(result);
@@ -265,19 +272,32 @@ export function useAppUpdater(
     return () => window.clearTimeout(timer);
   }, [disabled, autoCheck, checkForUpdates]);
 
-  // Trigger direct in-place install (Windows .exe via built-in Rust WinINet OR Android .apk via FileProvider)
+  // Trigger direct in-place update:
+  // - Android APK: instant live OTA web-bundle hot-apply (zero quit/reinstall!), fallback to in-place APK installer
+  // - Windows .exe: silent NSIS /S upgrade + automatic relaunch
+  // - Web/PWA: live Service Worker refresh or direct installer download
   const installUpdateNow = useCallback(async () => {
     const targetInfo = info || (await checkForUpdates());
     if (!targetInfo) return;
 
     const androidBridge = getAndroidBridge();
-    if (selfRole === 'mobile' && androidBridge?.downloadAndInstallUpdate) {
-      setPhase('downloading');
-      setPercent(2);
-      setStatusMessage('Downloading update...');
-      setErrorMessage(null);
-      androidBridge.downloadAndInstallUpdate(targetInfo.androidApkUrl);
-      return;
+    if (selfRole === 'mobile' && androidBridge) {
+      if (targetInfo.webZipUrl && androidBridge.downloadAndApplyLiveUpdate) {
+        setPhase('downloading');
+        setPercent(4);
+        setStatusMessage('Downloading live update...');
+        setErrorMessage(null);
+        androidBridge.downloadAndApplyLiveUpdate(targetInfo.webZipUrl, targetInfo.latestVersion);
+        return;
+      }
+      if (androidBridge.downloadAndInstallUpdate) {
+        setPhase('downloading');
+        setPercent(2);
+        setStatusMessage('Downloading Android update...');
+        setErrorMessage(null);
+        androidBridge.downloadAndInstallUpdate(targetInfo.androidApkUrl);
+        return;
+      }
     }
 
     if (selfRole === 'pc' && targetInfo.supportsDirectInstall) {
@@ -292,7 +312,7 @@ export function useAppUpdater(
           body: JSON.stringify({ url: targetInfo.windowsExeUrl }),
         });
         if (!res.ok) {
-          throw new Error('Installer could not start');
+          throw new Error('Updater could not start');
         }
         if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
         pollTimerRef.current = window.setInterval(async () => {
@@ -316,7 +336,7 @@ export function useAppUpdater(
               }
             }
           } catch {
-            // App process may be closing as NSIS silent upgrade takes over!
+            // App process is restarting cleanly into the updated version!
           }
         }, 350);
       } catch (err) {
@@ -326,7 +346,23 @@ export function useAppUpdater(
       return;
     }
 
-    // Web browser fallback: open direct installer download
+    // Web/PWA: try live Service Worker refresh first before falling back to installer download
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update();
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            window.location.reload();
+            return;
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
     const url = selfRole === 'mobile' ? targetInfo.androidApkUrl : targetInfo.windowsExeUrl;
     const a = document.createElement('a');
     a.href = url;
@@ -355,7 +391,9 @@ export function useAppUpdater(
     checkForUpdates,
     installUpdateNow,
     isDirectCapable:
-      Boolean(getAndroidBridge()?.downloadAndInstallUpdate) || Boolean(info?.supportsDirectInstall),
+      Boolean(getAndroidBridge()?.downloadAndApplyLiveUpdate) ||
+      Boolean(getAndroidBridge()?.downloadAndInstallUpdate) ||
+      Boolean(info?.supportsDirectInstall),
   };
 }
 

@@ -5,7 +5,7 @@ import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider } from './hooks/useAppPreferences';
 import { RemoteFilesProvider, useRemoteFiles } from './hooks/useRemoteFiles';
 import { MirrorStreamProvider, useMirrorStream } from './hooks/useMirrorStream';
-import { useBackHandler } from './hooks/useBackStack';
+import { useBackHandler, isNativeCapacitorApp } from './hooks/useBackStack';
 import { primeStartupPermissions, sanitizeServerOrigin } from './lib/nativePermissions';
 import { AppUpdaterProvider, useSharedUpdater } from './lib/appVersion';
 import type { ChatMessage, ClipboardEntry, WorkspaceTabId } from './types/rusty';
@@ -16,6 +16,8 @@ import { ALL_TAB_LABELS, HoverSidebar, type TabBadgeMap } from './components/Hov
 import { TabQrPopover } from './components/TabQrPopover';
 import { PcLockOverlay } from './components/PcLockOverlay';
 import { MobileCompanionShell, type MobileToolId } from './components/MobileCompanionShell';
+import { MobileQrScanner } from './components/MobileQrScanner';
+import { LandingPage } from './components/LandingPage';
 import { LaunchOnboarding } from './components/LaunchOnboarding';
 import { FloatingUpdateBadge } from './components/FloatingUpdateBadge';
 import { AmbientGlowBackdrop } from './components/GlassToolCard';
@@ -53,11 +55,36 @@ const DESKTOP_VALID_TABS: WorkspaceTabId[] = VALID_TABS.filter(
   (t) => t !== 'touchpad' && t !== 'processes'
 );
 
+const NATIVE_DESKTOP_SESSION_KEY = 'ad_rusty_native_desktop_v1';
+const WEB_WORKSPACE_ENTERED_KEY = 'ad_rusty_web_entered_v1';
+
+function detectNativeDesktopApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  const hasTauri =
+    params.get('native_app') === 'desktop' ||
+    '__TAURI_INTERNALS__' in window ||
+    '__TAURI__' in window;
+  if (hasTauri) {
+    try {
+      sessionStorage.setItem(NATIVE_DESKTOP_SESSION_KEY, '1');
+    } catch {
+      // Ignore
+    }
+    return true;
+  }
+  try {
+    return sessionStorage.getItem(NATIVE_DESKTOP_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 function parseLaunchParams() {
   const params = new URLSearchParams(window.location.search);
-  const explicitMobile = params.get('mode') === 'mobile';
   const roomId = (params.get('room') || '').toUpperCase();
   const token = params.get('token') || '';
+  const explicitMobile = params.get('mode') === 'mobile' || Boolean(roomId && token);
   const rawTab = params.get('tab') as WorkspaceTabId | null;
   const tab: WorkspaceTabId | null = rawTab && VALID_TABS.includes(rawTab) ? rawTab : null;
   return { explicitMobile, roomId, token, tab };
@@ -99,9 +126,21 @@ export default function App() {
 
 function AppRoot() {
   const launch = useMemo(() => parseLaunchParams(), []);
+  const isNativeDesktop = useMemo(() => detectNativeDesktopApp(), []);
+  const isNativeMobile = useMemo(() => isNativeCapacitorApp(), []);
+  const isNativeApp = isNativeDesktop || isNativeMobile;
   const isMobileViewport = useIsMobileViewport();
   const isOnline = useOnlineStatus();
   const [replayTutorial, setReplayTutorial] = useState(false);
+  const [landingScannerOpen, setLandingScannerOpen] = useState(false);
+  const [webWorkspaceEntered, setWebWorkspaceEntered] = useState<boolean>(() => {
+    if (isNativeApp || (launch.roomId && launch.token)) return true;
+    try {
+      return sessionStorage.getItem(WEB_WORKSPACE_ENTERED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const [mobilePair, setMobilePair] = useState<{
     roomId: string;
@@ -196,11 +235,24 @@ function AppRoot() {
     setMobilePair(null);
   };
 
-  const shouldUseMobileFlow = launch.explicitMobile || isMobileViewport;
+  const shouldUseMobileFlow = isNativeMobile || launch.explicitMobile || (!isNativeDesktop && isMobileViewport);
+
+  const showPublicLanding =
+    !isNativeApp && !webWorkspaceEntered && !mobilePair && !(launch.roomId && launch.token);
 
   useEffect(() => {
+    if (showPublicLanding) return;
     void primeStartupPermissions(shouldUseMobileFlow ? 'mobile' : 'pc');
-  }, [shouldUseMobileFlow]);
+  }, [shouldUseMobileFlow, showPublicLanding]);
+
+  const enterWebWorkspace = () => {
+    setWebWorkspaceEntered(true);
+    try {
+      sessionStorage.setItem(WEB_WORKSPACE_ENTERED_KEY, '1');
+    } catch {
+      // Ignore
+    }
+  };
 
   const initialDesktopTab: WorkspaceTabId =
     launch.tab && DESKTOP_VALID_TABS.includes(launch.tab) ? launch.tab : readSavedDesktopTab();
@@ -217,12 +269,37 @@ function AppRoot() {
     [mobilePair]
   );
 
+  if (showPublicLanding) {
+    return (
+      <>
+        <LandingPage
+          isMobileViewport={isMobileViewport}
+          onGetStarted={enterWebWorkspace}
+          onScanQr={() => setLandingScannerOpen(true)}
+        />
+        {landingScannerOpen && (
+          <MobileQrScanner
+            onPaired={(creds) => {
+              setLandingScannerOpen(false);
+              enterWebWorkspace();
+              handleMobilePaired(creds);
+            }}
+            onClose={() => setLandingScannerOpen(false)}
+            promptHint="Scan your PC's AD Rusty QR code to enter"
+          />
+        )}
+      </>
+    );
+  }
+
   return (
     <>
-      <LaunchOnboarding
-        forceWalkthrough={replayTutorial}
-        onWalkthroughFinished={() => setReplayTutorial(false)}
-      />
+      {(isNativeApp || replayTutorial) && (
+        <LaunchOnboarding
+          forceWalkthrough={replayTutorial}
+          onWalkthroughFinished={() => setReplayTutorial(false)}
+        />
+      )}
 
       {shouldUseMobileFlow ? (
         <AppUpdaterProvider selfRole="mobile">

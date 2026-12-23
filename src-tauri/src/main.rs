@@ -26,7 +26,7 @@ fn main() {
         .recv_timeout(std::time::Duration::from_secs(10))
         .unwrap_or(47321);
 
-    let local_url = format!("http://127.0.0.1:{port}/");
+    let local_url = format!("http://127.0.0.1:{port}/?native_app=desktop");
 
     tauri::Builder::default()
         .setup(move |app| {

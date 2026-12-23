@@ -50,8 +50,25 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   onCloseSheet,
 }) => {
   const [cursor, setCursor] = useState({ x: 50, y: 50 });
+  const [touchActive, setTouchActive] = useState(false);
   const [clickPulse, setClickPulse] = useState(false);
-  const [sensitivity, setSensitivity] = useState(1.65);
+  const [sensitivity, setSensitivityState] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('ad_rusty_touchpad_speed_v1'));
+      if (Number.isFinite(saved) && saved >= 0.3 && saved <= 2.2) return saved;
+    } catch {
+      // Ignore
+    }
+    return 0.85;
+  });
+  const setSensitivity = (val: number) => {
+    setSensitivityState(val);
+    try {
+      localStorage.setItem('ad_rusty_touchpad_speed_v1', String(val));
+    } catch {
+      // Ignore
+    }
+  };
   const [internalAddOpen, setInternalAddOpen] = useState(false);
   const [label, setLabel] = useState('');
   const [shortcut, setShortcut] = useState('');
@@ -76,12 +93,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
 
   useEffect(() => {
     return session.subscribeTouchpad((ev) => {
-      if (ev.kind === 'move') {
-        setCursor((prev) => ({
-          x: Math.max(4, Math.min(96, prev.x + (ev.dx || 0) * 0.35)),
-          y: Math.max(6, Math.min(94, prev.y + (ev.dy || 0) * 0.45)),
-        }));
-      } else if (ev.kind === 'click') {
+      if (ev.kind === 'click') {
         setClickPulse(true);
         window.setTimeout(() => setClickPulse(false), 150);
       }
@@ -90,12 +102,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
 
   const emit = (payload: Omit<TouchpadEventPayload, 'timestamp'>) => {
     session.sendTouchpadEvent({ ...payload, timestamp: Date.now() });
-    if (payload.kind === 'move') {
-      setCursor((prev) => ({
-        x: Math.max(4, Math.min(96, prev.x + (payload.dx || 0) * 0.35)),
-        y: Math.max(6, Math.min(94, prev.y + (payload.dy || 0) * 0.45)),
-      }));
-    } else if (payload.kind === 'click') {
+    if (payload.kind === 'click') {
       setClickPulse(true);
       window.setTimeout(() => setClickPulse(false), 150);
     }
@@ -143,6 +150,12 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             } catch {
               // Ignore
             }
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = Math.max(4, Math.min(96, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+            const relY = Math.max(6, Math.min(94, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+            setCursor({ x: relX, y: relY });
+            setTouchActive(true);
+
             activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
             const count = activePointersRef.current.size;
 
@@ -162,6 +175,12 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             if (!activePointersRef.current.has(e.pointerId)) return;
             activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
+            // Keep touch indicator glued directly under the user's finger
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = Math.max(4, Math.min(96, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+            const relY = Math.max(6, Math.min(94, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+            setCursor({ x: relX, y: relY });
+
             const now = performance.now();
             if (activePointersRef.current.size >= 2) {
               const avgY = getAveragePointerY();
@@ -170,7 +189,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
                 if (Math.abs(dy) >= 4) {
                   twoFingerPrevYRef.current = avgY;
                   twoFingerMovedRef.current = true;
-                  emit({ kind: 'scroll', scrollY: Math.round(dy * 2.6) });
+                  emit({ kind: 'scroll', scrollY: Math.round(dy * 2.2) });
                 }
               } else {
                 twoFingerPrevYRef.current = avgY;
@@ -179,11 +198,17 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             }
 
             if (!originRef.current) return;
-            if (now - lastEmitRef.current < 8) return;
-            const dx = (e.clientX - originRef.current.x) * sensitivity;
-            const dy = (e.clientY - originRef.current.y) * sensitivity;
+            if (now - lastEmitRef.current < 10) return;
+            const rawDx = e.clientX - originRef.current.x;
+            const rawDy = e.clientY - originRef.current.y;
             originRef.current = { x: e.clientX, y: e.clientY };
-            if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2) return;
+            const speed = Math.hypot(rawDx, rawDy);
+            if (speed < 0.25) return;
+
+            // Gentle laptop-trackpad precision curve: steady & accurate on slow moves, smooth on fast glides
+            const curve = speed < 3 ? 0.68 : speed < 10 ? 0.92 : 1.12;
+            const dx = rawDx * sensitivity * curve;
+            const dy = rawDy * sensitivity * curve;
             lastEmitRef.current = now;
             emit({ kind: 'move', dx: Number(dx.toFixed(1)), dy: Number(dy.toFixed(1)) });
           }}
@@ -192,6 +217,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             const remaining = activePointersRef.current.size;
 
             if (remaining === 0 && startTapRef.current) {
+              setTouchActive(false);
               const dt = performance.now() - startTapRef.current.ts;
               if (startTapRef.current.count >= 2) {
                 if (!twoFingerMovedRef.current && dt < 260) {
@@ -219,6 +245,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
           onPointerCancel={(e) => {
             activePointersRef.current.delete(e.pointerId);
             if (activePointersRef.current.size === 0) {
+              setTouchActive(false);
               originRef.current = null;
               startTapRef.current = null;
               twoFingerPrevYRef.current = null;
@@ -240,14 +267,15 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             2-finger scroll · tap click
           </span>
 
-          {/* Precision minimalist touch reticle (zero orange glow blob) */}
+          {/* Finger-following precision touch reticle */}
           <div
             style={{
               left: `${cursor.x}%`,
               top: `${cursor.y}%`,
-              transform: `translate(-50%, -50%) scale(${clickPulse ? 1.45 : 1})`,
+              transform: `translate(-50%, -50%) scale(${clickPulse ? 1.4 : touchActive ? 1.12 : 0.9})`,
+              opacity: touchActive || clickPulse ? 1 : 0.35,
             }}
-            className="pointer-events-none absolute w-4 h-4 rounded-full border border-[var(--text-primary)]/75 bg-[var(--text-primary)]/12 flex items-center justify-center transition-transform duration-100"
+            className="pointer-events-none absolute w-5 h-5 rounded-full border border-[var(--text-primary)]/75 bg-[var(--text-primary)]/12 flex items-center justify-center transition-[transform,opacity] duration-100"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-primary)]" />
           </div>
@@ -429,9 +457,9 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             </div>
             <input
               type="range"
-              min="0.6"
-              max="2.8"
-              step="0.1"
+              min="0.3"
+              max="2.2"
+              step="0.05"
               value={sensitivity}
               onChange={(e) => setSensitivity(Number(e.target.value))}
               className="w-full rusty-slider"
