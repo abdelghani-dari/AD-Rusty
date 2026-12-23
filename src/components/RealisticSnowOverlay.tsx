@@ -17,13 +17,16 @@ interface Flake {
 
 interface SurfaceTracker {
   key: string;
+  seed: number;
   left: number;
   top: number;
   width: number;
   height: number;
+  radius: number;
   isCircle: boolean;
   isBar: boolean;
-  isCard: boolean;
+  isHomeTile: boolean;
+  isButton: boolean;
   rowRank: number;
   locked: boolean;
   opacity: number;
@@ -39,12 +42,29 @@ const persistedPiles = new Map<
   { width: number; locked: boolean; opacity: number; bins: Float32Array }
 >();
 
+function hashKey(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function seededRand(seed: number): () => number {
+  let s = seed || 1;
+  return () => {
+    s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
 /**
- * Lightweight 60fps physics-based snow & crystalline ice canvas:
- * - Renders 3D-shaded snow (bright highlight + cool blue-slate base shadow) on cards across all tabs
- * - Renders realistic dendritic crystalline ice corners & speckles clipped inside rounded card corners
- * - Excludes center circular navbar button from snow & ice so it stays clean on top
- * - 80% -> 0% row opacity degradation from top row to last row; bottom navbar stays 80%
+ * Lightweight 60fps physics-based snow & realistic micro-speckle frost canvas:
+ * - Organic per-card, per-corner seeded frost (tiny micro-speckles + ultra-fine hairline rim threads, never identical or thick)
+ * - Matches each card/box/button's exact borderRadius via getComputedStyle
+ * - Lower frost intensity on Settings/secondary pages & buttons vs Home Bento grid
+ * - 3D-shaded snow drifts, center circle button excluded, phone shake scatter
  */
 export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enabled }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -74,45 +94,69 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     window.addEventListener('resize', resize);
 
     const surfaceMap = new Map<string, SurfaceTracker>();
+    const radiusCache = new WeakMap<HTMLElement, number>();
     let circleExcludeSpan: { left: number; right: number } | null = null;
     let maxRowRank = 0;
 
+    const getRadius = (el: HTMLElement): number => {
+      const cached = radiusCache.get(el);
+      if (cached !== undefined) return cached;
+      const raw = parseFloat(window.getComputedStyle(el).borderTopLeftRadius || '14');
+      const val = Number.isFinite(raw) ? raw : 14;
+      radiusCache.set(el, val);
+      return val;
+    };
+
     const syncSurfaces = () => {
       const els = document.querySelectorAll<HTMLElement>(
-        '[data-tool-tile], [data-snow-surface], .surface-card'
+        '[data-tool-tile], [data-snow-surface], .surface-card, .btn-primary-rust, .btn-specular'
       );
       const activeKeys = new Set<string>();
       const collected: Array<{
         el: HTMLElement;
         rect: DOMRect;
         key: string;
+        radius: number;
         isCircle: boolean;
         isBar: boolean;
-        isCard: boolean;
+        isHomeTile: boolean;
+        isButton: boolean;
       }> = [];
 
       circleExcludeSpan = null;
 
       els.forEach((el, idx) => {
         const rect = el.getBoundingClientRect();
-        if (rect.width < 36 || rect.height < 20 || rect.bottom < 0 || rect.top > height) {
+        if (rect.width < 32 || rect.height < 20 || rect.bottom < 0 || rect.top > height) {
           return;
         }
         const isCircle = el.dataset.snowSurface === 'circle';
         const isBar = el.dataset.snowSurface === 'bar';
-        const isCard = !isCircle && !isBar;
+        const isHomeTile = Boolean(el.dataset.toolTile);
+        const isButton =
+          el.classList.contains('btn-primary-rust') || el.classList.contains('btn-specular');
+
         if (isCircle) {
           circleExcludeSpan = { left: rect.left - 6, right: rect.right + 6 };
         }
         const key =
           el.dataset.toolTile ||
           el.dataset.snowSurface ||
-          `card-${idx}-${Math.round(rect.left)}`;
-        collected.push({ el, rect, key, isCircle, isBar, isCard });
+          `${isButton ? 'btn' : 'card'}-${idx}-${Math.round(rect.left)}-${Math.round(rect.width)}`;
+        collected.push({
+          el,
+          rect,
+          key,
+          radius: getRadius(el),
+          isCircle,
+          isBar,
+          isHomeTile,
+          isButton,
+        });
       });
 
       const cardTops = collected
-        .filter((c) => c.isCard)
+        .filter((c) => !c.isCircle && !c.isBar && !c.isButton)
         .map((c) => c.rect.top)
         .sort((a, b) => a - b);
 
@@ -125,11 +169,11 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       maxRowRank = Math.max(0, rowAnchors.length - 1);
 
       for (const item of collected) {
-        const { rect, key, isCircle, isBar, isCard } = item;
+        const { rect, key, radius, isCircle, isBar, isHomeTile, isButton } = item;
         activeKeys.add(key);
 
         let rowRank = 0;
-        if (isCard) {
+        if (!isCircle && !isBar && !isButton) {
           rowRank = rowAnchors.findIndex((anchor) => Math.abs(rect.top - anchor) <= 38);
           if (rowRank < 0) rowRank = 0;
         }
@@ -147,13 +191,16 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           persistedPiles.set(key, { width: rect.width, locked, opacity, bins });
           surfaceMap.set(key, {
             key,
+            seed: hashKey(key),
             left: rect.left,
             top: rect.top,
             width: rect.width,
             height: rect.height,
+            radius,
             isCircle,
             isBar,
-            isCard,
+            isHomeTile,
+            isButton,
             rowRank,
             locked,
             opacity,
@@ -169,6 +216,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           existing.top = rect.top;
           existing.width = rect.width;
           existing.height = rect.height;
+          existing.radius = radius;
           existing.rowRank = rowRank;
           existing.locked = false;
           existing.opacity = 1;
@@ -259,12 +307,12 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         if (Math.abs(dx) >= r - 2) return null;
         return s.top + (r - Math.sqrt(r * r - dx * dx));
       }
-      const corner = 15;
-      if (relX < corner) {
+      const corner = Math.min(s.radius, s.width * 0.35, s.height * 0.45);
+      if (corner > 1 && relX < corner) {
         const dx = corner - relX;
         return s.top + (corner - Math.sqrt(Math.max(0, corner * corner - dx * dx)));
       }
-      if (relX > s.width - corner) {
+      if (corner > 1 && relX > s.width - corner) {
         const dx = relX - (s.width - corner);
         return s.top + (corner - Math.sqrt(Math.max(0, corner * corner - dx * dx)));
       }
@@ -272,88 +320,98 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     };
 
     const getSurfaceOpacity = (s: SurfaceTracker): number => {
-      if (s.isBar) return 0.8 * s.opacity;
+      if (s.isBar) return 0.78 * s.opacity;
+      if (s.isButton) return 0.38 * s.opacity;
       const factor = maxRowRank > 0 ? Math.max(0, 1 - s.rowRank / maxRowRank) : 1;
-      return 0.86 * factor * s.opacity;
+      const base = s.isHomeTile ? 0.84 : 0.42;
+      return base * factor * s.opacity;
     };
 
-    // Draw realistic crystalline dendritic ice needles & frost speckles inside rounded card corners
-    const drawCrystallineIce = (
+    // Realistic organic micro-speckle & hairline frost: unique per card and unique per corner
+    const drawOrganicFrost = (
       s: SurfaceTracker,
       baseAlpha: number,
       totalSnow: number,
       isLight: boolean
     ) => {
-      if (!s.isCard || baseAlpha <= 0.05) return;
-      const progress = Math.min(1, 0.25 + totalSnow / 55);
-      const iceAlpha = Math.min(0.42, progress * baseAlpha * 0.55);
-      if (iceAlpha <= 0.03) return;
+      if (s.isCircle || s.isBar || baseAlpha <= 0.04) return;
+      const scale = s.isHomeTile ? 1.0 : s.isButton ? 0.35 : 0.48;
+      const growth = Math.min(1, 0.32 + totalSnow / 50);
+      const masterAlpha = Math.min(0.28, growth * baseAlpha * 0.38 * scale);
+      if (masterAlpha <= 0.015) return;
 
-      const iceRgb = isLight ? '155, 182, 214' : '220, 238, 255';
-      const spread = 32 + progress * 34;
+      const iceRgb = isLight ? '150, 178, 212' : '225, 240, 255';
+      const rand = seededRand(s.seed);
 
       ctx.save();
       ctx.beginPath();
+      const r = Math.min(s.radius, s.width * 0.45, s.height * 0.45);
       if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(s.left, s.top, s.width, s.height, 15);
+        ctx.roundRect(s.left, s.top, s.width, s.height, r);
       } else {
         ctx.rect(s.left, s.top, s.width, s.height);
       }
       ctx.clip();
 
-      const drawCornerCluster = (cx: number, cy: number, dirX: number, dirY: number) => {
-        const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, spread);
-        grad.addColorStop(0, `rgba(${iceRgb}, ${(iceAlpha * 0.65).toFixed(2)})`);
-        grad.addColorStop(0.55, `rgba(${iceRgb}, ${(iceAlpha * 0.22).toFixed(2)})`);
+      const corners: Array<[number, number, number, number]> = [
+        [s.left, s.top, 1, 1],
+        [s.left + s.width, s.top, -1, 1],
+        [s.left + s.width, s.top + s.height, -1, -1],
+        [s.left, s.top + s.height, 1, -1],
+      ];
+
+      for (let c = 0; c < corners.length; c++) {
+        const [cx, cy, dirX, dirY] = corners[c];
+        // Give each corner a different natural intensity & spread (some corners light, some richer)
+        const cornerWeight = 0.25 + rand() * 0.95;
+        const cornerAlpha = masterAlpha * cornerWeight;
+        if (cornerAlpha <= 0.012) continue;
+
+        const maxSpread = Math.min(s.width * 0.45, s.height * 0.72, (22 + rand() * 34) * (0.65 + growth * 0.35));
+
+        // Soft diffused frost mist at the corner edge
+        const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, maxSpread);
+        grad.addColorStop(0, `rgba(${iceRgb}, ${(cornerAlpha * 0.55).toFixed(3)})`);
+        grad.addColorStop(0.5, `rgba(${iceRgb}, ${(cornerAlpha * 0.16).toFixed(3)})`);
         grad.addColorStop(1, `rgba(${iceRgb}, 0)`);
         ctx.fillStyle = grad;
         ctx.fillRect(
-          dirX > 0 ? cx : cx - spread,
-          dirY > 0 ? cy : cy - spread,
-          spread,
-          spread
+          dirX > 0 ? cx : cx - maxSpread,
+          dirY > 0 ? cy : cy - maxSpread,
+          maxSpread,
+          maxSpread
         );
 
-        // Dendritic ice crystal branches
-        ctx.strokeStyle = `rgba(${iceRgb}, ${(iceAlpha * 0.9).toFixed(2)})`;
-        ctx.lineWidth = 0.75;
-        ctx.beginPath();
-        const rays = [
-          [0.25, 0.95],
-          [0.65, 0.75],
-          [0.92, 0.38],
-        ];
-        for (const [rx, ry] of rays) {
-          const len = spread * 0.68;
-          const ex = cx + dirX * rx * len;
-          const ey = cy + dirY * ry * len;
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(ex, ey);
-          // Side crystal barbs
-          const mx = cx + dirX * rx * len * 0.55;
-          const my = cy + dirY * ry * len * 0.55;
-          ctx.moveTo(mx, my);
-          ctx.lineTo(mx + dirX * 5, my + dirY * 2);
-          ctx.moveTo(mx, my);
-          ctx.lineTo(mx + dirX * 2, my + dirY * 6);
+        // Fine organic micro-speckles concentrated near corner/edges (like real frozen glass)
+        const dotCount = Math.round((s.isButton ? 12 : 28) * cornerWeight);
+        for (let i = 0; i < dotCount; i++) {
+          const dist = Math.pow(rand(), 1.7) * maxSpread;
+          const ang = rand() * (Math.PI * 0.5);
+          const px = cx + dirX * Math.cos(ang) * dist;
+          const py = cy + dirY * Math.sin(ang) * dist;
+          const dotSize = 0.45 + rand() * 0.75;
+          const dotAlpha = cornerAlpha * (0.35 + rand() * 0.75) * (1 - dist / maxSpread);
+          ctx.fillStyle = `rgba(${iceRgb}, ${dotAlpha.toFixed(3)})`;
+          ctx.fillRect(px, py, dotSize, dotSize);
         }
-        ctx.stroke();
 
-        // Tiny deterministic frost speckles
-        ctx.fillStyle = `rgba(${iceRgb}, ${(iceAlpha * 0.85).toFixed(2)})`;
-        for (let k = 0; k < 14; k++) {
-          const ang = (k * 0.618) % 1.45;
-          const dist = 6 + ((k * 17) % Math.max(10, Math.round(spread * 0.8)));
-          const sx = cx + dirX * Math.cos(ang) * dist;
-          const sy = cy + dirY * Math.sin(ang) * dist;
-          ctx.fillRect(sx, sy, 1.1, 1.1);
+        // Ultra-thin hairline frost whispers right along the rim (not thick illustration lines)
+        if (!s.isButton && cornerWeight > 0.55) {
+          ctx.strokeStyle = `rgba(${iceRgb}, ${(cornerAlpha * 0.45).toFixed(3)})`;
+          ctx.lineWidth = 0.38;
+          ctx.beginPath();
+          const hairCount = 2 + Math.floor(rand() * 3);
+          for (let h = 0; h < hairCount; h++) {
+            const ang = 0.12 + rand() * 1.25;
+            const len = 6 + rand() * (maxSpread * 0.42);
+            const sx = cx + dirX * rand() * 6;
+            const sy = cy + dirY * rand() * 6;
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(sx + dirX * Math.cos(ang) * len, sy + dirY * Math.sin(ang) * len);
+          }
+          ctx.stroke();
         }
-      };
-
-      drawCornerCluster(s.left, s.top, 1, 1);
-      drawCornerCluster(s.left + s.width, s.top, -1, 1);
-      drawCornerCluster(s.left + s.width, s.top + s.height, -1, -1);
-      drawCornerCluster(s.left, s.top + s.height, 1, -1);
+      }
 
       ctx.restore();
     };
@@ -408,11 +466,11 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         const baseAlpha = getSurfaceOpacity(s);
         if (baseAlpha <= 0.01) continue;
 
-        drawCrystallineIce(s, baseAlpha, totalSnow, isLight);
+        drawOrganicFrost(s, baseAlpha, totalSnow, isLight);
 
-        if (firstNonZero === -1) continue;
+        if (firstNonZero === -1 || s.isButton) continue;
 
-        // Smooth 3D snow drifts (bright top highlight -> cool blue-slate base shadow)
+        // Smooth 3D snow drifts along top edge
         let i = firstNonZero;
         while (i <= lastNonZero) {
           if (bins[i] < 0.14) {
@@ -515,6 +573,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
         let hitHandled = false;
         for (const s of surfaces) {
+          if (s.isButton) continue;
           const surfY = getSurfaceTopAt(s, f.x);
           if (surfY === null) continue;
 
