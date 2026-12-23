@@ -1,4 +1,4 @@
-name: Build Windows .exe & Android .apk Releases
+name: Build Windows .exe (Rust) & Android .apk Releases
 
 on:
   push:
@@ -29,8 +29,11 @@ jobs:
         run: |
           rm -f package-lock.json
           npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
-      - name: Build production web bundle
-        run: npm run build
+      - name: Build slim production web bundle
+        run: |
+          npm run build
+          rm -rf dist/assets/aistudio
+          du -sh dist
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist
@@ -40,23 +43,29 @@ jobs:
     needs: [build-web]
     runs-on: windows-latest
     env:
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
       CI: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
       - uses: actions/download-artifact@v4
         with:
           name: web-dist
           path: dist
-      - name: Build Windows NSIS Setup (.exe)
+      - name: Build Pure-Rust Windows NSIS Setup (.exe) via Tauri v2
         shell: bash
         run: |
           rm -f package-lock.json
-          npm install --no-package-lock -D --legacy-peer-deps --no-audit --no-fund electron@35 electron-builder@25
-          npx electron-builder --win nsis --x64 --config native/electron-builder.json --publish never
+          npx --yes @tauri-apps/cli@2 build --bundles nsis
+          mkdir -p release-win
+          SETUP_EXE=$(ls src-tauri/target/release/bundle/nsis/*.exe | head -n 1)
+          cp "$SETUP_EXE" release-win/AD-Rusty-Setup.exe
+          ls -lh release-win/AD-Rusty-Setup.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows-exe
@@ -80,7 +89,7 @@ jobs:
         with:
           name: web-dist
           path: dist
-      - name: Build Android APK via Capacitor
+      - name: Build Slim Signed R8 Android Release APK
         run: |
           rm -f package-lock.json
           cp native/capacitor.config.json capacitor.config.json
@@ -96,9 +105,74 @@ jobs:
           npx cap add android
           npx capacitor-assets generate --android --iconBackgroundColor '#0B0B0D' --iconBackgroundColorDark '#0B0B0D' --splashBackgroundColor '#0B0B0D' --splashBackgroundColorDark '#0B0B0D'
           npx cap sync android
+
+          # Apply native Android permissions, WebView camera grant bridge, LAN cleartext config, and R8 rules
+          mkdir -p android/app/src/main/res/xml android/app/src/main/java/com/adrusty/companion
+          cp native/android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp native/android/network_security_config.xml android/app/src/main/res/xml/network_security_config.xml
+          cp native/android/MainActivity.java android/app/src/main/java/com/adrusty/companion/MainActivity.java
+          cp native/android/proguard-rules.pro android/app/proguard-rules.pro
+
+          # Generate signing keystore (uses repo secret if configured, else ephemeral CI release keystore)
+          export KEYSTORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-$(openssl rand -hex 16)}"
+          export KEY_ALIAS="${ANDROID_KEY_ALIAS:-adrusty}"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+          else
+            keytool -genkeypair -v -storetype PKCS12 \
+              -keystore android/app/release.keystore \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" \
+              -dname "CN=AD Rusty, OU=Companion, O=AD Rusty, L=Local, S=Local, C=US"
+          fi
+
+          # Enable R8 minification, resource shrinking, PNG crunching, and release signing
+          node -e '
+            const fs = require("fs");
+            const gradlePath = "android/app/build.gradle";
+            let g = fs.readFileSync(gradlePath, "utf8");
+            const startIdx = g.indexOf("buildTypes");
+            if (startIdx === -1) throw new Error("buildTypes block not found in android/app/build.gradle");
+            const openBrace = g.indexOf("{", startIdx);
+            let depth = 0;
+            let endIdx = -1;
+            for (let i = openBrace; i < g.length; i++) {
+              if (g[i] === "{") depth++;
+              else if (g[i] === "}") {
+                depth--;
+                if (depth === 0) {
+                  endIdx = i + 1;
+                  break;
+                }
+              }
+            }
+            if (endIdx === -1) throw new Error("Unbalanced buildTypes braces");
+            const signingBlock = `signingConfigs {
+        release {
+            storeFile file("release.keystore")
+            storePassword System.getenv("KEYSTORE_PASS")
+            keyAlias System.getenv("KEY_ALIAS")
+            keyPassword System.getenv("KEYSTORE_PASS")
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled true
+            shrinkResources true
+            crunchPngs true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+        }
+    }`;
+            g = g.slice(0, startIdx) + signingBlock + g.slice(endIdx);
+            fs.writeFileSync(gradlePath, g, "utf8");
+          '
+
           chmod +x android/gradlew
-          (cd android && ./gradlew assembleDebug --no-daemon)
-          cp android/app/build/outputs/apk/debug/app-debug.apk AD-Rusty.apk
+          (cd android && ./gradlew assembleRelease --no-daemon)
+          cp android/app/build/outputs/apk/release/app-release.apk AD-Rusty.apk
+          ls -lh AD-Rusty.apk
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk

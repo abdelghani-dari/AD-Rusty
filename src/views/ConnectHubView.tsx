@@ -5,8 +5,10 @@ import {
   Download,
   KeyRound,
   Laptop,
+  Loader2,
   RefreshCw,
   Smartphone,
+  Wifi,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import { PremiumQrCode } from '../components/PremiumQrCode';
@@ -101,7 +103,32 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
       <div className="w-full max-w-[1040px] grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left: Borderless Frosted-Glass QR Pairing Deck */}
         <div className="lg:col-span-5 rounded-[16px] surface-card p-6 flex flex-col items-center justify-center text-center">
-          <PremiumQrCode value={pairingUrl} size={226} />
+          {pairingUrl && !session.regenerating ? (
+            <PremiumQrCode value={pairingUrl} size={226} />
+          ) : (
+            <div className="w-[226px] h-[226px] rounded-[20px] bg-[var(--bg-subtle)] flex flex-col items-center justify-center gap-3 px-4">
+              {session.phase === 'error' ? (
+                <>
+                  <p className="text-xs font-medium text-red-400">
+                    {session.errorMsg || 'Relay not ready'}
+                  </p>
+                  <RustButton
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void session.regenerateRoom()}
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Generate Code
+                  </RustButton>
+                </>
+              ) : (
+                <>
+                  <Loader2 className="w-6 h-6 text-[#EA580C] animate-spin" />
+                  <p className="text-xs text-[var(--text-muted)]">Generating secure QR...</p>
+                </>
+              )}
+            </div>
+          )}
 
           {/* Clean Room Code & Peer Status (zero green badge clutter) */}
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
@@ -117,6 +144,13 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
               </>
             )}
           </div>
+
+          {session.lanOrigin && (
+            <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-muted)]">
+              <Wifi className="w-3 h-3 text-[#EA580C]" />
+              <span>{session.lanOrigin.replace(/^https?:\/\//, '')}</span>
+            </div>
+          )}
 
           {/* 6-Digit Pairing Password Display when PIN is Active */}
           {requirePin && session.localPin && (
@@ -134,7 +168,12 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
           )}
 
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-            <RustButton variant="secondary" size="md" onClick={handleCopy}>
+            <RustButton
+              variant="secondary"
+              size="md"
+              disabled={!pairingUrl}
+              onClick={handleCopy}
+            >
               {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
               {copied ? 'Copied' : 'Copy Link'}
             </RustButton>
@@ -142,10 +181,11 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
             <RustButton
               variant="secondary"
               size="md"
+              disabled={session.regenerating}
               onClick={() => void session.regenerateRoom()}
             >
-              <RefreshCw className="w-4 h-4" />
-              New QR
+              <RefreshCw className={`w-4 h-4 ${session.regenerating ? 'animate-spin' : ''}`} />
+              {session.regenerating ? 'Rotating...' : 'New QR'}
             </RustButton>
 
             <RustButton

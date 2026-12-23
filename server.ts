@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -468,6 +469,63 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
+
+  // Allow Capacitor Android APK (http/https://localhost) and local LAN clients to call pairing APIs
+  app.use('/api', (req, res, next) => {
+    const origin = String(req.headers.origin || '');
+    const isLocalNativeOrigin =
+      origin === 'http://localhost' ||
+      origin === 'https://localhost' ||
+      origin === 'capacitor://localhost' ||
+      /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/i.test(
+        origin
+      );
+    if (isLocalNativeOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Accept');
+    }
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(204);
+      return;
+    }
+    next();
+  });
+
+  // Expose detected local LAN IP for native/LAN pairing clients
+  app.get('/api/host/info', (req, res) => {
+    const ifaces = os.networkInterfaces();
+    let lanIp = '';
+    for (const entries of Object.values(ifaces)) {
+      if (!entries) continue;
+      for (const entry of entries) {
+        if (entry.family === 'IPv4' && !entry.internal) {
+          if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address)) {
+            lanIp = entry.address;
+            break;
+          }
+          if (!lanIp) lanIp = entry.address;
+        }
+      }
+      if (lanIp && /^192\.168\./.test(lanIp)) break;
+    }
+    const proto = ((req.headers['x-forwarded-proto'] as string) || req.protocol || 'http')
+      .split(',')[0]
+      .trim();
+    const host = ((req.headers['x-forwarded-host'] as string) || req.headers.host || `localhost:${PORT}`)
+      .split(',')[0]
+      .trim();
+    const isLocalHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+    const lanOrigin = isLocalHost && lanIp ? `http://${lanIp}:${PORT}` : `${proto}://${host}`;
+    res.json({
+      lanIp: lanIp || '127.0.0.1',
+      port: PORT,
+      lanOrigin,
+      localOrigin: `${proto}://${host}`,
+      isNativeHost: false,
+    });
+  });
 
   // Create a fresh ephemeral LAN pairing room with default random 6-digit PIN
   app.post('/api/rooms', (_req, res) => {

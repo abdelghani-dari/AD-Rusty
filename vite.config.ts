@@ -70,9 +70,19 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
+          // Strip non-app chat screenshot attachments so production bundles stay ultra-lite
+          const chatAttachmentsDir = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(chatAttachmentsDir)) {
+            fs.rmSync(chatAttachmentsDir, { recursive: true, force: true });
+          }
         },
       },
     ],
+    build: {
+      sourcemap: false,
+      target: 'es2020',
+      cssCodeSplit: true,
+    },
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'qrcode', 'jsqr'],
     },

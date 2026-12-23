@@ -1,13 +1,29 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
-import { ArrowLeft, Camera, KeyRound, ScanLine } from 'lucide-react';
+import { ArrowLeft, Camera, KeyRound, ScanLine, Settings, ShieldAlert } from 'lucide-react';
 import type { WorkspaceTabId } from '../types/rusty';
 import { useBackHandler } from '../hooks/useBackStack';
+import {
+  getPermissionStatuses,
+  getSavedLastServerOrigin,
+  hasAndroidPermissionBridge,
+  isNativeCapacitorRuntime,
+  openNativeAppSettings,
+  requestSinglePermission,
+  sanitizeServerOrigin,
+  saveLastServerOrigin,
+  type PermissionStatus,
+} from '../lib/nativePermissions';
 import { BrandLogo } from './BrandLogo';
 import { RustButton } from './RustButton';
 
 interface MobileQrScannerProps {
-  onPaired: (creds: { roomId: string; token: string; tab?: WorkspaceTabId }) => void;
+  onPaired: (creds: {
+    roomId: string;
+    token: string;
+    tab?: WorkspaceTabId;
+    serverOrigin?: string;
+  }) => void;
   onClose?: () => void;
   promptHint?: string;
 }
@@ -17,9 +33,13 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
   onClose,
   promptHint,
 }) => {
+  const isNativeApk = isNativeCapacitorRuntime();
   const [cameraState, setCameraState] = useState<'starting' | 'active' | 'denied'>('starting');
+  const [cameraPermStatus, setCameraPermStatus] = useState<PermissionStatus>('prompt');
+  const [retryCounter, setRetryCounter] = useState(0);
   const [showCodeEntry, setShowCodeEntry] = useState(false);
   const [roomCode, setRoomCode] = useState('');
+  const [pcHostInput, setPcHostInput] = useState(() => getSavedLastServerOrigin());
   const [codeError, setCodeError] = useState('');
   const [joining, setJoining] = useState(false);
 
@@ -28,26 +48,68 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
 
   useBackHandler(showCodeEntry, () => setShowCodeEntry(false));
 
+  // Automatically retry camera if user grants permission in OS dialog or returns from Android Settings
   useEffect(() => {
+    const onPermsChanged = () => {
+      void getPermissionStatuses().then((map) => {
+        setCameraPermStatus(map.camera);
+        if (map.camera === 'granted') {
+          setRetryCounter((c) => c + 1);
+        }
+      });
+    };
+    window.addEventListener('ad-rusty-permissions-changed', onPermsChanged);
+    window.addEventListener('focus', onPermsChanged);
+    return () => {
+      window.removeEventListener('ad-rusty-permissions-changed', onPermsChanged);
+      window.removeEventListener('focus', onPermsChanged);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (showCodeEntry) return;
     let active = true;
     let stream: MediaStream | null = null;
     let rafId = 0;
     let lastDecodeTs = 0;
 
     async function startCamera() {
+      setCameraState('starting');
+
+      // On Android APK, explicitly ensure runtime CAMERA permission is granted BEFORE opening WebView camera
+      if (hasAndroidPermissionBridge()) {
+        const perm = await requestSinglePermission('camera');
+        if (!active) return;
+        setCameraPermStatus(perm);
+        if (perm !== 'granted') {
+          setCameraState('denied');
+          return;
+        }
+      }
+
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraState('denied');
+        if (active) setCameraState('denied');
         return;
       }
+
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        });
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
+            audio: false,
+          });
+        } catch {
+          // Fallback to default camera if rear-facing constraints fail on some Android devices
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false,
+          });
+        }
+
         if (!active) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -57,6 +119,7 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
           vid.srcObject = stream;
           await vid.play().catch(() => {});
         }
+        setCameraPermStatus('granted');
         setCameraState('active');
 
         const scanFrame = (now: number) => {
@@ -66,7 +129,6 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
             const v = videoRef.current;
             const c = canvasRef.current;
             if (v && c && v.readyState >= v.HAVE_CURRENT_DATA && v.videoWidth > 0) {
-              // Downscale ultra-high-res phone feeds to max 720px for crisp, instant jsQR decoding
               const maxDim = 720;
               const scale = Math.min(1, maxDim / Math.max(v.videoWidth, v.videoHeight));
               const w = Math.max(1, Math.round(v.videoWidth * scale));
@@ -86,10 +148,20 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
                     const room = (parsed.searchParams.get('room') || '').toUpperCase();
                     const token = parsed.searchParams.get('token') || '';
                     const tab = (parsed.searchParams.get('tab') as WorkspaceTabId) || undefined;
+                    const scannedOrigin = sanitizeServerOrigin(parsed.origin);
                     if (room && token) {
                       active = false;
                       stream?.getTracks().forEach((t) => t.stop());
-                      onPaired({ roomId: room, token, tab });
+                      if (scannedOrigin) {
+                        saveLastServerOrigin(scannedOrigin);
+                      }
+                      if (navigator.vibrate) navigator.vibrate(14);
+                      onPaired({
+                        roomId: room,
+                        token,
+                        tab,
+                        serverOrigin: isNativeApk ? scannedOrigin : undefined,
+                      });
                       return;
                     }
                   } catch {
@@ -104,7 +176,11 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
 
         rafId = requestAnimationFrame(scanFrame);
       } catch {
-        if (active) setCameraState('denied');
+        if (active) {
+          const map = await getPermissionStatuses();
+          setCameraPermStatus(map.camera === 'granted' ? 'denied' : map.camera);
+          setCameraState('denied');
+        }
       }
     }
 
@@ -115,7 +191,19 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
       cancelAnimationFrame(rafId);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [onPaired]);
+  }, [isNativeApk, onPaired, retryCounter, showCodeEntry]);
+
+  const handleRequestCameraAccess = useCallback(async () => {
+    if (cameraPermStatus === 'permanently_denied' && hasAndroidPermissionBridge()) {
+      openNativeAppSettings();
+      return;
+    }
+    const status = await requestSinglePermission('camera');
+    setCameraPermStatus(status);
+    if (status === 'granted') {
+      setRetryCounter((c) => c + 1);
+    }
+  }, [cameraPermStatus]);
 
   const handleJoinCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,8 +211,20 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
     if (!cleaned) return;
     setJoining(true);
     setCodeError('');
+
+    let targetOrigin = '';
+    if (isNativeApk) {
+      targetOrigin = sanitizeServerOrigin(pcHostInput || getSavedLastServerOrigin());
+      if (!targetOrigin) {
+        setCodeError('Enter your PC Wi-Fi address (e.g. 192.168.1.10:47321) or scan the PC QR once.');
+        setJoining(false);
+        return;
+      }
+      saveLastServerOrigin(targetOrigin);
+    }
+
     try {
-      const res = await fetch('/api/rooms/join-code', {
+      const res = await fetch(`${targetOrigin}/api/rooms/join-code`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: cleaned }),
@@ -135,9 +235,13 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
         return;
       }
       const data = (await res.json()) as { roomId: string; token: string };
-      onPaired({ roomId: data.roomId, token: data.token });
+      onPaired({
+        roomId: data.roomId,
+        token: data.token,
+        serverOrigin: isNativeApk ? targetOrigin : undefined,
+      });
     } catch {
-      setCodeError('Unable to connect.');
+      setCodeError('Unable to reach PC on Wi-Fi. Check the address or scan the QR.');
       setJoining(false);
     }
   };
@@ -198,25 +302,46 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
               </div>
 
               {cameraState !== 'active' && (
-                <div className="px-6 text-center flex flex-col items-center gap-3">
+                <div className="px-6 text-center flex flex-col items-center gap-3 z-10">
                   {cameraState === 'starting' ? (
-                    <ScanLine className="w-7 h-7 text-zinc-400" strokeWidth={1.6} />
+                    <ScanLine className="w-7 h-7 text-zinc-400 animate-pulse" strokeWidth={1.6} />
                   ) : (
-                    <Camera className="w-7 h-7 text-zinc-400" strokeWidth={1.6} />
+                    <ShieldAlert className="w-7 h-7 text-[#EA580C]" strokeWidth={1.7} />
                   )}
-                  <p className="text-xs text-zinc-400">
+                  <p className="text-xs font-medium text-zinc-200">
                     {cameraState === 'starting'
-                      ? 'Starting camera...'
-                      : 'Camera unavailable'}
+                      ? 'Opening camera...'
+                      : cameraPermStatus === 'permanently_denied'
+                        ? 'Camera blocked in Android Settings'
+                        : 'Camera permission required'}
                   </p>
                   {cameraState === 'denied' && (
-                    <RustButton
-                      variant="primary"
-                      size="sm"
-                      onClick={() => setShowCodeEntry(true)}
-                    >
-                      Enter PC Code
-                    </RustButton>
+                    <div className="flex flex-col items-center gap-2 w-full">
+                      <RustButton
+                        variant="primary"
+                        size="sm"
+                        onClick={() => void handleRequestCameraAccess()}
+                      >
+                        {cameraPermStatus === 'permanently_denied' ? (
+                          <>
+                            <Settings className="w-3.5 h-3.5" />
+                            Open App Settings
+                          </>
+                        ) : (
+                          <>
+                            <Camera className="w-3.5 h-3.5" />
+                            Allow Camera Access
+                          </>
+                        )}
+                      </RustButton>
+                      <button
+                        type="button"
+                        onClick={() => setShowCodeEntry(true)}
+                        className="text-[11.5px] text-zinc-400 hover:text-white underline underline-offset-2 pt-0.5"
+                      >
+                        Enter PC Code instead
+                      </button>
+                    </div>
                   )}
                 </div>
               )}
@@ -226,7 +351,7 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
               {promptHint || 'Point at the QR code on your PC'}
             </p>
             <p className="mt-1 text-xs text-zinc-500 text-center">
-              Links over local Wi-Fi instantly
+              Links directly over your local Wi-Fi
             </p>
           </>
         ) : (
@@ -235,11 +360,24 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
               <p className="text-sm font-semibold text-white">Enter PC Room Code</p>
               <p className="text-xs text-zinc-500 mt-1">Shown below the QR code on your desktop</p>
             </div>
+            {isNativeApk && (
+              <div className="space-y-1">
+                <label className="block text-[11px] text-zinc-400">PC Wi-Fi Address</label>
+                <input
+                  type="text"
+                  value={pcHostInput}
+                  onChange={(e) => setPcHostInput(e.target.value)}
+                  placeholder="http://192.168.1.10:47321"
+                  autoComplete="off"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#111114] border border-white/[0.08] text-center text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/25"
+                />
+              </div>
+            )}
             <input
               type="text"
               value={roomCode}
               onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-              placeholder="e.g. A7K9P2"
+              placeholder="e.g. A7K9P2B4C1"
               autoComplete="off"
               autoFocus
               className="w-full h-12 px-4 rounded-xl bg-[#111114] border border-white/[0.08] text-center text-base font-mono tracking-[0.2em] text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/25"

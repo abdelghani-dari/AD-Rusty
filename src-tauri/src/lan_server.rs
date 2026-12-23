@@ -1,0 +1,1975 @@
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::extract::ws::{Message, WebSocket};
+use axum::extract::{Path, Query, State, WebSocketUpgrade};
+use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use futures_util::{SinkExt, StreamExt};
+use rand::rngs::OsRng;
+use rand::RngCore;
+use rust_embed::RustEmbed;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+use tower_http::cors::{AllowOrigin, CorsLayer};
+
+const DEFAULT_LAN_PORT: u16 = 47321;
+const MAX_ROOM_MESSAGES: usize = 400;
+const MAX_ROOM_CLIPBOARD: usize = 40;
+const MAX_ROOM_GALLERY: usize = 60;
+const ROOM_TTL_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+const DEFAULT_GITHUB_REPO: &str = "abdelghani-dari/AD-Rusty";
+
+#[derive(RustEmbed)]
+#[folder = "../dist"]
+struct DistAssets;
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    OsRng.fill_bytes(&mut buf);
+    hex::encode(buf)
+}
+
+fn random_b64url(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    OsRng.fill_bytes(&mut buf);
+    URL_SAFE_NO_PAD.encode(&buf)
+}
+
+fn generate_six_digit_pin() -> String {
+    let mut buf = [0u8; 4];
+    OsRng.fill_bytes(&mut buf);
+    let n = u32::from_be_bytes(buf) % 900_000;
+    format!("{:06}", 100_000 + n)
+}
+
+fn hash_pin(pin: &str, salt: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(salt.as_bytes());
+    digest.update(b":");
+    digest.update(pin.as_bytes());
+    let mut out = digest.finalize();
+    for _ in 0..8192 {
+        let mut h = Sha256::new();
+        h.update(&out);
+        h.update(salt.as_bytes());
+        out = h.finalize();
+    }
+    hex::encode(out)
+}
+
+fn safe_eq(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() || a.len() != b.len() {
+        return false;
+    }
+    bool::from(a.as_bytes().ct_eq(b.as_bytes()))
+}
+
+fn is_private_lan_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    (a == 192 && b == 168) || a == 10 || (a == 172 && (16..=31).contains(&b))
+}
+
+fn detect_lan_ip() -> String {
+    if let Ok(IpAddr::V4(ip)) = local_ip_address::local_ip() {
+        if !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local() {
+            return ip.to_string();
+        }
+    }
+    if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
+        for (_name, ip) in &ifaces {
+            if let IpAddr::V4(v4) = ip {
+                if is_private_lan_ipv4(*v4) {
+                    return v4.to_string();
+                }
+            }
+        }
+        for (_name, ip) in &ifaces {
+            if let IpAddr::V4(v4) = ip {
+                if !v4.is_loopback() && !v4.is_unspecified() && !v4.is_link_local() {
+                    return v4.to_string();
+                }
+            }
+        }
+    }
+    "127.0.0.1".to_string()
+}
+
+fn is_allowed_local_origin(origin: &str) -> bool {
+    if origin.is_empty() {
+        return true;
+    }
+    let lower = origin.to_ascii_lowercase();
+    if lower == "http://localhost"
+        || lower == "https://localhost"
+        || lower == "capacitor://localhost"
+        || lower.starts_with("http://localhost:")
+        || lower.starts_with("https://localhost:")
+        || lower.starts_with("http://127.0.0.1:")
+        || lower.starts_with("http://192.168.")
+        || lower.starts_with("http://10.")
+        || lower.starts_with("http://172.")
+    {
+        return true;
+    }
+    false
+}
+
+fn state_file_path() -> Option<PathBuf> {
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let dir = PathBuf::from(local_app).join("AD-Rusty");
+        let _ = std::fs::create_dir_all(&dir);
+        return Some(dir.join("rooms-state.json"));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let dir = PathBuf::from(home).join(".ad-rusty");
+        let _ = std::fs::create_dir_all(&dir);
+        return Some(dir.join("rooms-state.json"));
+    }
+    None
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct PinGrant {
+    grant: String,
+    #[serde(rename = "expiresAt")]
+    expires_at: u64,
+}
+
+#[derive(Clone)]
+struct ConnectedClient {
+    tx: mpsc::UnboundedSender<Message>,
+    peer: Value,
+    role: String,
+    public_jwk: Option<Value>,
+}
+
+struct ActiveRoom {
+    room_id: String,
+    token: String,
+    pin_salt: String,
+    pin_hash: String,
+    pin_attempts: Vec<u64>,
+    pin_grants: HashMap<String, PinGrant>,
+    created_at: u64,
+    last_activity_at: u64,
+    clients: HashMap<String, ConnectedClient>,
+    state: Value,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PersistedRoom {
+    room_id: String,
+    token: String,
+    pin_salt: String,
+    pin_hash: String,
+    pin_grants: Vec<PinGrant>,
+    created_at: u64,
+    last_activity_at: u64,
+    security: Value,
+    messages: Value,
+    clipboard: Value,
+    macros: Value,
+    proximity: Value,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PersistedFile {
+    version: u32,
+    rooms: Vec<PersistedRoom>,
+}
+
+struct AppState {
+    port: u16,
+    rooms: RwLock<HashMap<String, ActiveRoom>>,
+}
+
+impl AppState {
+    fn lan_origin(&self) -> String {
+        let ip = detect_lan_ip();
+        format!("http://{}:{}", ip, self.port)
+    }
+
+    fn local_origin(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    fn persist_rooms(&self) {
+        let Some(path) = state_file_path() else {
+            return;
+        };
+        let now = now_ms();
+        let records: Vec<PersistedRoom> = {
+            let guard = match self.rooms.read() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            guard
+                .values()
+                .filter(|r| now.saturating_sub(r.last_activity_at) <= ROOM_TTL_MS)
+                .map(|r| {
+                    let grants = r
+                        .pin_grants
+                        .values()
+                        .filter(|g| g.expires_at > now)
+                        .cloned()
+                        .collect();
+                    let msgs = r
+                        .state
+                        .get("messages")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            let start = arr.len().saturating_sub(200);
+                            Value::Array(arr[start..].to_vec())
+                        })
+                        .unwrap_or_else(|| json!([]));
+                    PersistedRoom {
+                        room_id: r.room_id.clone(),
+                        token: r.token.clone(),
+                        pin_salt: r.pin_salt.clone(),
+                        pin_hash: r.pin_hash.clone(),
+                        pin_grants: grants,
+                        created_at: r.created_at,
+                        last_activity_at: r.last_activity_at,
+                        security: r.state.get("security").cloned().unwrap_or_else(default_security),
+                        messages: msgs,
+                        clipboard: r.state.get("clipboard").cloned().unwrap_or_else(|| default_clipboard(now)),
+                        macros: r.state.get("macros").cloned().unwrap_or_else(default_macros),
+                        proximity: r.state.get("proximity").cloned().unwrap_or_else(|| default_proximity(now)),
+                    }
+                })
+                .collect()
+        };
+
+        let payload = PersistedFile {
+            version: 1,
+            rooms: records,
+        };
+        if let Ok(serialized) = serde_json::to_string(&payload) {
+            let tmp = path.with_extension("json.tmp");
+            if std::fs::write(&tmp, serialized).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+    }
+
+    fn load_persisted_rooms(&self) {
+        let Some(path) = state_file_path() else {
+            return;
+        };
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(parsed) = serde_json::from_str::<PersistedFile>(&raw) else {
+            return;
+        };
+        let now = now_ms();
+        let Ok(mut guard) = self.rooms.write() else {
+            return;
+        };
+        for rec in parsed.rooms {
+            if rec.room_id.is_empty() || rec.token.is_empty() || rec.pin_hash.is_empty() {
+                continue;
+            }
+            if now.saturating_sub(rec.last_activity_at) > ROOM_TTL_MS {
+                continue;
+            }
+            let mut grants = HashMap::new();
+            for g in rec.pin_grants {
+                if g.expires_at > now {
+                    grants.insert(g.grant.clone(), g);
+                }
+            }
+            let state = json!({
+                "roomId": rec.room_id,
+                "peers": [],
+                "messages": rec.messages,
+                "clipboard": rec.clipboard,
+                "security": rec.security,
+                "audio": default_audio(),
+                "apps": default_apps(),
+                "processes": [],
+                "macros": rec.macros,
+                "gallery": [],
+                "proximity": rec.proximity,
+            });
+            guard.insert(
+                rec.room_id.clone(),
+                ActiveRoom {
+                    room_id: rec.room_id,
+                    token: rec.token,
+                    pin_salt: rec.pin_salt,
+                    pin_hash: rec.pin_hash,
+                    pin_attempts: Vec::new(),
+                    pin_grants: grants,
+                    created_at: rec.created_at,
+                    last_activity_at: rec.last_activity_at,
+                    clients: HashMap::new(),
+                    state,
+                },
+            );
+        }
+    }
+}
+
+fn default_security() -> Value {
+    json!({
+        "requirePin": true,
+        "disconnectOnExit": false,
+        "mutualDisconnect": false,
+        "pinConfigured": true
+    })
+}
+
+fn default_clipboard(now: u64) -> Value {
+    json!({
+        "text": "",
+        "updatedBy": null,
+        "updatedAt": now,
+        "liveSyncEnabled": true,
+        "entries": []
+    })
+}
+
+fn default_audio() -> Value {
+    json!({
+        "masterVolume": 75,
+        "masterMuted": false,
+        "channels": [],
+        "devices": [],
+        "activePcOutputId": "",
+        "activePcInputId": "",
+        "activePhoneOutputId": "",
+        "activePhoneInputId": ""
+    })
+}
+
+fn default_apps() -> Value {
+    json!([
+        { "id": "app-chrome", "name": "Google Chrome", "category": "Media", "executable": "chrome.exe", "publisher": "Google", "pinned": true },
+        { "id": "app-vscode", "name": "VS Code", "category": "Dev", "executable": "Code.exe", "publisher": "Microsoft", "pinned": true },
+        { "id": "app-spotify", "name": "Spotify", "category": "Media", "executable": "Spotify.exe", "publisher": "Spotify AB", "pinned": true },
+        { "id": "app-discord", "name": "Discord", "category": "Social", "executable": "Discord.exe", "publisher": "Discord Inc.", "pinned": true },
+        { "id": "app-obs", "name": "OBS Studio", "category": "Creative", "executable": "obs64.exe", "publisher": "OBS Project", "pinned": true },
+        { "id": "app-terminal", "name": "Windows Terminal", "category": "Dev", "executable": "wt.exe", "publisher": "Microsoft", "pinned": true },
+        { "id": "app-steam", "name": "Steam", "category": "Games", "executable": "steam.exe", "publisher": "Valve", "pinned": false },
+        { "id": "app-vlc", "name": "VLC Media Player", "category": "Media", "executable": "vlc.exe", "publisher": "VideoLAN", "pinned": false },
+        { "id": "app-explorer", "name": "File Explorer", "category": "System", "executable": "explorer.exe", "publisher": "Microsoft", "pinned": false },
+        { "id": "app-taskmgr", "name": "Task Manager", "category": "System", "executable": "Taskmgr.exe", "publisher": "Microsoft", "pinned": false }
+    ])
+}
+
+fn default_macros() -> Value {
+    json!([
+        { "id": "mac-shot", "label": "Screenshot", "shortcut": "Win + Shift + S", "category": "System", "actionType": "hotkey" },
+        { "id": "mac-mute", "label": "Mute Mic", "shortcut": "Ctrl + Shift + M", "category": "Media", "actionType": "hotkey" },
+        { "id": "mac-switch", "label": "Switch App", "shortcut": "Alt + Tab", "category": "Window", "actionType": "hotkey" },
+        { "id": "mac-desk", "label": "Show Desktop", "shortcut": "Win + D", "category": "Window", "actionType": "hotkey" },
+        { "id": "mac-rec", "label": "Toggle Record", "shortcut": "Ctrl + Alt + R", "category": "Media", "actionType": "hotkey" },
+        { "id": "mac-lock", "label": "Lock Screen", "shortcut": "Win + L", "category": "System", "actionType": "hotkey" }
+    ])
+}
+
+fn default_proximity(now: u64) -> Value {
+    json!({
+        "enabled": true,
+        "locked": false,
+        "signalDbm": -46,
+        "thresholdDbm": -78,
+        "autoLockDelaySec": 8,
+        "unlockRequestPending": false,
+        "lastChangedAt": now
+    })
+}
+
+fn sync_room_peers(room: &mut ActiveRoom) {
+    let peers: Vec<Value> = room.clients.values().map(|c| c.peer.clone()).collect();
+    if let Some(obj) = room.state.as_object_mut() {
+        obj.insert("peers".to_string(), Value::Array(peers));
+    }
+}
+
+fn broadcast_room(room: &ActiveRoom, payload: &Value, exclude_id: Option<&str>) {
+    let Ok(text) = serde_json::to_string(payload) else {
+        return;
+    };
+    for (id, client) in &room.clients {
+        if let Some(ex) = exclude_id {
+            if id == ex {
+                continue;
+            }
+        }
+        let _ = client.tx.send(Message::Text(text.clone()));
+    }
+}
+
+fn is_valid_envelope(v: Option<&Value>) -> bool {
+    let Some(obj) = v.and_then(|x| x.as_object()) else {
+        return false;
+    };
+    let v_ok = obj.get("v").and_then(|x| x.as_u64()) == Some(1);
+    let iv_ok = obj
+        .get("iv")
+        .and_then(|x| x.as_str())
+        .map(|s| s.len() >= 12 && s.len() <= 64)
+        .unwrap_or(false);
+    let ct_ok = obj
+        .get("ct")
+        .and_then(|x| x.as_str())
+        .map(|s| s.len() >= 8)
+        .unwrap_or(false);
+    let mode_ok = matches!(
+        obj.get("mode").and_then(|x| x.as_str()),
+        Some("ecdh") | Some("room")
+    );
+    v_ok && iv_ok && ct_ok && mode_ok
+}
+
+fn sync_app_running_flags(room: &mut ActiveRoom) {
+    let mut running_tokens: HashSet<String> = HashSet::new();
+    if let Some(procs) = room.state.get("processes").and_then(|v| v.as_array()) {
+        for p in procs {
+            if let Some(name) = p.get("name").and_then(|v| v.as_str()) {
+                let base = name
+                    .to_ascii_lowercase()
+                    .trim_end_matches(".exe")
+                    .trim()
+                    .to_string();
+                if !base.is_empty() {
+                    running_tokens.insert(base);
+                }
+            }
+            if let Some(wt) = p.get("windowTitle").and_then(|v| v.as_str()) {
+                let lower = wt.to_ascii_lowercase();
+                if !lower.is_empty() {
+                    running_tokens.insert(lower);
+                }
+            }
+        }
+    }
+    if let Some(apps) = room.state.get_mut("apps").and_then(|v| v.as_array_mut()) {
+        for app in apps {
+            let exe = app
+                .get("executable")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .trim_end_matches(".exe")
+                .trim()
+                .to_string();
+            let name = app
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .trim()
+                .to_string();
+            let active = (!exe.is_empty() && running_tokens.contains(&exe))
+                || (name.len() >= 3
+                    && running_tokens
+                        .iter()
+                        .any(|t| t.contains(&name) || (exe.len() >= 3 && t.contains(&exe))));
+            if let Some(obj) = app.as_object_mut() {
+                obj.insert("isRunning".to_string(), Value::Bool(active));
+            }
+        }
+    }
+}
+
+async fn api_host_info(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let lan_ip = detect_lan_ip();
+    Json(json!({
+        "lanIp": lan_ip,
+        "port": state.port,
+        "lanOrigin": format!("http://{}:{}", lan_ip, state.port),
+        "localOrigin": state.local_origin(),
+        "isNativeHost": true
+    }))
+}
+
+async fn api_create_room(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let room_id = random_hex(5).to_ascii_uppercase();
+    let token = random_b64url(16);
+    let initial_pin = generate_six_digit_pin();
+    let pin_salt = random_hex(16);
+    let pin_hash = hash_pin(&initial_pin, &pin_salt);
+    let now = now_ms();
+    let security = default_security();
+
+    let room_state = json!({
+        "roomId": room_id,
+        "peers": [],
+        "messages": [],
+        "clipboard": default_clipboard(now),
+        "security": security,
+        "audio": default_audio(),
+        "apps": default_apps(),
+        "processes": [],
+        "macros": default_macros(),
+        "gallery": [],
+        "proximity": default_proximity(now),
+    });
+
+    let room = ActiveRoom {
+        room_id: room_id.clone(),
+        token: token.clone(),
+        pin_salt,
+        pin_hash,
+        pin_attempts: Vec::new(),
+        pin_grants: HashMap::new(),
+        created_at: now,
+        last_activity_at: now,
+        clients: HashMap::new(),
+        state: room_state,
+    };
+
+    if let Ok(mut guard) = state.rooms.write() {
+        guard.insert(room_id.clone(), room);
+    }
+    state.persist_rooms();
+
+    Json(json!({
+        "roomId": room_id,
+        "token": token,
+        "initialPin": initial_pin,
+        "createdAt": now,
+        "security": default_security(),
+        "lanOrigin": state.lan_origin()
+    }))
+}
+
+#[derive(Deserialize)]
+struct VerifyQuery {
+    token: Option<String>,
+}
+
+async fn api_verify_room(
+    State(state): State<Arc<AppState>>,
+    Path(room_id): Path<String>,
+    Query(q): Query<VerifyQuery>,
+) -> Response {
+    let upper = room_id.to_ascii_uppercase();
+    let provided = q.token.unwrap_or_default();
+    let guard = match state.rooms.read() {
+        Ok(g) => g,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "valid": false }))).into_response(),
+    };
+    let Some(room) = guard.get(&upper) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "valid": false }))).into_response();
+    };
+    if !safe_eq(&room.token, &provided) {
+        return (StatusCode::NOT_FOUND, Json(json!({ "valid": false }))).into_response();
+    }
+    let require_pin = room
+        .state
+        .get("security")
+        .and_then(|s| s.get("requirePin"))
+        .and_then(|b| b.as_bool())
+        .unwrap_or(true);
+    Json(json!({
+        "valid": true,
+        "roomId": room.room_id,
+        "peerCount": room.clients.len(),
+        "requirePin": require_pin,
+        "lanOrigin": state.lan_origin()
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct VerifyPinBody {
+    #[serde(rename = "roomId")]
+    room_id: Option<String>,
+    token: Option<String>,
+    pin: Option<String>,
+}
+
+async fn api_verify_pin(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<VerifyPinBody>,
+) -> Response {
+    let upper = body.room_id.unwrap_or_default().to_ascii_uppercase();
+    let provided_token = body.token.unwrap_or_default();
+    let pin = body.pin.unwrap_or_default().trim().to_string();
+
+    let result = {
+        let Ok(mut guard) = state.rooms.write() else {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "Server error" })),
+            )
+                .into_response();
+        };
+        let Some(room) = guard.get_mut(&upper) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "Room not found or expired" })),
+            )
+                .into_response();
+        };
+        if !safe_eq(&room.token, &provided_token) {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "Room not found or expired" })),
+            )
+                .into_response();
+        }
+
+        let require_pin = room
+            .state
+            .get("security")
+            .and_then(|s| s.get("requirePin"))
+            .and_then(|b| b.as_bool())
+            .unwrap_or(true);
+
+        let now = now_ms();
+        if !require_pin {
+            let grant = random_b64url(16);
+            room.pin_grants.insert(
+                grant.clone(),
+                PinGrant {
+                    grant: grant.clone(),
+                    expires_at: now + ROOM_TTL_MS,
+                },
+            );
+            Ok(grant)
+        } else {
+            room.pin_attempts.retain(|t| now.saturating_sub(*t) < 60_000);
+            if room.pin_attempts.len() >= 8 {
+                Err((StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Wait a minute."))
+            } else {
+                room.pin_attempts.push(now);
+                let valid_digits = pin.len() >= 4
+                    && pin.len() <= 12
+                    && pin.chars().all(|c| c.is_ascii_digit());
+                let candidate = if valid_digits {
+                    hash_pin(&pin, &room.pin_salt)
+                } else {
+                    String::new()
+                };
+                if !valid_digits || !safe_eq(&room.pin_hash, &candidate) {
+                    Err((StatusCode::FORBIDDEN, "Incorrect 6-digit password"))
+                } else {
+                    let grant = random_b64url(16);
+                    room.pin_grants.insert(
+                        grant.clone(),
+                        PinGrant {
+                            grant: grant.clone(),
+                            expires_at: now + ROOM_TTL_MS,
+                        },
+                    );
+                    Ok(grant)
+                }
+            }
+        }
+    };
+
+    match result {
+        Ok(grant) => {
+            state.persist_rooms();
+            Json(json!({ "ok": true, "pinGrant": grant })).into_response()
+        }
+        Err((status, msg)) => (status, Json(json!({ "ok": false, "error": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct JoinCodeBody {
+    code: Option<String>,
+}
+
+async fn api_join_code(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<JoinCodeBody>,
+) -> Response {
+    let cleaned: String = body
+        .code
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect();
+    if cleaned.len() < 6 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Invalid room code" })),
+        )
+            .into_response();
+    }
+    let Ok(guard) = state.rooms.read() else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "Server error" })),
+        )
+            .into_response();
+    };
+    let Some(room) = guard.get(&cleaned) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Room not found or expired" })),
+        )
+            .into_response();
+    };
+    let require_pin = room
+        .state
+        .get("security")
+        .and_then(|s| s.get("requirePin"))
+        .and_then(|b| b.as_bool())
+        .unwrap_or(true);
+    Json(json!({
+        "roomId": room.room_id,
+        "token": room.token,
+        "requirePin": require_pin
+    }))
+    .into_response()
+}
+
+async fn api_releases_info() -> Json<Value> {
+    Json(json!({
+        "githubRepo": DEFAULT_GITHUB_REPO,
+        "windowsExeUrl": format!("https://github.com/{}/releases/latest/download/AD-Rusty-Setup.exe", DEFAULT_GITHUB_REPO),
+        "androidApkUrl": format!("https://github.com/{}/releases/latest/download/AD-Rusty.apk", DEFAULT_GITHUB_REPO)
+    }))
+}
+
+#[derive(Deserialize)]
+struct WsQuery {
+    room: Option<String>,
+    token: Option<String>,
+    #[serde(rename = "pinGrant")]
+    pin_grant: Option<String>,
+    role: Option<String>,
+    name: Option<String>,
+    brand: Option<String>,
+}
+
+async fn ws_upgrade_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<WsQuery>,
+) -> Response {
+    ws.max_message_size(25 * 1024 * 1024)
+        .on_upgrade(move |socket| handle_ws(socket, state, params))
+}
+
+async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
+    let room_id = params.room.unwrap_or_default().to_ascii_uppercase();
+    let token = params.token.unwrap_or_default();
+    let pin_grant = params.pin_grant.unwrap_or_default();
+    let role = match params.role.as_deref() {
+        Some("mobile") => "mobile".to_string(),
+        Some("bridge") => "bridge".to_string(),
+        _ => "pc".to_string(),
+    };
+    let default_name = match role.as_str() {
+        "mobile" => "Android Phone",
+        "bridge" => "Windows Bridge",
+        _ => "Windows PC",
+    };
+    let raw_name = params.name.unwrap_or_default();
+    let peer_name: String = if raw_name.trim().is_empty() {
+        default_name.to_string()
+    } else {
+        raw_name.trim().chars().take(42).collect()
+    };
+    let raw_brand = params.brand.unwrap_or_default();
+    let peer_brand: String = if raw_brand.trim().is_empty() {
+        default_name.to_string()
+    } else {
+        raw_brand.trim().chars().take(42).collect()
+    };
+
+    let (mut ws_tx, mut ws_rx) = socket.split();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+
+    let writer_task = tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            if ws_tx.send(msg).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let client_id = random_hex(6);
+    let now = now_ms();
+
+    let init_outcome: Result<(Value, Vec<Value>), (u16, &'static str)> = {
+        let Ok(mut guard) = state.rooms.write() else {
+            return;
+        };
+        if let Some(room) = guard.get_mut(&room_id) {
+            if !safe_eq(&room.token, &token) {
+                Err((4001, "Invalid pairing room or token"))
+            } else {
+            let require_pin = room
+                .state
+                .get("security")
+                .and_then(|s| s.get("requirePin"))
+                .and_then(|b| b.as_bool())
+                .unwrap_or(true);
+            if role == "mobile" && require_pin {
+                let valid_grant = room
+                    .pin_grants
+                    .get_mut(&pin_grant)
+                    .map(|g| {
+                        if g.expires_at >= now {
+                            g.expires_at = now + ROOM_TTL_MS;
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !valid_grant {
+                    Err((4003, "PIN authentication required"))
+                } else {
+                    let peer = json!({
+                        "id": client_id,
+                        "role": role,
+                        "name": peer_name,
+                        "deviceBrand": peer_brand,
+                        "connectedAt": now,
+                        "lastSeenAt": now
+                    });
+                    let existing_keys: Vec<Value> = room
+                        .clients
+                        .iter()
+                        .filter_map(|(oid, oc)| {
+                            oc.public_jwk.as_ref().map(|jwk| {
+                                json!({
+                                    "type": "e2ee:pubkey",
+                                    "clientId": oid,
+                                    "role": oc.role,
+                                    "publicJwk": jwk
+                                })
+                            })
+                        })
+                        .collect();
+                    room.clients.insert(
+                        client_id.clone(),
+                        ConnectedClient {
+                            tx: tx.clone(),
+                            peer,
+                            role: role.clone(),
+                            public_jwk: None,
+                        },
+                    );
+                    room.last_activity_at = now;
+                    sync_room_peers(room);
+                    let init_msg = json!({
+                        "type": "room:init",
+                        "clientId": client_id,
+                        "state": room.state
+                    });
+                    let peers_msg = json!({
+                        "type": "room:peers",
+                        "peers": room.state.get("peers").cloned().unwrap_or_else(|| json!([]))
+                    });
+                    broadcast_room(room, &peers_msg, Some(&client_id));
+                    Ok((init_msg, existing_keys))
+                }
+            } else {
+                let peer = json!({
+                    "id": client_id,
+                    "role": role,
+                    "name": peer_name,
+                    "deviceBrand": peer_brand,
+                    "connectedAt": now,
+                    "lastSeenAt": now
+                });
+                let existing_keys: Vec<Value> = room
+                    .clients
+                    .iter()
+                    .filter_map(|(oid, oc)| {
+                        oc.public_jwk.as_ref().map(|jwk| {
+                            json!({
+                                "type": "e2ee:pubkey",
+                                "clientId": oid,
+                                "role": oc.role,
+                                "publicJwk": jwk
+                            })
+                        })
+                    })
+                    .collect();
+                room.clients.insert(
+                    client_id.clone(),
+                    ConnectedClient {
+                        tx: tx.clone(),
+                        peer,
+                        role: role.clone(),
+                        public_jwk: None,
+                    },
+                );
+                room.last_activity_at = now;
+                sync_room_peers(room);
+                let init_msg = json!({
+                    "type": "room:init",
+                    "clientId": client_id,
+                    "state": room.state
+                });
+                let peers_msg = json!({
+                    "type": "room:peers",
+                    "peers": room.state.get("peers").cloned().unwrap_or_else(|| json!([]))
+                });
+                broadcast_room(room, &peers_msg, Some(&client_id));
+                Ok((init_msg, existing_keys))
+            }
+            }
+        } else {
+            Err((4001, "Invalid pairing room or token"))
+        }
+    };
+
+    match init_outcome {
+        Err((code, reason)) => {
+            let _ = tx.send(Message::Close(Some(axum::extract::ws::CloseFrame {
+                code,
+                reason: reason.into(),
+            })));
+            drop(tx);
+            let _ = writer_task.await;
+            return;
+        }
+        Ok((init_msg, existing_keys)) => {
+            if let Ok(s) = serde_json::to_string(&init_msg) {
+                let _ = tx.send(Message::Text(s));
+            }
+            for k in existing_keys {
+                if let Ok(s) = serde_json::to_string(&k) {
+                    let _ = tx.send(Message::Text(s));
+                }
+            }
+        }
+    }
+
+    let mut explicit_disconnect = false;
+
+    while let Some(Ok(frame)) = ws_rx.next().await {
+        match frame {
+            Message::Text(text) => {
+                let Ok(msg) = serde_json::from_str::<Value>(&text) else {
+                    continue;
+                };
+                let Some(msg_type) = msg.get("type").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let should_persist = handle_ws_message(
+                    &state,
+                    &room_id,
+                    &client_id,
+                    &role,
+                    &pin_grant,
+                    msg_type,
+                    &msg,
+                    &tx,
+                    &mut explicit_disconnect,
+                );
+                if should_persist {
+                    state.persist_rooms();
+                }
+                if explicit_disconnect {
+                    break;
+                }
+            }
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+
+    // Cleanup on disconnect
+    if let Ok(mut guard) = state.rooms.write() {
+        if let Some(room) = guard.get_mut(&room_id) {
+            let removed_name = room
+                .clients
+                .remove(&client_id)
+                .and_then(|c| c.peer.get("name").and_then(|n| n.as_str()).map(String::from))
+                .unwrap_or_else(|| peer_name.clone());
+            sync_room_peers(room);
+            let peers_msg = json!({
+                "type": "room:peers",
+                "peers": room.state.get("peers").cloned().unwrap_or_else(|| json!([]))
+            });
+            broadcast_room(room, &peers_msg, None);
+
+            if role == "bridge" {
+                let has_bridge = room.clients.values().any(|c| c.role == "bridge");
+                if !has_bridge {
+                    if let Some(obj) = room.state.as_object_mut() {
+                        obj.insert("processes".to_string(), json!([]));
+                    }
+                    if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut())
+                    {
+                        audio.insert("channels".to_string(), json!([]));
+                    }
+                    sync_app_running_flags(room);
+                    let procs = room.state.get("processes").cloned().unwrap_or_else(|| json!([]));
+                    let apps = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
+                    let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
+                    broadcast_room(room, &json!({ "type": "processes:updated", "processes": procs }), None);
+                    broadcast_room(room, &json!({ "type": "apps:updated", "apps": apps }), None);
+                    broadcast_room(room, &json!({ "type": "audio:updated", "audio": audio }), None);
+                }
+            } else if !explicit_disconnect {
+                let mutual = room
+                    .state
+                    .get("security")
+                    .and_then(|s| s.get("mutualDisconnect"))
+                    .and_then(|b| b.as_bool())
+                    .unwrap_or(false);
+                let disc_on_exit = room
+                    .state
+                    .get("security")
+                    .and_then(|s| s.get("disconnectOnExit"))
+                    .and_then(|b| b.as_bool())
+                    .unwrap_or(false);
+                let has_other = room
+                    .clients
+                    .values()
+                    .any(|c| c.role != role && c.role != "bridge");
+                if mutual && disc_on_exit && has_other {
+                    broadcast_room(
+                        room,
+                        &json!({ "type": "session:mutual_disconnect", "actor": removed_name }),
+                        Some(&client_id),
+                    );
+                }
+            }
+        }
+    }
+
+    drop(tx);
+    let _ = writer_task.await;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_ws_message(
+    state: &Arc<AppState>,
+    room_id: &str,
+    client_id: &str,
+    role: &str,
+    pin_grant: &str,
+    msg_type: &str,
+    msg: &Value,
+    tx: &mpsc::UnboundedSender<Message>,
+    explicit_disconnect: &mut bool,
+) -> bool {
+    if msg_type == "ping" {
+        let pong = json!({ "type": "pong", "ts": now_ms() });
+        if let Ok(s) = serde_json::to_string(&pong) {
+            let _ = tx.send(Message::Text(s));
+        }
+        return false;
+    }
+
+    let Ok(mut guard) = state.rooms.write() else {
+        return false;
+    };
+    let Some(room) = guard.get_mut(room_id) else {
+        return false;
+    };
+
+    let now = now_ms();
+    room.last_activity_at = now;
+    let peer_name = room
+        .clients
+        .get_mut(client_id)
+        .map(|c| {
+            if let Some(obj) = c.peer.as_object_mut() {
+                obj.insert("lastSeenAt".to_string(), json!(now));
+            }
+            c.peer
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("Device")
+                .to_string()
+        })
+        .unwrap_or_else(|| "Device".to_string());
+
+    let mut persist = false;
+
+    match msg_type {
+        "peer:rename" => {
+            let next: String = msg
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(42)
+                .collect();
+            if !next.is_empty() {
+                if let Some(c) = room.clients.get_mut(client_id) {
+                    if let Some(obj) = c.peer.as_object_mut() {
+                        obj.insert("name".to_string(), Value::String(next));
+                    }
+                }
+                sync_room_peers(room);
+                let peers = room.state.get("peers").cloned().unwrap_or_else(|| json!([]));
+                broadcast_room(room, &json!({ "type": "room:peers", "peers": peers }), None);
+            }
+        }
+        "e2ee:pubkey" => {
+            if let Some(jwk) = msg.get("publicJwk") {
+                if jwk.is_object() {
+                    if let Some(c) = room.clients.get_mut(client_id) {
+                        c.public_jwk = Some(jwk.clone());
+                    }
+                    broadcast_room(
+                        room,
+                        &json!({
+                            "type": "e2ee:pubkey",
+                            "clientId": client_id,
+                            "role": role,
+                            "publicJwk": jwk
+                        }),
+                        Some(client_id),
+                    );
+                }
+            }
+        }
+        "security:update" => {
+            if let Some(sec) = room.state.get_mut("security").and_then(|v| v.as_object_mut()) {
+                if let Some(b) = msg.get("requirePin").and_then(|v| v.as_bool()) {
+                    sec.insert("requirePin".to_string(), Value::Bool(b));
+                }
+                if let Some(b) = msg.get("disconnectOnExit").and_then(|v| v.as_bool()) {
+                    sec.insert("disconnectOnExit".to_string(), Value::Bool(b));
+                }
+                if let Some(b) = msg.get("mutualDisconnect").and_then(|v| v.as_bool()) {
+                    sec.insert("mutualDisconnect".to_string(), Value::Bool(b));
+                }
+                if let Some(new_pin) = msg.get("newPin").and_then(|v| v.as_str()) {
+                    let trimmed = new_pin.trim();
+                    if trimmed.len() >= 4
+                        && trimmed.len() <= 12
+                        && trimmed.chars().all(|c| c.is_ascii_digit())
+                    {
+                        let salt = random_hex(16);
+                        room.pin_hash = hash_pin(trimmed, &salt);
+                        room.pin_salt = salt;
+                        room.pin_grants.clear();
+                        sec.insert("pinConfigured".to_string(), Value::Bool(true));
+                    }
+                }
+            }
+            let sec = room.state.get("security").cloned().unwrap_or_else(default_security);
+            broadcast_room(room, &json!({ "type": "security:updated", "security": sec }), None);
+            persist = true;
+        }
+        "session:disconnect" => {
+            *explicit_disconnect = true;
+            if !pin_grant.is_empty() {
+                room.pin_grants.remove(pin_grant);
+            }
+            let mutual = room
+                .state
+                .get("security")
+                .and_then(|s| s.get("mutualDisconnect"))
+                .and_then(|b| b.as_bool())
+                .unwrap_or(false);
+            if mutual {
+                broadcast_room(
+                    room,
+                    &json!({ "type": "session:mutual_disconnect", "actor": peer_name }),
+                    Some(client_id),
+                );
+            }
+            persist = true;
+        }
+        "chat:send" => {
+            if let Some(incoming) = msg.get("message") {
+                if let Some(id) = incoming.get("id").and_then(|v| v.as_str()) {
+                    let id_clean: String = id.chars().take(64).collect();
+                    let dup = room
+                        .state
+                        .get("messages")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| arr.iter().any(|m| m.get("id").and_then(|x| x.as_str()) == Some(&id_clean)))
+                        .unwrap_or(false);
+                    if !dup {
+                        let has_env = is_valid_envelope(incoming.get("envelope"));
+                        let kind = match incoming.get("kind").and_then(|v| v.as_str()) {
+                            Some("clipboard") => "clipboard",
+                            Some("file") => "file",
+                            _ => "message",
+                        };
+                        let text: String = if has_env {
+                            String::new()
+                        } else {
+                            incoming
+                                .get("text")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .chars()
+                                .take(8000)
+                                .collect()
+                        };
+                        let created_at = incoming
+                            .get("createdAt")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(now);
+                        let mut sanitized = json!({
+                            "id": id_clean,
+                            "senderRole": role,
+                            "senderName": peer_name,
+                            "text": text,
+                            "createdAt": created_at,
+                            "kind": kind,
+                            "encrypted": has_env
+                        });
+                        if has_env {
+                            if let Some(env) = incoming.get("envelope") {
+                                sanitized["envelope"] = env.clone();
+                            }
+                        } else {
+                            if let Some(rt) = incoming.get("replyTo") {
+                                if rt.is_object() {
+                                    sanitized["replyTo"] = rt.clone();
+                                }
+                            }
+                            if let Some(att) = incoming.get("attachment") {
+                                if att.is_object() {
+                                    sanitized["attachment"] = att.clone();
+                                }
+                            }
+                        }
+                        if let Some(arr) = room.state.get_mut("messages").and_then(|v| v.as_array_mut()) {
+                            arr.push(sanitized.clone());
+                            if arr.len() > MAX_ROOM_MESSAGES {
+                                let drain_n = arr.len() - MAX_ROOM_MESSAGES;
+                                arr.drain(0..drain_n);
+                            }
+                        }
+                        broadcast_room(room, &json!({ "type": "chat:message", "message": sanitized }), None);
+                        persist = true;
+                    }
+                }
+            }
+        }
+        "chat:delete_everyone" => {
+            if let Some(ids_arr) = msg.get("messageIds").and_then(|v| v.as_array()) {
+                let ids: Vec<String> = ids_arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .take(100)
+                    .collect();
+                if !ids.is_empty() {
+                    let id_set: HashSet<&str> = ids.iter().map(|s| s.as_str()).collect();
+                    if let Some(arr) = room.state.get_mut("messages").and_then(|v| v.as_array_mut()) {
+                        arr.retain(|m| {
+                            m.get("id")
+                                .and_then(|x| x.as_str())
+                                .map(|id| !id_set.contains(id))
+                                .unwrap_or(true)
+                        });
+                    }
+                    broadcast_room(
+                        room,
+                        &json!({ "type": "chat:deleted_everyone", "messageIds": ids, "actor": role }),
+                        None,
+                    );
+                    persist = true;
+                }
+            }
+        }
+        "chat:clear" => {
+            if let Some(obj) = room.state.as_object_mut() {
+                obj.insert("messages".to_string(), json!([]));
+            }
+            broadcast_room(room, &json!({ "type": "chat:cleared" }), None);
+            persist = true;
+        }
+        "media:start" | "media:chunk" | "media:complete" | "media:cancel" | "media:ack" | "media:retry" => {
+            broadcast_room(
+                room,
+                &json!({
+                    "type": msg_type,
+                    "senderRole": role,
+                    "senderName": peer_name,
+                    "payload": msg.get("payload").cloned().unwrap_or(Value::Null)
+                }),
+                Some(client_id),
+            );
+        }
+        "clipboard:set" => {
+            let has_env = is_valid_envelope(msg.get("envelope"));
+            let text: String = if has_env {
+                String::new()
+            } else {
+                msg.get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .chars()
+                    .take(20000)
+                    .collect()
+            };
+            let id: String = msg
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.chars().take(64).collect())
+                .unwrap_or_else(|| format!("clip-{}", random_hex(4)));
+            let source_role = if role == "mobile" { "mobile" } else { "pc" };
+            let raw_hash: String = msg
+                .get("contentHash")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(64)
+                .collect();
+            let content_hash = if !raw_hash.is_empty() {
+                raw_hash
+            } else if !text.trim().is_empty() {
+                let mut h = Sha256::new();
+                h.update(text.trim().as_bytes());
+                hex::encode(h.finalize()).chars().take(32).collect()
+            } else {
+                String::new()
+            };
+
+            let mut entry = json!({
+                "id": id,
+                "text": text,
+                "sourceRole": source_role,
+                "deviceName": peer_name,
+                "createdAt": now,
+                "encrypted": has_env
+            });
+            if !content_hash.is_empty() {
+                entry["contentHash"] = Value::String(content_hash.clone());
+            }
+            if has_env {
+                if let Some(env) = msg.get("envelope") {
+                    entry["envelope"] = env.clone();
+                }
+            }
+
+            if let Some(clip) = room.state.get_mut("clipboard").and_then(|v| v.as_object_mut()) {
+                if let Some(entries) = clip.get_mut("entries").and_then(|v| v.as_array_mut()) {
+                    entries.retain(|e| {
+                        let e_id = e.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                        if e_id == id {
+                            return false;
+                        }
+                        let same_role = e.get("sourceRole").and_then(|x| x.as_str()) == Some(source_role);
+                        if same_role && !content_hash.is_empty() && e.get("contentHash").and_then(|x| x.as_str()) == Some(&content_hash) {
+                            return false;
+                        }
+                        if same_role && !has_env && !e.get("encrypted").and_then(|x| x.as_bool()).unwrap_or(false) {
+                            if e.get("text").and_then(|x| x.as_str()).unwrap_or("").trim() == text.trim() {
+                                return false;
+                            }
+                        }
+                        true
+                    });
+                    entries.insert(0, entry.clone());
+                    if entries.len() > MAX_ROOM_CLIPBOARD {
+                        entries.truncate(MAX_ROOM_CLIPBOARD);
+                    }
+                }
+                clip.insert("text".to_string(), Value::String(text));
+                clip.insert("updatedBy".to_string(), Value::String(role.to_string()));
+                clip.insert("updatedAt".to_string(), json!(now));
+            }
+            let clipboard = room.state.get("clipboard").cloned().unwrap_or_else(|| default_clipboard(now));
+            broadcast_room(
+                room,
+                &json!({ "type": "clipboard:updated", "clipboard": clipboard, "latestEntry": entry }),
+                None,
+            );
+            persist = true;
+        }
+        "clipboard:toggle_live" => {
+            if let Some(en) = msg.get("enabled").and_then(|v| v.as_bool()) {
+                if let Some(clip) = room.state.get_mut("clipboard").and_then(|v| v.as_object_mut()) {
+                    clip.insert("liveSyncEnabled".to_string(), Value::Bool(en));
+                }
+                let clipboard = room.state.get("clipboard").cloned().unwrap_or_else(|| default_clipboard(now));
+                broadcast_room(room, &json!({ "type": "clipboard:updated", "clipboard": clipboard }), None);
+                persist = true;
+            }
+        }
+        "clipboard:delete" => {
+            if let Some(entry_id) = msg.get("entryId").and_then(|v| v.as_str()) {
+                if let Some(entries) = room
+                    .state
+                    .get_mut("clipboard")
+                    .and_then(|c| c.get_mut("entries"))
+                    .and_then(|v| v.as_array_mut())
+                {
+                    entries.retain(|e| e.get("id").and_then(|x| x.as_str()) != Some(entry_id));
+                }
+                let clipboard = room.state.get("clipboard").cloned().unwrap_or_else(|| default_clipboard(now));
+                broadcast_room(room, &json!({ "type": "clipboard:updated", "clipboard": clipboard }), None);
+                persist = true;
+            }
+        }
+        "audio:devices_sync" => {
+            if role == "pc" || role == "mobile" {
+                let host = if role == "mobile" { "phone" } else { "pc" };
+                if let Some(incoming) = msg.get("devices").and_then(|v| v.as_array()) {
+                    let cleaned: Vec<Value> = incoming
+                        .iter()
+                        .take(24)
+                        .filter_map(|d| {
+                            let id = d.get("id")?.as_str()?;
+                            let name = d.get("name")?.as_str()?.trim();
+                            if name.is_empty() {
+                                return None;
+                            }
+                            let kind = if d.get("kind").and_then(|x| x.as_str()) == Some("input") {
+                                "input"
+                            } else {
+                                "output"
+                            };
+                            let transport = match d.get("transport").and_then(|x| x.as_str()) {
+                                Some("Bluetooth") => "Bluetooth",
+                                Some("USB") => "USB",
+                                Some("Analog") => "Analog",
+                                Some("HDMI") => "HDMI",
+                                Some("Virtual") => "Virtual",
+                                _ => "Internal",
+                            };
+                            Some(json!({
+                                "id": id.chars().take(96).collect::<String>(),
+                                "name": name.chars().take(96).collect::<String>(),
+                                "kind": kind,
+                                "host": host,
+                                "transport": transport
+                            }))
+                        })
+                        .collect();
+                    if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
+                        let mut merged: Vec<Value> = audio
+                            .get("devices")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter(|d| d.get("host").and_then(|h| h.as_str()) != Some(host))
+                                    .cloned()
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let first_out = cleaned
+                            .iter()
+                            .find(|d| d.get("kind").and_then(|k| k.as_str()) == Some("output"))
+                            .and_then(|d| d.get("id").and_then(|i| i.as_str()))
+                            .unwrap_or("")
+                            .to_string();
+                        let first_in = cleaned
+                            .iter()
+                            .find(|d| d.get("kind").and_then(|k| k.as_str()) == Some("input"))
+                            .and_then(|d| d.get("id").and_then(|i| i.as_str()))
+                            .unwrap_or("")
+                            .to_string();
+                        merged.extend(cleaned);
+                        audio.insert("devices".to_string(), Value::Array(merged));
+                        let (out_key, in_key) = if host == "pc" {
+                            ("activePcOutputId", "activePcInputId")
+                        } else {
+                            ("activePhoneOutputId", "activePhoneInputId")
+                        };
+                        if audio.get(out_key).and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                            audio.insert(out_key.to_string(), Value::String(first_out));
+                        }
+                        if audio.get(in_key).and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                            audio.insert(in_key.to_string(), Value::String(first_in));
+                        }
+                    }
+                    let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
+                    broadcast_room(room, &json!({ "type": "audio:updated", "audio": audio }), None);
+                }
+            }
+        }
+        "audio:master_update" => {
+            let mut changed = serde_json::Map::new();
+            if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
+                if let Some(vol) = msg.get("volume").and_then(|v| v.as_f64()) {
+                    let clamped = vol.round().clamp(0.0, 100.0) as u64;
+                    audio.insert("masterVolume".to_string(), json!(clamped));
+                    changed.insert("volume".to_string(), json!(clamped));
+                }
+                if let Some(muted) = msg.get("muted").and_then(|v| v.as_bool()) {
+                    audio.insert("masterMuted".to_string(), Value::Bool(muted));
+                    changed.insert("muted".to_string(), Value::Bool(muted));
+                }
+            }
+            let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
+            broadcast_room(
+                room,
+                &json!({ "type": "audio:updated", "audio": audio, "changedMaster": Value::Object(changed) }),
+                None,
+            );
+        }
+        "audio:channel_update" => {
+            if let Some(ch_id) = msg.get("channelId").and_then(|v| v.as_str()) {
+                let mut changed = serde_json::Map::new();
+                changed.insert("id".to_string(), Value::String(ch_id.to_string()));
+                if let Some(channels) = room
+                    .state
+                    .get_mut("audio")
+                    .and_then(|a| a.get_mut("channels"))
+                    .and_then(|c| c.as_array_mut())
+                {
+                    if let Some(ch) = channels
+                        .iter_mut()
+                        .find(|c| c.get("id").and_then(|x| x.as_str()) == Some(ch_id))
+                        .and_then(|c| c.as_object_mut())
+                    {
+                        if let Some(vol) = msg.get("volume").and_then(|v| v.as_f64()) {
+                            let clamped = vol.round().clamp(0.0, 100.0) as u64;
+                            ch.insert("volume".to_string(), json!(clamped));
+                            changed.insert("volume".to_string(), json!(clamped));
+                        }
+                        if let Some(muted) = msg.get("muted").and_then(|v| v.as_bool()) {
+                            ch.insert("muted".to_string(), Value::Bool(muted));
+                            changed.insert("muted".to_string(), Value::Bool(muted));
+                        }
+                        if let Some(solo) = msg.get("solo").and_then(|v| v.as_bool()) {
+                            ch.insert("solo".to_string(), Value::Bool(solo));
+                        }
+                    }
+                }
+                let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
+                broadcast_room(
+                    room,
+                    &json!({ "type": "audio:updated", "audio": audio, "changedChannel": Value::Object(changed) }),
+                    None,
+                );
+            }
+        }
+        "audio:device_select" => {
+            let host = msg.get("host").and_then(|v| v.as_str()).unwrap_or("");
+            let kind = msg.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+            let dev_id = msg.get("deviceId").and_then(|v| v.as_str()).unwrap_or("");
+            let found = room
+                .state
+                .get("audio")
+                .and_then(|a| a.get("devices"))
+                .and_then(|d| d.as_array())
+                .and_then(|arr| {
+                    arr.iter()
+                        .find(|d| {
+                            d.get("id").and_then(|x| x.as_str()) == Some(dev_id)
+                                && d.get("host").and_then(|x| x.as_str()) == Some(host)
+                                && d.get("kind").and_then(|x| x.as_str()) == Some(kind)
+                        })
+                        .cloned()
+                });
+            if let Some(valid_dev) = found {
+                if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
+                    let key = match (host, kind) {
+                        ("pc", "output") => Some("activePcOutputId"),
+                        ("pc", "input") => Some("activePcInputId"),
+                        ("phone", "output") => Some("activePhoneOutputId"),
+                        ("phone", "input") => Some("activePhoneInputId"),
+                        _ => None,
+                    };
+                    if let Some(k) = key {
+                        audio.insert(k.to_string(), Value::String(dev_id.to_string()));
+                    }
+                }
+                let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
+                broadcast_room(
+                    room,
+                    &json!({ "type": "audio:updated", "audio": audio, "switchedDevice": valid_dev, "actor": role }),
+                    None,
+                );
+            }
+        }
+        "bridge:audio_sync" => {
+            if role == "bridge" {
+                if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
+                    if let Some(vol) = msg.get("masterVolume").and_then(|v| v.as_f64()) {
+                        audio.insert("masterVolume".to_string(), json!(vol.round().clamp(0.0, 100.0) as u64));
+                    }
+                    if let Some(m) = msg.get("masterMuted").and_then(|v| v.as_bool()) {
+                        audio.insert("masterMuted".to_string(), Value::Bool(m));
+                    }
+                    if let Some(ch) = msg.get("channels").and_then(|v| v.as_array()) {
+                        audio.insert("channels".to_string(), Value::Array(ch.iter().take(32).cloned().collect()));
+                    }
+                }
+                let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
+                broadcast_room(room, &json!({ "type": "audio:updated", "audio": audio }), None);
+            }
+        }
+        "app:toggle_pin" => {
+            if let Some(app_id) = msg.get("appId").and_then(|v| v.as_str()) {
+                if let Some(apps) = room.state.get_mut("apps").and_then(|v| v.as_array_mut()) {
+                    if let Some(app) = apps
+                        .iter_mut()
+                        .find(|a| a.get("id").and_then(|x| x.as_str()) == Some(app_id))
+                        .and_then(|a| a.as_object_mut())
+                    {
+                        let cur = app.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
+                        app.insert("pinned".to_string(), Value::Bool(!cur));
+                    }
+                }
+                let apps = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
+                broadcast_room(room, &json!({ "type": "apps:updated", "apps": apps }), None);
+            }
+        }
+        "app:add_custom" => {
+            let name: String = msg.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(64).collect();
+            let exe: String = msg.get("executable").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(120).collect();
+            if !name.is_empty() && !exe.is_empty() {
+                let id: String = msg
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("app-{}", random_hex(4)));
+                let cat = msg.get("category").and_then(|v| v.as_str()).unwrap_or("System");
+                if let Some(apps) = room.state.get_mut("apps").and_then(|v| v.as_array_mut()) {
+                    if !apps.iter().any(|a| a.get("id").and_then(|x| x.as_str()) == Some(&id)) {
+                        apps.insert(
+                            0,
+                            json!({
+                                "id": id,
+                                "name": name,
+                                "executable": exe,
+                                "publisher": "Custom Desktop Shortcut",
+                                "category": cat,
+                                "pinned": true
+                            }),
+                        );
+                    }
+                }
+                let apps = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
+                broadcast_room(room, &json!({ "type": "apps:updated", "apps": apps }), None);
+            }
+        }
+        "app:launch" => {
+            if let Some(app_id) = msg.get("appId").and_then(|v| v.as_str()) {
+                let mut launched: Option<(String, String, Option<String>)> = None;
+                if let Some(apps) = room.state.get_mut("apps").and_then(|v| v.as_array_mut()) {
+                    if let Some(app) = apps
+                        .iter_mut()
+                        .find(|a| a.get("id").and_then(|x| x.as_str()) == Some(app_id))
+                        .and_then(|a| a.as_object_mut())
+                    {
+                        app.insert("lastLaunchedAt".to_string(), json!(now));
+                        let name = app.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let exe = app.get("executable").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let aid = app.get("appId").and_then(|v| v.as_str()).map(String::from);
+                        launched = Some((name, exe, aid));
+                    }
+                }
+                if let Some((name, exe, aid)) = launched {
+                    let apps = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
+                    broadcast_room(
+                        room,
+                        &json!({
+                            "type": "app:launched",
+                            "appId": app_id,
+                            "appIdValue": aid,
+                            "name": name,
+                            "executable": exe,
+                            "actor": role,
+                            "apps": apps
+                        }),
+                        None,
+                    );
+                }
+            }
+        }
+        "process:kill" => {
+            if let Some(pid) = msg.get("pid").and_then(|v| v.as_u64()) {
+                if pid > 4 {
+                    let mut killed_name: Option<String> = None;
+                    if let Some(procs) = room.state.get_mut("processes").and_then(|v| v.as_array_mut()) {
+                        if let Some(pos) = procs.iter().position(|p| p.get("pid").and_then(|x| x.as_u64()) == Some(pid)) {
+                            let removed = procs.remove(pos);
+                            killed_name = removed
+                                .get("windowTitle")
+                                .or_else(|| removed.get("name"))
+                                .and_then(|v| v.as_str())
+                                .map(String::from);
+                        }
+                    }
+                    if let Some(name) = killed_name {
+                        sync_app_running_flags(room);
+                        let procs = room.state.get("processes").cloned().unwrap_or_else(|| json!([]));
+                        let apps = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
+                        broadcast_room(
+                            room,
+                            &json!({ "type": "process:killed", "pid": pid, "name": name, "actor": role, "processes": procs }),
+                            None,
+                        );
+                        broadcast_room(room, &json!({ "type": "apps:updated", "apps": apps }), None);
+                    }
+                }
+            }
+        }
+        "bridge:processes_sync" | "process:sync" => {
+            if role == "bridge" {
+                if let Some(procs) = msg.get("processes").and_then(|v| v.as_array()) {
+                    if let Some(obj) = room.state.as_object_mut() {
+                        obj.insert("processes".to_string(), Value::Array(procs.iter().take(45).cloned().collect()));
+                    }
+                    sync_app_running_flags(room);
+                    let procs = room.state.get("processes").cloned().unwrap_or_else(|| json!([]));
+                    let apps = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
+                    broadcast_room(room, &json!({ "type": "processes:updated", "processes": procs }), None);
+                    broadcast_room(room, &json!({ "type": "apps:updated", "apps": apps }), None);
+                }
+            }
+        }
+        "bridge:apps_sync" => {
+            if role == "bridge" {
+                if let Some(apps) = msg.get("apps").and_then(|v| v.as_array()) {
+                    if !apps.is_empty() {
+                        if let Some(obj) = room.state.as_object_mut() {
+                            obj.insert("apps".to_string(), Value::Array(apps.iter().take(90).cloned().collect()));
+                        }
+                        sync_app_running_flags(room);
+                        let out = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
+                        broadcast_room(room, &json!({ "type": "apps:updated", "apps": out }), None);
+                    }
+                }
+            }
+        }
+        "macro:add" => {
+            let label: String = msg.get("label").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(32).collect();
+            let shortcut: String = msg.get("shortcut").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(36).collect();
+            if !label.is_empty() && !shortcut.is_empty() {
+                let id: String = msg.get("id").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| format!("mac-{}", random_hex(4)));
+                let cat = msg.get("category").and_then(|v| v.as_str()).unwrap_or("System");
+                if let Some(macros) = room.state.get_mut("macros").and_then(|v| v.as_array_mut()) {
+                    if !macros.iter().any(|m| m.get("id").and_then(|x| x.as_str()) == Some(&id)) {
+                        macros.push(json!({
+                            "id": id,
+                            "label": label,
+                            "shortcut": shortcut,
+                            "category": cat,
+                            "actionType": "hotkey"
+                        }));
+                    }
+                }
+                let macros = room.state.get("macros").cloned().unwrap_or_else(|| json!([]));
+                broadcast_room(room, &json!({ "type": "macros:updated", "macros": macros }), None);
+                persist = true;
+            }
+        }
+        "macro:delete" => {
+            if let Some(mid) = msg.get("macroId").and_then(|v| v.as_str()) {
+                if let Some(macros) = room.state.get_mut("macros").and_then(|v| v.as_array_mut()) {
+                    macros.retain(|m| m.get("id").and_then(|x| x.as_str()) != Some(mid));
+                }
+                let macros = room.state.get("macros").cloned().unwrap_or_else(|| json!([]));
+                broadcast_room(room, &json!({ "type": "macros:updated", "macros": macros }), None);
+                persist = true;
+            }
+        }
+        "touchpad:event" | "mirror:control" => {
+            broadcast_room(
+                room,
+                &json!({ "type": msg_type, "payload": msg.get("payload").cloned().unwrap_or(Value::Null), "actor": role }),
+                Some(client_id),
+            );
+        }
+        "mirror:launch_scrcpy" => {
+            broadcast_room(room, &json!({ "type": "mirror:launch_scrcpy", "actor": role }), None);
+        }
+        "webrtc:signal" | "files:signal" => {
+            broadcast_room(
+                room,
+                &json!({ "type": msg_type, "payload": msg.get("payload").cloned().unwrap_or(Value::Null) }),
+                Some(client_id),
+            );
+        }
+        "gallery:add" => {
+            if let Some(photo) = msg.get("photo") {
+                let id = photo.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let url = photo.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                let safe_url = url.starts_with("data:image/") || url.starts_with("/src/assets/images/");
+                if !id.is_empty() && safe_url {
+                    let dup = room
+                        .state
+                        .get("gallery")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| arr.iter().any(|g| g.get("id").and_then(|x| x.as_str()) == Some(id)))
+                        .unwrap_or(false);
+                    if !dup {
+                        if let Some(gallery) = room.state.get_mut("gallery").and_then(|v| v.as_array_mut()) {
+                            gallery.insert(0, photo.clone());
+                            if gallery.len() > MAX_ROOM_GALLERY {
+                                gallery.truncate(MAX_ROOM_GALLERY);
+                            }
+                        }
+                        let gallery = room.state.get("gallery").cloned().unwrap_or_else(|| json!([]));
+                        broadcast_room(room, &json!({ "type": "gallery:updated", "gallery": gallery, "addedId": id }), None);
+                    }
+                }
+            }
+        }
+        "gallery:remove" => {
+            if let Some(pid) = msg.get("photoId").and_then(|v| v.as_str()) {
+                if let Some(gallery) = room.state.get_mut("gallery").and_then(|v| v.as_array_mut()) {
+                    gallery.retain(|g| g.get("id").and_then(|x| x.as_str()) != Some(pid));
+                }
+                let gallery = room.state.get("gallery").cloned().unwrap_or_else(|| json!([]));
+                broadcast_room(room, &json!({ "type": "gallery:updated", "gallery": gallery }), None);
+            }
+        }
+        "proximity:update" => {
+            let mut auto_locked = false;
+            if let Some(p) = room.state.get_mut("proximity").and_then(|v| v.as_object_mut()) {
+                if let Some(b) = msg.get("enabled").and_then(|v| v.as_bool()) {
+                    p.insert("enabled".to_string(), Value::Bool(b));
+                }
+                if let Some(t) = msg.get("thresholdDbm").and_then(|v| v.as_f64()) {
+                    p.insert("thresholdDbm".to_string(), json!(t.clamp(-95.0, -45.0)));
+                }
+                if let Some(s) = msg.get("signalDbm").and_then(|v| v.as_f64()) {
+                    p.insert("signalDbm".to_string(), json!(s.clamp(-99.0, -25.0)));
+                }
+                if let Some(d) = msg.get("autoLockDelaySec").and_then(|v| v.as_f64()) {
+                    p.insert("autoLockDelaySec".to_string(), json!(d.clamp(2.0, 60.0)));
+                }
+                let en = p.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+                let locked = p.get("locked").and_then(|v| v.as_bool()).unwrap_or(false);
+                let sig = p.get("signalDbm").and_then(|v| v.as_f64()).unwrap_or(-46.0);
+                let thr = p.get("thresholdDbm").and_then(|v| v.as_f64()).unwrap_or(-78.0);
+                if en && sig <= thr && !locked {
+                    p.insert("locked".to_string(), Value::Bool(true));
+                    p.insert("lastChangedAt".to_string(), json!(now));
+                    auto_locked = true;
+                }
+            }
+            let prox = room.state.get("proximity").cloned().unwrap_or_else(|| default_proximity(now));
+            let ev_type = if auto_locked { "proximity:locked" } else { "proximity:updated" };
+            broadcast_room(room, &json!({ "type": ev_type, "proximity": prox }), None);
+            persist = true;
+        }
+        "proximity:lock" => {
+            if let Some(p) = room.state.get_mut("proximity").and_then(|v| v.as_object_mut()) {
+                p.insert("locked".to_string(), Value::Bool(true));
+                p.insert("unlockRequestPending".to_string(), Value::Bool(false));
+                p.insert("lastChangedAt".to_string(), json!(now));
+            }
+            let prox = room.state.get("proximity").cloned().unwrap_or_else(|| default_proximity(now));
+            broadcast_room(room, &json!({ "type": "proximity:locked", "proximity": prox, "actor": role }), None);
+            persist = true;
+        }
+        "proximity:request_unlock" => {
+            if let Some(p) = room.state.get_mut("proximity").and_then(|v| v.as_object_mut()) {
+                p.insert("unlockRequestPending".to_string(), Value::Bool(true));
+                p.insert("lastChangedAt".to_string(), json!(now));
+            }
+            let prox = room.state.get("proximity").cloned().unwrap_or_else(|| default_proximity(now));
+            broadcast_room(room, &json!({ "type": "proximity:updated", "proximity": prox }), None);
+        }
+        "proximity:approve_unlock" => {
+            if let Some(p) = room.state.get_mut("proximity").and_then(|v| v.as_object_mut()) {
+                p.insert("locked".to_string(), Value::Bool(false));
+                p.insert("unlockRequestPending".to_string(), Value::Bool(false));
+                let cur_sig = p.get("signalDbm").and_then(|v| v.as_f64()).unwrap_or(-48.0);
+                p.insert("signalDbm".to_string(), json!(cur_sig.max(-48.0)));
+                let method = match msg.get("method").and_then(|v| v.as_str()) {
+                    Some("Biometric") => "Biometric",
+                    Some("PIN") => "PIN",
+                    _ => "Manual",
+                };
+                p.insert("lastUnlockMethod".to_string(), Value::String(method.to_string()));
+                p.insert("lastChangedAt".to_string(), json!(now));
+            }
+            let prox = room.state.get("proximity").cloned().unwrap_or_else(|| default_proximity(now));
+            broadcast_room(room, &json!({ "type": "proximity:unlocked", "proximity": prox, "actor": role }), None);
+            persist = true;
+        }
+        _ => {}
+    }
+
+    persist
+}
+
+async fn static_embed_handler(uri: Uri) -> Response {
+    let raw = uri.path().trim_start_matches('/');
+    let path = if raw.is_empty() { "index.html" } else { raw };
+
+    if let Some(content) = DistAssets::get(path) {
+        let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, mime)],
+            content.data.into_owned(),
+        )
+            .into_response();
+    }
+
+    // SPA fallback to index.html for client-side routes (never for /api/)
+    if !path.starts_with("api/") {
+        if let Some(index) = DistAssets::get("index.html") {
+            return (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                index.data.into_owned(),
+            )
+                .into_response();
+        }
+    }
+
+    (StatusCode::NOT_FOUND, "Not Found").into_response()
+}
+
+pub async fn run_lan_server(
+    port_tx: std::sync::mpsc::Sender<u16>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let listener = match TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], DEFAULT_LAN_PORT))).await
+    {
+        Ok(l) => l,
+        Err(_) => TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], 0))).await?,
+    };
+    let port = listener.local_addr()?.port();
+
+    let state = Arc::new(AppState {
+        port,
+        rooms: RwLock::new(HashMap::new()),
+    });
+    state.load_persisted_rooms();
+
+    let _ = port_tx.send(port);
+
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _req| {
+            let s = origin.to_str().unwrap_or("");
+            is_allowed_local_origin(s)
+        }))
+        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_headers([header::CONTENT_TYPE, header::ACCEPT]);
+
+    let app = Router::new()
+        .route("/api/host/info", get(api_host_info))
+        .route("/api/rooms", post(api_create_room))
+        .route("/api/rooms/:room_id/verify", get(api_verify_room))
+        .route("/api/rooms/verify-pin", post(api_verify_pin))
+        .route("/api/rooms/join-code", post(api_join_code))
+        .route("/api/releases/info", get(api_releases_info))
+        .route("/ws", get(ws_upgrade_handler))
+        .fallback(static_embed_handler)
+        .layer(cors)
+        .with_state(state);
+
+    axum::serve(listener, app).await?;
+    Ok(())
+}

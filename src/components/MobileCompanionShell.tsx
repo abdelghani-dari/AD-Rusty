@@ -72,9 +72,14 @@ const MOBILE_TOOL_STORAGE_KEY = 'ad_rusty_mobile_active_tool_v1';
 const BENTO_GAP_PX = 8;
 
 interface MobileCompanionShellProps {
-  pair: { roomId: string; token: string } | null;
+  pair: { roomId: string; token: string; serverOrigin?: string } | null;
   initialTool?: MobileToolId | null;
-  onPaired: (creds: { roomId: string; token: string; tab?: WorkspaceTabId }) => void;
+  onPaired: (creds: {
+    roomId: string;
+    token: string;
+    tab?: WorkspaceTabId;
+    serverOrigin?: string;
+  }) => void;
   onClearPair: () => void;
   onReplayWalkthrough?: () => void;
 }
@@ -201,12 +206,18 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
     roomId: string;
     token: string;
     tab?: WorkspaceTabId;
+    serverOrigin?: string;
   }) => {
     setScannerOpen(false);
     const targetTab =
       creds.tab && creds.tab !== 'connect' ? creds.tab : pendingTool || undefined;
     setPendingTool(null);
-    onPaired({ roomId: creds.roomId, token: creds.token, tab: targetTab });
+    onPaired({
+      roomId: creds.roomId,
+      token: creds.token,
+      tab: targetTab,
+      serverOrigin: creds.serverOrigin,
+    });
   };
 
   if (pair) {
@@ -272,7 +283,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
 };
 
 interface PairedMobileWorkspaceProps {
-  pair: { roomId: string; token: string };
+  pair: { roomId: string; token: string; serverOrigin?: string };
   initialTool: MobileToolId | null;
   onOpenScanner: () => void;
   onDisconnect: () => void;

@@ -14,6 +14,7 @@ import {
   type LocalEcdhIdentity,
 } from '../lib/e2ee';
 import { detectDeviceIdentity, saveCustomDeviceName } from '../lib/deviceInfo';
+import { sanitizeServerOrigin } from '../lib/nativePermissions';
 import type {
   ActivityToast,
   AudioChannel,
@@ -125,10 +126,12 @@ function deduplicateClipboardEntries(entries: ClipboardEntry[]): ClipboardEntry[
   return out;
 }
 
-interface StoredRoomCreds {
+export interface StoredRoomCreds {
   roomId: string;
   token: string;
   initialPin?: string;
+  serverOrigin?: string;
+  lanOrigin?: string;
 }
 
 export type ConnectionPhase =
@@ -194,6 +197,11 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const [roomId, setRoomId] = useState<string>(initialCreds?.roomId || '');
   const [token, setToken] = useState<string>(initialCreds?.token || '');
   const [localPin, setLocalPin] = useState<string>(initialCreds?.initialPin || '');
+  const [lanOrigin, setLanOrigin] = useState<string>(initialCreds?.lanOrigin || '');
+  const [regenerating, setRegenerating] = useState<boolean>(false);
+  const serverOrigin =
+    role === 'mobile' ? sanitizeServerOrigin(initialCreds?.serverOrigin) : '';
+  const apiBase = serverOrigin || '';
   const [pinGrant, setPinGrant] = useState<string>(() => {
     if (role !== 'mobile') return '';
     return readSavedPinGrant(initialCreds?.roomId || '');
@@ -336,45 +344,109 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [decryptEnvelopeAuto]
   );
 
-  const createFreshRoom = useCallback(async () => {
-    setPhase('initializing');
-    setErrorMsg('');
+  // Discover real PC LAN IPv4 origin for QR pairing (critical for native Rust .exe)
+  const refreshHostInfo = useCallback(async () => {
+    if (role !== 'pc') return '';
     try {
-      const res = await fetch('/api/rooms', { method: 'POST' });
-      if (!res.ok) throw new Error('Unable to initialize local pairing room');
-      const data = (await res.json()) as StoredRoomCreds;
-      saveHostRoom(data);
-      setRoomId(data.roomId);
-      setToken(data.token);
-      setLocalPin(data.initialPin || '');
-      return data;
+      const res = await fetch('/api/host/info');
+      if (!res.ok) return '';
+      const info = (await res.json()) as { lanOrigin?: string };
+      const clean = sanitizeServerOrigin(info.lanOrigin);
+      if (clean) {
+        setLanOrigin(clean);
+        return clean;
+      }
     } catch {
-      setPhase('error');
-      setErrorMsg('Could not reach the AD Rusty local relay.');
-      return null;
+      // Ignore if unavailable
     }
-  }, []);
+    return '';
+  }, [role]);
+
+  const createFreshRoom = useCallback(
+    async (manual = false) => {
+      if (manual) setRegenerating(true);
+      setPhase('initializing');
+      setErrorMsg('');
+
+      // Close existing socket cleanly before rotating room credentials
+      if (wsRef.current) {
+        try {
+          wsRef.current.close(1000, 'Rotating room');
+        } catch {
+          // Ignore
+        }
+        wsRef.current = null;
+      }
+
+      let lastErr = '';
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await fetch(`${apiBase}/api/rooms`, { method: 'POST' });
+          if (!res.ok) {
+            lastErr = `Relay responded with ${res.status}`;
+          } else {
+            const data = (await res.json()) as StoredRoomCreds;
+            if (data.roomId && data.token) {
+              saveHostRoom(data);
+              setRoomId(data.roomId);
+              setToken(data.token);
+              setLocalPin(data.initialPin || '');
+              const cleanLan = sanitizeServerOrigin(data.lanOrigin);
+              if (cleanLan) setLanOrigin(cleanLan);
+              else void refreshHostInfo();
+              if (manual) {
+                setRegenerating(false);
+                pushToast('New QR ready', `Room ${data.roomId}`, 'accent');
+              }
+              return data;
+            }
+            lastErr = 'Invalid room payload';
+          }
+        } catch {
+          lastErr = 'Could not reach the AD Rusty local relay.';
+        }
+        if (attempt < 2) {
+          await new Promise((r) => window.setTimeout(r, 280 * (attempt + 1)));
+        }
+      }
+
+      if (manual) setRegenerating(false);
+      setPhase('error');
+      setErrorMsg(lastErr || 'Could not reach the AD Rusty local relay.');
+      return null;
+    },
+    [apiBase, pushToast, refreshHostInfo]
+  );
 
   // Bootstrap room credentials
   useEffect(() => {
     let cancelled = false;
 
     async function initCreds() {
+      if (role === 'pc') {
+        void refreshHostInfo();
+      }
+
       if (initialCreds?.roomId && initialCreds?.token) {
         try {
           const check = await fetch(
-            `/api/rooms/${encodeURIComponent(initialCreds.roomId)}/verify?token=${encodeURIComponent(initialCreds.token)}`
+            `${apiBase}/api/rooms/${encodeURIComponent(initialCreds.roomId)}/verify?token=${encodeURIComponent(initialCreds.token)}`
           );
           if (check.ok) {
             const info = (await check.json()) as {
               valid: boolean;
               requirePin?: boolean;
+              lanOrigin?: string;
             };
             if (!cancelled) {
               const upperRoom = initialCreds.roomId.toUpperCase();
               const existingGrant = pinGrant || readSavedPinGrant(upperRoom);
               setRoomId(upperRoom);
               setToken(initialCreds.token);
+              if (info.lanOrigin) {
+                const cleanLan = sanitizeServerOrigin(info.lanOrigin);
+                if (cleanLan) setLanOrigin(cleanLan);
+              }
               if (existingGrant && !pinGrant) {
                 setPinGrant(existingGrant);
               }
@@ -390,7 +462,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
             return;
           }
         } catch {
-          // Fall through
+          if (!cancelled && role === 'mobile') {
+            setPhase('error');
+            setErrorMsg(
+              'Cannot reach your PC on Wi-Fi. Make sure both devices are on the same network and scan the latest QR.'
+            );
+            return;
+          }
         }
       }
 
@@ -402,20 +480,25 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
               `/api/rooms/${encodeURIComponent(parsed.roomId)}/verify?token=${encodeURIComponent(parsed.token)}`
             );
             if (check.ok) {
+              const info = (await check.json()) as { lanOrigin?: string };
               saveHostRoom(parsed);
               if (!cancelled) {
                 setRoomId(parsed.roomId);
                 setToken(parsed.token);
                 if (parsed.initialPin) setLocalPin(parsed.initialPin);
+                if (info.lanOrigin) {
+                  const cleanLan = sanitizeServerOrigin(info.lanOrigin);
+                  if (cleanLan) setLanOrigin(cleanLan);
+                }
               }
               return;
             }
           } catch {
-            // Fall through
+            // Fall through and create fresh room
           }
         }
         if (!cancelled) {
-          await createFreshRoom();
+          await createFreshRoom(false);
         }
       }
     }
@@ -424,7 +507,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     return () => {
       cancelled = true;
     };
-  }, [role, initialCreds?.roomId, initialCreds?.token, createFreshRoom, pinGrant]);
+  }, [role, initialCreds?.roomId, initialCreds?.token, apiBase, createFreshRoom, pinGrant, refreshHostInfo]);
 
   const sendRaw = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current;
@@ -438,7 +521,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     async (pin: string): Promise<{ ok: boolean; error?: string }> => {
       if (!roomId || !token) return { ok: false, error: 'Missing room credentials' };
       try {
-        const res = await fetch('/api/rooms/verify-pin', {
+        const res = await fetch(`${apiBase}/api/rooms/verify-pin`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ roomId, token, pin: pin.trim() }),
@@ -455,7 +538,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         return { ok: false, error: 'Connection failed' };
       }
     },
-    [roomId, token]
+    [apiBase, roomId, token]
   );
 
   // Establish WebSocket + ECDH P-256 End-to-End Encryption handshake
@@ -483,7 +566,17 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
       function connect() {
         if (disposed) return;
-        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        let wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        let wsHost = window.location.host;
+        if (apiBase) {
+          try {
+            const parsedOrigin = new URL(apiBase);
+            wsProto = parsedOrigin.protocol === 'https:' ? 'wss:' : 'ws:';
+            wsHost = parsedOrigin.host;
+          } catch {
+            // Fallback to current window host
+          }
+        }
         const params = new URLSearchParams({
           room: roomId,
           token,
@@ -492,7 +585,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           brand: deviceBrand,
         });
         if (pinGrant) params.set('pinGrant', pinGrant);
-        const wsUrl = `${wsProto}//${window.location.host}/ws?${params.toString()}`;
+        const wsUrl = `${wsProto}//${wsHost}/ws?${params.toString()}`;
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 
@@ -1003,6 +1096,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     roomId,
     token,
     pinGrant,
+    apiBase,
     role,
     deviceName,
     deviceBrand,
@@ -1018,7 +1112,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
   const buildPairingUrl = useCallback(
     (tab: WorkspaceTabId | 'all' = 'all') => {
-      const origin = window.location.origin;
+      if (!roomId || !token) return '';
+      const isLocalLoopback =
+        window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+      const origin = isLocalLoopback && lanOrigin ? lanOrigin : window.location.origin;
       const params = new URLSearchParams({
         mode: 'mobile',
         room: roomId,
@@ -1027,7 +1124,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       if (tab !== 'all') params.set('tab', tab);
       return `${origin}/?${params.toString()}`;
     },
-    [roomId, token]
+    [lanOrigin, roomId, token]
   );
 
   const sendChatMessage = useCallback(
@@ -1629,6 +1726,9 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     roomId,
     token,
     localPin,
+    lanOrigin,
+    serverOrigin,
+    regenerating,
     clientId,
     phase,
     errorMsg,
@@ -1643,7 +1743,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     bridgeConnected,
     pushToast,
     buildPairingUrl,
-    regenerateRoom: createFreshRoom,
+    regenerateRoom: () => createFreshRoom(true),
     submitPairingPin,
     updateSecuritySettings,
     renameDevice,

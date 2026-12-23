@@ -5,6 +5,7 @@ import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider } from './hooks/useAppPreferences';
 import { RemoteFilesProvider } from './hooks/useRemoteFiles';
 import { useBackHandler } from './hooks/useBackStack';
+import { primeStartupPermissions, sanitizeServerOrigin } from './lib/nativePermissions';
 import type { WorkspaceTabId } from './types/rusty';
 import { ALL_TAB_LABELS, HoverSidebar } from './components/HoverSidebar';
 import { TabQrPopover } from './components/TabQrPopover';
@@ -99,6 +100,7 @@ function AppRoot() {
   const [mobilePair, setMobilePair] = useState<{
     roomId: string;
     token: string;
+    serverOrigin?: string;
     initialTool: MobileToolId | null;
   } | null>(() => {
     if (launch.roomId && launch.token) {
@@ -119,9 +121,18 @@ function AppRoot() {
         localStorage.getItem(MOBILE_PAIR_STORAGE_KEY) ||
         sessionStorage.getItem(MOBILE_PAIR_STORAGE_KEY);
       if (saved) {
-        const parsed = JSON.parse(saved) as { roomId: string; token: string };
+        const parsed = JSON.parse(saved) as {
+          roomId: string;
+          token: string;
+          serverOrigin?: string;
+        };
         if (parsed.roomId && parsed.token) {
-          return { roomId: parsed.roomId, token: parsed.token, initialTool: null };
+          return {
+            roomId: parsed.roomId,
+            token: parsed.token,
+            serverOrigin: sanitizeServerOrigin(parsed.serverOrigin) || undefined,
+            initialTool: null,
+          };
         }
       }
     } catch {
@@ -143,22 +154,30 @@ function AppRoot() {
     };
   }, []);
 
-  const handleMobilePaired = (creds: { roomId: string; token: string; tab?: WorkspaceTabId }) => {
+  const handleMobilePaired = (creds: {
+    roomId: string;
+    token: string;
+    tab?: WorkspaceTabId;
+    serverOrigin?: string;
+  }) => {
     const initialTool: MobileToolId | null =
       creds.tab && creds.tab !== 'connect' ? creds.tab : null;
+    const cleanOrigin = sanitizeServerOrigin(creds.serverOrigin) || undefined;
+    const record = cleanOrigin
+      ? { roomId: creds.roomId, token: creds.token, serverOrigin: cleanOrigin }
+      : { roomId: creds.roomId, token: creds.token };
     try {
-      localStorage.setItem(
-        MOBILE_PAIR_STORAGE_KEY,
-        JSON.stringify({ roomId: creds.roomId, token: creds.token })
-      );
-      sessionStorage.setItem(
-        MOBILE_PAIR_STORAGE_KEY,
-        JSON.stringify({ roomId: creds.roomId, token: creds.token })
-      );
+      localStorage.setItem(MOBILE_PAIR_STORAGE_KEY, JSON.stringify(record));
+      sessionStorage.setItem(MOBILE_PAIR_STORAGE_KEY, JSON.stringify(record));
     } catch {
       // Ignore
     }
-    setMobilePair({ roomId: creds.roomId, token: creds.token, initialTool });
+    setMobilePair({
+      roomId: creds.roomId,
+      token: creds.token,
+      serverOrigin: cleanOrigin,
+      initialTool,
+    });
   };
 
   const handleClearPair = () => {
@@ -173,6 +192,10 @@ function AppRoot() {
 
   const shouldUseMobileFlow = launch.explicitMobile || isMobileViewport;
 
+  useEffect(() => {
+    void primeStartupPermissions(shouldUseMobileFlow ? 'mobile' : 'pc');
+  }, [shouldUseMobileFlow]);
+
   const initialDesktopTab: WorkspaceTabId =
     launch.tab && DESKTOP_VALID_TABS.includes(launch.tab) ? launch.tab : readSavedDesktopTab();
 
@@ -186,7 +209,15 @@ function AppRoot() {
       {shouldUseMobileFlow ? (
         <>
           <MobileCompanionShell
-            pair={mobilePair ? { roomId: mobilePair.roomId, token: mobilePair.token } : null}
+            pair={
+              mobilePair
+                ? {
+                    roomId: mobilePair.roomId,
+                    token: mobilePair.token,
+                    serverOrigin: mobilePair.serverOrigin,
+                  }
+                : null
+            }
             initialTool={mobilePair?.initialTool ?? null}
             onPaired={handleMobilePaired}
             onClearPair={handleClearPair}

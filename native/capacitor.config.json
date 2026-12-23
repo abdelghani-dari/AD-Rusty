@@ -3,10 +3,14 @@
   "appName": "AD Rusty",
   "webDir": "dist",
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "http",
+    "cleartext": true
   },
   "android": {
-    "backgroundColor": "#08080C"
+    "backgroundColor": "#08080C",
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
   },
   "plugins": {
     "StatusBar": {

@@ -1,0 +1,302 @@
+import { useCallback, useEffect, useState } from 'react';
+
+export type PermissionKey = 'camera' | 'microphone' | 'media' | 'notifications';
+export type PermissionStatus = 'granted' | 'prompt' | 'denied' | 'permanently_denied';
+
+export type PermissionStatusMap = Record<PermissionKey, PermissionStatus>;
+
+interface AndroidNativeBridge {
+  getPermissionStatus?: (key: string) => string;
+  requestPermission?: (key: string) => void;
+  requestAllPermissions?: () => void;
+  openAppSettings?: () => void;
+  getAllStatusesJson?: () => string;
+}
+
+const LAST_SERVER_ORIGIN_KEY = 'ad_rusty_last_server_origin_v1';
+const DESKTOP_STARTUP_PROMPTED_KEY = 'ad_rusty_desktop_perm_primed_v1';
+
+function getAndroidBridge(): AndroidNativeBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { AdRustyAndroid?: AndroidNativeBridge }).AdRustyAndroid;
+  return bridge && typeof bridge.getPermissionStatus === 'function' ? bridge : null;
+}
+
+export function hasAndroidPermissionBridge(): boolean {
+  return Boolean(getAndroidBridge());
+}
+
+export function isNativeCapacitorRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
+export function sanitizeServerOrigin(raw?: string | null): string {
+  if (!raw) return '';
+  let candidate = raw.trim();
+  if (!candidate) return '';
+  if (!/^https?:\/\//i.test(candidate)) {
+    candidate = `http://${candidate}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (!parsed.hostname) return '';
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+export function getSavedLastServerOrigin(): string {
+  try {
+    return sanitizeServerOrigin(localStorage.getItem(LAST_SERVER_ORIGIN_KEY));
+  } catch {
+    return '';
+  }
+}
+
+export function saveLastServerOrigin(origin: string) {
+  const clean = sanitizeServerOrigin(origin);
+  if (!clean) return;
+  try {
+    localStorage.setItem(LAST_SERVER_ORIGIN_KEY, clean);
+  } catch {
+    // Ignore storage error
+  }
+}
+
+function normalizeStatus(raw: string | undefined): PermissionStatus {
+  if (raw === 'granted') return 'granted';
+  if (raw === 'permanently_denied') return 'permanently_denied';
+  if (raw === 'denied') return 'denied';
+  return 'prompt';
+}
+
+async function queryBrowserPermission(name: 'camera' | 'microphone' | 'notifications'): Promise<PermissionStatus> {
+  if (name === 'notifications') {
+    if (typeof Notification === 'undefined') return 'granted';
+    if (Notification.permission === 'granted') return 'granted';
+    if (Notification.permission === 'denied') return 'denied';
+    return 'prompt';
+  }
+  try {
+    if (navigator.permissions?.query) {
+      const result = await navigator.permissions.query({ name: name as PermissionName });
+      if (result.state === 'granted') return 'granted';
+      if (result.state === 'denied') return 'denied';
+      return 'prompt';
+    }
+  } catch {
+    // Some WebViews do not support permissions.query for camera/microphone
+  }
+  return 'prompt';
+}
+
+export async function getPermissionStatuses(): Promise<PermissionStatusMap> {
+  const bridge = getAndroidBridge();
+  if (bridge?.getAllStatusesJson) {
+    try {
+      const parsed = JSON.parse(bridge.getAllStatusesJson()) as Record<string, string>;
+      return {
+        camera: normalizeStatus(parsed.camera),
+        microphone: normalizeStatus(parsed.microphone),
+        media: normalizeStatus(parsed.media),
+        notifications: normalizeStatus(parsed.notifications),
+      };
+    } catch {
+      // Fall through to per-key checks
+    }
+  }
+  if (bridge?.getPermissionStatus) {
+    return {
+      camera: normalizeStatus(bridge.getPermissionStatus('camera')),
+      microphone: normalizeStatus(bridge.getPermissionStatus('microphone')),
+      media: normalizeStatus(bridge.getPermissionStatus('media')),
+      notifications: normalizeStatus(bridge.getPermissionStatus('notifications')),
+    };
+  }
+
+  const [camera, microphone, notifications] = await Promise.all([
+    queryBrowserPermission('camera'),
+    queryBrowserPermission('microphone'),
+    queryBrowserPermission('notifications'),
+  ]);
+
+  return {
+    camera,
+    microphone,
+    media: 'granted',
+    notifications,
+  };
+}
+
+function waitForAndroidPermissionEvent(timeoutMs = 15000): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('ad-rusty-permissions-changed', onChange);
+      window.clearTimeout(timer);
+      resolve();
+    };
+    const onChange = () => finish();
+    window.addEventListener('ad-rusty-permissions-changed', onChange, { once: true });
+    const timer = window.setTimeout(finish, timeoutMs);
+  });
+}
+
+export async function requestSinglePermission(key: PermissionKey): Promise<PermissionStatus> {
+  const bridge = getAndroidBridge();
+  if (bridge?.requestPermission) {
+    const current = normalizeStatus(bridge.getPermissionStatus?.(key));
+    if (current === 'granted') return 'granted';
+    const wait = waitForAndroidPermissionEvent();
+    bridge.requestPermission(key);
+    await wait;
+    return normalizeStatus(bridge.getPermissionStatus?.(key));
+  }
+
+  if (key === 'notifications') {
+    if (typeof Notification === 'undefined') return 'granted';
+    if (Notification.permission === 'granted') return 'granted';
+    try {
+      const res = await Notification.requestPermission();
+      return res === 'granted' ? 'granted' : 'denied';
+    } catch {
+      return 'denied';
+    }
+  }
+
+  if (key === 'camera' || key === 'microphone') {
+    if (!navigator.mediaDevices?.getUserMedia) return 'denied';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(
+        key === 'camera' ? { video: true, audio: false } : { audio: true, video: false }
+      );
+      stream.getTracks().forEach((t) => t.stop());
+      return 'granted';
+    } catch {
+      return 'denied';
+    }
+  }
+
+  return 'granted';
+}
+
+export async function requestAllMissingPermissions(): Promise<PermissionStatusMap> {
+  const bridge = getAndroidBridge();
+  if (bridge?.requestAllPermissions) {
+    const wait = waitForAndroidPermissionEvent();
+    bridge.requestAllPermissions();
+    await wait;
+    return getPermissionStatuses();
+  }
+
+  // On Desktop / Web, prompt cleanly for Notifications + Mic/Audio enumeration access
+  const current = await getPermissionStatuses();
+  if (current.notifications === 'prompt') {
+    await requestSinglePermission('notifications');
+  }
+  if (current.microphone === 'prompt') {
+    await requestSinglePermission('microphone');
+  }
+  if (current.camera === 'prompt') {
+    await requestSinglePermission('camera');
+  }
+  return getPermissionStatuses();
+}
+
+export async function primeStartupPermissions(role: 'pc' | 'mobile'): Promise<void> {
+  const bridge = getAndroidBridge();
+  if (bridge?.requestAllPermissions) {
+    // MainActivity.onCreate already triggers startup OS permissions; re-check cleanly
+    const statuses = await getPermissionStatuses();
+    if (statuses.camera !== 'granted' && statuses.camera !== 'permanently_denied') {
+      bridge.requestAllPermissions();
+    }
+    return;
+  }
+
+  // On Desktop/Web: prompt non-intrusively once on first entry for Notifications so alerts work
+  if (role === 'pc') {
+    try {
+      if (sessionStorage.getItem(DESKTOP_STARTUP_PROMPTED_KEY) === '1') return;
+      sessionStorage.setItem(DESKTOP_STARTUP_PROMPTED_KEY, '1');
+    } catch {
+      // Ignore
+    }
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try {
+        await Notification.requestPermission();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+}
+
+export function openNativeAppSettings(): boolean {
+  const bridge = getAndroidBridge();
+  if (bridge?.openAppSettings) {
+    bridge.openAppSettings();
+    return true;
+  }
+  return false;
+}
+
+export function useAppPermissions() {
+  const [statuses, setStatuses] = useState<PermissionStatusMap>({
+    camera: 'prompt',
+    microphone: 'prompt',
+    media: 'prompt',
+    notifications: 'prompt',
+  });
+
+  const refresh = useCallback(async () => {
+    const next = await getPermissionStatuses();
+    setStatuses(next);
+    return next;
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const onChanged = () => {
+      void refresh();
+    };
+    window.addEventListener('ad-rusty-permissions-changed', onChanged);
+    window.addEventListener('focus', onChanged);
+    document.addEventListener('visibilitychange', onChanged);
+    return () => {
+      window.removeEventListener('ad-rusty-permissions-changed', onChanged);
+      window.removeEventListener('focus', onChanged);
+      document.removeEventListener('visibilitychange', onChanged);
+    };
+  }, [refresh]);
+
+  const request = useCallback(
+    async (key: PermissionKey) => {
+      const result = await requestSinglePermission(key);
+      await refresh();
+      return result;
+    },
+    [refresh]
+  );
+
+  const requestAll = useCallback(async () => {
+    const next = await requestAllMissingPermissions();
+    setStatuses(next);
+    return next;
+  }, []);
+
+  return {
+    statuses,
+    refresh,
+    request,
+    requestAll,
+    openSettings: openNativeAppSettings,
+    isNativeAndroid: hasAndroidPermissionBridge(),
+  };
+}

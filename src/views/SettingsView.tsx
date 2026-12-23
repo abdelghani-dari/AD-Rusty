@@ -1,17 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Bell,
+  Camera,
   Check,
   ChevronDown,
   Copy,
   Download,
   Eye,
   EyeOff,
+  FolderOpen,
   KeyRound,
   Laptop,
+  Mic,
   Palette,
   Power,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Smartphone,
   Sparkles,
 } from 'lucide-react';
@@ -24,6 +29,7 @@ import {
   CHAT_THEMES,
   useAppPreferences,
 } from '../hooks/useAppPreferences';
+import { useAppPermissions, type PermissionKey } from '../lib/nativePermissions';
 import { RustButton } from '../components/RustButton';
 
 interface SettingsViewProps {
@@ -154,6 +160,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setStatusBarSpace,
     resetHomeLayout,
   } = useAppPreferences();
+  const permissions = useAppPermissions();
 
   const security = session.state?.security ?? {
     requirePin: true,
@@ -724,6 +731,89 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </RustButton>
             </div>
           </form>
+
+          {/* Device Permissions & Access (Upfront + Re-request on Mobile & PC) */}
+          <div className="p-3.5 rounded-[14px] bg-[var(--bg-subtle)] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className="w-4 h-4 text-[#EA580C] shrink-0" />
+                <p className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                  Device Access &amp; Permissions
+                </p>
+              </div>
+              <RustButton
+                variant="secondary"
+                size="sm"
+                onClick={() => void permissions.requestAll()}
+              >
+                Allow All
+              </RustButton>
+            </div>
+            <div className="space-y-1.5">
+              {(
+                [
+                  { key: 'camera', label: 'Camera', detail: 'QR code scanner & video', Icon: Camera },
+                  { key: 'microphone', label: 'Microphone', detail: 'Audio devices & voice', Icon: Mic },
+                  ...(isMobile
+                    ? [
+                        {
+                          key: 'media' as PermissionKey,
+                          label: 'Photos & Media',
+                          detail: 'Gallery & file sharing',
+                          Icon: FolderOpen,
+                        },
+                      ]
+                    : []),
+                  { key: 'notifications', label: 'Notifications', detail: 'Connection & alerts', Icon: Bell },
+                ] as Array<{
+                  key: PermissionKey;
+                  label: string;
+                  detail: string;
+                  Icon: React.FC<{ className?: string }>;
+                }>
+              ).map(({ key, label, detail, Icon }) => {
+                const st = permissions.statuses[key];
+                const granted = st === 'granted';
+                const blocked = st === 'permanently_denied';
+                return (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between gap-3 px-3 py-2 rounded-[11px] bg-[var(--bg-input)]"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-[var(--text-primary)] truncate">
+                          {label}
+                        </p>
+                        <p className="text-[10.5px] text-[var(--text-muted)] truncate">{detail}</p>
+                      </div>
+                    </div>
+                    {granted ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 shrink-0">
+                        <Check className="w-3.5 h-3.5" />
+                        Allowed
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (blocked && permissions.isNativeAndroid) {
+                            permissions.openSettings();
+                          } else {
+                            void permissions.request(key);
+                          }
+                        }}
+                        className="h-7 px-2.5 rounded-lg bg-[#EA580C] hover:brightness-110 text-[11px] font-semibold text-white shrink-0 transition-all"
+                      >
+                        {blocked && permissions.isNativeAndroid ? 'Settings' : 'Allow'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
           {!isMobile && (
             <div className="p-3.5 rounded-[14px] bg-[var(--bg-subtle)] space-y-2.5">
