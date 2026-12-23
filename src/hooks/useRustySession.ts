@@ -752,6 +752,24 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 const incoming = await decryptMessageIfNeeded(rawIncoming);
                 if (localHiddenIdsRef.current.has(incoming.id)) break;
                 void saveLocalMessage(incoming, getVaultScopeId());
+                if (
+                  incoming.senderRole !== role &&
+                  (document.hidden || !document.hasFocus()) &&
+                  typeof Notification !== 'undefined' &&
+                  Notification.permission === 'granted'
+                ) {
+                  try {
+                    const body =
+                      incoming.text?.trim() ||
+                      (incoming.attachment ? `Sent ${incoming.attachment.name}` : 'New message');
+                    new Notification(incoming.senderName || 'AD Rusty', {
+                      body: body.slice(0, 140),
+                      tag: 'ad-rusty-message',
+                    });
+                  } catch {
+                    // Ignore notification restriction
+                  }
+                }
                 setState((prev) => {
                   if (!prev) return prev;
                   if (prev.messages.some((m) => m.id === incoming.id)) return prev;

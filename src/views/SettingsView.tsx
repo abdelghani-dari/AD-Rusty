@@ -677,20 +677,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {isUpdating && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[var(--text-secondary)] truncate">
-                {updater.statusMessage || 'Downloading update...'}
-              </span>
-              <span className="font-mono tabular-nums font-semibold text-[#EA580C]">
+          <div className="flex items-center gap-3.5 py-1">
+            <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
+              <svg viewBox="0 0 48 48" className="w-12 h-12 -rotate-90">
+                <circle
+                  cx="24"
+                  cy="24"
+                  r="19"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeOpacity="0.12"
+                  strokeWidth="4.5"
+                />
+                <circle
+                  cx="24"
+                  cy="24"
+                  r="19"
+                  fill="none"
+                  stroke="#EA580C"
+                  strokeWidth="4.5"
+                  strokeLinecap="round"
+                  strokeDasharray={119.38}
+                  strokeDashoffset={119.38 * (1 - Math.max(4, updater.percent) / 100)}
+                  style={{ transition: 'stroke-dashoffset 180ms ease-out' }}
+                />
+              </svg>
+              <span className="absolute font-mono text-[10.5px] font-bold tabular-nums text-[#FF9442]">
                 {updater.percent}%
               </span>
             </div>
-            <div className="h-1.5 rounded-full bg-[var(--bg-input)] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#EA580C] transition-all duration-200"
-                style={{ width: `${Math.max(4, updater.percent)}%` }}
-              />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-[var(--text-primary)] truncate">
+                {updater.statusMessage || 'Downloading update...'}
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Installing directly to v{updater.info?.latestVersion || 'latest'}
+              </p>
             </div>
           </div>
         )}

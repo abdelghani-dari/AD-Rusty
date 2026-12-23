@@ -1,7 +1,6 @@
 import React from 'react';
 import { ArrowDownToLine, X } from 'lucide-react';
 import type { AppUpdaterApi } from '../lib/appVersion';
-import { ArcSpinner } from './CustomIcons';
 
 interface FloatingUpdateBadgeProps {
   updater: AppUpdaterApi;
@@ -33,7 +32,27 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
       >
         {isBusy ? (
           <>
-            <ArcSpinner size={13} />
+            <svg viewBox="0 0 24 24" className="w-4 h-4 -rotate-90 shrink-0">
+              <circle
+                cx="12"
+                cy="12"
+                r="9"
+                fill="none"
+                stroke="rgba(255,255,255,0.28)"
+                strokeWidth="3"
+              />
+              <circle
+                cx="12"
+                cy="12"
+                r="9"
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeDasharray={56.55}
+                strokeDashoffset={56.55 * (1 - Math.max(6, updater.percent) / 100)}
+              />
+            </svg>
             <span className="font-mono tabular-nums">
               {updater.phase === 'installing' ? 'Installing...' : `${updater.percent}%`}
             </span>

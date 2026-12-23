@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useId, useState } from 'react';
 
 interface BrandLogoProps {
   size?: number;
@@ -9,11 +9,21 @@ interface BrandLogoProps {
   forceLight?: boolean;
 }
 
+const BURST_PARTICLES = [
+  { dx: '-24px', dy: '-22px', r: 2.3 },
+  { dx: '26px', dy: '-20px', r: 2.1 },
+  { dx: '-28px', dy: '14px', r: 1.9 },
+  { dx: '28px', dy: '18px', r: 2.2 },
+  { dx: '0px', dy: '-30px', r: 2.0 },
+  { dx: '-14px', dy: '26px', r: 1.8 },
+  { dx: '16px', dy: '26px', r: 1.8 },
+];
+
 /**
  * Clean, background-free geometric AD Rusty emblem:
  * - Warm orange Rust gradient slanted A
  * - Theme-adaptive beveled D (bright silver-white on dark, deep obsidian on light)
- * - Subtle animated falling snow dots & winter frost accent
+ * - Visible falling snow, subtle snow cap on top edges, and click-to-burst snow spread
  */
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   size = 32,
@@ -24,6 +34,11 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   const uid = useId().replace(/:/g, '');
   const gradA = `ad-rust-a-${uid}`;
   const gradD = `ad-silver-d-${uid}`;
+  const [burstKey, setBurstKey] = useState(0);
+
+  const triggerSnowBurst = () => {
+    setBurstKey((k) => k + 1);
+  };
 
   return (
     <svg
@@ -33,7 +48,8 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-label="AD Rusty"
-      className={`shrink-0 overflow-visible ${className}`}
+      onClick={triggerSnowBurst}
+      className={`shrink-0 overflow-visible cursor-pointer select-none ${className}`}
     >
       <defs>
         <linearGradient id={gradA} x1="16" y1="14" x2="42" y2="88" gradientUnits="userSpaceOnUse">
@@ -52,25 +68,6 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
           />
         </linearGradient>
       </defs>
-
-      {/* Subtle animated falling winter snow dots */}
-      <g className="pointer-events-none">
-        <circle
-          cx="22"
-          cy="8"
-          r="1.6"
-          style={forceLight ? { fill: '#FFFFFF' } : { fill: 'var(--logo-d-start, #FFFFFF)' }}
-          className="animate-logo-snow-1"
-        />
-        <circle
-          cx="76"
-          cy="10"
-          r="1.8"
-          style={forceLight ? { fill: '#FFFFFF' } : { fill: 'var(--logo-d-start, #FFFFFF)' }}
-          className="animate-logo-snow-2"
-        />
-        <circle cx="52" cy="5" r="1.3" fill="#FF9442" className="animate-logo-snow-3" />
-      </g>
 
       {/* Left Geometric A in warm orange Rust gradient */}
       <path
@@ -91,6 +88,48 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
           fillOpacity="0.45"
         />
       </g>
+
+      {/* Subtle accumulated snow cap resting on top edges of A and D */}
+      <path
+        d="M12.5 15.5C16.5 12.2 23.5 12.6 28.5 13.8C32.5 14.6 35.5 13.6 37 15.2C32 16.5 20 16.5 12.5 15.5Z"
+        fill="#FFFFFF"
+        fillOpacity="0.82"
+      />
+      <path
+        d="M46.5 15.0C57.5 11.2 71.5 14.2 79.5 22.8C72.5 18.2 59.5 15.8 47.5 17.6L46.5 15.0Z"
+        fill="#FFFFFF"
+        fillOpacity="0.72"
+      />
+
+      {/* Visible animated falling winter snow particles */}
+      <g className="pointer-events-none">
+        <circle cx="19" cy="4" r="2.6" fill="#FFFFFF" className="animate-logo-snow-1" />
+        <circle cx="78" cy="6" r="2.8" fill="#FFFFFF" className="animate-logo-snow-2" />
+        <circle cx="51" cy="2" r="2.3" fill="#FF9442" className="animate-logo-snow-3" />
+        <circle cx="34" cy="9" r="2.0" fill="#FFFFFF" className="animate-logo-snow-4" />
+      </g>
+
+      {/* Interactive click-to-spread snow burst */}
+      {burstKey > 0 && (
+        <g key={burstKey} className="pointer-events-none">
+          {BURST_PARTICLES.map((p, i) => (
+            <circle
+              key={i}
+              cx="50"
+              cy="46"
+              r={p.r}
+              fill={i % 3 === 0 ? '#FF9442' : '#FFFFFF'}
+              style={
+                {
+                  '--sx': p.dx,
+                  '--sy': p.dy,
+                } as React.CSSProperties
+              }
+              className="animate-logo-snow-burst"
+            />
+          ))}
+        </g>
+      )}
     </svg>
   );
 };

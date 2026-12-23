@@ -651,11 +651,12 @@ $procs | ConvertTo-Json -Compress
                  $appExe = '{app_exe}'\n\
                  Start-Process -FilePath $installer -ArgumentList '/S' -Wait\n\
                  Start-Sleep -Milliseconds 400\n\
-                 if ($appExe -and (Test-Path $appExe)) {{\n\
+                 try {{ Start-Process 'ie4uinit.exe' -ArgumentList '-show' -WindowStyle Hidden }} catch {{}}\n\
+                 $installedExe = Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'\n\
+                 if (Test-Path $installedExe) {{\n\
+                   Start-Process -FilePath $installedExe\n\
+                 }} elseif ($appExe -and (Test-Path $appExe)) {{\n\
                    Start-Process -FilePath $appExe\n\
-                 }} else {{\n\
-                   $fallback = Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'\n\
-                   if (Test-Path $fallback) {{ Start-Process -FilePath $fallback }}\n\
                  }}\n\
                  Remove-Item -Force $installer -ErrorAction SilentlyContinue\n\
                  Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n",
