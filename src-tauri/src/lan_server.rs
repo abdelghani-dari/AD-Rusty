@@ -220,6 +220,7 @@ struct AppState {
     update_status: Arc<RwLock<UpdateInstallStatus>>,
     last_clipboard: Arc<RwLock<String>>,
     installed_apps_cache: Arc<RwLock<Vec<Value>>>,
+    win_tx: std::sync::mpsc::Sender<&'static str>,
 }
 
 impl AppState {
@@ -2579,6 +2580,7 @@ async fn static_embed_handler(uri: Uri) -> Response {
 
 pub async fn run_lan_server(
     port_tx: std::sync::mpsc::Sender<u16>,
+    win_tx: std::sync::mpsc::Sender<&'static str>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = match TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], DEFAULT_LAN_PORT))).await
     {
@@ -2594,6 +2596,7 @@ pub async fn run_lan_server(
         update_status: Arc::new(RwLock::new(UpdateInstallStatus::default())),
         last_clipboard: Arc::new(RwLock::new(String::new())),
         installed_apps_cache: Arc::new(RwLock::new(Vec::new())),
+        win_tx,
     });
     state.load_persisted_rooms();
 
@@ -2806,8 +2809,27 @@ async fn api_network_speedtest_upload(_body: axum::body::Bytes) -> Response {
     Json(json!({ "ok": true })).into_response()
 }
 
+async fn api_window_action(
+    State(state): State<Arc<AppState>>,
+    Path(action): Path<String>,
+) -> Response {
+    let mapped = match action.as_str() {
+        "minimize" => Some("minimize"),
+        "maximize" => Some("maximize"),
+        "close" => Some("close"),
+        "drag" => Some("drag"),
+        _ => None,
+    };
+    if let Some(cmd) = mapped {
+        let _ = state.win_tx.send(cmd);
+        return Json(json!({ "ok": true })).into_response();
+    }
+    (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response()
+}
+
     let app = Router::new()
         .route("/api/host/info", get(api_host_info))
+        .route("/api/window/:action", post(api_window_action))
         .route("/api/clipboard/write", post(api_clipboard_write))
         .route("/api/network/scan", get(api_network_scan))
         .route("/api/network/speedtest/download", get(api_network_speedtest_download))

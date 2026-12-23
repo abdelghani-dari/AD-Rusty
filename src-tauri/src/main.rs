@@ -18,6 +18,7 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 fn main() {
     let (port_tx, port_rx) = std::sync::mpsc::channel::<u16>();
+    let (win_tx, win_rx) = std::sync::mpsc::channel::<&'static str>();
 
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -26,7 +27,7 @@ fn main() {
             .expect("failed to start async runtime");
 
         rt.block_on(async move {
-            if let Err(err) = lan_server::run_lan_server(port_tx).await {
+            if let Err(err) = lan_server::run_lan_server(port_tx, win_tx).await {
                 eprintln!("AD Rusty LAN server stopped: {err}");
             }
         });
@@ -47,9 +48,37 @@ fn main() {
                 .title("AD Rusty")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(960.0, 640.0)
+                .decorations(false)
                 .center()
                 .background_color(Color(8, 8, 12, 255))
                 .build()?;
+
+            let handle_for_win = app.handle().clone();
+            std::thread::spawn(move || {
+                while let Ok(action) = win_rx.recv() {
+                    if let Some(win) = handle_for_win.get_webview_window("main") {
+                        match action {
+                            "minimize" => {
+                                let _ = win.minimize();
+                            }
+                            "maximize" => {
+                                if win.is_maximized().unwrap_or(false) {
+                                    let _ = win.unmaximize();
+                                } else {
+                                    let _ = win.maximize();
+                                }
+                            }
+                            "close" => {
+                                let _ = win.hide();
+                            }
+                            "drag" => {
+                                let _ = win.start_dragging();
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            });
 
             let open_item = MenuItem::with_id(app, "open", "Open AD Rusty", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;

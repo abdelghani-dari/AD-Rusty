@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AppWindow, Link2, MoreVertical, Play, QrCode, Radio, Tv, WifiOff, X } from 'lucide-react';
+import { AppWindow, Link2, Minus, MoreVertical, Play, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
 import { useRustySession, type RustySessionApi } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider, useAppPreferences } from './hooks/useAppPreferences';
@@ -325,6 +325,7 @@ function AppRoot() {
           <DesktopWorkspace
             initialTab={initialDesktopTab}
             isOnline={isOnline}
+            isNativeDesktop={isNativeDesktop}
             onReplayWalkthrough={() => setReplayTutorial(true)}
           />
         </AppUpdaterProvider>
@@ -336,8 +337,9 @@ function AppRoot() {
 const DesktopWorkspace: React.FC<{
   initialTab: WorkspaceTabId;
   isOnline: boolean;
+  isNativeDesktop?: boolean;
   onReplayWalkthrough: () => void;
-}> = ({ initialTab, isOnline, onReplayWalkthrough }) => {
+}> = ({ initialTab, isOnline, isNativeDesktop = false, onReplayWalkthrough }) => {
   const session = useRustySession('pc');
   const pwa = usePWAInstall();
 
@@ -345,8 +347,9 @@ const DesktopWorkspace: React.FC<{
     <RemoteFilesProvider session={session} selfRole="pc">
       <MirrorStreamProvider session={session} selfRole="pc">
         <DesktopWorkspaceInner
-          initialTab={initialTab}
+          initialTab={initialDesktopTab}
           isOnline={isOnline}
+          isNativeDesktop={isNativeDesktop}
           onReplayWalkthrough={onReplayWalkthrough}
           session={session}
           pwa={pwa}
@@ -359,10 +362,11 @@ const DesktopWorkspace: React.FC<{
 const DesktopWorkspaceInner: React.FC<{
   initialTab: WorkspaceTabId;
   isOnline: boolean;
+  isNativeDesktop?: boolean;
   onReplayWalkthrough: () => void;
   session: RustySessionApi;
   pwa: ReturnType<typeof usePWAInstall>;
-}> = ({ initialTab, isOnline, onReplayWalkthrough, session, pwa }) => {
+}> = ({ initialTab, isOnline, isNativeDesktop = false, onReplayWalkthrough, session, pwa }) => {
   const [activeTab, setActiveTabState] = useState<WorkspaceTabId>(initialTab);
   const [qrOpen, setQrOpen] = useState(false);
   const [toolSheetOpen, setToolSheetOpen] = useState(false);
@@ -509,8 +513,20 @@ const DesktopWorkspaceInner: React.FC<{
           </div>
         ) : (
           <>
-            {/* Locked Non-Scrolling Header Inside Framed Box */}
-            <header className="shrink-0 z-30 h-[56px] px-6 app-header flex items-center justify-between gap-4">
+            {/* Locked Non-Scrolling Header Inside Framed Box (Draggable on Native Desktop) */}
+            <header
+              onMouseDown={(e) => {
+                if (!isNativeDesktop || e.button !== 0) return;
+                if ((e.target as HTMLElement).closest('button, a, input')) return;
+                void fetch('/api/window/drag', { method: 'POST' }).catch(() => {});
+              }}
+              onDoubleClick={(e) => {
+                if (!isNativeDesktop) return;
+                if ((e.target as HTMLElement).closest('button, a, input')) return;
+                void fetch('/api/window/maximize', { method: 'POST' }).catch(() => {});
+              }}
+              className="shrink-0 z-30 h-[54px] px-6 app-header flex items-center justify-between gap-4"
+            >
               <h1 className="font-display text-[15px] font-semibold tracking-tight truncate">
                 {ALL_TAB_LABELS[activeTab]}
               </h1>
@@ -557,6 +573,35 @@ const DesktopWorkspaceInner: React.FC<{
                 >
                   <QrCode className="w-4 h-4" />
                 </button>
+              )}
+
+              {isNativeDesktop && (
+                <div className="flex items-center gap-1 pl-2 ml-1 border-l border-white/[0.06]">
+                  <button
+                    type="button"
+                    aria-label="Minimize"
+                    onClick={() => void fetch('/api/window/minimize', { method: 'POST' }).catch(() => {})}
+                    className="w-8 h-8 rounded-lg hover:bg-white/[0.07] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+                  >
+                    <Minus className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Maximize"
+                    onClick={() => void fetch('/api/window/maximize', { method: 'POST' }).catch(() => {})}
+                    className="w-8 h-8 rounded-lg hover:bg-white/[0.07] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+                  >
+                    <Square className="w-3 h-3" strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Close to tray"
+                    onClick={() => void fetch('/api/window/close', { method: 'POST' }).catch(() => {})}
+                    className="w-8 h-8 rounded-lg hover:bg-white/[0.07] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  </button>
+                </div>
               )}
             </div>
           </header>

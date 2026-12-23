@@ -1514,11 +1514,9 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     <div className="relative h-dvh w-full app-canvas flex flex-col overflow-hidden no-mobile-select section-transition">
       <AmbientGlowBackdrop />
 
-      {/* Theme-matched top Status Bar safe-area strip (default ON, toggleable in Settings) */}
-      <div aria-hidden="true" className="relative z-20 mobile-status-bar-strip shrink-0 w-full" />
-
-      {/* Slim Minimal Top Navbar */}
-      <header className="relative z-20 h-[52px] px-4 flex items-center justify-between gap-2 shrink-0">
+      {/* Transparent Floating Top Navbar (cards remain visible scrolling behind it) */}
+      <header className="fixed top-0 inset-x-0 z-30 mobile-status-safe-top bg-transparent pointer-events-none">
+        <div className="h-[52px] px-4 flex items-center justify-between gap-2 pointer-events-auto">
         {editMode ? (
           <div className="flex items-center justify-between w-full gap-2">
             <span className="font-display text-sm font-semibold truncate">Edit Home</span>
@@ -1574,6 +1572,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             </div>
           </>
         )}
+        </div>
       </header>
 
       {/* One-Tap Unlock Strip when PC is Locked */}
@@ -1597,7 +1596,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         onClick={() => {
           if (editMode) setSelectedEditId(null);
         }}
-        className="relative z-10 flex-1 min-h-0 px-3.5 pt-1 pb-24 overflow-y-auto overflow-x-hidden no-scrollbar"
+        className="relative z-10 flex-1 min-h-0 px-3.5 pt-[calc(3.5rem+env(safe-area-inset-top))] pb-4 overflow-y-auto overflow-x-hidden no-scrollbar"
       >
         {/* Native-APK-Only Floating GPU-Composited Pull-to-Refresh Spinner */}
         {isNativeApk && (
@@ -1843,11 +1842,11 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         </div>
       </main>
 
-      {/* Transparent Floating 5-Slot Bottom Navigation Bar — cards remain visible scrolling behind it */}
+      {/* Solid Pinned 5-Slot Bottom Navigation Bar (catches snow cleanly) */}
       <nav
         aria-label="Mobile Navigation"
         data-snow-surface="bar"
-        className="fixed bottom-0 inset-x-0 z-30 h-[66px] pb-[env(safe-area-inset-bottom)] bg-gradient-to-t from-[var(--bg-canvas)]/70 via-[var(--bg-canvas)]/28 to-transparent grid grid-cols-5 items-center px-1.5"
+        className="relative z-30 shrink-0 h-[64px] pb-[env(safe-area-inset-bottom)] app-header border-t grid grid-cols-5 items-center px-1.5"
       >
         <button
           type="button"

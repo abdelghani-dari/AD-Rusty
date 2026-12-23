@@ -308,16 +308,16 @@ const TransferSkeletonCard: React.FC<{
           <div
             className={`relative w-full rounded-[9px] ${
               transfer.mediaKind === 'video' ? 'aspect-video' : 'aspect-[4/3]'
-            } bg-black/35 media-skeleton-shimmer overflow-hidden flex flex-col items-center justify-center gap-2`}
+            } bg-slate-900/80 media-skeleton-shimmer overflow-hidden flex flex-col items-center justify-center gap-2`}
           >
             <CircularProgressRing percent={transfer.percent} size={50} />
-            <div className="flex items-center gap-1.5 text-[11px] text-zinc-200 font-medium">
+            <div className="flex items-center gap-1.5 text-[11px] text-white font-medium">
               {kindIcon}
               <span>{label}</span>
             </div>
           </div>
         ) : (
-          <div className="flex items-center gap-3 px-3 py-2.5 rounded-[9px] bg-black/25 media-skeleton-shimmer">
+          <div className="flex items-center gap-3 px-3 py-2.5 rounded-[9px] bg-slate-900/80 media-skeleton-shimmer">
             <CircularProgressRing percent={transfer.percent} size={40} />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-medium text-white truncate">{transfer.name}</p>
