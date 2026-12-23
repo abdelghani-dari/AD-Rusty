@@ -703,7 +703,6 @@ const PairedMobileWorkspaceInner: React.FC<
 
   return (
     <>
-      <UnpairedRootBackGuard onBack={handleUnpairedRootBack} />
       <MobileHomeView
         connected={connected}
         pcPeer={pcPeer}
