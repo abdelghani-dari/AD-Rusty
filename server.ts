@@ -53,7 +53,147 @@ const rooms = new Map<string, ActiveRoom>();
 const MAX_ROOM_MESSAGES = 400;
 const MAX_ROOM_CLIPBOARD = 40;
 const MAX_ROOM_GALLERY = 60;
-const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
+const ROOM_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const DEFAULT_GITHUB_REPO = 'abdelghani-dari/AD-Rusty';
+const STATE_FILE_PATH = path.resolve(__dirname, '.ad-rusty-state.json');
+
+interface PersistedRoomRecord {
+  roomId: string;
+  token: string;
+  pinSalt: string;
+  pinHash: string;
+  pinGrants: PinGrant[];
+  createdAt: number;
+  lastActivityAt: number;
+  security: RoomStateSnapshot['security'];
+  messages: ChatMessage[];
+  clipboard: RoomStateSnapshot['clipboard'];
+  macros: MacroItem[];
+  proximity: RoomStateSnapshot['proximity'];
+}
+
+let persistTimer: NodeJS.Timeout | null = null;
+
+function persistRoomsNow() {
+  try {
+    const now = Date.now();
+    const records: PersistedRoomRecord[] = [];
+    for (const room of rooms.values()) {
+      if (now - room.lastActivityAt > ROOM_TTL_MS) continue;
+      // Only persist messages that are lightweight or encrypted envelopes <= 6MB to keep startup snappy
+      const savedMessages = room.state.messages
+        .slice(-200)
+        .filter((m) => {
+          const size = (m.envelope?.ct?.length || 0) + (m.attachment?.dataUrl?.length || 0);
+          return size < 6 * 1024 * 1024;
+        });
+      records.push({
+        roomId: room.roomId,
+        token: room.token,
+        pinSalt: room.pinSalt,
+        pinHash: room.pinHash,
+        pinGrants: Array.from(room.pinGrants.values()).filter((g) => g.expiresAt > now),
+        createdAt: room.createdAt,
+        lastActivityAt: room.lastActivityAt,
+        security: room.state.security,
+        messages: savedMessages,
+        clipboard: room.state.clipboard,
+        macros: room.state.macros,
+        proximity: room.state.proximity,
+      });
+    }
+    const tmp = `${STATE_FILE_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, rooms: records }), 'utf8');
+    fs.renameSync(tmp, STATE_FILE_PATH);
+  } catch {
+    // Non-fatal persistence error
+  }
+}
+
+function schedulePersistRooms() {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    persistRoomsNow();
+  }, 450);
+}
+
+function loadPersistedRooms() {
+  try {
+    if (!fs.existsSync(STATE_FILE_PATH)) return;
+    const raw = fs.readFileSync(STATE_FILE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as { rooms?: PersistedRoomRecord[] };
+    if (!Array.isArray(parsed?.rooms)) return;
+    const now = Date.now();
+    for (const rec of parsed.rooms) {
+      if (!rec?.roomId || !rec?.token || !rec?.pinHash || !rec?.pinSalt) continue;
+      if (now - (rec.lastActivityAt || 0) > ROOM_TTL_MS) continue;
+      const grants = new Map<string, PinGrant>();
+      if (Array.isArray(rec.pinGrants)) {
+        for (const g of rec.pinGrants) {
+          if (g?.grant && typeof g.expiresAt === 'number' && g.expiresAt > now) {
+            grants.set(g.grant, g);
+          }
+        }
+      }
+      const room: ActiveRoom = {
+        roomId: rec.roomId,
+        token: rec.token,
+        pinSalt: rec.pinSalt,
+        pinHash: rec.pinHash,
+        pinAttempts: [],
+        pinGrants: grants,
+        createdAt: rec.createdAt || now,
+        lastActivityAt: rec.lastActivityAt || now,
+        clients: new Map(),
+        state: {
+          roomId: rec.roomId,
+          peers: [],
+          messages: Array.isArray(rec.messages) ? rec.messages.slice(-MAX_ROOM_MESSAGES) : [],
+          clipboard: rec.clipboard || {
+            text: '',
+            updatedBy: null,
+            updatedAt: now,
+            liveSyncEnabled: true,
+            entries: [],
+          },
+          security: {
+            requirePin: rec.security?.requirePin ?? true,
+            disconnectOnExit: rec.security?.disconnectOnExit ?? false,
+            mutualDisconnect: rec.security?.mutualDisconnect ?? false,
+            pinConfigured: true,
+          },
+          audio: {
+            masterVolume: 75,
+            masterMuted: false,
+            channels: [],
+            devices: [],
+            activePcOutputId: '',
+            activePcInputId: '',
+            activePhoneOutputId: '',
+            activePhoneInputId: '',
+          },
+          apps: createInitialApps(),
+          processes: createInitialProcesses(),
+          macros: Array.isArray(rec.macros) && rec.macros.length > 0 ? rec.macros : createInitialMacros(),
+          gallery: [],
+          proximity: rec.proximity || {
+            enabled: true,
+            locked: false,
+            signalDbm: -46,
+            thresholdDbm: -78,
+            autoLockDelaySec: 8,
+            unlockRequestPending: false,
+            lastChangedAt: now,
+          },
+        },
+      };
+      rooms.set(room.roomId, room);
+    }
+  } catch {
+    // Ignore corrupted state file
+  }
+}
 
 function safeTokenCompare(expected: string, provided: string): boolean {
   if (!expected || !provided) return false;
@@ -93,30 +233,11 @@ function isEnvelopeValid(env: unknown): env is EncryptedEnvelope {
 }
 
 function createInitialChannels(): AudioChannel[] {
-  return [
-    { id: 'ch-chrome', name: 'Google Chrome', processName: 'chrome.exe', category: 'browser', volume: 82, muted: false },
-    { id: 'ch-spotify', name: 'Spotify', processName: 'Spotify.exe', category: 'music', volume: 68, muted: false },
-    { id: 'ch-discord', name: 'Discord', processName: 'Discord.exe', category: 'comms', volume: 90, muted: false },
-    { id: 'ch-game', name: 'Cyberpunk 2077', processName: 'Cyberpunk2077.exe', category: 'game', volume: 54, muted: false },
-    { id: 'ch-system', name: 'System Sounds', processName: 'System', category: 'system', volume: 40, muted: false },
-  ];
+  return [];
 }
 
 function createInitialDevices(): AudioDevice[] {
-  return [
-    { id: 'pc-out-xm5', name: 'Sony WH-1000XM5', kind: 'output', host: 'pc', transport: 'Bluetooth', batteryPercent: 86 },
-    { id: 'pc-out-monitors', name: 'Scarlett 2i2 Studio Monitors', kind: 'output', host: 'pc', transport: 'USB' },
-    { id: 'pc-out-buds', name: 'Galaxy Buds3 Pro', kind: 'output', host: 'pc', transport: 'Bluetooth', batteryPercent: 94 },
-    { id: 'pc-out-hdmi', name: 'LG UltraGear OLED (HDMI)', kind: 'output', host: 'pc', transport: 'HDMI' },
-    { id: 'pc-in-shure', name: 'Shure MV7X Condenser', kind: 'input', host: 'pc', transport: 'USB' },
-    { id: 'pc-in-xm5', name: 'WH-1000XM5 Hands-Free Mic', kind: 'input', host: 'pc', transport: 'Bluetooth', batteryPercent: 86 },
-    { id: 'pc-in-webcam', name: 'Logitech Brio 4K Mic', kind: 'input', host: 'pc', transport: 'USB' },
-    { id: 'ph-out-buds', name: 'Galaxy Buds3 Pro', kind: 'output', host: 'phone', transport: 'Bluetooth', batteryPercent: 94 },
-    { id: 'ph-out-speaker', name: 'Phone Stereo Speakers', kind: 'output', host: 'phone', transport: 'Internal' },
-    { id: 'ph-out-usb', name: 'USB-C DAC Dongle', kind: 'output', host: 'phone', transport: 'USB' },
-    { id: 'ph-in-internal', name: 'Phone Dual Array Mic', kind: 'input', host: 'phone', transport: 'Internal' },
-    { id: 'ph-in-buds', name: 'Galaxy Buds3 Pro Mic', kind: 'input', host: 'phone', transport: 'Bluetooth', batteryPercent: 94 },
-  ];
+  return [];
 }
 
 function createInitialApps(): DesktopAppItem[] {
@@ -215,19 +336,19 @@ function createRoom(): { room: ActiveRoom; initialPin: string } {
       },
       security: {
         requirePin: true,
-        disconnectOnExit: true,
-        mutualDisconnect: true,
+        disconnectOnExit: false,
+        mutualDisconnect: false,
         pinConfigured: true,
       },
       audio: {
-        masterVolume: 78,
+        masterVolume: 75,
         masterMuted: false,
         channels: createInitialChannels(),
         devices: createInitialDevices(),
-        activePcOutputId: 'pc-out-xm5',
-        activePcInputId: 'pc-in-shure',
-        activePhoneOutputId: 'ph-out-buds',
-        activePhoneInputId: 'ph-in-internal',
+        activePcOutputId: '',
+        activePcInputId: '',
+        activePhoneOutputId: '',
+        activePhoneInputId: '',
       },
       apps: createInitialApps(),
       processes: createInitialProcesses(),
@@ -246,6 +367,7 @@ function createRoom(): { room: ActiveRoom; initialPin: string } {
   };
 
   rooms.set(roomId, room);
+  schedulePersistRooms();
   return { room, initialPin };
 }
 
@@ -281,295 +403,51 @@ function triggerMutualDisconnect(room: ActiveRoom, actorName: string, excludeCli
   }
 }
 
-function buildWindowsBridgeScript(origin: string, roomId: string, token: string): string {
+function buildWindowsBridgeLauncherCmd(origin: string, roomId: string, token: string): string {
   const safeOrigin = /^https?:\/\/[a-zA-Z0-9.:_-]+$/.test(origin) ? origin : 'http://localhost:3000';
-  const wsUrl =
-    safeOrigin.replace(/^http/i, 'ws') +
-    `/ws?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}&role=bridge&name=${encodeURIComponent('PC Host Bridge')}`;
+  const bridgePath = path.resolve(__dirname, 'native', 'pc-bridge.cjs');
+  const rawBridge = fs.existsSync(bridgePath)
+    ? fs.readFileSync(bridgePath, 'utf8')
+    : `console.error('pc-bridge.cjs missing on server');`;
+  const b64 = Buffer.from(rawBridge, 'utf8').toString('base64');
+  const safeRoom = roomId.replace(/[^A-Z0-9]/g, '');
+  const safeToken = token.replace(/[^a-zA-Z0-9_-]/g, '');
 
-  return `#!/usr/bin/env node
-// AD Rusty — Self-Contained Local PC Host Bridge (Zero External Cloud)
-// Enables real OS cursor movement, mouse clicks, scrolling, media keys, live taskbar apps & Start Menu apps.
-import { execFile, spawn } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-
-const WS_URL = ${JSON.stringify(wsUrl)};
-const DROP_DIR = path.join(os.homedir(), 'Downloads', 'AD-Rusty');
-fs.mkdirSync(DROP_DIR, { recursive: true });
-
-const ALLOWED_APPS = new Map([
-  ['chrome.exe', 'chrome'],
-  ['msedge.exe', 'msedge'],
-  ['firefox.exe', 'firefox'],
-  ['Code.exe', 'code'],
-  ['Spotify.exe', 'spotify'],
-  ['Discord.exe', 'discord'],
-  ['wt.exe', 'wt'],
-  ['explorer.exe', 'explorer'],
-  ['Taskmgr.exe', 'taskmgr'],
-  ['vlc.exe', 'vlc'],
-  ['obs64.exe', 'obs64'],
-  ['steam.exe', 'steam'],
-  ['notepad.exe', 'notepad'],
-  ['calc.exe', 'calc'],
-]);
-
-let inputHelper = null;
-let helperReady = false;
-
-function startWinInputHelper() {
-  if (process.platform !== 'win32' || inputHelper) return;
-  const psScript = [
-    '$code = @"',
-    'using System;',
-    'using System.Runtime.InteropServices;',
-    'public class RustyInput {',
-    '  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }',
-    '  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);',
-    '  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);',
-    '  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);',
-    '  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);',
-    '  public static void MoveBy(int dx, int dy) { POINT p; if (GetCursorPos(out p)) SetCursorPos(p.X + dx, p.Y + dy); }',
-    '  public static void Click(string btn) {',
-    '    if (btn == "right") { mouse_event(0x0008, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0010, 0, 0, 0, UIntPtr.Zero); }',
-    '    else if (btn == "middle") { mouse_event(0x0020, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0040, 0, 0, 0, UIntPtr.Zero); }',
-    '    else if (btn == "double") { mouse_event(0x0002,0,0,0,UIntPtr.Zero); mouse_event(0x0004,0,0,0,UIntPtr.Zero); System.Threading.Thread.Sleep(45); mouse_event(0x0002,0,0,0,UIntPtr.Zero); mouse_event(0x0004,0,0,0,UIntPtr.Zero); }',
-    '    else { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }',
-    '  }',
-    '  public static void Scroll(int delta) { mouse_event(0x0800, 0, 0, delta, UIntPtr.Zero); }',
-    '  public static void TapKey(byte vk) { keybd_event(vk, 0, 0, UIntPtr.Zero); keybd_event(vk, 0, 2, UIntPtr.Zero); }',
-    '  public static void Chord(byte mod1, byte mod2, byte key) {',
-    '    if (mod1 != 0) keybd_event(mod1, 0, 0, UIntPtr.Zero);',
-    '    if (mod2 != 0) keybd_event(mod2, 0, 0, UIntPtr.Zero);',
-    '    keybd_event(key, 0, 0, UIntPtr.Zero);',
-    '    keybd_event(key, 0, 2, UIntPtr.Zero);',
-    '    if (mod2 != 0) keybd_event(mod2, 0, 2, UIntPtr.Zero);',
-    '    if (mod1 != 0) keybd_event(mod1, 0, 2, UIntPtr.Zero);',
-    '  }',
-    '}',
-    '"@',
-    'Add-Type -TypeDefinition $code -Language CSharp',
-    'Write-Output "READY"',
-    'while (($line = [Console]::In.ReadLine()) -ne $null) {',
-    '  $parts = $line.Split(" ")',
-    '  try {',
-    '    if ($parts[0] -eq "M" -and $parts.Length -ge 3) { [RustyInput]::MoveBy([int]$parts[1], [int]$parts[2]) }',
-    '    elseif ($parts[0] -eq "C" -and $parts.Length -ge 2) { [RustyInput]::Click($parts[1]) }',
-    '    elseif ($parts[0] -eq "W" -and $parts.Length -ge 2) { [RustyInput]::Scroll([int]$parts[1]) }',
-    '    elseif ($parts[0] -eq "K" -and $parts.Length -ge 2) { [RustyInput]::TapKey([byte]$parts[1]) }',
-    '    elseif ($parts[0] -eq "H" -and $parts.Length -ge 4) { [RustyInput]::Chord([byte]$parts[1], [byte]$parts[2], [byte]$parts[3]) }',
-    '  } catch {}',
-    '}',
-  ].join('\\n');
-
-  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-  inputHelper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-    windowsHide: true,
-    stdio: ['pipe', 'pipe', 'ignore'],
-  });
-  inputHelper.stdout.on('data', (buf) => {
-    if (String(buf).includes('READY')) {
-      helperReady = true;
-      console.log('[AD Rusty Bridge] Win32 real-time cursor & hotkey engine ready.');
-    }
-  });
-  inputHelper.on('exit', () => {
-    inputHelper = null;
-    helperReady = false;
-  });
-}
-
-function sendInputCmd(cmd) {
-  if (!inputHelper || !helperReady || !inputHelper.stdin.writable) return;
-  try {
-    inputHelper.stdin.write(cmd + '\\n');
-  } catch {}
-}
-
-function handleTouchpadPayload(payload) {
-  if (!payload || typeof payload !== 'object') return;
-  if (payload.kind === 'move') {
-    const dx = Math.max(-320, Math.min(320, Math.round(Number(payload.dx) || 0)));
-    const dy = Math.max(-320, Math.min(320, Math.round(Number(payload.dy) || 0)));
-    if (dx !== 0 || dy !== 0) sendInputCmd(\`M \${dx} \${dy}\`);
-  } else if (payload.kind === 'click') {
-    const btn = ['left', 'right', 'middle', 'double'].includes(payload.button) ? payload.button : 'left';
-    sendInputCmd(\`C \${btn}\`);
-  } else if (payload.kind === 'scroll') {
-    const raw = Number(payload.scrollY) || 0;
-    const delta = Math.max(-480, Math.min(480, Math.round(-raw * 2)));
-    if (delta !== 0) sendInputCmd(\`W \${delta}\`);
-  } else if (payload.kind === 'media') {
-    const vkMap = { play_pause: 0xB3, next: 0xB0, prev: 0xB1, mute: 0xAD, vol_down: 0xAE, vol_up: 0xAF };
-    const vk = vkMap[payload.mediaAction];
-    if (vk) sendInputCmd(\`K \${vk}\`);
-  } else if (payload.kind === 'macro') {
-    const sc = String(payload.shortcut || '').toLowerCase();
-    if (sc.includes('win') && sc.includes('shift') && sc.includes('s')) sendInputCmd('H 91 16 83');
-    else if (sc.includes('win') && sc.includes('d')) sendInputCmd('H 91 0 68');
-    else if (sc.includes('alt') && sc.includes('tab')) sendInputCmd('H 18 0 9');
-    else if (sc.includes('ctrl') && sc.includes('shift') && sc.includes('m')) sendInputCmd('H 17 16 77');
-    else if (sc.includes('win') && sc.includes('l') && process.platform === 'win32') {
-      execFile('rundll32.exe', ['user32.dll,LockWorkStation'], { windowsHide: true }, () => {});
-    }
-  }
-}
-
-function classifyApp(name) {
-  const n = String(name || '').toLowerCase();
-  if (/code|studio|terminal|powershell|git|node|docker|rust|idea|pycharm|sublime|cursor/.test(n)) return 'Dev';
-  if (/chrome|edge|firefox|brave|opera|spotify|vlc|netflix|music|media|youtube/.test(n)) return 'Media';
-  if (/photoshop|premiere|blender|figma|obs|davinci|illustrator|gimp|canva|audacity/.test(n)) return 'Creative';
-  if (/discord|whatsapp|telegram|slack|teams|zoom|skype|messenger/.test(n)) return 'Social';
-  if (/steam|epic|xbox|riot|battle|minecraft|valorant|game/.test(n)) return 'Games';
-  return 'System';
-}
-
-function readRealTaskbarProcesses() {
-  return new Promise((resolve) => {
-    if (process.platform === 'win32') {
-      const cmd =
-        'Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | Select-Object Id, ProcessName, MainWindowTitle, WorkingSet64, CPU | ConvertTo-Json -Compress';
-      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { timeout: 5000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
-        if (err || !stdout || !stdout.trim()) return resolve([]);
-        try {
-          const parsed = JSON.parse(stdout.trim());
-          const list = Array.isArray(parsed) ? parsed : [parsed];
-          const out = list
-            .filter((p) => p && Number.isInteger(Number(p.Id)) && Number(p.Id) > 4)
-            .map((p) => {
-              const memMb = Math.max(1, Math.round((Number(p.WorkingSet64) || 0) / (1024 * 1024)));
-              const exeName = String(p.ProcessName || 'app') + '.exe';
-              return {
-                pid: Number(p.Id),
-                name: exeName,
-                windowTitle: String(p.MainWindowTitle || '').slice(0, 96),
-                category: classifyApp(exeName + ' ' + String(p.MainWindowTitle || '')),
-                cpuPercent: Number(Math.min(99.9, Math.max(0.1, (Number(p.CPU) || 0) % 18)).toFixed(1)),
-                memoryMb: memMb,
-                status: memMb > 1200 ? 'High CPU' : 'Running',
-              };
-            })
-            .sort((a, b) => b.memoryMb - a.memoryMb)
-            .slice(0, 35);
-          resolve(out);
-        } catch {
-          resolve([]);
-        }
-      });
-      return;
-    }
-    resolve([]);
-  });
-}
-
-function readInstalledWindowsApps() {
-  return new Promise((resolve) => {
-    if (process.platform !== 'win32') return resolve([]);
-    const cmd = 'Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress';
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], { timeout: 8000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
-      if (err || !stdout || !stdout.trim()) return resolve([]);
-      try {
-        const parsed = JSON.parse(stdout.trim());
-        const list = Array.isArray(parsed) ? parsed : [parsed];
-        const seen = new Set();
-        const apps = [];
-        for (const item of list) {
-          const name = String(item?.Name || '').trim();
-          const appId = String(item?.AppID || '').trim();
-          if (!name || !appId || name.length < 2) continue;
-          if (/uninstall|readme|manual|help|license|website|release notes/i.test(name)) continue;
-          const key = name.toLowerCase();
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const exeGuess = appId.split(/[\\\\/!]/).pop() || name;
-          apps.push({
-            id: 'win-' + Buffer.from(appId).toString('base64url').slice(0, 18),
-            name: name.slice(0, 64),
-            category: classifyApp(name + ' ' + exeGuess),
-            executable: exeGuess.slice(0, 80),
-            appId: appId.slice(0, 220),
-            publisher: 'Installed on PC',
-            pinned: /chrome|edge|code|spotify|discord|terminal|explorer|vlc|obs|steam|firefox|whatsapp|figma/i.test(name),
-          });
-        }
-        apps.sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.name.localeCompare(b.name));
-        resolve(apps.slice(0, 90));
-      } catch {
-        resolve([]);
-      }
-    });
-  });
-}
-
-function launchSafeApp(msg) {
-  if (process.platform !== 'win32') return;
-  const appId = typeof msg.appIdValue === 'string' ? msg.appIdValue.trim() : '';
-  if (appId && /^[A-Za-z0-9._!\\\\\\-/:{}() ]+$/.test(appId) && !/[;&|\`$<>"\\r\\n]/.test(appId)) {
-    execFile('explorer.exe', ['shell:AppsFolder\\\\' + appId], { windowsHide: true }, () => {});
-    return;
-  }
-  const exe = typeof msg.executable === 'string' ? msg.executable.trim() : '';
-  const mapped = ALLOWED_APPS.get(exe);
-  if (mapped) {
-    execFile('cmd.exe', ['/c', 'start', '', mapped], { windowsHide: true }, () => {});
-  }
-}
-
-async function connect() {
-  startWinInputHelper();
-  const WSImpl = globalThis.WebSocket || (await import('ws')).default;
-  const ws = new WSImpl(WS_URL);
-  let pollTimer = null;
-
-  const pushProcesses = async () => {
-    if (ws.readyState !== 1) return;
-    const procs = await readRealTaskbarProcesses();
-    ws.send(JSON.stringify({ type: 'bridge:processes_sync', processes: procs }));
-  };
-
-  ws.addEventListener('open', async () => {
-    console.log('[AD Rusty Bridge] Connected to PC Host Room.');
-    const [procs, apps] = await Promise.all([readRealTaskbarProcesses(), readInstalledWindowsApps()]);
-    if (apps.length > 0) {
-      ws.send(JSON.stringify({ type: 'bridge:apps_sync', apps }));
-    }
-    ws.send(JSON.stringify({ type: 'bridge:processes_sync', processes: procs }));
-    pollTimer = setInterval(pushProcesses, 3500);
-  });
-
-  ws.addEventListener('message', (event) => {
-    try {
-      const msg = JSON.parse(String(event.data));
-      if (msg.type === 'touchpad:event') {
-        handleTouchpadPayload(msg.payload);
-      } else if (msg.type === 'app:launched') {
-        launchSafeApp(msg);
-        setTimeout(pushProcesses, 1400);
-      } else if (msg.type === 'process:killed' && Number.isInteger(msg.pid) && msg.pid > 4) {
-        if (process.platform === 'win32') {
-          execFile('taskkill', ['/PID', String(msg.pid), '/T', '/F'], { windowsHide: true }, () => {
-            setTimeout(pushProcesses, 650);
-          });
-        }
-      } else if (msg.type === 'proximity:locked' && process.platform === 'win32') {
-        execFile('rundll32.exe', ['user32.dll,LockWorkStation'], { windowsHide: true }, () => {});
-      } else if (msg.type === 'mirror:launch_scrcpy' && process.platform === 'win32') {
-        execFile('scrcpy', ['--window-title', 'AD Rusty Phone Mirror'], { windowsHide: false }, () => {});
-      }
-    } catch {}
-  });
-
-  ws.addEventListener('close', () => {
-    if (pollTimer) clearInterval(pollTimer);
-    setTimeout(connect, 3000);
-  });
-}
-
-connect();
-`;
+  return [
+    '@echo off',
+    'setlocal EnableExtensions',
+    'title AD Rusty — Local PC Host Bridge',
+    'color 0F',
+    'echo.',
+    'echo  ====================================================',
+    'echo    AD RUSTY — Local PC Host Bridge (Zero Cloud)',
+    'echo  ====================================================',
+    'echo.',
+    'where node >nul 2>nul',
+    'if errorlevel 1 (',
+    '  echo  [!] Node.js is required to run the lightweight .cmd host.',
+    '  echo      Download Node.js LTS from https://nodejs.org/ OR install AD-Rusty-Setup.exe.',
+    '  echo.',
+    '  pause',
+    '  exit /b 1',
+    ')',
+    `set "BRIDGE_FILE=%TEMP%\\ad-rusty-bridge-${safeRoom}.cjs"`,
+    `set "BRIDGE_B64=${b64}"`,
+    'node -e "const fs=require(\'fs\');fs.writeFileSync(process.env.BRIDGE_FILE,Buffer.from(process.env.BRIDGE_B64,\'base64\').toString(\'utf8\'));"',
+    'if errorlevel 1 (',
+    '  echo  [!] Failed to unpack AD Rusty PC Host Bridge.',
+    '  pause',
+    '  exit /b 1',
+    ')',
+    `echo  Connecting to ${safeOrigin} (Room ${safeRoom})...`,
+    'echo  Keep this window minimized while controlling your PC from your phone.',
+    'echo.',
+    `node "%BRIDGE_FILE%" "--url=${safeOrigin}" "--room=${safeRoom}" "--token=${safeToken}"`,
+    'echo.',
+    'echo  Bridge stopped. Press any key to close.',
+    'pause >nul',
+    '',
+  ].join('\r\n');
 }
 
 // Cleanup inactive rooms & expired PIN grants periodically
@@ -620,7 +498,7 @@ async function startServer() {
     });
   });
 
-  // Rate-limited 6-digit PIN verification issuing a single-use grant token
+  // Rate-limited 6-digit PIN verification issuing a room-lifetime grant token
   app.post('/api/rooms/verify-pin', (req, res) => {
     const roomId = String(req.body?.roomId || '').toUpperCase();
     const token = String(req.body?.token || '');
@@ -635,6 +513,7 @@ async function startServer() {
     if (!room.state.security.requirePin) {
       const grant = crypto.randomBytes(16).toString('base64url');
       room.pinGrants.set(grant, { grant, expiresAt: Date.now() + ROOM_TTL_MS });
+      schedulePersistRooms();
       res.json({ ok: true, pinGrant: grant });
       return;
     }
@@ -654,6 +533,7 @@ async function startServer() {
 
     const grant = crypto.randomBytes(16).toString('base64url');
     room.pinGrants.set(grant, { grant, expiresAt: now + ROOM_TTL_MS });
+    schedulePersistRooms();
     res.json({ ok: true, pinGrant: grant });
   });
 
@@ -676,22 +556,18 @@ async function startServer() {
     });
   });
 
-  // Native release metadata (supports direct GitHub Releases .exe & .apk URLs)
+  // Native release metadata (pre-linked to abdelghani-dari/AD-Rusty for direct .exe & .apk URLs)
   app.get('/api/releases/info', (_req, res) => {
-    const repo = (process.env.GITHUB_RELEASES_REPO || '').trim().replace(/^\/+|\/+$/g, '');
-    const validRepo = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo) ? repo : '';
+    const repo = (process.env.GITHUB_RELEASES_REPO || DEFAULT_GITHUB_REPO).trim().replace(/^\/+|\/+$/g, '');
+    const validRepo = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo) ? repo : DEFAULT_GITHUB_REPO;
     res.json({
-      githubRepo: validRepo || null,
-      windowsExeUrl: validRepo
-        ? `https://github.com/${validRepo}/releases/latest/download/AD-Rusty-Setup.exe`
-        : null,
-      androidApkUrl: validRepo
-        ? `https://github.com/${validRepo}/releases/latest/download/AD-Rusty.apk`
-        : null,
+      githubRepo: validRepo,
+      windowsExeUrl: `https://github.com/${validRepo}/releases/latest/download/AD-Rusty-Setup.exe`,
+      androidApkUrl: `https://github.com/${validRepo}/releases/latest/download/AD-Rusty.apk`,
     });
   });
 
-  // Download pre-wired Local Windows Bridge script
+  // Download 1-click double-clickable Windows PC Host launcher (.cmd)
   app.get('/api/bridge/download', (req, res) => {
     const roomId = String(req.query.roomId || '').toUpperCase();
     const token = String(req.query.token || '');
@@ -704,11 +580,11 @@ async function startServer() {
     const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'http';
     const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || `localhost:${PORT}`;
     const origin = `${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`;
-    const script = buildWindowsBridgeScript(origin, room.roomId, room.token);
+    const cmdLauncher = buildWindowsBridgeLauncherCmd(origin, room.roomId, room.token);
 
-    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="ad-rusty-bridge.mjs"');
-    res.send(script);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="AD-Rusty-Host.cmd"');
+    res.send(cmdLauncher);
   });
 
   const server = http.createServer(app);
@@ -856,6 +732,7 @@ async function startServer() {
               room.pinGrants.clear();
               room.state.security.pinConfigured = true;
             }
+            schedulePersistRooms();
             broadcast(room, { type: 'security:updated', security: room.state.security });
             break;
           }
@@ -863,6 +740,7 @@ async function startServer() {
           case 'session:disconnect': {
             explicitDisconnectRequested = true;
             if (pinGrant) room.pinGrants.delete(pinGrant);
+            schedulePersistRooms();
             if (room.state.security.mutualDisconnect) {
               triggerMutualDisconnect(room, peer.name, clientId);
             }
@@ -923,6 +801,7 @@ async function startServer() {
             if (room.state.messages.length > MAX_ROOM_MESSAGES) {
               room.state.messages = room.state.messages.slice(-MAX_ROOM_MESSAGES);
             }
+            schedulePersistRooms();
             broadcast(room, { type: 'chat:message', message: sanitized });
             break;
           }
@@ -935,21 +814,25 @@ async function startServer() {
             if (ids.length === 0) return;
             const idSet = new Set(ids);
             room.state.messages = room.state.messages.filter((m) => !idSet.has(m.id));
+            schedulePersistRooms();
             broadcast(room, { type: 'chat:deleted_everyone', messageIds: ids, actor: role });
             break;
           }
 
           case 'chat:clear': {
             room.state.messages = [];
+            schedulePersistRooms();
             broadcast(room, { type: 'chat:cleared' });
             break;
           }
 
-          // Real-time chunked encrypted media streaming relay (sender -> receiver progress)
+          // Real-time chunked encrypted media streaming relay (sender -> receiver + ack/retry)
           case 'media:start':
           case 'media:chunk':
           case 'media:complete':
-          case 'media:cancel': {
+          case 'media:cancel':
+          case 'media:ack':
+          case 'media:retry': {
             broadcast(
               room,
               {
@@ -1011,6 +894,7 @@ async function startServer() {
             room.state.clipboard.text = text;
             room.state.clipboard.updatedBy = role;
             room.state.clipboard.updatedAt = entry.createdAt;
+            schedulePersistRooms();
             broadcast(room, {
               type: 'clipboard:updated',
               clipboard: room.state.clipboard,
@@ -1022,6 +906,7 @@ async function startServer() {
           case 'clipboard:toggle_live': {
             if (typeof msg.enabled === 'boolean') {
               room.state.clipboard.liveSyncEnabled = msg.enabled;
+              schedulePersistRooms();
               broadcast(room, { type: 'clipboard:updated', clipboard: room.state.clipboard });
             }
             break;
@@ -1031,7 +916,78 @@ async function startServer() {
             const entryId = String(msg.entryId || '');
             if (!entryId) return;
             room.state.clipboard.entries = room.state.clipboard.entries.filter((e) => e.id !== entryId);
+            schedulePersistRooms();
             broadcast(room, { type: 'clipboard:updated', clipboard: room.state.clipboard });
+            break;
+          }
+
+          case 'bridge:audio_sync': {
+            if (role !== 'bridge') return;
+            if (typeof msg.masterVolume === 'number' && Number.isFinite(msg.masterVolume)) {
+              room.state.audio.masterVolume = Math.max(0, Math.min(100, Math.round(msg.masterVolume)));
+            }
+            if (typeof msg.masterMuted === 'boolean') {
+              room.state.audio.masterMuted = msg.masterMuted;
+            }
+            if (Array.isArray(msg.channels)) {
+              const allowedAudioCats = ['browser', 'music', 'comms', 'game', 'system'] as const;
+              room.state.audio.channels = msg.channels.slice(0, 32).map((c: AudioChannel, i: number) => ({
+                id: String(c?.id || `pid-${i}`).slice(0, 48),
+                name: String(c?.name || 'Application').slice(0, 56),
+                processName: String(c?.processName || 'app.exe').slice(0, 64),
+                category: allowedAudioCats.includes(c?.category) ? c.category : 'system',
+                volume: Math.max(0, Math.min(100, Math.round(Number(c?.volume) || 0))),
+                muted: Boolean(c?.muted),
+                solo: false,
+              }));
+            }
+            broadcast(room, { type: 'audio:updated', audio: room.state.audio });
+            break;
+          }
+
+          case 'audio:devices_sync': {
+            if (role !== 'pc' && role !== 'mobile') return;
+            const host: 'pc' | 'phone' = role === 'mobile' ? 'phone' : 'pc';
+            if (!Array.isArray(msg.devices)) return;
+            const allowedTransports: readonly AudioDevice['transport'][] = [
+              'Bluetooth',
+              'USB',
+              'Analog',
+              'HDMI',
+              'Internal',
+              'Virtual',
+            ];
+            const incomingDevices: AudioDevice[] = msg.devices
+              .slice(0, 24)
+              .filter((d: AudioDevice) => d && typeof d.id === 'string' && typeof d.name === 'string' && d.name.trim().length > 0)
+              .map((d: AudioDevice) => ({
+                id: String(d.id).slice(0, 96),
+                name: String(d.name).trim().slice(0, 96),
+                kind: d.kind === 'input' ? 'input' : 'output',
+                host,
+                transport: allowedTransports.includes(d.transport) ? d.transport : 'Internal',
+              }));
+            const otherHostDevices = room.state.audio.devices.filter((d) => d.host !== host);
+            room.state.audio.devices = [...otherHostDevices, ...incomingDevices];
+
+            const outputs = incomingDevices.filter((d) => d.kind === 'output');
+            const inputs = incomingDevices.filter((d) => d.kind === 'input');
+            if (host === 'pc') {
+              if (!outputs.some((d) => d.id === room.state.audio.activePcOutputId)) {
+                room.state.audio.activePcOutputId = outputs[0]?.id || '';
+              }
+              if (!inputs.some((d) => d.id === room.state.audio.activePcInputId)) {
+                room.state.audio.activePcInputId = inputs[0]?.id || '';
+              }
+            } else {
+              if (!outputs.some((d) => d.id === room.state.audio.activePhoneOutputId)) {
+                room.state.audio.activePhoneOutputId = outputs[0]?.id || '';
+              }
+              if (!inputs.some((d) => d.id === room.state.audio.activePhoneInputId)) {
+                room.state.audio.activePhoneInputId = inputs[0]?.id || '';
+              }
+            }
+            broadcast(room, { type: 'audio:updated', audio: room.state.audio });
             break;
           }
 
@@ -1039,23 +995,31 @@ async function startServer() {
             const { channelId, volume, muted, solo } = msg;
             const ch = room.state.audio.channels.find((c) => c.id === channelId);
             if (!ch) return;
+            const changedChannel: { id: string; volume?: number; muted?: boolean } = { id: ch.id };
             if (typeof volume === 'number' && Number.isFinite(volume)) {
               ch.volume = Math.max(0, Math.min(100, Math.round(volume)));
+              changedChannel.volume = ch.volume;
             }
-            if (typeof muted === 'boolean') ch.muted = muted;
+            if (typeof muted === 'boolean') {
+              ch.muted = muted;
+              changedChannel.muted = ch.muted;
+            }
             if (typeof solo === 'boolean') ch.solo = solo;
-            broadcast(room, { type: 'audio:updated', audio: room.state.audio });
+            broadcast(room, { type: 'audio:updated', audio: room.state.audio, changedChannel });
             break;
           }
 
           case 'audio:master_update': {
+            const changedMaster: { volume?: number; muted?: boolean } = {};
             if (typeof msg.volume === 'number' && Number.isFinite(msg.volume)) {
               room.state.audio.masterVolume = Math.max(0, Math.min(100, Math.round(msg.volume)));
+              changedMaster.volume = room.state.audio.masterVolume;
             }
             if (typeof msg.muted === 'boolean') {
               room.state.audio.masterMuted = msg.muted;
+              changedMaster.muted = room.state.audio.masterMuted;
             }
-            broadcast(room, { type: 'audio:updated', audio: room.state.audio });
+            broadcast(room, { type: 'audio:updated', audio: room.state.audio, changedMaster });
             break;
           }
 
@@ -1331,14 +1295,16 @@ async function startServer() {
       syncRoomPeers(room);
       broadcast(room, { type: 'room:peers', peers: room.state.peers });
 
-      // Clear live OS process telemetry cleanly if the local PC Host Bridge disconnects
+      // Clear live OS process & audio session telemetry cleanly if the local PC Host Bridge disconnects
       if (role === 'bridge') {
         const stillHasBridge = Array.from(room.clients.values()).some((c) => c.peer.role === 'bridge');
         if (!stillHasBridge) {
           room.state.processes = [];
+          room.state.audio.channels = [];
           syncAppRunningFlags(room);
           broadcast(room, { type: 'processes:updated', processes: room.state.processes });
           broadcast(room, { type: 'apps:updated', apps: room.state.apps });
+          broadcast(room, { type: 'audio:updated', audio: room.state.audio });
         }
         return;
       }
@@ -1354,6 +1320,8 @@ async function startServer() {
       }
     });
   });
+
+  loadPersistedRooms();
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

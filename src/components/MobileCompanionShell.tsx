@@ -1,14 +1,20 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
   Check,
+  ChevronRight,
   Clipboard,
   Download,
   Fingerprint,
+  FolderOpen,
+  Home,
   LayoutDashboard,
   LayoutGrid,
   Link2,
   MoreVertical,
+  PictureInPicture2,
+  Pointer,
   QrCode,
   RotateCcw,
   Rows3,
@@ -24,6 +30,7 @@ import {
   APP_THEMES,
   useAppPreferences,
   type BentoTileConfig,
+  type CenterNavAction,
   type HomeViewMode,
 } from '../hooks/useAppPreferences';
 import { hasActiveOverlayBackHandler, useBackHandler } from '../hooks/useBackStack';
@@ -80,9 +87,27 @@ const TOOL_TITLES: Record<MobileToolId, string> = {
   settings: 'Settings',
 };
 
+const DEFAULT_ANDROID_APK_URL =
+  'https://github.com/abdelghani-dari/AD-Rusty/releases/latest/download/AD-Rusty.apk';
+
+const CENTER_ACTION_ICON: Record<
+  CenterNavAction,
+  { Icon: React.FC<{ className?: string; strokeWidth?: number }>; label: string }
+> = {
+  home: { Icon: Home, label: 'Home' },
+  touchpad: { Icon: Pointer, label: 'Touchpad' },
+  gallery: { Icon: FolderOpen, label: 'Files' },
+  pip: { Icon: PictureInPicture2, label: 'Video PiP' },
+  audio: { Icon: SlidersHorizontal, label: 'Audio' },
+  apps: { Icon: LayoutGrid, label: 'Apps' },
+  processes: { Icon: Activity, label: 'Processes' },
+  lock: { Icon: Fingerprint, label: 'Lock' },
+};
+
 function readSavedMobileTool(): MobileToolId | null {
   try {
-    const val = sessionStorage.getItem(MOBILE_TOOL_STORAGE_KEY) as MobileToolId | null;
+    const val = (localStorage.getItem(MOBILE_TOOL_STORAGE_KEY) ||
+      sessionStorage.getItem(MOBILE_TOOL_STORAGE_KEY)) as MobileToolId | null;
     if (val && val in TOOL_TITLES) return val;
   } catch {
     // Ignore
@@ -251,8 +276,13 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
   const setActiveTool = useCallback((tool: MobileToolId | null, pushHistory = true) => {
     setActiveToolState(tool);
     try {
-      if (tool) sessionStorage.setItem(MOBILE_TOOL_STORAGE_KEY, tool);
-      else sessionStorage.removeItem(MOBILE_TOOL_STORAGE_KEY);
+      if (tool) {
+        localStorage.setItem(MOBILE_TOOL_STORAGE_KEY, tool);
+        sessionStorage.setItem(MOBILE_TOOL_STORAGE_KEY, tool);
+      } else {
+        localStorage.removeItem(MOBILE_TOOL_STORAGE_KEY);
+        sessionStorage.removeItem(MOBILE_TOOL_STORAGE_KEY);
+      }
     } catch {
       // Ignore
     }
@@ -528,6 +558,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     reorderBentoCards,
     resizeBentoCard,
     resetHomeLayout,
+    centerNavAction,
   } = useAppPreferences();
 
   const [internalLinkOpen, setInternalLinkOpen] = useState(false);
@@ -537,10 +568,23 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   const [draggingId, setDraggingId] = useState<ToolCardId | null>(null);
   const [dragDelta, setDragDelta] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dropTargetId, setDropTargetId] = useState<ToolCardId | null>(null);
+  const [androidApkUrl, setAndroidApkUrl] = useState<string>(DEFAULT_ANDROID_APK_URL);
 
   // Dynamic 12-column square cell measurement (row height === col width)
   const bentoGridRef = useRef<HTMLDivElement | null>(null);
   const [cellSize, setCellSize] = useState<number>(24);
+
+  // FLIP animation refs for butter-smooth iOS-style reflow on resize & drag reorder
+  const tileElementsRef = useRef<Map<ToolCardId, HTMLDivElement>>(new Map());
+  const prevRectsRef = useRef<Map<ToolCardId, DOMRect>>(new Map());
+
+  const captureTileRects = useCallback(() => {
+    const map = new Map<ToolCardId, DOMRect>();
+    for (const [id, el] of tileElementsRef.current.entries()) {
+      if (el) map.set(id, el.getBoundingClientRect());
+    }
+    prevRectsRef.current = map;
+  }, []);
 
   useEffect(() => {
     const el = bentoGridRef.current;
@@ -558,27 +602,41 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     return () => ro.disconnect();
   }, [homeViewMode]);
 
+  // Pull-to-refresh ONLY inside compiled native Capacitor APK (disabled on web & web-installed PWA)
+  const isNativeApk = useMemo(() => isNativeCapacitorApk(), []);
+
+  useEffect(() => {
+    if (isNativeApk) return;
+    fetch('/api/releases/info')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.androidApkUrl) setAndroidApkUrl(data.androidApkUrl);
+      })
+      .catch(() => {});
+  }, [isNativeApk]);
+
   // Hardware Back exits Home Edit Mode first
   useBackHandler(editMode, () => {
     setEditMode(false);
     setSelectedEditId(null);
   });
 
-  // Pull-to-refresh ONLY inside compiled native Capacitor APK (disabled on web & web-installed PWA)
-  const isNativeApk = useMemo(() => isNativeCapacitorApk(), []);
   const [pullY, setPullY] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const pullStartYRef = useRef<number | null>(null);
 
-  // Smooth direct-manipulation drag & snap-to-square resize refs
+  // Smooth direct-manipulation drag (finger-centered) & 4-edge snap-to-square resize refs
   const longPressRef = useRef<number | null>(null);
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const dragSessionRef = useRef<{
     id: ToolCardId;
     pointerId: number;
-    startX: number;
-    startY: number;
+    grabOffsetX: number;
+    grabOffsetY: number;
+    lastPointerX: number;
+    lastPointerY: number;
+    lastSwapAt: number;
     moved: boolean;
   } | null>(null);
   const resizeStateRef = useRef<{
@@ -588,7 +646,65 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     startY: number;
     origCol: number;
     origRow: number;
+    lastCol: number;
+    lastRow: number;
   } | null>(null);
+
+  // FLIP layout animation: smoothly glides every affected tile whenever layout changes
+  useLayoutEffect(() => {
+    const prevMap = prevRectsRef.current;
+    if (prevMap.size === 0) return;
+
+    const drag = dragSessionRef.current;
+
+    for (const [id, el] of tileElementsRef.current.entries()) {
+      if (!el) continue;
+
+      // Keep actively dragged card glued cleanly under the finger even after a live swap shifts its grid slot
+      if (drag && drag.id === id) {
+        const slotRect = el.getBoundingClientRect();
+        const curTransform = el.style.transform;
+        el.style.transform = 'none';
+        const naturalRect = el.getBoundingClientRect();
+        el.style.transform = curTransform;
+        const targetLeft = drag.lastPointerX - drag.grabOffsetX;
+        const targetTop = drag.lastPointerY - drag.grabOffsetY;
+        const nextDx = targetLeft - naturalRect.left;
+        const nextDy = targetTop - naturalRect.top;
+        if (Math.abs(nextDx - (slotRect.left - naturalRect.left)) > 0.5 || Math.abs(nextDy - (slotRect.top - naturalRect.top)) > 0.5) {
+          setDragDelta({ x: nextDx, y: nextDy });
+        }
+        continue;
+      }
+
+      const prev = prevMap.get(id);
+      if (!prev) continue;
+      const next = el.getBoundingClientRect();
+      const dx = prev.left - next.left;
+      const dy = prev.top - next.top;
+      const sx = next.width > 0 ? prev.width / next.width : 1;
+      const sy = next.height > 0 ? prev.height / next.height : 1;
+
+      if (
+        Math.abs(dx) < 0.5 &&
+        Math.abs(dy) < 0.5 &&
+        Math.abs(sx - 1) < 0.01 &&
+        Math.abs(sy - 1) < 0.01
+      ) {
+        continue;
+      }
+
+      el.style.transition = 'none';
+      el.style.transformOrigin = 'top left';
+      el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
+      // Force synchronous layout flush
+      void el.getBoundingClientRect();
+      el.style.transition = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)';
+      el.style.transform = 'translate3d(0px, 0px, 0) scale(1, 1)';
+    }
+
+    prevRectsRef.current = new Map();
+  }, [bentoLayout]);
 
   const linkSheetOpen = externalLinkSheetOpen ?? internalLinkOpen;
   const setLinkSheetOpen = onExternalLinkSheetChange ?? setInternalLinkOpen;
@@ -612,11 +728,18 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
     if (editMode) {
       setSelectedEditId(toolId);
+      const rect = e.currentTarget.getBoundingClientRect();
+      // Keep card naturally centered/anchored at exact touch point (or card center)
+      const grabOffsetX = e.clientX - rect.left;
+      const grabOffsetY = e.clientY - rect.top;
       dragSessionRef.current = {
         id: toolId,
         pointerId: e.pointerId,
-        startX: e.clientX,
-        startY: e.clientY,
+        grabOffsetX,
+        grabOffsetY,
+        lastPointerX: e.clientX,
+        lastPointerY: e.clientY,
+        lastSwapAt: 0,
         moved: false,
       };
       setDraggingId(toolId);
@@ -633,7 +756,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       setEditMode(true);
       setSelectedEditId(toolId);
       longPressRef.current = null;
-    }, 440);
+    }, 420);
   };
 
   const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -647,28 +770,34 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
     const drag = dragSessionRef.current;
     if (editMode && drag && drag.pointerId === e.pointerId) {
-      const dx = e.clientX - drag.startX;
-      const dy = e.clientY - drag.startY;
-      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) drag.moved = true;
+      const el = e.currentTarget;
+      const prevTransform = el.style.transform;
+      el.style.transform = 'none';
+      const naturalRect = el.getBoundingClientRect();
+      el.style.transform = prevTransform;
+
+      const dx = e.clientX - drag.grabOffsetX - naturalRect.left;
+      const dy = e.clientY - drag.grabOffsetY - naturalRect.top;
+      drag.lastPointerX = e.clientX;
+      drag.lastPointerY = e.clientY;
+      if (Math.abs(dx) > 5 || Math.abs(dy) > 5) drag.moved = true;
       setDragDelta({ x: dx, y: dy });
 
-      // Temporarily ignore pointer events on dragged wrapper to find underlying tile smoothly
-      const targetEl = e.currentTarget;
-      const prevPe = targetEl.style.pointerEvents;
-      targetEl.style.pointerEvents = 'none';
+      // Look directly underneath the finger to detect hovered neighbor tile
+      const prevPe = el.style.pointerEvents;
+      el.style.pointerEvents = 'none';
       const underneath = document.elementFromPoint(e.clientX, e.clientY);
-      targetEl.style.pointerEvents = prevPe;
+      el.style.pointerEvents = prevPe;
 
       const tileEl = underneath?.closest('[data-tool-tile]') as HTMLElement | null;
       const hoveredId = tileEl?.dataset.toolTile as ToolCardId | undefined;
-      if (hoveredId && hoveredId !== drag.id) {
+      const now = performance.now();
+      if (hoveredId && hoveredId !== drag.id && now - drag.lastSwapAt > 140) {
+        drag.lastSwapAt = now;
         setDropTargetId(hoveredId);
-        // Live OS-style real-time swap as your finger glides over another tile!
+        captureTileRects();
         reorderBentoCards(drag.id, hoveredId);
-        drag.startX = e.clientX;
-        drag.startY = e.clientY;
-        setDragDelta({ x: 0, y: 0 });
-      } else {
+      } else if (!hoveredId || hoveredId === drag.id) {
         setDropTargetId(null);
       }
     }
@@ -685,7 +814,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     }
   };
 
-  // Edge / corner snap-to-square resize on the 12-column invisible square grid
+  // All 4 sides (top, right, bottom, left) smooth snap-to-square resize with FLIP reflow
   const startResizeDrag = (
     tile: BentoTileConfig,
     edge: ResizeEdge,
@@ -700,6 +829,8 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       startY: e.clientY,
       origCol: tile.colSpan,
       origRow: tile.rowSpan,
+      lastCol: tile.colSpan,
+      lastRow: tile.rowSpan,
     };
 
     const onMove = (ev: PointerEvent) => {
@@ -710,16 +841,22 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       let nextCol = st.origCol;
       let nextRow = st.origRow;
 
-      if (st.edge === 'right' || st.edge === 'corner') {
-        const colDelta = Math.round(dx / unitStep);
-        nextCol = Math.max(4, Math.min(12, st.origCol + colDelta));
-      }
-      if (st.edge === 'bottom' || st.edge === 'corner') {
-        const rowDelta = Math.round(dy / unitStep);
-        nextRow = Math.max(2, Math.min(9, st.origRow + rowDelta));
+      if (st.edge === 'right') {
+        nextCol = Math.max(4, Math.min(12, st.origCol + Math.round(dx / unitStep)));
+      } else if (st.edge === 'left') {
+        nextCol = Math.max(4, Math.min(12, st.origCol - Math.round(dx / unitStep)));
+      } else if (st.edge === 'bottom') {
+        nextRow = Math.max(2, Math.min(9, st.origRow + Math.round(dy / unitStep)));
+      } else if (st.edge === 'top') {
+        nextRow = Math.max(2, Math.min(9, st.origRow - Math.round(dy / unitStep)));
       }
 
-      resizeBentoCard(st.id, nextCol, nextRow);
+      if (nextCol !== st.lastCol || nextRow !== st.lastRow) {
+        st.lastCol = nextCol;
+        st.lastRow = nextRow;
+        captureTileRects();
+        resizeBentoCard(st.id, nextCol, nextRow);
+      }
     };
 
     const onUp = () => {
@@ -906,6 +1043,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               return (
                 <div
                   key={tile.id}
+                  ref={(node) => {
+                    if (node) tileElementsRef.current.set(tile.id, node);
+                    else tileElementsRef.current.delete(tile.id);
+                  }}
                   data-tool-tile={tile.id}
                   onClick={(e) => e.stopPropagation()}
                   onPointerDown={(e) => handleCardPointerDown(tile.id, e)}
@@ -918,10 +1059,8 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     transform: isDraggingThis
                       ? `translate3d(${dragDelta.x}px, ${dragDelta.y}px, 0)`
                       : undefined,
-                    zIndex: isDraggingThis ? 40 : selectedEditId === tile.id ? 25 : 1,
-                    transition: isDraggingThis
-                      ? 'none'
-                      : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    zIndex: isDraggingThis ? 45 : selectedEditId === tile.id ? 25 : 1,
+                    transition: isDraggingThis ? 'none' : undefined,
                   }}
                   className={editMode ? 'touch-none' : ''}
                 >
@@ -944,55 +1083,110 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
         {homeViewMode === 'grid' && (
           <div className="grid grid-cols-2 gap-2.5 pb-2">
-            {bentoLayout.map((tile) => (
-              <div
-                key={tile.id}
-                data-tool-tile={tile.id}
-                onPointerDown={(e) => handleCardPointerDown(tile.id, e)}
-                onPointerMove={handleCardPointerMove}
-                onPointerUp={handleCardPointerUp}
-                onPointerCancel={handleCardPointerUp}
-                className={editMode ? 'touch-none' : ''}
-              >
-                <GlassToolCard
-                  toolId={tile.id}
-                  variant="grid"
-                  onClick={() => onSelectTool(tile.id)}
-                  className="w-full"
-                  editMode={editMode}
-                  isSelectedInEdit={selectedEditId === tile.id}
-                  isDragging={draggingId === tile.id}
-                  isDropTarget={dropTargetId === tile.id}
-                />
-              </div>
-            ))}
+            {bentoLayout.map((tile) => {
+              const isDraggingThis = draggingId === tile.id;
+              return (
+                <div
+                  key={tile.id}
+                  ref={(node) => {
+                    if (node) tileElementsRef.current.set(tile.id, node);
+                    else tileElementsRef.current.delete(tile.id);
+                  }}
+                  data-tool-tile={tile.id}
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => handleCardPointerDown(tile.id, e)}
+                  onPointerMove={handleCardPointerMove}
+                  onPointerUp={handleCardPointerUp}
+                  onPointerCancel={handleCardPointerUp}
+                  style={{
+                    transform: isDraggingThis
+                      ? `translate3d(${dragDelta.x}px, ${dragDelta.y}px, 0)`
+                      : undefined,
+                    zIndex: isDraggingThis ? 45 : 1,
+                    transition: isDraggingThis ? 'none' : undefined,
+                  }}
+                  className={editMode ? 'touch-none' : ''}
+                >
+                  <GlassToolCard
+                    toolId={tile.id}
+                    variant="grid"
+                    onClick={() => onSelectTool(tile.id)}
+                    className="w-full"
+                    editMode={editMode}
+                    isSelectedInEdit={selectedEditId === tile.id}
+                    isDragging={isDraggingThis}
+                    isDropTarget={dropTargetId === tile.id}
+                  />
+                </div>
+              );
+            })}
           </div>
         )}
 
         {homeViewMode === 'list' && (
           <div className="space-y-2 pb-2">
-            {bentoLayout.map((tile) => (
-              <div
-                key={tile.id}
-                data-tool-tile={tile.id}
-                onPointerDown={(e) => handleCardPointerDown(tile.id, e)}
-                onPointerMove={handleCardPointerMove}
-                onPointerUp={handleCardPointerUp}
-                onPointerCancel={handleCardPointerUp}
-                className={editMode ? 'touch-none' : ''}
-              >
-                <GlassToolCard
-                  toolId={tile.id}
-                  variant="list"
-                  onClick={() => onSelectTool(tile.id)}
-                  editMode={editMode}
-                  isSelectedInEdit={selectedEditId === tile.id}
-                  isDragging={draggingId === tile.id}
-                  isDropTarget={dropTargetId === tile.id}
-                />
-              </div>
-            ))}
+            {bentoLayout.map((tile) => {
+              const isDraggingThis = draggingId === tile.id;
+              return (
+                <div
+                  key={tile.id}
+                  ref={(node) => {
+                    if (node) tileElementsRef.current.set(tile.id, node);
+                    else tileElementsRef.current.delete(tile.id);
+                  }}
+                  data-tool-tile={tile.id}
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => handleCardPointerDown(tile.id, e)}
+                  onPointerMove={handleCardPointerMove}
+                  onPointerUp={handleCardPointerUp}
+                  onPointerCancel={handleCardPointerUp}
+                  style={{
+                    transform: isDraggingThis
+                      ? `translate3d(${dragDelta.x}px, ${dragDelta.y}px, 0)`
+                      : undefined,
+                    zIndex: isDraggingThis ? 45 : 1,
+                    transition: isDraggingThis ? 'none' : undefined,
+                  }}
+                  className={editMode ? 'touch-none' : ''}
+                >
+                  <GlassToolCard
+                    toolId={tile.id}
+                    variant="list"
+                    onClick={() => onSelectTool(tile.id)}
+                    editMode={editMode}
+                    isSelectedInEdit={selectedEditId === tile.id}
+                    isDragging={isDraggingThis}
+                    isDropTarget={dropTargetId === tile.id}
+                  />
+                </div>
+              );
+            })}
           </div>
+        )}
+
+        {/* Subtle Android APK Download Card on Mobile Web / PWA (hidden inside compiled APK) */}
+        {!isNativeApk && !editMode && (
+          <a
+            href={androidApkUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 mb-1 w-full rounded-[15px] glass-bento-card bg-gradient-to-r from-[#EA580C]/16 via-white/[0.04] to-white/[0.02] px-3.5 py-3 flex items-center justify-between gap-3 active:scale-[0.985] transition-transform"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-9 h-9 rounded-[11px] bg-white/[0.09] text-[#FB923C] flex items-center justify-center shrink-0">
+                <Download className="w-[17px] h-[17px]" strokeWidth={2} />
+              </span>
+              <div className="min-w-0">
+                <p className="font-display text-[13.5px] font-semibold text-[var(--text-primary)] leading-snug truncate">
+                  Download Android App (.apk)
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)] leading-tight truncate mt-0.5">
+                  Native APK · Faster & background ready
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+          </a>
         )}
       </main>
 
@@ -1020,14 +1214,37 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         </button>
 
         <div className="flex items-center justify-center">
-          <button
-            type="button"
-            onClick={onOpenScanner}
-            aria-label="Scan PC QR Code"
-            className="-mt-6 w-[52px] h-[52px] rounded-full btn-primary-rust ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
-          >
-            <QrCode className="w-[22px] h-[22px] text-white" strokeWidth={2} />
-          </button>
+          {connected ? (
+            (() => {
+              const centerSpec = CENTER_ACTION_ICON[centerNavAction] || CENTER_ACTION_ICON.home;
+              const CenterIcon = centerSpec.Icon;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (centerNavAction === 'home') {
+                      mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                    } else {
+                      onSelectTool(centerNavAction);
+                    }
+                  }}
+                  aria-label={centerSpec.label}
+                  className="-mt-6 w-[52px] h-[52px] rounded-full btn-primary-rust ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
+                >
+                  <CenterIcon className="w-[22px] h-[22px] text-white" strokeWidth={2} />
+                </button>
+              );
+            })()
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              aria-label="Scan PC QR Code"
+              className="-mt-6 w-[52px] h-[52px] rounded-full btn-primary-rust ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
+            >
+              <QrCode className="w-[22px] h-[22px] text-white" strokeWidth={2} />
+            </button>
+          )}
         </div>
 
         <button

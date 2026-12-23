@@ -20,6 +20,7 @@ import type { PeerRole } from '../types/rusty';
 import {
   APP_THEMES,
   BUBBLE_SHAPES,
+  CENTER_NAV_OPTIONS,
   CHAT_THEMES,
   useAppPreferences,
 } from '../hooks/useAppPreferences';
@@ -40,6 +41,13 @@ interface SettingsViewProps {
 type SettingsCategoryId = 'appearance' | 'animations' | 'security' | 'device';
 
 const GITHUB_REPO_STORAGE_KEY = 'ad_rusty_github_releases_repo_v1';
+const DEFAULT_GITHUB_REPO = 'abdelghani-dari/AD-Rusty';
+
+function isNativeCapacitorApk(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
 
 const ToggleSwitch: React.FC<{
   checked: boolean;
@@ -140,13 +148,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAnimateCards,
     animateTransitions,
     setAnimateTransitions,
+    centerNavAction,
+    setCenterNavAction,
     resetHomeLayout,
   } = useAppPreferences();
 
   const security = session.state?.security ?? {
     requirePin: true,
-    disconnectOnExit: true,
-    mutualDisconnect: true,
+    disconnectOnExit: false,
+    mutualDisconnect: false,
     pinConfigured: true,
   };
 
@@ -154,19 +164,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showPin, setShowPin] = useState(true);
   const [pinDraft, setPinDraft] = useState('');
   const [copiedPin, setCopiedPin] = useState(false);
-  const [copiedBridgeCmd, setCopiedBridgeCmd] = useState(false);
   const [nameDraft, setNameDraft] = useState(session.deviceName);
   const [githubRepo, setGithubRepo] = useState<string>(() => {
     try {
-      return localStorage.getItem(GITHUB_REPO_STORAGE_KEY) || '';
+      return localStorage.getItem(GITHUB_REPO_STORAGE_KEY) || DEFAULT_GITHUB_REPO;
     } catch {
-      return '';
+      return DEFAULT_GITHUB_REPO;
     }
   });
   const [releaseLinks, setReleaseLinks] = useState<{
     windowsExeUrl: string | null;
     androidApkUrl: string | null;
-  }>({ windowsExeUrl: null, androidApkUrl: null });
+  }>({
+    windowsExeUrl: `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest/download/AD-Rusty-Setup.exe`,
+    androidApkUrl: `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest/download/AD-Rusty.apk`,
+  });
 
   useEffect(() => {
     setNameDraft(session.deviceName);
@@ -192,13 +204,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const effectiveRepo = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(githubRepo.trim())
     ? githubRepo.trim()
-    : '';
+    : DEFAULT_GITHUB_REPO;
   const exeUrl =
-    releaseLinks.windowsExeUrl ||
-    (effectiveRepo ? `https://github.com/${effectiveRepo}/releases/latest/download/AD-Rusty-Setup.exe` : null);
+    effectiveRepo === DEFAULT_GITHUB_REPO && releaseLinks.windowsExeUrl
+      ? releaseLinks.windowsExeUrl
+      : `https://github.com/${effectiveRepo}/releases/latest/download/AD-Rusty-Setup.exe`;
   const apkUrl =
-    releaseLinks.androidApkUrl ||
-    (effectiveRepo ? `https://github.com/${effectiveRepo}/releases/latest/download/AD-Rusty.apk` : null);
+    effectiveRepo === DEFAULT_GITHUB_REPO && releaseLinks.androidApkUrl
+      ? releaseLinks.androidApkUrl
+      : `https://github.com/${effectiveRepo}/releases/latest/download/AD-Rusty.apk`;
 
   const handleSavePin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -250,6 +264,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           : 'Transitions active · Cards off';
 
   const isMobile = selfRole === 'mobile';
+  const isNativeApk = isNativeCapacitorApk();
 
   return (
     <div className="max-w-3xl mx-auto space-y-3 pb-4">
@@ -396,25 +411,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {isMobile && (
-          <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-[13px] font-medium text-[var(--text-primary)]">Home Bento Layout</p>
-              <p className="text-[11.5px] text-[var(--text-muted)]">
-                Restore default tile positions and sizes
-              </p>
+          <>
+            {/* Customizable Center Bottom-Bar Shortcut when paired */}
+            <div className="space-y-2.5 pt-3 border-t border-[var(--border-hairline)]">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-[var(--text-primary)]">
+                  Center Bar Shortcut
+                </p>
+                <p className="text-[11.5px] text-[var(--text-muted)]">
+                  Choose what the center button opens once your phone is linked
+                </p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {CENTER_NAV_OPTIONS.map((opt) => {
+                  const selected = centerNavAction === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCenterNavAction(opt.id)}
+                      className={`h-11 px-3 rounded-[13px] flex items-center justify-between gap-2 transition-all active:scale-[0.98] ${
+                        selected
+                          ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] brightness-110'
+                          : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
+                      }`}
+                    >
+                      <span className="text-[12px] font-medium truncate">{opt.label}</span>
+                      {selected && (
+                        <span className="w-4.5 h-4.5 rounded-full bg-[#EA580C] text-white flex items-center justify-center shrink-0">
+                          <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <RustButton
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                resetHomeLayout();
-                session.pushToast('Home layout reset', undefined, 'neutral');
-              }}
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset
-            </RustButton>
-          </div>
+
+            <div className="pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-[var(--text-primary)]">Home Bento Layout</p>
+                <p className="text-[11.5px] text-[var(--text-muted)]">
+                  Restore default tile positions and sizes
+                </p>
+              </div>
+              <RustButton
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  resetHomeLayout();
+                  session.pushToast('Home layout reset', undefined, 'neutral');
+                }}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset
+              </RustButton>
+            </div>
+          </>
         )}
       </AccordionSection>
 
@@ -675,40 +728,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </span>
                   </div>
                   <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                    Enables real Windows OS cursor, live taskbar apps &amp; installed Start Menu apps
+                    Double-click AD-Rusty-Host.cmd on Windows for real cursor, Windows Volume Mixer, live taskbar &amp; Start Menu apps — no terminal needed
                   </p>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <a
                   href={session.bridgeDownloadUrl}
-                  download="ad-rusty-bridge.mjs"
+                  download="AD-Rusty-Host.cmd"
                   className="h-9 px-3.5 rounded-xl bg-[var(--bg-elevated)] hover:brightness-110 text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-2 transition-all"
                 >
                   <Download className="w-3.5 h-3.5 text-[#EA580C]" />
-                  Download Bridge
+                  Download PC Host (.cmd)
                 </a>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard
-                      ?.writeText('node ad-rusty-bridge.mjs')
-                      .then(() => {
-                        setCopiedBridgeCmd(true);
-                        window.setTimeout(() => setCopiedBridgeCmd(false), 1600);
-                      })
-                      .catch(() => {});
-                  }}
-                  className="h-9 px-3 rounded-xl bg-[var(--bg-input)] hover:brightness-110 text-[11.5px] font-mono text-[var(--text-secondary)] inline-flex items-center gap-2 transition-all"
-                >
-                  {copiedBridgeCmd ? (
-                    <Check className="w-3.5 h-3.5 text-[#EA580C]" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  {copiedBridgeCmd ? 'Copied' : 'node ad-rusty-bridge.mjs'}
-                </button>
               </div>
+            </div>
+          )}
+
+          {isMobile && !isNativeApk && (
+            <div className="p-3.5 rounded-[14px] bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold text-[var(--text-primary)]">
+                  Android Native App (.apk)
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                  Install native APK for full background reliability &amp; pull-to-refresh
+                </p>
+              </div>
+              <a
+                href={apkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                download="AD-Rusty.apk"
+                className="h-9 px-3.5 rounded-xl bg-[var(--bg-elevated)] hover:brightness-110 text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 shrink-0 transition-all"
+              >
+                <Download className="w-3.5 h-3.5 text-[#EA580C]" />
+                Get APK
+              </a>
             </div>
           )}
 
@@ -728,95 +784,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {isMobile ? (
               <>
-                {apkUrl ? (
-                  <a
-                    href={apkUrl}
-                    download="AD-Rusty.apk"
-                    className="h-12 px-4 rounded-[13px] bg-[#EA580C] hover:bg-[#F97316] flex items-center justify-between text-xs font-semibold text-white transition-colors"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Smartphone className="w-4 h-4" />
-                      Download Android App
-                    </span>
-                    <span className="font-mono text-[10.5px] text-white/85">.apk</span>
-                  </a>
-                ) : (
-                  <div className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
-                    <span className="flex items-center gap-2.5">
-                      <Smartphone className="w-4 h-4" />
-                      Android App
-                    </span>
-                    <span className="font-mono text-[10.5px]">.apk</span>
-                  </div>
-                )}
+                <a
+                  href={apkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download="AD-Rusty.apk"
+                  className="h-12 px-4 rounded-[13px] bg-[var(--bg-elevated)] hover:brightness-110 flex items-center justify-between text-xs font-semibold text-[var(--text-primary)] transition-all"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Smartphone className="w-4 h-4 text-[#EA580C]" />
+                    Download Android App
+                  </span>
+                  <span className="font-mono text-[10.5px] text-[var(--text-muted)]">.apk</span>
+                </a>
 
-                {exeUrl ? (
-                  <a
-                    href={exeUrl}
-                    download="AD-Rusty-Setup.exe"
-                    className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-between text-xs font-medium text-[var(--text-primary)] transition-all"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Laptop className="w-4 h-4 text-[#EA580C]" />
-                      Windows Installer
-                    </span>
-                    <span className="font-mono text-[10.5px] text-[var(--text-muted)]">.exe</span>
-                  </a>
-                ) : (
-                  <div className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
-                    <span className="flex items-center gap-2.5">
-                      <Laptop className="w-4 h-4" />
-                      Windows Installer
-                    </span>
-                    <span className="font-mono text-[10.5px]">.exe</span>
-                  </div>
-                )}
+                <a
+                  href={exeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download="AD-Rusty-Setup.exe"
+                  className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-between text-xs font-medium text-[var(--text-primary)] transition-all"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Laptop className="w-4 h-4 text-[#EA580C]" />
+                    Windows Installer
+                  </span>
+                  <span className="font-mono text-[10.5px] text-[var(--text-muted)]">.exe</span>
+                </a>
               </>
             ) : (
               <>
-                {exeUrl ? (
-                  <a
-                    href={exeUrl}
-                    download="AD-Rusty-Setup.exe"
-                    className="h-12 px-4 rounded-[13px] bg-[#EA580C] hover:bg-[#F97316] flex items-center justify-between text-xs font-semibold text-white transition-colors"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Laptop className="w-4 h-4" />
-                      Download Windows Setup
-                    </span>
-                    <span className="font-mono text-[10.5px] text-white/85">.exe</span>
-                  </a>
-                ) : (
-                  <div className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
-                    <span className="flex items-center gap-2.5">
-                      <Laptop className="w-4 h-4" />
-                      Windows Setup
-                    </span>
-                    <span className="font-mono text-[10.5px]">.exe</span>
-                  </div>
-                )}
+                <a
+                  href={exeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download="AD-Rusty-Setup.exe"
+                  className="h-12 px-4 rounded-[13px] bg-[var(--bg-elevated)] hover:brightness-110 flex items-center justify-between text-xs font-semibold text-[var(--text-primary)] transition-all"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Laptop className="w-4 h-4 text-[#EA580C]" />
+                    Download Windows Setup
+                  </span>
+                  <span className="font-mono text-[10.5px] text-[var(--text-muted)]">.exe</span>
+                </a>
 
-                {apkUrl ? (
-                  <a
-                    href={apkUrl}
-                    download="AD-Rusty.apk"
-                    className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-between text-xs font-medium text-[var(--text-primary)] transition-all"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Smartphone className="w-4 h-4 text-[#EA580C]" />
-                      Android Companion
-                    </span>
-                    <span className="font-mono text-[10.5px] text-[var(--text-muted)]">.apk</span>
-                  </a>
-                ) : (
-                  <div className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
-                    <span className="flex items-center gap-2.5">
-                      <Smartphone className="w-4 h-4" />
-                      Android Companion
-                    </span>
-                    <span className="font-mono text-[10.5px]">.apk</span>
-                  </div>
-                )}
+                <a
+                  href={apkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download="AD-Rusty.apk"
+                  className="h-12 px-4 rounded-[13px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-between text-xs font-medium text-[var(--text-primary)] transition-all"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Smartphone className="w-4 h-4 text-[#EA580C]" />
+                    Android Companion
+                  </span>
+                  <span className="font-mono text-[10.5px] text-[var(--text-muted)]">.apk</span>
+                </a>
               </>
             )}
           </div>
@@ -830,7 +854,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="text"
                 value={githubRepo}
                 onChange={(e) => handleSaveRepo(e.target.value)}
-                placeholder="username/ad-rusty"
+                placeholder="abdelghani-dari/AD-Rusty"
                 className="flex-1 min-w-0 h-10 px-3.5 rounded-[12px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#EA580C]"
               />
               {onReplayWalkthrough && (

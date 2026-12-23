@@ -13,6 +13,7 @@ import {
   Film,
   FolderOpen,
   Image as ImageIcon,
+  Laptop,
   MoreVertical,
   Music,
   Paperclip,
@@ -20,6 +21,7 @@ import {
   QrCode,
   Reply,
   Search,
+  Smartphone,
   Sparkles,
   Trash2,
   X,
@@ -43,6 +45,7 @@ import {
   OrangeCheckCircle,
   SharpSendIcon,
 } from '../components/CustomIcons';
+import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
 
 interface DropChatViewProps {
   session: RustySessionApi;
@@ -250,11 +253,12 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
-  // Reply, multi-select, long-press context menu, delete modal, lightbox
+  // Reply, multi-select, long-press context menu, delete & clear confirm sheets, lightbox
   const [replyTo, setReplyTo] = useState<ChatReplyPreview | null>(null);
   const [selectedMsgIds, setSelectedMsgIds] = useState<string[]>([]);
   const [contextMsg, setContextMsg] = useState<ChatMessage | null>(null);
   const [deleteTargetIds, setDeleteTargetIds] = useState<string[] | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [lightboxMedia, setLightboxMedia] = useState<{
     url: string;
     name: string;
@@ -268,6 +272,8 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const hasAnchoredInitialRef = useRef(false);
+  const mountedAtRef = useRef<number>(Date.now());
+  const isNearBottomRef = useRef(true);
   const prevTotalCountRef = useRef(0);
   const restoringScrollRef = useRef<{ prevHeight: number; prevTop: number } | null>(null);
   const messageNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -311,6 +317,21 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     return messages.slice(messages.length - effectiveVisibleCount);
   }, [messages, effectiveVisibleCount]);
 
+  const pinToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, []);
+
+  const handleInlineMediaLoaded = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const withinInitialWindow = Date.now() - mountedAtRef.current < 1500;
+    if (withinInitialWindow || isNearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
   // Anchor directly at the bottom on initial enter BEFORE first paint (zero top-to-bottom jump!)
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -326,8 +347,11 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
     if (!hasAnchoredInitialRef.current) {
       el.scrollTop = el.scrollHeight;
-      if (messages.length > 0 || transfers.length > 0) {
+      if (visibleMessages.length > 0 || transfers.length > 0) {
         hasAnchoredInitialRef.current = true;
+        window.requestAnimationFrame(() => {
+          pinToBottom();
+        });
       }
       prevTotalCountRef.current = messages.length;
       return;
@@ -335,14 +359,14 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
     // Auto-stick to bottom when a new message or transfer arrives
     if (messages.length > prevTotalCountRef.current || transfers.length > 0) {
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 220;
       const lastMsg = messages[messages.length - 1];
       if (nearBottom || lastMsg?.senderRole === selfRole) {
         el.scrollTop = el.scrollHeight;
       }
     }
     prevTotalCountRef.current = messages.length;
-  }, [messages, visibleMessages.length, transfers.length, selfRole]);
+  }, [messages, visibleMessages.length, transfers.length, selfRole, pinToBottom]);
 
   // Jump to active search match
   useEffect(() => {
@@ -357,7 +381,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
   const handleFeedScroll = useCallback(() => {
     const el = scrollRef.current;
-    if (!el || loadingOlder || !hasOlderMessages) return;
+    if (!el) return;
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
+    if (loadingOlder || !hasOlderMessages) return;
     if (el.scrollTop <= 28) {
       setLoadingOlder(true);
       const snapshotHeight = el.scrollHeight;
@@ -366,7 +392,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         restoringScrollRef.current = { prevHeight: snapshotHeight, prevTop: snapshotTop };
         setVisibleCount((prev) => prev + LOAD_MORE_STEP);
         setLoadingOlder(false);
-      }, 240);
+      }, 220);
     }
   }, [hasOlderMessages, loadingOlder]);
 
@@ -648,8 +674,17 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 </button>
               )}
 
-              {/* Clean Peer Name Only — Zero subtitle description underneath */}
-              <p className="font-display text-[15.5px] font-semibold truncate">{peerTitle}</p>
+              {/* Clean Peer Device Avatar + Name Only (Zero subtitle underneath) */}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-full bg-white/[0.08] text-[var(--text-primary)] flex items-center justify-center shrink-0">
+                  {selfRole === 'mobile' ? (
+                    <Laptop className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
+                  ) : (
+                    <Smartphone className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
+                  )}
+                </span>
+                <p className="font-display text-[15.5px] font-semibold truncate">{peerTitle}</p>
+              </div>
             </div>
 
             {/* WhatsApp-Style 3-Vertical-Dots Menu Icon */}
@@ -793,6 +828,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               src={m.attachment.dataUrl}
                               alt={m.attachment.name}
                               referrerPolicy="no-referrer"
+                              onLoad={handleInlineMediaLoaded}
                               className="block max-w-[266px] sm:max-w-[304px] max-h-[340px] w-auto h-auto object-cover"
                             />
                           </button>
@@ -815,6 +851,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               playsInline
                               muted
                               preload="metadata"
+                              onLoadedMetadata={handleInlineMediaLoaded}
                               className="block max-w-[266px] sm:max-w-[304px] max-h-[320px] w-auto h-auto object-cover"
                             />
                             <span className="absolute inset-0 flex items-center justify-center bg-black/25">
@@ -891,6 +928,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                             src={m.attachment.dataUrl}
                             alt={m.attachment.name}
                             referrerPolicy="no-referrer"
+                            onLoad={handleInlineMediaLoaded}
                             className="block w-full max-w-[290px] max-h-[300px] object-cover"
                           />
                         </button>
@@ -916,6 +954,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                             playsInline
                             muted
                             preload="metadata"
+                            onLoadedMetadata={handleInlineMediaLoaded}
                             className="block w-full max-w-[290px] max-h-[280px] object-cover"
                           />
                           <span className="absolute inset-0 flex items-center justify-center bg-black/25">
@@ -1420,8 +1459,8 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 label="Clear Conversation"
                 danger
                 onClick={() => {
-                  session.clearChat();
                   setMenuOpen(false);
+                  setConfirmClearOpen(true);
                 }}
               />
             )}
@@ -1429,14 +1468,46 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* Fullscreen Media Lightbox (Hardware Back closes cleanly via useBackHandler) */}
+      {/* Clear Conversation Confirmation Sheet */}
+      <ActionSheet
+        open={confirmClearOpen}
+        onClose={() => setConfirmClearOpen(false)}
+        title="Clear Conversation"
+      >
+        <div className="space-y-2.5">
+          <div className="px-2 pb-1 text-center">
+            <p className="font-display text-[15px] font-semibold text-[var(--text-primary)]">
+              Clear all messages?
+            </p>
+            <p className="text-xs text-[var(--text-muted)] mt-1">
+              This removes the chat history on both connected devices.
+            </p>
+          </div>
+          <SheetOptionRow
+            icon={<Trash2 className="w-[18px] h-[18px]" />}
+            label="Clear All Messages"
+            solidDanger
+            onClick={() => {
+              session.clearChat();
+              setConfirmClearOpen(false);
+            }}
+          />
+          <SheetOptionRow
+            icon={<X className="w-[18px] h-[18px]" />}
+            label="Cancel"
+            onClick={() => setConfirmClearOpen(false)}
+          />
+        </div>
+      </ActionSheet>
+
+      {/* Fullscreen Media Lightbox with Pinch-to-Zoom (Hardware Back closes cleanly) */}
       {lightboxMedia && (
         <div
           className="fixed inset-0 z-50 bg-black/96 flex flex-col justify-between p-4 sm:p-6 animate-backdrop"
           onClick={() => setLightboxMedia(null)}
         >
           <div
-            className="flex items-center justify-between gap-3"
+            className="flex items-center justify-between gap-3 z-20"
             onClick={(e) => e.stopPropagation()}
           >
             <span className="text-xs font-medium text-zinc-200 truncate">{lightboxMedia.name}</span>
@@ -1473,10 +1544,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 className="max-h-[82vh] max-w-[92vw] rounded-xl"
               />
             ) : (
-              <img
+              <ZoomableMediaStage
                 src={lightboxMedia.url}
                 alt={lightboxMedia.name}
-                referrerPolicy="no-referrer"
                 className="max-h-[82vh] max-w-[92vw] rounded-xl object-contain"
               />
             )}

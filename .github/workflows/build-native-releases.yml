@@ -22,7 +22,7 @@ jobs:
       - name: Build Windows NSIS Setup (.exe)
         run: |
           npm install --no-save electron electron-builder
-          npx electron-builder --win nsis --x64 --config.appId=com.adrusty.desktop --config.productName="AD Rusty" --config.directories.output=release-win --config.extraMetadata.main=native/electron-main.cjs --config.win.artifactName="AD-Rusty-Setup.exe"
+          npx electron-builder --win nsis --x64 --config.appId=com.adrusty.desktop --config.productName="AD Rusty" --config.directories.output=release-win --config.extraMetadata.main=native/electron-main.cjs --config.files="dist/**/*" --config.files="native/**/*" --config.files="package.json" --config.win.artifactName="AD-Rusty-Setup.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-exe
@@ -64,7 +64,9 @@ jobs:
       - name: Publish GitHub Release with direct .exe & .apk downloads
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name == 'main' && 'v1.0.0' || github.ref_name }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
+          name: "AD Rusty ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}"
           files: |
             artifacts/windows-exe/AD-Rusty-Setup.exe
             artifacts/android-apk/AD-Rusty.apk
+

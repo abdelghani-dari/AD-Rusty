@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MoreVertical, QrCode, WifiOff } from 'lucide-react';
+import { MoreVertical, Play, QrCode, Tv, WifiOff, X } from 'lucide-react';
 import { useRustySession } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider } from './hooks/useAppPreferences';
@@ -57,7 +57,8 @@ function parseLaunchParams() {
 
 function readSavedDesktopTab(): WorkspaceTabId {
   try {
-    const saved = sessionStorage.getItem(DESKTOP_TAB_STORAGE_KEY) as WorkspaceTabId | null;
+    const saved = (localStorage.getItem(DESKTOP_TAB_STORAGE_KEY) ||
+      sessionStorage.getItem(DESKTOP_TAB_STORAGE_KEY)) as WorkspaceTabId | null;
     if (saved && DESKTOP_VALID_TABS.includes(saved)) return saved;
   } catch {
     // Ignore
@@ -102,10 +103,20 @@ function AppRoot() {
     if (launch.roomId && launch.token) {
       const initialTool: MobileToolId | null =
         launch.tab && launch.tab !== 'connect' ? launch.tab : null;
+      try {
+        localStorage.setItem(
+          MOBILE_PAIR_STORAGE_KEY,
+          JSON.stringify({ roomId: launch.roomId, token: launch.token })
+        );
+      } catch {
+        // Ignore
+      }
       return { roomId: launch.roomId, token: launch.token, initialTool };
     }
     try {
-      const saved = sessionStorage.getItem(MOBILE_PAIR_STORAGE_KEY);
+      const saved =
+        localStorage.getItem(MOBILE_PAIR_STORAGE_KEY) ||
+        sessionStorage.getItem(MOBILE_PAIR_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as { roomId: string; token: string };
         if (parsed.roomId && parsed.token) {
@@ -118,18 +129,44 @@ function AppRoot() {
     return null;
   });
 
+  // Enforce global zoom lock on iOS/mobile Safari while allowing dedicated fullscreen preview stages
+  useEffect(() => {
+    const blockGesture = (e: Event) => {
+      e.preventDefault();
+    };
+    document.addEventListener('gesturestart', blockGesture, { passive: false });
+    document.addEventListener('gesturechange', blockGesture, { passive: false });
+    return () => {
+      document.removeEventListener('gesturestart', blockGesture);
+      document.removeEventListener('gesturechange', blockGesture);
+    };
+  }, []);
+
   const handleMobilePaired = (creds: { roomId: string; token: string; tab?: WorkspaceTabId }) => {
     const initialTool: MobileToolId | null =
       creds.tab && creds.tab !== 'connect' ? creds.tab : null;
-    sessionStorage.setItem(
-      MOBILE_PAIR_STORAGE_KEY,
-      JSON.stringify({ roomId: creds.roomId, token: creds.token })
-    );
+    try {
+      localStorage.setItem(
+        MOBILE_PAIR_STORAGE_KEY,
+        JSON.stringify({ roomId: creds.roomId, token: creds.token })
+      );
+      sessionStorage.setItem(
+        MOBILE_PAIR_STORAGE_KEY,
+        JSON.stringify({ roomId: creds.roomId, token: creds.token })
+      );
+    } catch {
+      // Ignore
+    }
     setMobilePair({ roomId: creds.roomId, token: creds.token, initialTool });
   };
 
   const handleClearPair = () => {
-    sessionStorage.removeItem(MOBILE_PAIR_STORAGE_KEY);
+    try {
+      localStorage.removeItem(MOBILE_PAIR_STORAGE_KEY);
+      sessionStorage.removeItem(MOBILE_PAIR_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
     setMobilePair(null);
   };
 
@@ -180,6 +217,8 @@ const DesktopWorkspace: React.FC<{
   const [activeTab, setActiveTabState] = useState<WorkspaceTabId>(initialTab);
   const [qrOpen, setQrOpen] = useState(false);
   const [toolSheetOpen, setToolSheetOpen] = useState(false);
+  const [pipRequestBanner, setPipRequestBanner] = useState(false);
+  const [autoStartPip, setAutoStartPip] = useState(false);
 
   const session = useRustySession('pc');
   const pwa = usePWAInstall();
@@ -190,11 +229,25 @@ const DesktopWorkspace: React.FC<{
     setQrOpen(false);
     setToolSheetOpen(false);
     try {
+      localStorage.setItem(DESKTOP_TAB_STORAGE_KEY, safeTab);
       sessionStorage.setItem(DESKTOP_TAB_STORAGE_KEY, safeTab);
     } catch {
       // Ignore
     }
   };
+
+  // Global listener so phone can summon PC Video PiP from ANY desktop tab
+  useEffect(() => {
+    return session.subscribeWebRtc((signal) => {
+      if (signal.channel === 'pip' && signal.signalType === 'request') {
+        if (activeTab !== 'pip') {
+          setPipRequestBanner(true);
+        }
+      } else if (signal.channel === 'pip' && signal.signalType === 'stop') {
+        setPipRequestBanner(false);
+      }
+    });
+  }, [activeTab, session]);
 
   const peers = session.state?.peers ?? [];
   const remotePeer = peers.find((p) => p.role === 'mobile');
@@ -247,7 +300,7 @@ const DesktopWorkspace: React.FC<{
                   <MoreVertical className="w-[18px] h-[18px]" />
                 </button>
               )}
-              {activeTab !== 'connect' && activeTab !== 'settings' && (
+              {!remotePeer && activeTab !== 'connect' && activeTab !== 'settings' && (
                 <button
                   type="button"
                   onClick={() => setQrOpen((v) => !v)}
@@ -271,7 +324,7 @@ const DesktopWorkspace: React.FC<{
               />
             )}
             {activeTab === 'clipboard' && <ClipboardView session={session} selfRole="pc" />}
-            {activeTab === 'audio' && <AudioMixerView session={session} />}
+            {activeTab === 'audio' && <AudioMixerView session={session} selfRole="pc" />}
             {activeTab === 'apps' && (
               <AppsLauncherView
                 session={session}
@@ -279,7 +332,14 @@ const DesktopWorkspace: React.FC<{
                 onCloseSheet={() => setToolSheetOpen(false)}
               />
             )}
-            {activeTab === 'pip' && <VideoPipView session={session} selfRole="pc" />}
+            {activeTab === 'pip' && (
+              <VideoPipView
+                session={session}
+                selfRole="pc"
+                autoStartCapture={autoStartPip}
+                onAutoStartHandled={() => setAutoStartPip(false)}
+              />
+            )}
             {activeTab === 'mirror' && <PhoneMirrorView session={session} selfRole="pc" />}
             {activeTab === 'gallery' && (
               <GalleryView
@@ -299,6 +359,41 @@ const DesktopWorkspace: React.FC<{
               />
             )}
           </main>
+        </div>
+      )}
+
+      {/* Floating Desktop Prompt when Phone requests Video PiP from another tab */}
+      {pipRequestBanner && activeTab !== 'pip' && (
+        <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
+          <span className="w-9 h-9 rounded-xl bg-[#EA580C]/16 text-[#EA580C] flex items-center justify-center shrink-0">
+            <Tv className="w-4 h-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold truncate">Phone requested Video PiP</p>
+            <p className="text-[11px] text-[var(--text-muted)] truncate">
+              Pick a playing video tab to cast
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setPipRequestBanner(false);
+              setAutoStartPip(true);
+              setActiveTab('pip');
+            }}
+            className="btn-primary-rust h-8 px-3 rounded-lg text-xs font-semibold text-white flex items-center gap-1 shrink-0"
+          >
+            <Play className="w-3 h-3" />
+            Pick Tab
+          </button>
+          <button
+            type="button"
+            onClick={() => setPipRequestBanner(false)}
+            aria-label="Dismiss"
+            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 

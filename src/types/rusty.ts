@@ -123,7 +123,7 @@ export interface AudioDevice {
   name: string;
   kind: 'output' | 'input';
   host: 'pc' | 'phone';
-  transport: 'Bluetooth' | 'USB' | 'Analog' | 'HDMI' | 'Internal';
+  transport: 'Bluetooth' | 'USB' | 'Analog' | 'HDMI' | 'Internal' | 'Virtual';
   batteryPercent?: number;
 }
 

@@ -178,6 +178,7 @@ interface SheetOptionRowProps {
   description?: string;
   trailing?: React.ReactNode;
   danger?: boolean;
+  solidDanger?: boolean;
   active?: boolean;
   showChevron?: boolean;
   onClick?: () => void;
@@ -187,8 +188,8 @@ interface SheetOptionRowProps {
 
 /**
  * Clean spacious 54px+ touch menu row:
- * - Selected state NEVER paints the entire card solid orange or adds harsh borders;
- *   uses gentle surface luminance + orange icon tint + compact orange checkmark badge.
+ * - Selected state uses subtle luminance + compact orange checkmark badge (no orange box fills).
+ * - Danger menu items use clean neutral row surface with subtle red icon & label (no harsh red rectangle).
  */
 export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
   icon,
@@ -196,6 +197,7 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
   description,
   trailing,
   danger = false,
+  solidDanger = false,
   active = false,
   showChevron = false,
   onClick,
@@ -203,10 +205,10 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
   download,
 }) => {
   const baseClasses = `w-full min-h-[54px] px-3.5 py-2.5 rounded-[15px] flex items-center justify-between gap-3.5 text-left transition-all active:scale-[0.985] ${
-    danger
+    solidDanger
       ? 'bg-[#DC2626] hover:bg-[#EF4444] text-white'
       : active
-        ? 'bg-white/[0.09] dark:bg-white/[0.09] text-[var(--text-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+        ? 'bg-white/[0.08] text-[var(--text-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
         : 'bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-primary)]'
   }`;
 
@@ -216,10 +218,10 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
         {icon && (
           <span
             className={`w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0 ${
-              danger
+              solidDanger
                 ? 'bg-white/15 text-white'
-                : active
-                  ? 'bg-[#EA580C]/16 text-[#EA580C]'
+                : danger
+                  ? 'bg-white/[0.06] text-[#F87171]'
                   : 'bg-white/[0.06] text-[var(--text-primary)]'
             }`}
           >
@@ -227,11 +229,17 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <p className="text-[14px] font-medium leading-snug truncate">{label}</p>
+          <p
+            className={`text-[14px] font-medium leading-snug truncate ${
+              danger && !solidDanger ? 'text-[#F87171]' : ''
+            }`}
+          >
+            {label}
+          </p>
           {description && (
             <p
               className={`text-[11.5px] leading-tight truncate mt-0.5 ${
-                danger ? 'text-white/80' : 'text-[var(--text-muted)]'
+                solidDanger ? 'text-white/80' : 'text-[var(--text-muted)]'
               }`}
             >
               {description}
@@ -241,10 +249,10 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        {trailing ?? (active && !danger ? <OrangeCheckCircle checked size="sm" /> : null)}
+        {trailing ?? (active && !danger && !solidDanger ? <OrangeCheckCircle checked size="sm" /> : null)}
         {showChevron && (
           <ChevronRight
-            className={`w-4 h-4 ${danger ? 'text-white/80' : 'text-[var(--text-muted)]'}`}
+            className={`w-4 h-4 ${solidDanger ? 'text-white/80' : 'text-[var(--text-muted)]'}`}
           />
         )}
       </div>

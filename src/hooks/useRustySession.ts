@@ -17,6 +17,7 @@ import { detectDeviceIdentity, saveCustomDeviceName } from '../lib/deviceInfo';
 import type {
   ActivityToast,
   AudioChannel,
+  AudioDevice,
   ChatFileAttachment,
   ChatMessage,
   ChatReplyPreview,
@@ -39,7 +40,27 @@ import type {
 
 const SESSION_STORAGE_KEY = 'ad_rusty_host_room_v2';
 const PIN_GRANT_STORAGE_PREFIX = 'ad_rusty_pin_grant_v2_';
-const CHUNK_SIZE_CHARS = 64 * 1024;
+const CHUNK_SIZE_CHARS = 48 * 1024;
+
+function readSavedHostRoom(): StoredRoomCreds | null {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY) || sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredRoomCreds;
+    if (parsed.roomId && parsed.token) return parsed;
+  } catch {
+    // Ignore
+  }
+  return null;
+}
+
+function saveHostRoom(creds: StoredRoomCreds) {
+  try {
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(creds));
+  } catch {
+    // Ignore
+  }
+}
 
 function readSavedPinGrant(roomId: string): string {
   if (!roomId) return '';
@@ -195,8 +216,11 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const ecdhKeyRef = useRef<CryptoKey | null>(null);
   const roomKeyRef = useRef<CryptoKey | null>(null);
   const incomingBuffersRef = useRef<Map<string, IncomingChunkBuffer>>(new Map());
+  const outgoingChunksRef = useRef<
+    Map<string, { chunks: string[]; messageId: string; createdAt: number }>
+  >(new Map());
   const localHiddenIdsRef = useRef<Set<string>>(new Set());
-  const securityRef = useRef({ disconnectOnExit: true, mutualDisconnect: true });
+  const securityRef = useRef({ disconnectOnExit: false, mutualDisconnect: false });
 
   const touchpadListenersRef = useRef<Set<(ev: TouchpadEventPayload) => void>>(new Set());
   const mirrorListenersRef = useRef<Set<(ev: MirrorControlPayload) => void>>(new Set());
@@ -319,7 +343,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       const res = await fetch('/api/rooms', { method: 'POST' });
       if (!res.ok) throw new Error('Unable to initialize local pairing room');
       const data = (await res.json()) as StoredRoomCreds;
-      sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(data));
+      saveHostRoom(data);
       setRoomId(data.roomId);
       setToken(data.token);
       setLocalPin(data.initialPin || '');
@@ -371,22 +395,20 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       }
 
       if (role === 'pc') {
-        const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
-        if (raw) {
+        const parsed = readSavedHostRoom();
+        if (parsed?.roomId && parsed?.token) {
           try {
-            const parsed = JSON.parse(raw) as StoredRoomCreds;
-            if (parsed.roomId && parsed.token) {
-              const check = await fetch(
-                `/api/rooms/${encodeURIComponent(parsed.roomId)}/verify?token=${encodeURIComponent(parsed.token)}`
-              );
-              if (check.ok) {
-                if (!cancelled) {
-                  setRoomId(parsed.roomId);
-                  setToken(parsed.token);
-                  if (parsed.initialPin) setLocalPin(parsed.initialPin);
-                }
-                return;
+            const check = await fetch(
+              `/api/rooms/${encodeURIComponent(parsed.roomId)}/verify?token=${encodeURIComponent(parsed.token)}`
+            );
+            if (check.ok) {
+              saveHostRoom(parsed);
+              if (!cancelled) {
+                setRoomId(parsed.roomId);
+                setToken(parsed.token);
+                if (parsed.initialPin) setLocalPin(parsed.initialPin);
               }
+              return;
             }
           } catch {
             // Fall through
@@ -667,9 +689,36 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 const p = msg.payload as { transferId: string; messageId: string; createdAt: number };
                 const entry = incomingBuffersRef.current.get(p?.transferId);
                 if (!entry) break;
+                const missingIndices: number[] = [];
+                for (let idx = 0; idx < entry.meta.totalChunks; idx++) {
+                  if (!entry.chunks[idx]) missingIndices.push(idx);
+                }
+                if (missingIndices.length > 0 && ws.readyState === WebSocket.OPEN) {
+                  ws.send(
+                    JSON.stringify({
+                      type: 'media:retry',
+                      payload: {
+                        transferId: p.transferId,
+                        missingIndices: missingIndices.slice(0, 40),
+                        messageId: p.messageId,
+                        createdAt: p.createdAt,
+                      },
+                    })
+                  );
+                  break;
+                }
+
                 const fullDataUrl = entry.chunks.join('');
                 incomingBuffersRef.current.delete(p.transferId);
                 setActiveTransfers((prev) => prev.filter((t) => t.transferId !== p.transferId));
+                if (ws.readyState === WebSocket.OPEN) {
+                  ws.send(
+                    JSON.stringify({
+                      type: 'media:ack',
+                      payload: { transferId: p.transferId },
+                    })
+                  );
+                }
                 if (/^data:[a-zA-Z0-9.+/-]+;base64,/i.test(fullDataUrl)) {
                   const assembled: ChatMessage = {
                     id: p.messageId || `msg-${p.transferId}`,
@@ -702,10 +751,65 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 break;
               }
 
+              case 'media:retry': {
+                const p = msg.payload as {
+                  transferId: string;
+                  missingIndices: number[];
+                  messageId: string;
+                  createdAt: number;
+                };
+                const cached = outgoingChunksRef.current.get(p?.transferId);
+                if (!cached || !Array.isArray(p.missingIndices)) break;
+                const { key, mode } = await getActiveCryptoKey();
+                for (const idx of p.missingIndices) {
+                  const chunk = cached.chunks[idx];
+                  if (typeof chunk !== 'string') continue;
+                  if (ws.readyState !== WebSocket.OPEN) break;
+                  if (key) {
+                    const envelope = await encryptJsonPayload(key, { chunk }, mode);
+                    ws.send(
+                      JSON.stringify({
+                        type: 'media:chunk',
+                        payload: { transferId: p.transferId, chunkIndex: idx, envelope },
+                      })
+                    );
+                  } else {
+                    ws.send(
+                      JSON.stringify({
+                        type: 'media:chunk',
+                        payload: { transferId: p.transferId, chunkIndex: idx, chunk },
+                      })
+                    );
+                  }
+                }
+                if (ws.readyState === WebSocket.OPEN) {
+                  ws.send(
+                    JSON.stringify({
+                      type: 'media:complete',
+                      payload: {
+                        transferId: p.transferId,
+                        messageId: cached.messageId,
+                        createdAt: cached.createdAt,
+                      },
+                    })
+                  );
+                }
+                break;
+              }
+
+              case 'media:ack': {
+                const p = msg.payload as { transferId: string };
+                if (p?.transferId) {
+                  outgoingChunksRef.current.delete(p.transferId);
+                }
+                break;
+              }
+
               case 'media:cancel': {
                 const p = msg.payload as { transferId: string };
                 if (p?.transferId) {
                   incomingBuffersRef.current.delete(p.transferId);
+                  outgoingChunksRef.current.delete(p.transferId);
                   setActiveTransfers((prev) => prev.filter((t) => t.transferId !== p.transferId));
                 }
                 break;
@@ -973,7 +1077,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [role, deviceName, getActiveCryptoKey, sendRaw]
   );
 
-  // Real-time chunked encrypted media streaming with live sender + receiver progress rings
+  // Real-time chunked encrypted media streaming with backpressure pacing, ACK/retry & reconnect resilience
   const sendMediaFile = useCallback(
     async (
       file: File,
@@ -984,13 +1088,24 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         return;
       }
 
+      // Wait briefly if socket is reconnecting (common right after returning from Android file picker!)
+      const waitForOpenSocket = async (maxWaitMs = 6000): Promise<WebSocket | null> => {
+        const deadline = Date.now() + maxWaitMs;
+        while (Date.now() < deadline) {
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            return wsRef.current;
+          }
+          await new Promise((r) => window.setTimeout(r, 150));
+        }
+        return wsRef.current && wsRef.current.readyState === WebSocket.OPEN ? wsRef.current : null;
+      };
+
       const hdQuality = options?.hdQuality ?? true;
       const mediaKind = detectMediaKind(file.type, file.name);
       const transferId = `tr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const messageId = `msg-${transferId}`;
       const startedAt = Date.now();
 
-      // Immediately show processing skeleton on sender
       const initialTransfer: MediaTransferProgress = {
         transferId,
         senderRole: role,
@@ -1001,7 +1116,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         mediaKind,
         receivedChunks: 0,
         totalChunks: 1,
-        percent: 5,
+        percent: 4,
         direction: 'sending',
         startedAt,
         replyTo: options?.replyTo,
@@ -1012,10 +1127,27 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       const dataUrl = await compressImageIfNeeded(file, hdQuality);
       if (!dataUrl) {
         setActiveTransfers((prev) => prev.filter((t) => t.transferId !== transferId));
+        pushToast('Could not read selected file', file.name, 'warning');
+        return;
+      }
+
+      const openWs = await waitForOpenSocket();
+      if (!openWs) {
+        setActiveTransfers((prev) => prev.filter((t) => t.transferId !== transferId));
+        pushToast('Connection paused — retry sending', file.name, 'warning');
         return;
       }
 
       const totalChunks = Math.max(1, Math.ceil(dataUrl.length / CHUNK_SIZE_CHARS));
+      const chunkArray: string[] = [];
+      for (let i = 0; i < totalChunks; i++) {
+        chunkArray.push(dataUrl.slice(i * CHUNK_SIZE_CHARS, (i + 1) * CHUNK_SIZE_CHARS));
+      }
+
+      const createdAt = Date.now();
+      outgoingChunksRef.current.set(transferId, { chunks: chunkArray, messageId, createdAt });
+      window.setTimeout(() => outgoingChunksRef.current.delete(transferId), 45_000);
+
       sendRaw({
         type: 'media:start',
         payload: {
@@ -1033,7 +1165,17 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       const { key, mode } = await getActiveCryptoKey();
 
       for (let i = 0; i < totalChunks; i++) {
-        const chunk = dataUrl.slice(i * CHUNK_SIZE_CHARS, (i + 1) * CHUNK_SIZE_CHARS);
+        const activeWs = await waitForOpenSocket(4000);
+        if (!activeWs) break;
+
+        // Respect WebSocket backpressure on mobile radios so zero frames get dropped
+        let bpGuard = 0;
+        while (activeWs.bufferedAmount > 384 * 1024 && bpGuard < 40) {
+          await new Promise((r) => window.setTimeout(r, 35));
+          bpGuard++;
+        }
+
+        const chunk = chunkArray[i];
         if (key) {
           const envelope = await encryptJsonPayload(key, { chunk }, mode);
           sendRaw({
@@ -1054,11 +1196,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           )
         );
 
-        // Yield smoothly so browser paints live progress ring ticks on multi-chunk transfers
-        await new Promise((r) => window.setTimeout(r, totalChunks <= 3 ? 65 : 22));
+        await new Promise((r) => window.setTimeout(r, totalChunks <= 3 ? 45 : 14));
       }
 
-      const createdAt = Date.now();
+      await waitForOpenSocket(3000);
       sendRaw({
         type: 'media:complete',
         payload: { transferId, messageId, createdAt },
@@ -1085,6 +1226,32 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           hdQuality,
         },
       };
+
+      // Also persist encrypted media message into room history for files <= 10MB so a reconnecting PC never misses it
+      if (dataUrl.length <= 13_500_000) {
+        if (key) {
+          const envelope = await encryptJsonPayload(
+            key,
+            { text: '', replyTo: options?.replyTo, attachment: finalMsg.attachment },
+            mode
+          );
+          sendRaw({
+            type: 'chat:send',
+            message: {
+              id: messageId,
+              senderRole: role,
+              senderName: deviceName,
+              text: '',
+              createdAt,
+              kind: 'file',
+              encrypted: true,
+              envelope,
+            },
+          });
+        } else {
+          sendRaw({ type: 'chat:send', message: finalMsg });
+        }
+      }
 
       void saveLocalMessage(finalMsg);
       setActiveTransfers((prev) => prev.filter((t) => t.transferId !== transferId));
@@ -1199,17 +1366,9 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       if (patch.newPin && /^\d{4,12}$/.test(patch.newPin.trim())) {
         const cleanPin = patch.newPin.trim();
         setLocalPin(cleanPin);
-        try {
-          const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
-          if (raw) {
-            const parsed = JSON.parse(raw) as StoredRoomCreds;
-            sessionStorage.setItem(
-              SESSION_STORAGE_KEY,
-              JSON.stringify({ ...parsed, initialPin: cleanPin })
-            );
-          }
-        } catch {
-          // Ignore
+        const existing = readSavedHostRoom();
+        if (existing) {
+          saveHostRoom({ ...existing, initialPin: cleanPin });
         }
       }
       setState((prev) =>
@@ -1301,6 +1460,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         return { ...prev, audio: nextAudio };
       });
       sendRaw({ type: 'audio:device_select', host, kind, deviceId });
+    },
+    [sendRaw]
+  );
+
+  const syncBrowserAudioDevices = useCallback(
+    (host: 'pc' | 'phone', devices: AudioDevice[]) => {
+      sendRaw({ type: 'audio:devices_sync', host, devices });
     },
     [sendRaw]
   );
@@ -1495,6 +1661,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     updateAudioChannel,
     updateMasterAudio,
     selectAudioDevice,
+    syncBrowserAudioDevices,
     togglePinApp,
     addCustomApp,
     launchApp: launchDesktopApp,

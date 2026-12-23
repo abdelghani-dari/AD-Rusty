@@ -28,6 +28,7 @@ interface ConnectHubViewProps {
 }
 
 const GITHUB_REPO_STORAGE_KEY = 'ad_rusty_github_releases_repo_v1';
+const DEFAULT_GITHUB_REPO = 'abdelghani-dari/AD-Rusty';
 
 export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
   session,
@@ -38,9 +39,12 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
   const [copied, setCopied] = useState(false);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [releaseLinks, setReleaseLinks] = useState<{
-    windowsExeUrl: string | null;
-    androidApkUrl: string | null;
-  }>({ windowsExeUrl: null, androidApkUrl: null });
+    windowsExeUrl: string;
+    androidApkUrl: string;
+  }>({
+    windowsExeUrl: `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest/download/AD-Rusty-Setup.exe`,
+    androidApkUrl: `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest/download/AD-Rusty.apk`,
+  });
 
   const pairingUrl = session.buildPairingUrl('all');
   const peers = session.state?.peers ?? [];
@@ -60,17 +64,19 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
     fetch('/api/releases/info')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        const repo = data?.githubRepo || savedRepo;
+        const repo = savedRepo || data?.githubRepo || DEFAULT_GITHUB_REPO;
         const valid = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(String(repo || '').trim())
           ? String(repo).trim()
-          : '';
+          : DEFAULT_GITHUB_REPO;
         setReleaseLinks({
           windowsExeUrl:
-            data?.windowsExeUrl ||
-            (valid ? `https://github.com/${valid}/releases/latest/download/AD-Rusty-Setup.exe` : null),
+            valid === data?.githubRepo && data?.windowsExeUrl
+              ? data.windowsExeUrl
+              : `https://github.com/${valid}/releases/latest/download/AD-Rusty-Setup.exe`,
           androidApkUrl:
-            data?.androidApkUrl ||
-            (valid ? `https://github.com/${valid}/releases/latest/download/AD-Rusty.apk` : null),
+            valid === data?.githubRepo && data?.androidApkUrl
+              ? data.androidApkUrl
+              : `https://github.com/${valid}/releases/latest/download/AD-Rusty.apk`,
         });
       })
       .catch(() => {});
@@ -251,10 +257,10 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
 
           <SheetOptionRow
             icon={<Download className="w-[18px] h-[18px]" />}
-            label="Windows Native OS Bridge"
-            description="Optional local task & scrcpy helper"
+            label="Windows PC Host (.cmd)"
+            description="1-click double-clickable host for cursor, audio & apps"
             href={session.bridgeDownloadUrl}
-            download="ad-rusty-bridge.mjs"
+            download="AD-Rusty-Host.cmd"
             showChevron
           />
         </div>

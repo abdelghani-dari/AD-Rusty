@@ -26,6 +26,7 @@ import { GALLERY_FILTER_SENTINEL, useRemoteFiles } from '../hooks/useRemoteFiles
 import { useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { RustButton } from '../components/RustButton';
+import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
 
 interface GalleryViewProps {
   session: RustySessionApi;
@@ -607,7 +608,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 </div>
               )
             ) : activeLightboxMedia || activeLightboxThumb ? (
-              <img
+              <ZoomableMediaStage
                 src={activeLightboxMedia?.dataUrl || activeLightboxThumb || ''}
                 alt={lightboxEntry.name}
                 className="max-h-[78vh] max-w-[90vw] rounded-xl object-contain"

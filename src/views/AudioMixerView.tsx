@@ -1,18 +1,23 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Bluetooth,
   Laptop,
   Mic,
+  RefreshCw,
+  SlidersHorizontal,
   Smartphone,
   Speaker,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
+import type { AudioDevice, PeerRole } from '../types/rusty';
 import { OrangeCheckCircle } from '../components/CustomIcons';
+import { RustButton } from '../components/RustButton';
 
 interface AudioMixerViewProps {
   session: RustySessionApi;
+  selfRole?: PeerRole;
 }
 
 function sliderFillStyle(value: number): React.CSSProperties {
@@ -22,9 +27,81 @@ function sliderFillStyle(value: number): React.CSSProperties {
   };
 }
 
-export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session }) => {
+function inferTransport(label: string): AudioDevice['transport'] {
+  const l = label.toLowerCase();
+  if (/bluetooth|hands-free|airpods|buds|bose|wh-1000|jbl|headset/.test(l)) return 'Bluetooth';
+  if (/usb|dac|focusrite|scarlett|shure|rode|blue yeti|webcam|brio/.test(l)) return 'USB';
+  if (/hdmi|displayport|monitor|nvidia|amd high def|lg |samsung |dell |asus /.test(l)) return 'HDMI';
+  if (/virtual|vb-audio|voicemeeter|cable|obs/.test(l)) return 'Virtual';
+  return 'Internal';
+}
+
+export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRole }) => {
+  const resolvedRole: 'pc' | 'phone' =
+    selfRole === 'mobile' ||
+    session.state?.peers.find((p) => p.id === session.clientId)?.role === 'mobile'
+      ? 'phone'
+      : 'pc';
+
   const [host, setHost] = useState<'pc' | 'phone'>('pc');
+  const [scanningDevices, setScanningDevices] = useState(false);
+  const [needsLabelPermission, setNeedsLabelPermission] = useState(false);
+
   const audio = session.state?.audio;
+  const bridgeOnline = Boolean(session.state?.peers.some((p) => p.role === 'bridge'));
+
+  const scanLocalBrowserDevices = useCallback(
+    async (requestPermission = false) => {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      setScanningDevices(true);
+      try {
+        if (requestPermission && navigator.mediaDevices.getUserMedia) {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream.getTracks().forEach((t) => t.stop());
+        }
+        const raw = await navigator.mediaDevices.enumerateDevices();
+        const audioOnly = raw.filter((d) => d.kind === 'audiooutput' || d.kind === 'audioinput');
+        const hasMissingLabels = audioOnly.some((d) => !d.label);
+        setNeedsLabelPermission(hasMissingLabels);
+
+        const seen = new Set<string>();
+        const mapped: AudioDevice[] = [];
+        let outIdx = 1;
+        let inIdx = 1;
+        for (const d of audioOnly) {
+          const id = d.deviceId || `${d.kind}-${mapped.length}`;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const isOutput = d.kind === 'audiooutput';
+          const fallbackName = isOutput
+            ? resolvedRole === 'phone'
+              ? `Phone Speaker ${outIdx++}`
+              : `System Output ${outIdx++}`
+            : resolvedRole === 'phone'
+              ? `Phone Mic ${inIdx++}`
+              : `System Microphone ${inIdx++}`;
+          const name = (d.label || fallbackName).trim();
+          mapped.push({
+            id: `${resolvedRole}-${id}`,
+            name,
+            kind: isOutput ? 'output' : 'input',
+            host: resolvedRole,
+            transport: inferTransport(name),
+          });
+        }
+        session.syncBrowserAudioDevices(resolvedRole, mapped);
+      } catch {
+        // Permission dismissed or unavailable
+      } finally {
+        setScanningDevices(false);
+      }
+    },
+    [resolvedRole, session]
+  );
+
+  useEffect(() => {
+    void scanLocalBrowserDevices(false);
+  }, [scanLocalBrowserDevices]);
 
   if (!audio) return null;
 
@@ -36,15 +113,16 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session }) => {
 
   return (
     <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-      {/* Bento Tile 1 (Top Left / Wide): Master Output Fader */}
+      {/* Left/Wide Tile: Real Windows Master & Per-App WASAPI Mixer */}
       <section className="lg:col-span-7 surface-card rounded-2xl p-5 space-y-5">
         <div className="flex items-center gap-3.5 pb-4 border-b border-white/[0.06]">
           <button
             type="button"
+            disabled={!bridgeOnline}
             onClick={() => session.updateMasterAudio({ muted: !audio.masterMuted })}
             aria-label="Toggle master mute"
-            className={`w-10 h-10 rounded-xl bg-[#18181E] flex items-center justify-center shrink-0 interactive-card ${
-              audio.masterMuted ? 'text-[#EA580C]' : 'text-zinc-100'
+            className={`w-10 h-10 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
+              audio.masterMuted ? 'text-[#EA580C]' : 'text-[var(--text-primary)]'
             }`}
           >
             {audio.masterMuted ? (
@@ -56,170 +134,229 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session }) => {
 
           <div className="flex-1 min-w-0">
             <div className="flex justify-between items-baseline mb-2.5">
-              <span className="text-sm font-semibold text-white">Master Volume</span>
-              <span className="text-xs font-mono font-semibold tabular-nums text-zinc-200">
-                {masterVal}%
+              <span className="text-sm font-semibold">PC Master Volume</span>
+              <span className="text-xs font-sans font-semibold tabular-nums text-[var(--text-secondary)]">
+                {bridgeOnline ? `${masterVal}%` : '—'}
               </span>
             </div>
             <input
               type="range"
               min="0"
               max="100"
+              disabled={!bridgeOnline}
               value={masterVal}
               onChange={(e) =>
                 session.updateMasterAudio({ volume: Number(e.target.value), muted: false })
               }
               aria-label="Master Volume"
-              style={sliderFillStyle(masterVal)}
-              className="w-full rusty-audio-slider"
+              style={sliderFillStyle(bridgeOnline ? masterVal : 0)}
+              className="w-full rusty-audio-slider disabled:opacity-45"
             />
           </div>
         </div>
 
-        {/* Per-App Channels in Bento Sub-Grid on Desktop */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          {audio.channels.map((ch) => {
-            const val = ch.muted ? 0 : ch.volume;
-            return (
-              <div
-                key={ch.id}
-                className="rounded-xl bg-[#0C0C10] border border-white/[0.05] p-3.5 space-y-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => session.updateAudioChannel(ch.id, { muted: !ch.muted })}
-                      aria-label={`Mute ${ch.name}`}
-                      className={`w-8 h-8 rounded-lg bg-[#16161C] flex items-center justify-center shrink-0 interactive-card ${
-                        ch.muted ? 'text-[#EA580C]' : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      {ch.muted ? (
-                        <VolumeX className="w-4 h-4" />
-                      ) : (
-                        <Volume2 className="w-4 h-4" />
-                      )}
-                    </button>
-                    <span className="text-xs font-medium text-zinc-100 truncate">{ch.name}</span>
+        {/* Real Windows Volume Mixer Per-App Channels (Zero Fake Apps) */}
+        {!bridgeOnline ? (
+          <div className="rounded-xl bg-[var(--bg-subtle)] px-4 py-6 text-center space-y-2">
+            <SlidersHorizontal className="w-6 h-6 mx-auto text-[var(--text-muted)]" />
+            <p className="text-xs font-semibold">Windows PC Host Not Running</p>
+            <p className="text-[11px] text-[var(--text-muted)] max-w-sm mx-auto leading-relaxed">
+              Open Desktop Settings and double-click <span className="font-semibold text-[var(--text-primary)]">AD-Rusty-Host.cmd</span> to control real Windows Master Volume and live per-app audio sessions.
+            </p>
+          </div>
+        ) : audio.channels.length === 0 ? (
+          <div className="rounded-xl bg-[var(--bg-subtle)] px-4 py-6 text-center space-y-1.5">
+            <Volume2 className="w-6 h-6 mx-auto text-[var(--text-muted)]" />
+            <p className="text-xs font-semibold">No Active Audio Apps on PC</p>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Start playing audio in any Windows app and its live volume slider appears here automatically.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {audio.channels.map((ch) => {
+              const val = ch.muted ? 0 : ch.volume;
+              return (
+                <div
+                  key={ch.id}
+                  className="rounded-xl bg-[var(--bg-subtle)] p-3.5 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => session.updateAudioChannel(ch.id, { muted: !ch.muted })}
+                        aria-label={`Mute ${ch.name}`}
+                        className={`w-8 h-8 rounded-lg bg-white/[0.06] flex items-center justify-center shrink-0 interactive-card ${
+                          ch.muted ? 'text-[#EA580C]' : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {ch.muted ? (
+                          <VolumeX className="w-4 h-4" />
+                        ) : (
+                          <Volume2 className="w-4 h-4" />
+                        )}
+                      </button>
+                      <span className="text-xs font-medium truncate">{ch.name}</span>
+                    </div>
+                    <span className="text-xs font-sans tabular-nums text-[var(--text-muted)] shrink-0">
+                      {val}%
+                    </span>
                   </div>
-                  <span className="text-xs font-mono tabular-nums text-zinc-400 shrink-0">
-                    {val}%
-                  </span>
-                </div>
 
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={val}
-                  onChange={(e) =>
-                    session.updateAudioChannel(ch.id, {
-                      volume: Number(e.target.value),
-                      muted: false,
-                    })
-                  }
-                  aria-label={`${ch.name} volume`}
-                  style={sliderFillStyle(val)}
-                  className="w-full rusty-audio-slider"
-                />
-              </div>
-            );
-          })}
-        </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={val}
+                    onChange={(e) =>
+                      session.updateAudioChannel(ch.id, {
+                        volume: Number(e.target.value),
+                        muted: false,
+                      })
+                    }
+                    aria-label={`${ch.name} volume`}
+                    style={sliderFillStyle(val)}
+                    className="w-full rusty-audio-slider"
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
-      {/* Bento Tile 2 (Right Column): PC / Phone I/O Device Router */}
+      {/* Right Column: Real Detected PC / Phone Hardware Outputs & Microphones */}
       <div className="lg:col-span-5 grid grid-cols-1 gap-4">
-        {/* Host Switcher + Outputs Bento Card */}
         <section className="surface-card rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-white">Output Devices</span>
-            <div className="inline-flex p-0.5 rounded-xl bg-[#09090B]">
+            <span className="text-xs font-semibold">Output Devices</span>
+            <div className="flex items-center gap-1.5">
+              <div className="inline-flex p-0.5 rounded-xl bg-[var(--bg-input)]">
+                <button
+                  type="button"
+                  onClick={() => setHost('pc')}
+                  className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    host === 'pc'
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  <Laptop className="w-3.5 h-3.5" />
+                  PC
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHost('phone')}
+                  className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    host === 'phone'
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  Phone
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => setHost('pc')}
-                className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  host === 'pc' ? 'bg-[#1D1D24] text-white' : 'text-zinc-500 hover:text-zinc-200'
-                }`}
+                onClick={() => void scanLocalBrowserDevices(needsLabelPermission)}
+                aria-label="Rescan audio devices"
+                className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]"
               >
-                <Laptop className="w-3.5 h-3.5" />
-                PC
-              </button>
-              <button
-                type="button"
-                onClick={() => setHost('phone')}
-                className={`h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  host === 'phone' ? 'bg-[#1D1D24] text-white' : 'text-zinc-500 hover:text-zinc-200'
-                }`}
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                Phone
+                <RefreshCw className={`w-3.5 h-3.5 ${scanningDevices ? 'animate-spin' : ''}`} />
               </button>
             </div>
           </div>
 
-          <div className="space-y-2">
-            {outputs.map((dev) => {
-              const active = dev.id === activeOut;
-              return (
-                <button
-                  key={dev.id}
-                  type="button"
-                  onClick={() => session.selectAudioDevice(host, 'output', dev.id)}
-                  className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center justify-between gap-3 interactive-card ${
-                    active
-                      ? 'bg-[#1B1B22] border border-[#EA580C]/35 text-white'
-                      : 'bg-[#0C0C10] border border-white/[0.04] text-zinc-400 hover:text-zinc-200 hover:bg-[#14141A]'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {dev.transport === 'Bluetooth' ? (
-                      <Bluetooth className="w-4 h-4 shrink-0 text-zinc-400" />
-                    ) : (
-                      <Speaker className="w-4 h-4 shrink-0 text-zinc-400" />
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium truncate">{dev.name}</p>
-                      <p className="text-[10px] font-mono tabular-nums text-zinc-500">
-                        {dev.transport}
-                        {typeof dev.batteryPercent === 'number' ? ` · ${dev.batteryPercent}%` : ''}
-                      </p>
+          {needsLabelPermission && host === resolvedRole && (
+            <div className="rounded-xl bg-[var(--bg-subtle)] p-3 flex items-center justify-between gap-3">
+              <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+                Allow browser audio access to display real speaker &amp; headset names.
+              </p>
+              <RustButton
+                variant="secondary"
+                size="sm"
+                onClick={() => void scanLocalBrowserDevices(true)}
+              >
+                Allow
+              </RustButton>
+            </div>
+          )}
+
+          {outputs.length === 0 ? (
+            <p className="text-xs text-[var(--text-muted)] py-3 text-center">
+              {host === resolvedRole
+                ? 'No audio outputs detected on this browser.'
+                : `Open Audio on your ${host === 'pc' ? 'PC' : 'Phone'} once to sync its real audio devices.`}
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {outputs.map((dev) => {
+                const active = dev.id === activeOut;
+                return (
+                  <button
+                    key={dev.id}
+                    type="button"
+                    onClick={() => session.selectAudioDevice(host, 'output', dev.id)}
+                    className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center justify-between gap-3 transition-colors ${
+                      active
+                        ? 'bg-white/[0.08] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {dev.transport === 'Bluetooth' ? (
+                        <Bluetooth className="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
+                      ) : (
+                        <Speaker className="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium truncate">{dev.name}</p>
+                        <p className="text-[10.5px] text-[var(--text-muted)]">{dev.transport}</p>
+                      </div>
                     </div>
-                  </div>
-                  <OrangeCheckCircle checked={active} size="sm" />
-                </button>
-              );
-            })}
-          </div>
+                    <OrangeCheckCircle checked={active} size="sm" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
 
-        {/* Inputs Bento Card */}
         <section className="surface-card rounded-2xl p-5 space-y-3">
-          <span className="text-xs font-semibold text-white block">Input Microphones</span>
-          <div className="space-y-2">
-            {inputs.map((dev) => {
-              const active = dev.id === activeIn;
-              return (
-                <button
-                  key={dev.id}
-                  type="button"
-                  onClick={() => session.selectAudioDevice(host, 'input', dev.id)}
-                  className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center justify-between gap-3 interactive-card ${
-                    active
-                      ? 'bg-[#1B1B22] border border-[#EA580C]/35 text-white'
-                      : 'bg-[#0C0C10] border border-white/[0.04] text-zinc-400 hover:text-zinc-200 hover:bg-[#14141A]'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Mic className="w-4 h-4 shrink-0 text-zinc-400" />
-                    <p className="text-xs font-medium truncate">{dev.name}</p>
-                  </div>
-                  <OrangeCheckCircle checked={active} size="sm" />
-                </button>
-              );
-            })}
-          </div>
+          <span className="text-xs font-semibold block">Input Microphones</span>
+          {inputs.length === 0 ? (
+            <p className="text-xs text-[var(--text-muted)] py-3 text-center">
+              {host === resolvedRole
+                ? 'No microphones detected yet.'
+                : `Open Audio on your ${host === 'pc' ? 'PC' : 'Phone'} to sync microphones.`}
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {inputs.map((dev) => {
+                const active = dev.id === activeIn;
+                return (
+                  <button
+                    key={dev.id}
+                    type="button"
+                    onClick={() => session.selectAudioDevice(host, 'input', dev.id)}
+                    className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center justify-between gap-3 transition-colors ${
+                      active
+                        ? 'bg-white/[0.08] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Mic className="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
+                      <p className="text-xs font-medium truncate">{dev.name}</p>
+                    </div>
+                    <OrangeCheckCircle checked={active} size="sm" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
       </div>
     </div>

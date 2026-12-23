@@ -15,7 +15,7 @@ import type { WorkspaceTabId } from '../types/rusty';
 import { MessagesChatIcon } from './CustomIcons';
 
 export type ToolCardId = Exclude<WorkspaceTabId, 'connect'>;
-export type ResizeEdge = 'right' | 'bottom' | 'corner';
+export type ResizeEdge = 'top' | 'right' | 'bottom' | 'left';
 
 export interface ToolCardSpec {
   id: ToolCardId;
@@ -222,66 +222,73 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
   const [imgFailed, setImgFailed] = useState(false);
   const showArtwork = Boolean(spec.artwork && !imgFailed);
 
-  // Subtle iOS/Android outer outline & edge pill lines — zero ugly orange "1x1" badges!
   const editOuterClass = editMode
     ? isDragging
-      ? 'scale-[1.03] shadow-[0_18px_38px_rgba(0,0,0,0.6)] z-30'
+      ? 'scale-[1.03] shadow-[0_22px_46px_rgba(0,0,0,0.68)] z-40'
       : isDropTarget
-        ? 'opacity-70 scale-[0.97]'
+        ? 'opacity-85 scale-[0.985]'
         : ''
     : '';
 
   const renderEditHandles = () => {
-    if (!editMode) return null;
-    const showHandles = isSelectedInEdit && Boolean(onStartResize);
+    if (!editMode || !isSelectedInEdit) return null;
+    const showHandles = Boolean(onStartResize);
     return (
       <>
-        {/* Clean restrained outer ring frame when held/selected in Edit Mode */}
+        {/* Inset inner selection outline ONLY on the currently selected card */}
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute -inset-[3px] rounded-[18px] transition-all duration-150 ${
-            isSelectedInEdit
-              ? 'ring-[1.5px] ring-white/55 shadow-[0_0_0_1px_rgba(0,0,0,0.25)]'
-              : 'ring-1 ring-white/18'
-          }`}
+          className="pointer-events-none absolute inset-[3px] rounded-[12.5px] ring-[1.5px] ring-white/80 shadow-[0_0_0_1px_rgba(0,0,0,0.28)] transition-all duration-150 z-20"
         />
 
         {showHandles && onStartResize && (
           <>
-            {/* Right-edge short vertical line handle */}
+            {/* Top-edge handle seated directly on the inset outline */}
             <div
               role="presentation"
               onPointerDown={(e) => {
                 e.stopPropagation();
-                onStartResize('right', e);
+                onStartResize('top', e);
               }}
-              className="absolute top-1/2 -right-[7px] -translate-y-1/2 z-30 w-5 h-12 flex items-center justify-center touch-none cursor-ew-resize"
+              className="absolute -top-[7px] left-1/2 -translate-x-1/2 z-30 h-6 w-14 flex items-center justify-center touch-none cursor-ns-resize"
             >
-              <span className="w-[3px] h-7 rounded-full bg-white/80 shadow-[0_1px_4px_rgba(0,0,0,0.65)]" />
+              <span className="h-[3.5px] w-7 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.75)] translate-y-[2.5px]" />
             </div>
 
-            {/* Bottom-edge short horizontal line handle */}
+            {/* Bottom-edge handle seated directly on the inset outline */}
             <div
               role="presentation"
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onStartResize('bottom', e);
               }}
-              className="absolute -bottom-[7px] left-1/2 -translate-x-1/2 z-30 h-5 w-12 flex items-center justify-center touch-none cursor-ns-resize"
+              className="absolute -bottom-[7px] left-1/2 -translate-x-1/2 z-30 h-6 w-14 flex items-center justify-center touch-none cursor-ns-resize"
             >
-              <span className="h-[3px] w-7 rounded-full bg-white/80 shadow-[0_1px_4px_rgba(0,0,0,0.65)]" />
+              <span className="h-[3.5px] w-7 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.75)] -translate-y-[2.5px]" />
             </div>
 
-            {/* Subtle bottom-right corner drag handle */}
+            {/* Left-edge handle seated directly on the inset outline */}
             <div
               role="presentation"
               onPointerDown={(e) => {
                 e.stopPropagation();
-                onStartResize('corner', e);
+                onStartResize('left', e);
               }}
-              className="absolute -bottom-[6px] -right-[6px] z-30 w-6 h-6 flex items-center justify-center touch-none cursor-nwse-resize"
+              className="absolute top-1/2 -left-[7px] -translate-y-1/2 z-30 w-6 h-14 flex items-center justify-center touch-none cursor-ew-resize"
             >
-              <span className="w-3.5 h-3.5 rounded-br-[6px] border-r-[2.5px] border-b-[2.5px] border-white/85" />
+              <span className="w-[3.5px] h-7 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.75)] translate-x-[2.5px]" />
+            </div>
+
+            {/* Right-edge handle seated directly on the inset outline */}
+            <div
+              role="presentation"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onStartResize('right', e);
+              }}
+              className="absolute top-1/2 -right-[7px] -translate-y-1/2 z-30 w-6 h-14 flex items-center justify-center touch-none cursor-ew-resize"
+            >
+              <span className="w-[3.5px] h-7 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.75)] -translate-x-[2.5px]" />
             </div>
           </>
         )}

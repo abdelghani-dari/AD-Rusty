@@ -5,6 +5,26 @@ export type AppThemeId = 'obsidian' | 'slate' | 'ember' | 'light';
 export type ChatThemeId = 'rust' | 'ocean' | 'graphite' | 'violet' | 'forest';
 export type ChatBubbleShapeId = 'tail' | 'pill' | 'soft' | 'sharp';
 export type HomeViewMode = 'bento' | 'grid' | 'list';
+export type CenterNavAction =
+  | 'home'
+  | 'touchpad'
+  | 'gallery'
+  | 'pip'
+  | 'audio'
+  | 'apps'
+  | 'processes'
+  | 'lock';
+
+export const CENTER_NAV_OPTIONS: { id: CenterNavAction; label: string }[] = [
+  { id: 'home', label: 'Home Hub' },
+  { id: 'touchpad', label: 'Touchpad' },
+  { id: 'gallery', label: 'Files & Gallery' },
+  { id: 'pip', label: 'Video PiP' },
+  { id: 'audio', label: 'Audio' },
+  { id: 'apps', label: 'Apps' },
+  { id: 'processes', label: 'Processes' },
+  { id: 'lock', label: 'Lock' },
+];
 
 /**
  * 12-column square-cell Bento tile dimensions (colSpan: 4..12, rowSpan: 3..9).
@@ -268,6 +288,7 @@ export const DEFAULT_BENTO_LAYOUT: BentoTileConfig[] = [
 ];
 
 const PREFS_STORAGE_KEY = 'ad_rusty_app_prefs_v3';
+const LEGACY_PREFS_KEYS = ['ad_rusty_app_prefs_v2', 'ad_rusty_app_prefs_v1'];
 
 interface StoredPrefs {
   appTheme: AppThemeId;
@@ -276,12 +297,14 @@ interface StoredPrefs {
   animateCards: boolean;
   animateTransitions: boolean;
   homeViewMode: HomeViewMode;
+  centerNavAction: CenterNavAction;
   bentoLayout: BentoTileConfig[];
 }
 
 const VALID_APP_THEMES: AppThemeId[] = ['obsidian', 'slate', 'ember', 'light'];
 const VALID_CHAT_THEMES: ChatThemeId[] = ['rust', 'forest', 'ocean', 'violet', 'graphite'];
 const VALID_BUBBLE_SHAPES: ChatBubbleShapeId[] = ['tail', 'soft', 'pill', 'sharp'];
+const VALID_CENTER_NAV = new Set<CenterNavAction>(CENTER_NAV_OPTIONS.map((o) => o.id));
 const VALID_TOOL_IDS = new Set<ToolCardId>(DEFAULT_BENTO_LAYOUT.map((t) => t.id));
 
 function clampSpan(val: number, min: number, max: number): number {
@@ -290,7 +313,16 @@ function clampSpan(val: number, min: number, max: number): number {
 
 function readStoredPrefs(): StoredPrefs {
   try {
-    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    let raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) {
+      for (const legacyKey of LEGACY_PREFS_KEYS) {
+        const candidate = localStorage.getItem(legacyKey);
+        if (candidate) {
+          raw = candidate;
+          break;
+        }
+      }
+    }
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<StoredPrefs>;
       const appTheme = VALID_APP_THEMES.includes(parsed.appTheme as AppThemeId)
@@ -304,6 +336,11 @@ function readStoredPrefs(): StoredPrefs {
         : 'tail';
       const homeViewMode: HomeViewMode =
         parsed.homeViewMode === 'grid' || parsed.homeViewMode === 'list' ? parsed.homeViewMode : 'bento';
+      const centerNavAction: CenterNavAction = VALID_CENTER_NAV.has(
+        parsed.centerNavAction as CenterNavAction
+      )
+        ? (parsed.centerNavAction as CenterNavAction)
+        : 'home';
 
       let bentoLayout = DEFAULT_BENTO_LAYOUT;
       if (Array.isArray(parsed.bentoLayout)) {
@@ -333,6 +370,7 @@ function readStoredPrefs(): StoredPrefs {
         animateTransitions:
           typeof parsed.animateTransitions === 'boolean' ? parsed.animateTransitions : true,
         homeViewMode,
+        centerNavAction,
         bentoLayout,
       };
     }
@@ -346,6 +384,7 @@ function readStoredPrefs(): StoredPrefs {
     animateCards: true,
     animateTransitions: true,
     homeViewMode: 'bento',
+    centerNavAction: 'home',
     bentoLayout: DEFAULT_BENTO_LAYOUT,
   };
 }
@@ -360,6 +399,7 @@ interface AppPreferencesContextValue extends StoredPrefs {
   setAnimateCards: (enabled: boolean) => void;
   setAnimateTransitions: (enabled: boolean) => void;
   setHomeViewMode: (mode: HomeViewMode) => void;
+  setCenterNavAction: (action: CenterNavAction) => void;
   reorderBentoCards: (fromId: ToolCardId, toId: ToolCardId) => void;
   resizeBentoCard: (id: ToolCardId, colSpan: number, rowSpan: number) => void;
   resetHomeLayout: () => void;
@@ -411,6 +451,10 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
 
   const setHomeViewMode = useCallback((homeViewMode: HomeViewMode) => {
     setPrefs((prev) => ({ ...prev, homeViewMode }));
+  }, []);
+
+  const setCenterNavAction = useCallback((centerNavAction: CenterNavAction) => {
+    setPrefs((prev) => ({ ...prev, centerNavAction }));
   }, []);
 
   const reorderBentoCards = useCallback((fromId: ToolCardId, toId: ToolCardId) => {
@@ -469,6 +513,7 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setAnimateCards,
       setAnimateTransitions,
       setHomeViewMode,
+      setCenterNavAction,
       reorderBentoCards,
       resizeBentoCard,
       resetHomeLayout,
@@ -484,6 +529,7 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setAnimateCards,
       setAnimateTransitions,
       setHomeViewMode,
+      setCenterNavAction,
       reorderBentoCards,
       resizeBentoCard,
       resetHomeLayout,
