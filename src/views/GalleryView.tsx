@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -13,8 +14,6 @@ import {
   Image as ImageIcon,
   Images,
   Laptop,
-  Loader2,
-  RefreshCw,
   Search,
   Smartphone,
   Unlink2,
@@ -26,6 +25,7 @@ import { GALLERY_FILTER_SENTINEL, useRemoteFiles } from '../hooks/useRemoteFiles
 import { useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { RustButton } from '../components/RustButton';
+import { ArcSpinner, RefreshArcIcon } from '../components/CustomIcons';
 import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
 
 interface GalleryViewProps {
@@ -79,9 +79,23 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
   const [viewFilter, setViewFilter] = useState<'all' | 'gallery'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [lightboxEntry, setLightboxEntry] = useState<RemoteFileEntry | null>(null);
+  const [savedPaths, setSavedPaths] = useState<Record<string, boolean>>({});
+  const [downloadingPaths, setDownloadingPaths] = useState<Record<string, boolean>>({});
 
   // Hardware Back button closes fullscreen media lightbox cleanly
   useBackHandler(Boolean(lightboxEntry), () => setLightboxEntry(null));
+
+  const triggerDownload = (entry: RemoteFileEntry) => {
+    setDownloadingPaths((prev) => ({ ...prev, [entry.path]: true }));
+    requestRemoteFile(entry, false, true);
+    window.setTimeout(() => {
+      setDownloadingPaths((prev) => ({ ...prev, [entry.path]: false }));
+      setSavedPaths((prev) => ({ ...prev, [entry.path]: true }));
+      window.setTimeout(() => {
+        setSavedPaths((prev) => ({ ...prev, [entry.path]: false }));
+      }, 1800);
+    }, fullCache[entry.path] ? 380 : 750);
+  };
 
   const visibleRemoteEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -239,7 +253,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
               aria-label="Refresh folder"
               className="w-9 h-9 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)]"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${remoteLoading ? 'animate-spin' : ''}`} />
+              <RefreshArcIcon size={14} spinning={remoteLoading} />
             </button>
           </div>
         )}
@@ -251,7 +265,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
           <div className="surface-card rounded-[22px] p-7 sm:p-10 flex flex-col items-center text-center gap-4">
             <div className="w-14 h-14 rounded-[18px] bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-primary)]">
               {remoteAccessStatus === 'requesting' ? (
-                <Loader2 className="w-6 h-6 animate-spin opacity-55" />
+                <ArcSpinner size={24} className="opacity-65" />
               ) : (
                 <FolderOpen className="w-6 h-6" />
               )}
@@ -281,9 +295,13 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 onClick={requestRemoteAccess}
                 disabled={remoteAccessStatus === 'requesting'}
               >
-                <FolderOpen className="w-4 h-4" />
+                {remoteAccessStatus === 'requesting' ? (
+                  <ArcSpinner size={15} />
+                ) : (
+                  <FolderOpen className="w-4 h-4" />
+                )}
                 {remoteAccessStatus === 'requesting'
-                  ? 'Request Sent...'
+                  ? 'Waiting'
                   : `Request ${peerLabel} Access`}
               </RustButton>
 
@@ -364,7 +382,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
 
             {remoteLoading ? (
               <div className="min-h-[34vh] flex items-center justify-center">
-                <Loader2 className="w-6 h-6 animate-spin opacity-45" />
+                <ArcSpinner size={24} className="opacity-50" />
               </div>
             ) : visibleRemoteEntries.length === 0 ? (
               <div className="min-h-[34vh] flex flex-col items-center justify-center gap-2 select-none">
@@ -412,7 +430,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
 
                       {isBusy && (
                         <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
-                          <Loader2 className="w-5 h-5 animate-spin text-white" />
+                          <ArcSpinner size={20} className="text-white" />
                         </div>
                       )}
 
@@ -479,13 +497,15 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                       {entry.kind === 'file' && (
                         <button
                           type="button"
-                          onClick={() => requestRemoteFile(entry, false, true)}
-                          disabled={isBusy}
+                          onClick={() => triggerDownload(entry)}
+                          disabled={isBusy || Boolean(downloadingPaths[entry.path])}
                           aria-label={`Download ${entry.name}`}
-                          className="w-9 h-9 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[#EA580C] text-[var(--text-primary)] hover:text-white flex items-center justify-center shrink-0 transition-colors"
+                          className="w-9 h-9 rounded-[10px] bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-colors"
                         >
-                          {isBusy ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
+                          {isBusy || downloadingPaths[entry.path] ? (
+                            <ArcSpinner size={15} />
+                          ) : savedPaths[entry.path] ? (
+                            <Check className="w-4 h-4 text-emerald-400" strokeWidth={2.5} />
                           ) : (
                             <Download className="w-4 h-4" />
                           )}
@@ -541,7 +561,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
         </div>
       )}
 
-      {/* Fullscreen Media Lightbox */}
+      {/* Fullscreen Media Lightbox — click anywhere on dark backdrop around photo/video to close */}
       {lightboxEntry && (
         <div
           className="fixed inset-0 z-[70] bg-black/95 flex flex-col justify-between p-4 sm:p-6 animate-backdrop"
@@ -560,11 +580,17 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => requestRemoteFile(lightboxEntry, false, true)}
-                className="h-9 px-3.5 rounded-[11px] bg-[#EA580C] hover:bg-[#F97316] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
+                onClick={() => triggerDownload(lightboxEntry)}
+                className="h-9 px-3.5 rounded-[11px] bg-white/12 hover:bg-white/20 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
               >
-                <Download className="w-3.5 h-3.5" />
-                Download
+                {downloadingPaths[lightboxEntry.path] || loadingFilePath === lightboxEntry.path ? (
+                  <ArcSpinner size={14} />
+                ) : savedPaths[lightboxEntry.path] ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2.6} />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>{savedPaths[lightboxEntry.path] ? 'Saved' : 'Download'}</span>
               </button>
               <button
                 type="button"
@@ -577,14 +603,14 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
             </div>
           </div>
 
-          <div
-            className="relative flex-1 flex items-center justify-center my-4 min-h-0"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="relative flex-1 flex items-center justify-center my-4 min-h-0">
             {mediaEntries.length > 1 && (
               <button
                 type="button"
-                onClick={() => stepLightbox(-1)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  stepLightbox(-1);
+                }}
                 aria-label="Previous"
                 className="absolute left-2 z-10 w-10 h-10 rounded-full bg-black/70 hover:bg-black text-white flex items-center justify-center transition-colors"
               >
@@ -599,31 +625,37 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                   controls
                   autoPlay
                   playsInline
+                  onClick={(e) => e.stopPropagation()}
                   className="max-h-[78vh] max-w-[90vw] rounded-xl bg-black"
                 />
               ) : (
-                <div className="flex flex-col items-center gap-3 text-zinc-300">
-                  <Loader2 className="w-7 h-7 animate-spin opacity-55" />
-                  <p className="text-xs">Loading video from {peerLabel}...</p>
+                <div className="flex flex-col items-center gap-3 text-zinc-300 pointer-events-none">
+                  <ArcSpinner size={28} className="opacity-65" />
+                  <p className="text-xs">Loading video from {peerLabel}</p>
                 </div>
               )
             ) : activeLightboxMedia || activeLightboxThumb ? (
-              <ZoomableMediaStage
-                src={activeLightboxMedia?.dataUrl || activeLightboxThumb || ''}
-                alt={lightboxEntry.name}
-                className="max-h-[78vh] max-w-[90vw] rounded-xl object-contain"
-              />
+              <div onClick={(e) => e.stopPropagation()} className="inline-flex items-center justify-center">
+                <ZoomableMediaStage
+                  src={activeLightboxMedia?.dataUrl || activeLightboxThumb || ''}
+                  alt={lightboxEntry.name}
+                  className="max-h-[78vh] max-w-[90vw] rounded-xl object-contain"
+                />
+              </div>
             ) : (
-              <div className="flex flex-col items-center gap-3 text-zinc-300">
-                <Loader2 className="w-7 h-7 animate-spin opacity-55" />
-                <p className="text-xs">Loading photo from {peerLabel}...</p>
+              <div className="flex flex-col items-center gap-3 text-zinc-300 pointer-events-none">
+                <ArcSpinner size={28} className="opacity-65" />
+                <p className="text-xs">Loading photo from {peerLabel}</p>
               </div>
             )}
 
             {mediaEntries.length > 1 && (
               <button
                 type="button"
-                onClick={() => stepLightbox(1)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  stepLightbox(1);
+                }}
                 aria-label="Next"
                 className="absolute right-2 z-10 w-10 h-10 rounded-full bg-black/70 hover:bg-black text-white flex items-center justify-center transition-colors"
               >

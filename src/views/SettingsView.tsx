@@ -14,7 +14,6 @@ import {
   Mic,
   Palette,
   Power,
-  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Smartphone,
@@ -32,6 +31,7 @@ import {
 import { useAppPermissions, type PermissionKey } from '../lib/nativePermissions';
 import { useAppUpdater } from '../lib/appVersion';
 import { RustButton } from '../components/RustButton';
+import { RefreshArcIcon } from '../components/CustomIcons';
 
 interface SettingsViewProps {
   session: RustySessionApi;
@@ -176,6 +176,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showPin, setShowPin] = useState(true);
   const [pinDraft, setPinDraft] = useState('');
   const [copiedPin, setCopiedPin] = useState(false);
+  const [pinSpinning, setPinSpinning] = useState(false);
+  const [appsSpinning, setAppsSpinning] = useState(false);
   const [nameDraft, setNameDraft] = useState(session.deviceName);
   const [githubRepo, setGithubRepo] = useState<string>(() => {
     try {
@@ -252,6 +254,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleRandomizePin = () => {
+    setPinSpinning(true);
+    window.setTimeout(() => setPinSpinning(false), 600);
     const arr = new Uint32Array(1);
     crypto.getRandomValues(arr);
     const nextPin = String(100000 + (arr[0] % 900000));
@@ -630,7 +634,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     aria-label="Generate random 6-digit PIN"
                     className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)]"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
+                    <RefreshArcIcon size={14} spinning={pinSpinning} />
                   </button>
                 </div>
               </div>
@@ -864,10 +868,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 }
                 onClick={() => void updater.checkForUpdates(effectiveRepo)}
               >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${updater.phase === 'checking' ? 'animate-spin' : ''}`}
-                />
-                {updater.phase === 'checking' ? 'Checking' : 'Check'}
+                <RefreshArcIcon size={14} spinning={updater.phase === 'checking'} />
+                <span>Check</span>
               </RustButton>
             </div>
 
@@ -971,11 +973,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     variant="secondary"
                     size="sm"
                     onClick={() => {
+                      setAppsSpinning(true);
+                      window.setTimeout(() => setAppsSpinning(false), 850);
                       session.refreshNativeApps();
-                      session.pushToast('Rescanning Windows installed apps...', undefined, 'neutral');
+                      session.pushToast('Rescanning Windows installed apps', undefined, 'neutral');
                     }}
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
+                    <RefreshArcIcon size={14} spinning={appsSpinning} />
                     Rescan Installed Apps
                   </RustButton>
                 ) : (

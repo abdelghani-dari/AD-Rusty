@@ -1,6 +1,42 @@
 import type { PeerRole } from '../types/rusty';
 
 const DEVICE_NAME_STORAGE_KEY = 'ad_rusty_custom_device_name_v1';
+const DEVICE_UID_STORAGE_KEY = 'ad_rusty_device_uid_v1';
+
+export function getStableDeviceUid(): string {
+  try {
+    const existing = (localStorage.getItem(DEVICE_UID_STORAGE_KEY) || '').trim();
+    if (/^[a-f0-9]{24,48}$/i.test(existing)) {
+      return existing.toLowerCase();
+    }
+  } catch {
+    // Ignore storage read failure
+  }
+  let generated = '';
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      generated = Array.from(bytes)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fallback below
+  }
+  if (!generated) {
+    generated = `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}`
+      .replace(/[^a-f0-9]/gi, '')
+      .slice(0, 32)
+      .padEnd(32, '0');
+  }
+  try {
+    localStorage.setItem(DEVICE_UID_STORAGE_KEY, generated);
+  } catch {
+    // Ignore quota failure
+  }
+  return generated;
+}
 
 const MODEL_BRAND_MAP: Array<[RegExp, string]> = [
   [/^SM-S928/i, 'Samsung Galaxy S24 Ultra'],

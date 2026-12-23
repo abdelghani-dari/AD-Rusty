@@ -22,6 +22,7 @@ import type { RustySessionApi } from '../hooks/useRustySession';
 import type { PeerRole } from '../types/rusty';
 import { useMirrorStream } from '../hooks/useMirrorStream';
 import { RustButton } from '../components/RustButton';
+import { VerticalControlPill } from '../components/VerticalControlPill';
 import { useBackHandler } from '../hooks/useBackStack';
 
 interface PhoneMirrorViewProps {
@@ -57,9 +58,11 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
   const [floating, setFloating] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
+  const [volumeOpen, setVolumeOpen] = useState(false);
   const [floatPos, setFloatPos] = useState({ x: 40, y: 84 });
 
   const mainVideoElRef = useRef<HTMLVideoElement | null>(null);
+  const volumePopoverRef = useRef<HTMLDivElement | null>(null);
   const dragOriginRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const lastTapRef = useRef<{ ts: number; x: number; y: number }>({ ts: 0, x: 0, y: 0 });
   const touchScrollRef = useRef<number | null>(null);
@@ -78,6 +81,17 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
   }, []);
 
   useBackHandler(isFullscreen, exitFullscreenMode);
+
+  useEffect(() => {
+    if (!volumeOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (volumePopoverRef.current && !volumePopoverRef.current.contains(e.target as Node)) {
+        setVolumeOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [volumeOpen]);
 
   useEffect(() => {
     if (!isFullscreen) return;
@@ -100,7 +114,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     }
   };
 
-  // Compute exact normalized video-frame coordinates respecting contain letterboxing & rotation
   const computeNormalizedCoords = (
     clientX: number,
     clientY: number,
@@ -132,7 +145,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>, inFullscreen = false) => {
     if (!active) return;
 
-    // On mobile viewing PC with interactive control OFF, tap toggles fullscreen HUD cleanly
     if (selfRole === 'mobile' && !interactiveControl) {
       if (inFullscreen) setHudVisible((v) => !v);
       return;
@@ -229,12 +241,12 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
   };
 
   const isSideways = rotation === 90 || rotation === 270;
-  // Android Back/Home/Recents only make sense on PC when viewing/controlling Phone!
   const showAndroidNavControls = selfRole === 'pc' && receiving;
+  const volumePct = Math.round(volume * 100);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-4">
-      {/* Main Interactive Mirror Stage */}
+    <div className="max-w-4xl mx-auto space-y-4 select-none">
+      {/* Main Interactive Mirror Stage (video wrapper is absolute inset-0 so idle state is ALWAYS dead-center) */}
       <div
         onClick={(e) => handleStageClick(e, false)}
         onContextMenu={handleStageContextMenu}
@@ -242,14 +254,14 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
         onTouchStart={handleStageTouchStart}
         onTouchMove={handleStageTouchMove}
         onTouchEnd={handleStageTouchEnd}
-        className="relative w-full aspect-video rounded-[18px] surface-card overflow-hidden flex items-center justify-center cursor-pointer bg-black touch-none"
+        className="relative w-full min-h-[260px] sm:aspect-video rounded-[20px] surface-card overflow-hidden flex items-center justify-center cursor-pointer bg-[#0B0C10] touch-none"
       >
         <div
           style={{
             transform: `rotate(${rotation}deg)`,
             transition: 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1)',
           }}
-          className="w-full h-full flex items-center justify-center"
+          className="absolute inset-0 flex items-center justify-center"
         >
           <video
             ref={(el) => {
@@ -265,14 +277,14 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           />
         </div>
 
-        {/* Live Status + Quick Fullscreen/Rotate Overlays */}
+        {/* Live Status + Neutral Quick Overlays */}
         {active && (
           <div
             onClick={(e) => e.stopPropagation()}
             className="absolute top-3 inset-x-3 z-20 flex items-center justify-between gap-2 pointer-events-none"
           >
             <span className="h-8 px-2.5 rounded-xl bg-black/65 backdrop-blur-md text-white text-[11px] font-medium flex items-center gap-1.5 pointer-events-auto">
-              <span className="w-2 h-2 rounded-full bg-[#EA580C] animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
               {streaming ? 'Sharing Screen' : selfRole === 'mobile' ? 'PC Screen Live' : 'Phone Live'}
             </span>
 
@@ -291,7 +303,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 type="button"
                 onClick={() => void enterFullscreenMode()}
                 aria-label="Enter fullscreen"
-                className="w-9 h-9 rounded-xl bg-[#EA580C] hover:bg-[#FF7A33] text-white flex items-center justify-center shadow-lg transition-colors"
+                className="w-9 h-9 rounded-xl bg-black/65 hover:bg-black/85 backdrop-blur-md text-white flex items-center justify-center transition-colors"
               >
                 <Maximize2 className="w-4 h-4" />
               </button>
@@ -299,33 +311,34 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           </div>
         )}
 
+        {/* Perfectly Centered Empty State (ONLY colored primary CTA on the entire screen) */}
         {!active && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex flex-col items-center gap-4 px-6 text-center"
+            className="relative z-10 w-full flex flex-col items-center justify-center gap-4 px-6 py-8 text-center"
           >
             <Radio className="w-8 h-8 text-zinc-400" strokeWidth={1.6} />
             <div className="space-y-1 max-w-sm">
-              <p className="text-sm font-medium text-zinc-200">
+              <p className="text-sm font-semibold text-zinc-100">
                 {selfRole === 'mobile'
                   ? 'Watch & Control Your PC Screen'
-                  : 'Share PC Screen or Control Your Phone'}
+                  : 'Share PC Screen or Control Phone'}
               </p>
               <p className="text-xs text-zinc-400">
                 {selfRole === 'mobile'
-                  ? 'Start sharing from your PC — stream stays live while you switch tabs'
-                  : 'Cast your PC screen with audio to your phone, or open native scrcpy control'}
+                  ? 'Start sharing from PC or cast your phone over local Wi-Fi'
+                  : 'Cast your screen with audio over local Wi-Fi'}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               <RustButton variant="primary" size="md" onClick={() => void startScreenShare()}>
                 <Radio className="w-4 h-4" />
-                {selfRole === 'mobile' ? 'Share Phone Screen' : 'Share PC Screen'}
+                Start Live Share
               </RustButton>
               {selfRole === 'pc' && (
                 <RustButton variant="secondary" size="md" onClick={session.triggerNativeScrcpy}>
                   <Terminal className="w-4 h-4" />
-                  Control Phone (scrcpy)
+                  Native scrcpy
                 </RustButton>
               )}
             </div>
@@ -335,27 +348,24 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
         {tapDot && (
           <span
             style={{ left: `${tapDot.x}%`, top: `${tapDot.y}%` }}
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full border-2 border-[#EA580C] bg-[#EA580C]/20"
+            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full border-2 border-[#EA580C] bg-[#EA580C]/20"
           />
         )}
       </div>
 
-      {/* Role-Smart Controls Bar (No useless Back/Home/Recents when viewing PC on Mobile!) */}
-      <div className="surface-card rounded-[16px] p-3 flex flex-wrap items-center justify-between gap-3">
-        {/* Left: Interactive Control Toggle (Mobile viewing PC) OR Android Nav (PC viewing Phone) */}
+      {/* Role-Smart Neutral Controls Bar with Apple Control Center–style Vertical Volume Pill Popover */}
+      <div className="surface-card rounded-[16px] p-3 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2 flex-wrap">
           {selfRole === 'mobile' && (
             <button
               type="button"
               onClick={() => setInteractiveControl((v) => !v)}
-              className={`h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                interactiveControl
-                  ? 'bg-[#EA580C] text-white'
-                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+              className={`h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors bg-[var(--bg-subtle)] ${
+                interactiveControl ? 'text-[#EA580C]' : 'text-[var(--text-secondary)]'
               }`}
             >
               <MousePointerClick className="w-3.5 h-3.5" />
-              {interactiveControl ? 'Touch Control On' : 'View Only'}
+              {interactiveControl ? 'Touch Control' : 'View Only'}
             </button>
           )}
 
@@ -373,35 +383,50 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             </div>
           )}
 
-          {/* Real Stream Volume Slider + Mute */}
+          {/* Apple-Style Vertical OS Volume Pill Trigger + Popover */}
           {!streaming && (
-            <div className="flex items-center gap-2 bg-[var(--bg-subtle)] rounded-xl px-2.5 h-9">
-              <button
-                type="button"
-                onClick={() => setMuted((m) => !m)}
-                aria-label={muted ? 'Unmute stream' : 'Mute stream'}
-                className="text-[var(--text-primary)] hover:text-[#EA580C] transition-colors"
-              >
-                {muted || volume === 0 ? (
-                  <VolumeX className="w-4 h-4" />
-                ) : (
-                  <Volume2 className="w-4 h-4" />
-                )}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={muted ? 0 : Math.round(volume * 100)}
-                onChange={(e) => setVolume(Number(e.target.value) / 100)}
+            <div ref={volumePopoverRef} className="relative">
+              <RustButton
+                variant="secondary"
+                size="sm"
+                onClick={() => setVolumeOpen((v) => !v)}
                 aria-label="Stream volume"
-                className="w-20 sm:w-24 accent-[#EA580C] h-1.5 cursor-pointer"
-              />
+              >
+                {muted || volumePct === 0 ? (
+                  <VolumeX className="w-3.5 h-3.5 text-[#EA580C]" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" />
+                )}
+                <span className="tabular-nums">{muted ? 'Muted' : `${volumePct}%`}</span>
+              </RustButton>
+
+              {volumeOpen && (
+                <div className="absolute bottom-12 left-0 z-40 p-2 rounded-[22px] surface-elevated shadow-2xl border border-[var(--border-subtle)] animate-backdrop">
+                  <VerticalControlPill
+                    value={volumePct}
+                    muted={muted}
+                    onChange={(val) => {
+                      if (muted && val > 0) setMuted(false);
+                      setVolume(val / 100);
+                    }}
+                    onIconClick={() => setMuted((m) => !m)}
+                    icon={
+                      muted || volumePct === 0 ? (
+                        <VolumeX className="w-[18px] h-[18px]" strokeWidth={2} />
+                      ) : (
+                        <Volume2 className="w-[18px] h-[18px]" strokeWidth={2} />
+                      )
+                    }
+                    label="Stream Volume"
+                    heightClass="h-44"
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        {/* Right: Rotate, Fit/Fill, Fullscreen, Float (PC), Stop */}
+        {/* Right: Neutral Secondary Controls (Zero extra orange buttons!) */}
         <div className="flex flex-wrap items-center gap-2">
           <RustButton variant="secondary" size="sm" onClick={() => rotateScreen(false)}>
             <RotateCw className="w-3.5 h-3.5" />
@@ -417,7 +442,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             {fillMode === 'contain' ? 'Fill' : 'Fit'}
           </RustButton>
 
-          <RustButton variant="primary" size="sm" onClick={() => void enterFullscreenMode()}>
+          <RustButton variant="secondary" size="sm" onClick={() => void enterFullscreenMode()}>
             <Maximize2 className="w-3.5 h-3.5" />
             Fullscreen
           </RustButton>
@@ -471,7 +496,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
               {!active && (
                 <div className="flex flex-col items-center gap-3 text-center px-6">
                   <Radio className="w-9 h-9 text-zinc-500" />
-                  <p className="text-sm text-zinc-400">Waiting for live screen stream...</p>
+                  <p className="text-sm text-zinc-400">Waiting for live screen stream</p>
                   <RustButton
                     variant="primary"
                     size="md"
@@ -480,7 +505,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                       void startScreenShare();
                     }}
                   >
-                    Start Share
+                    Start Live Share
                   </RustButton>
                 </div>
               )}
@@ -514,10 +539,8 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 <button
                   type="button"
                   onClick={() => setInteractiveControl((v) => !v)}
-                  className={`h-10 px-3 rounded-full backdrop-blur-md text-xs font-semibold flex items-center gap-1.5 ${
-                    interactiveControl
-                      ? 'bg-[#EA580C] text-white'
-                      : 'bg-white/15 hover:bg-white/25 text-white'
+                  className={`h-10 px-3 rounded-full backdrop-blur-md text-xs font-semibold flex items-center gap-1.5 bg-white/15 hover:bg-white/25 ${
+                    interactiveControl ? 'text-[#FF853D]' : 'text-white'
                   }`}
                 >
                   <MousePointerClick className="w-4 h-4" />
@@ -548,7 +571,9 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 type="button"
                 onClick={() => setMuted((m) => !m)}
                 aria-label={muted ? 'Unmute' : 'Mute'}
-                className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white flex items-center justify-center"
+                className={`w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md flex items-center justify-center ${
+                  muted ? 'text-[#FF853D]' : 'text-white'
+                }`}
               >
                 {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
               </button>
@@ -570,7 +595,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             </div>
           </div>
 
-          {/* Floating HUD Reveal Button when Interactive Control is On and HUD is hidden */}
           {!hudVisible && (
             <button
               type="button"
@@ -582,7 +606,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             </button>
           )}
 
-          {/* Bottom Floating Android Nav Pill — ONLY on Desktop viewing Phone */}
           {showAndroidNavControls && (
             <div
               className={`fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[85] px-2.5 py-1.5 rounded-full bg-black/70 backdrop-blur-xl ring-1 ring-white/15 flex items-center gap-2 transition-opacity duration-200 ${
@@ -677,7 +700,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             {!active && (
               <div className="px-5 text-center space-y-3">
                 <RustButton variant="primary" size="sm" onClick={() => void startScreenShare()}>
-                  Start Share
+                  Start Live Share
                 </RustButton>
               </div>
             )}

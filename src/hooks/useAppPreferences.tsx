@@ -393,18 +393,48 @@ export function resolveWidgetLayout(
     resolved.push(cur);
   }
 
-  // Gentle vertical gravity compaction for non-pinned tiles so shrinking/moving leaves no ugly gaps
-  const compactOrder = resolved
-    .filter((t) => t.id !== pinnedId)
-    .sort((a, b) => a.row - b.row || a.col - b.col);
+  // Iterative upward + leftward gravity compaction so no card floats with empty space above or to its left
+  for (let pass = 0; pass < 4; pass++) {
+    let movedAny = false;
+    const compactOrder = resolved
+      .filter((t) => t.id !== pinnedId)
+      .sort((a, b) => a.row - b.row || a.col - b.col);
 
-  for (const tile of compactOrder) {
-    while (tile.row > 0) {
-      const test = { ...tile, row: tile.row - 1 };
-      const collides = resolved.some((other) => other.id !== tile.id && rectsOverlap(test, other));
-      if (collides) break;
-      tile.row -= 1;
+    for (const tile of compactOrder) {
+      // Pull upward as far as unobstructed
+      while (tile.row > 0) {
+        const testUp = { ...tile, row: tile.row - 1 };
+        const collidesUp = resolved.some(
+          (other) => other.id !== tile.id && rectsOverlap(testUp, other)
+        );
+        if (collidesUp) break;
+        tile.row -= 1;
+        movedAny = true;
+      }
+
+      // Slide leftward if unobstructed space exists on the same row
+      while (tile.col > 0) {
+        const testLeft = { ...tile, col: tile.col - 1 };
+        const collidesLeft = resolved.some(
+          (other) => other.id !== tile.id && rectsOverlap(testLeft, other)
+        );
+        if (collidesLeft) break;
+        tile.col -= 1;
+        movedAny = true;
+      }
+
+      // Check upward once more after sliding left in case an upper-left slot opened
+      while (tile.row > 0) {
+        const testUpAgain = { ...tile, row: tile.row - 1 };
+        const collidesUpAgain = resolved.some(
+          (other) => other.id !== tile.id && rectsOverlap(testUpAgain, other)
+        );
+        if (collidesUpAgain) break;
+        tile.row -= 1;
+        movedAny = true;
+      }
     }
+    if (!movedAny) break;
   }
 
   // Return sorted visually (top-to-bottom, left-to-right) so Grid & List views mirror Bento order
@@ -547,6 +577,7 @@ interface AppPreferencesContextValue extends StoredPrefs {
     colSpan: number,
     rowSpan: number
   ) => void;
+  compactBentoLayout: () => void;
   resetHomeLayout: () => void;
 }
 
@@ -721,6 +752,13 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
     });
   }, []);
 
+  const compactBentoLayout = useCallback(() => {
+    setPrefs((prev) => ({
+      ...prev,
+      bentoLayout: resolveWidgetLayout(prev.bentoLayout),
+    }));
+  }, []);
+
   const resetHomeLayout = useCallback(() => {
     setPrefs((prev) => ({ ...prev, bentoLayout: DEFAULT_BENTO_LAYOUT }));
   }, []);
@@ -759,6 +797,7 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       moveBentoTileTo,
       resizeBentoCard,
       resizeBentoTile,
+      compactBentoLayout,
       resetHomeLayout,
     }),
     [
@@ -778,6 +817,7 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       moveBentoTileTo,
       resizeBentoCard,
       resizeBentoTile,
+      compactBentoLayout,
       resetHomeLayout,
     ]
   );

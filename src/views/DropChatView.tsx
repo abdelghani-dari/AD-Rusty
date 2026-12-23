@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   ArrowLeft,
   Camera,
+  Check,
   CheckSquare,
   ChevronDown,
   ChevronUp,
@@ -40,6 +41,7 @@ import type {
 } from '../types/rusty';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import {
+  ArcSpinner,
   DoubleCheckIcon,
   MessagesChatIcon,
   OrangeCheckCircle,
@@ -59,6 +61,124 @@ const LOAD_MORE_STEP = 50;
 const SWIPE_DEADZONE_PX = 14;
 const SWIPE_TRIGGER_PX = 54;
 const SWIPE_MAX_PX = 72;
+
+const SwipeableStarredRow: React.FC<{
+  message: ChatMessage;
+  timeLabel: string;
+  onJump: () => void;
+  onRemove: () => void;
+}> = ({ message, timeLabel, onJump, onRemove }) => {
+  const [offsetX, setOffsetX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const startXRef = useRef<number | null>(null);
+  const startYRef = useRef<number | null>(null);
+  const lockedAxisRef = useRef<'x' | 'y' | null>(null);
+  const movedRef = useRef(false);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    startXRef.current = e.clientX;
+    startYRef.current = e.clientY;
+    lockedAxisRef.current = null;
+    movedRef.current = false;
+    setDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (startXRef.current === null || startYRef.current === null) return;
+    const dx = e.clientX - startXRef.current;
+    const dy = e.clientY - startYRef.current;
+    if (!lockedAxisRef.current) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      lockedAxisRef.current = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+    }
+    if (lockedAxisRef.current !== 'x') return;
+    movedRef.current = true;
+    const clamped = Math.max(-116, Math.min(116, dx));
+    setOffsetX(clamped);
+  };
+
+  const handlePointerEnd = () => {
+    if (startXRef.current === null) return;
+    const finalX = offsetX;
+    startXRef.current = null;
+    startYRef.current = null;
+    lockedAxisRef.current = null;
+    setDragging(false);
+
+    if (Math.abs(finalX) >= 72) {
+      if (navigator.vibrate) navigator.vibrate(10);
+      setOffsetX(finalX > 0 ? 320 : -320);
+      window.setTimeout(onRemove, 150);
+    } else {
+      setOffsetX(0);
+    }
+  };
+
+  const revealSide = offsetX < -8 ? 'right' : offsetX > 8 ? 'left' : null;
+  const readyToDelete = Math.abs(offsetX) >= 72;
+
+  return (
+    <div
+      data-no-sheet-drag="true"
+      className="relative rounded-[14px] overflow-hidden select-none touch-pan-y"
+    >
+      {/* Revealed opposite-side red delete track */}
+      <div
+        aria-hidden="true"
+        className={`absolute inset-0 flex items-center px-4 transition-colors ${
+          readyToDelete ? 'bg-[#DC2626]' : 'bg-[#DC2626]/80'
+        } ${revealSide === 'left' ? 'justify-start' : 'justify-end'}`}
+      >
+        <Trash2
+          className={`w-4 h-4 text-white transition-transform ${
+            readyToDelete ? 'scale-115' : 'scale-95 opacity-85'
+          }`}
+        />
+      </div>
+
+      {/* Foreground draggable starred row */}
+      <div
+        role="button"
+        tabIndex={0}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+        onClick={() => {
+          if (movedRef.current) {
+            movedRef.current = false;
+            return;
+          }
+          onJump();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') onJump();
+        }}
+        style={{
+          transform: `translate3d(${offsetX}px, 0, 0)`,
+          transition: dragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+        className="relative z-10 w-full p-3 rounded-[14px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] transition-colors cursor-pointer"
+      >
+        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+          <span className="font-semibold text-[var(--text-secondary)] truncate">
+            {message.senderName}
+          </span>
+          <span className="tabular-nums shrink-0">{timeLabel}</span>
+        </div>
+        <p className="text-[13.5px] text-[var(--text-primary)] mt-1 line-clamp-2 break-words">
+          {message.text || message.attachment?.name || 'Media attachment'}
+        </p>
+      </div>
+    </div>
+  );
+};
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -694,6 +814,23 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     } else {
       setContextMsg(m);
     }
+  };
+
+  const [lightboxDownloadState, setLightboxDownloadState] = useState<'idle' | 'saving' | 'saved'>(
+    'idle'
+  );
+
+  const handleLightboxDownload = () => {
+    if (!lightboxMedia || lightboxDownloadState === 'saving') return;
+    setLightboxDownloadState('saving');
+    const a = document.createElement('a');
+    a.href = lightboxMedia.url;
+    a.download = lightboxMedia.name;
+    a.click();
+    window.setTimeout(() => {
+      setLightboxDownloadState('saved');
+      window.setTimeout(() => setLightboxDownloadState('idle'), 1800);
+    }, 450);
   };
 
   const jumpToStarredMessage = (id: string) => {
@@ -1684,14 +1821,14 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         )}
       </ActionSheet>
 
-      {/* Starred / Favorite Messages Sheet */}
+      {/* Starred / Favorite Messages Sheet — Tap to jump, swipe left/right to unstar */}
       <ActionSheet
         open={favoritesOpen}
         onClose={() => setFavoritesOpen(false)}
         title="Starred Messages"
         subtitle={
           starredMessages.length > 0
-            ? `${starredMessages.length} saved · Double-tap any message to star`
+            ? `${starredMessages.length} saved · Tap to jump · Swipe to remove`
             : 'Double-tap or double-click any message to save it here'
         }
         showHeader
@@ -1709,40 +1846,13 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         ) : (
           <div className="space-y-2">
             {starredMessages.map((m) => (
-              <div
+              <SwipeableStarredRow
                 key={m.id}
-                onClick={() => jumpToStarredMessage(m.id)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') jumpToStarredMessage(m.id);
-                }}
-                className="w-full p-3 rounded-[14px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] transition-colors flex items-start justify-between gap-3 cursor-pointer"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
-                    <span className="font-semibold text-[var(--text-secondary)] truncate">
-                      {m.senderName}
-                    </span>
-                    <span>·</span>
-                    <span className="tabular-nums shrink-0">{formatTime24(m.createdAt)}</span>
-                  </div>
-                  <p className="text-[13.5px] text-[var(--text-primary)] mt-1 line-clamp-2 break-words">
-                    {m.text || m.attachment?.name || 'Media attachment'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleToggleStar(m);
-                  }}
-                  aria-label="Unstar message"
-                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-icon-well)] text-[#EA580C] flex items-center justify-center shrink-0"
-                >
-                  <Star className="w-4 h-4 fill-current" />
-                </button>
-              </div>
+                message={m}
+                timeLabel={formatTime24(m.createdAt)}
+                onJump={() => jumpToStarredMessage(m.id)}
+                onRemove={() => handleToggleStar(m)}
+              />
             ))}
           </div>
         )}
@@ -1943,7 +2053,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* Fullscreen Media Lightbox with Pinch-to-Zoom */}
+      {/* Fullscreen Media Lightbox — click anywhere on dark backdrop around photo/video to close */}
       {lightboxMedia && (
         <div
           className="fixed inset-0 z-50 bg-black/96 flex flex-col justify-between p-4 sm:p-6 animate-backdrop"
@@ -1955,14 +2065,20 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           >
             <span className="text-xs font-medium text-zinc-200 truncate">{lightboxMedia.name}</span>
             <div className="flex items-center gap-2 shrink-0">
-              <a
-                href={lightboxMedia.url}
-                download={lightboxMedia.name}
-                className="btn-primary-rust h-9 px-3.5 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5"
+              <button
+                type="button"
+                onClick={handleLightboxDownload}
+                className="h-9 px-3.5 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
               >
-                <Download className="w-3.5 h-3.5" />
-                Download
-              </a>
+                {lightboxDownloadState === 'saving' ? (
+                  <ArcSpinner size={14} />
+                ) : lightboxDownloadState === 'saved' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2.6} />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>{lightboxDownloadState === 'saved' ? 'Saved' : 'Download'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setLightboxMedia(null)}
@@ -1974,24 +2090,24 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
             </div>
           </div>
 
-          <div
-            className="flex-1 flex items-center justify-center my-4 min-h-0"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="flex-1 flex items-center justify-center my-4 min-h-0">
             {lightboxMedia.isVideo ? (
               <video
                 src={lightboxMedia.url}
                 controls
                 autoPlay
                 playsInline
+                onClick={(e) => e.stopPropagation()}
                 className="max-h-[82vh] max-w-[92vw] rounded-xl"
               />
             ) : (
-              <ZoomableMediaStage
-                src={lightboxMedia.url}
-                alt={lightboxMedia.name}
-                className="max-h-[82vh] max-w-[92vw] rounded-xl object-contain"
-              />
+              <div onClick={(e) => e.stopPropagation()} className="inline-flex items-center justify-center">
+                <ZoomableMediaStage
+                  src={lightboxMedia.url}
+                  alt={lightboxMedia.name}
+                  className="max-h-[82vh] max-w-[92vw] rounded-xl object-contain"
+                />
+              </div>
             )}
           </div>
         </div>

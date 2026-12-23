@@ -156,32 +156,20 @@ export const ORDERED_TOOL_IDS: ToolCardId[] = [
 ];
 
 /**
- * Ambient low-opacity radial glow backdrop rendered behind glassmorphism surfaces.
+ * Ultra-subtle architectural micro-dot texture replacing heavy radial AI glow blobs.
  */
 export const AmbientGlowBackdrop: React.FC = () => (
   <div
-    className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+    className="pointer-events-none fixed inset-0 z-0 overflow-hidden subtle-canvas-texture"
     aria-hidden="true"
-  >
-    <div
-      className="absolute -top-24 -left-20 w-[300px] h-[300px] md:w-[500px] md:h-[500px] rounded-full blur-[120px] opacity-[0.12]"
-      style={{ background: 'radial-gradient(circle, #EA580C 0%, transparent 72%)' }}
-    />
-    <div
-      className="absolute top-[28%] -right-24 w-[280px] h-[280px] md:w-[460px] md:h-[460px] rounded-full blur-[125px] opacity-[0.11]"
-      style={{ background: 'radial-gradient(circle, #4F46E5 0%, transparent 72%)' }}
-    />
-    <div
-      className="absolute -bottom-24 left-[12%] w-[260px] h-[260px] md:w-[420px] md:h-[420px] rounded-full blur-[120px] opacity-[0.09]"
-      style={{ background: 'radial-gradient(circle, #0D9488 0%, transparent 72%)' }}
-    />
-  </div>
+  />
 );
 
 interface GlassToolCardProps {
   toolId: ToolCardId;
   variant: 'tall' | 'compact' | 'wide' | 'grid' | 'list';
   onClick: () => void;
+  onContextMenu?: (e: React.MouseEvent<HTMLDivElement>) => void;
   className?: string;
   badgeCount?: number;
   showBadgeDot?: boolean;
@@ -220,6 +208,7 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
   toolId,
   variant,
   onClick,
+  onContextMenu,
   className = '',
   badgeCount,
   showBadgeDot,
@@ -544,7 +533,10 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
   })();
 
   return (
-    <div className={`relative w-full h-full transition-transform duration-150 ${editOuterClass} ${className}`}>
+    <div
+      onContextMenu={onContextMenu}
+      className={`relative w-full h-full transition-transform duration-150 ${editOuterClass} ${className}`}
+    >
       {innerCard}
       {renderEditHandles()}
     </div>

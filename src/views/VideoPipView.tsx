@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Loader2,
   Maximize2,
   Minimize2,
   PictureInPicture2,
@@ -16,6 +15,7 @@ import type { RustySessionApi } from '../hooks/useRustySession';
 import { useBackHandler } from '../hooks/useBackStack';
 import type { PeerRole } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
+import { ArcSpinner } from '../components/CustomIcons';
 
 interface VideoPipViewProps {
   session: RustySessionApi;
@@ -49,7 +49,6 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  // Hardware Back exits fullscreen player cleanly before navigating back
   useBackHandler(isFullscreen, () => {
     setIsFullscreen(false);
     setRotated(false);
@@ -206,17 +205,17 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
   const hasVideo = streaming || receiving || Boolean(localVideoUrl);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-4">
+    <div className="max-w-4xl mx-auto space-y-4 select-none">
       {selfRole === 'pc' && incomingPhoneRequest && !streaming && (
         <div className="surface-card rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-xl bg-[#EA580C]/16 text-[#EA580C] flex items-center justify-center shrink-0">
+            <span className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] text-[#EA580C] flex items-center justify-center shrink-0">
               <Tv className="w-4.5 h-4.5" />
             </span>
             <div className="min-w-0">
-              <p className="text-xs font-semibold">Phone requested PC Video PiP</p>
+              <p className="text-xs font-semibold">Phone requested Video PiP</p>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Pick just the playing browser tab or video window—keep working normally on your PC.
+                Pick a playing tab or video window to cast live
               </p>
             </div>
           </div>
@@ -227,7 +226,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
         </div>
       )}
 
-      {/* Video Stage (supports dedicated Fullscreen + Landscape Rotate) */}
+      {/* Responsive Stage: Roomy vertical card on mobile idle (zero cramming/overflow), 16:9 when playing */}
       <div
         onClick={() => {
           if (isFullscreen) setShowHud((v) => !v);
@@ -235,7 +234,9 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
         className={
           isFullscreen
             ? 'fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden'
-            : 'relative w-full aspect-video rounded-2xl surface-card overflow-hidden flex items-center justify-center'
+            : hasVideo
+              ? 'relative w-full aspect-video rounded-[20px] surface-card overflow-hidden flex items-center justify-center bg-black'
+              : 'relative w-full min-h-[250px] sm:aspect-video rounded-[20px] surface-card overflow-hidden flex items-center justify-center'
         }
       >
         <video
@@ -256,9 +257,9 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
                 }
               : undefined
           }
-          className={`bg-black object-contain transition-transform duration-200 ${
-            isFullscreen ? 'w-full h-full' : 'w-full h-full'
-          } ${hasVideo ? 'block' : 'hidden'}`}
+          className={`bg-black object-contain transition-transform duration-200 w-full h-full ${
+            hasVideo ? 'block' : 'hidden'
+          }`}
         />
 
         {/* Floating Fullscreen Controls */}
@@ -271,7 +272,9 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
               type="button"
               onClick={() => setMuted((m) => !m)}
               aria-label={muted ? 'Unmute' : 'Mute'}
-              className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+              className={`w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center ${
+                muted ? 'text-[#FF853D]' : 'text-white'
+              }`}
             >
               {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
@@ -298,7 +301,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
                 setRotated(false);
               }}
               aria-label="Exit fullscreen"
-              className="w-10 h-10 rounded-full bg-[#EA580C] text-white flex items-center justify-center"
+              className="w-10 h-10 rounded-full bg-white/20 hover:bg-white/30 text-white flex items-center justify-center"
             >
               <Minimize2 className="w-4 h-4" />
             </button>
@@ -306,39 +309,53 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
         )}
 
         {!hasVideo && (
-          <div className="flex flex-col items-center gap-4 px-6 text-center">
-            {requestingFromPc ? (
-              <Loader2 className="w-8 h-8 animate-spin opacity-50" />
-            ) : (
-              <PictureInPicture2 className="w-8 h-8 text-[var(--text-muted)]" strokeWidth={1.6} />
-            )}
-            <div className="space-y-1 max-w-xs">
-              <p className="text-sm font-semibold">
+          <div className="w-full max-w-sm mx-auto flex flex-col items-center justify-center gap-4 px-5 py-7 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
+              {requestingFromPc ? (
+                <ArcSpinner size={24} />
+              ) : (
+                <PictureInPicture2 className="w-6 h-6" strokeWidth={1.7} />
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-[15px] font-semibold text-[var(--text-primary)]">
                 {selfRole === 'mobile'
                   ? requestingFromPc
-                    ? 'Waiting for PC tab selection...'
-                    : 'Watch a PC Video in PiP'
-                  : 'Cast Only a Video Tab to Phone PiP'}
+                    ? 'Waiting for PC tab'
+                    : 'Watch PC Video in PiP'
+                  : 'Cast Video Tab to Phone'}
               </p>
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
                 {selfRole === 'mobile'
-                  ? 'Streams only the playing video tab from your PC so you can keep working on desktop uninterrupted.'
-                  : 'Select a playing browser tab or video window—your phone plays it fullscreen or in floating PiP.'}
+                  ? 'Stream any playing PC tab in floating PiP'
+                  : 'Share a single browser tab or video window'}
               </p>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
+
+            <div className="w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 pt-1">
               {selfRole === 'mobile' ? (
                 <RustButton
                   variant="primary"
                   size="md"
                   onClick={requestPcVideoFromPhone}
                   disabled={requestingFromPc}
+                  className="w-full sm:w-auto"
                 >
-                  <Tv className="w-4 h-4" />
-                  {requestingFromPc ? 'Request Sent...' : 'Watch PC Video in PiP'}
+                  {requestingFromPc ? (
+                    <ArcSpinner size={15} />
+                  ) : (
+                    <Tv className="w-4 h-4" />
+                  )}
+                  {requestingFromPc ? 'Waiting for PC' : 'Watch PC Video'}
                 </RustButton>
               ) : (
-                <RustButton variant="primary" size="md" onClick={() => void startCast()}>
+                <RustButton
+                  variant="primary"
+                  size="md"
+                  onClick={() => void startCast()}
+                  className="w-full sm:w-auto"
+                >
                   <Play className="w-4 h-4" />
                   Pick Video Tab
                 </RustButton>
@@ -355,7 +372,12 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
                   e.target.value = '';
                 }}
               />
-              <RustButton variant="secondary" size="md" onClick={() => fileRef.current?.click()}>
+              <RustButton
+                variant="secondary"
+                size="md"
+                onClick={() => fileRef.current?.click()}
+                className="w-full sm:w-auto"
+              >
                 <Upload className="w-4 h-4" />
                 Local Video
               </RustButton>
@@ -364,45 +386,45 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
         )}
       </div>
 
-      {/* Player Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+      {/* Clean Responsive Player Controls Bar */}
+      <div className="surface-card rounded-[16px] p-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <RustButton variant="secondary" size="md" onClick={() => setMuted((m) => !m)}>
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          <RustButton variant="secondary" size="sm" onClick={() => setMuted((m) => !m)}>
+            {muted ? <VolumeX className="w-3.5 h-3.5 text-[#EA580C]" /> : <Volume2 className="w-3.5 h-3.5" />}
             {muted ? 'Unmute' : 'Audio'}
           </RustButton>
 
           {hasVideo && (
             <RustButton
               variant="secondary"
-              size="md"
+              size="sm"
               onClick={() => {
                 setShowHud(true);
                 setIsFullscreen(true);
               }}
             >
-              <Maximize2 className="w-4 h-4" />
+              <Maximize2 className="w-3.5 h-3.5" />
               Fullscreen
             </RustButton>
           )}
 
-          <RustButton variant="secondary" size="md" onClick={() => void togglePiP()}>
-            <PictureInPicture2 className="w-4 h-4" />
+          <RustButton variant="secondary" size="sm" onClick={() => void togglePiP()}>
+            <PictureInPicture2 className="w-3.5 h-3.5" />
             Pop Out PiP
           </RustButton>
         </div>
 
         {streaming || receiving ? (
-          <RustButton variant="danger" size="md" onClick={stopCast}>
-            <StopCircle className="w-4 h-4" />
+          <RustButton variant="danger" size="sm" onClick={stopCast}>
+            <StopCircle className="w-3.5 h-3.5" />
             Stop
           </RustButton>
         ) : (
           selfRole === 'pc' &&
           hasVideo && (
-            <RustButton variant="primary" size="md" onClick={() => void startCast()}>
-              <Play className="w-4 h-4" />
-              Pick Video Tab
+            <RustButton variant="secondary" size="sm" onClick={() => void startCast()}>
+              <Play className="w-3.5 h-3.5" />
+              Switch Tab
             </RustButton>
           )
         )}

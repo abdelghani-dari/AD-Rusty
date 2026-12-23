@@ -188,6 +188,7 @@ mod win {
             "vol_up" => tap_vk(0xAF),
             "vol_down" => tap_vk(0xAE),
             "mute" => tap_vk(0xAD),
+            "mic_mute" => set_mic_mute(None),
             _ => {}
         }
     }
@@ -636,6 +637,356 @@ $procs | ConvertTo-Json -Compress
             std::process::exit(0);
         }
     }
+
+    const CORE_AUDIO_CS: &str = r#"
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+public class AdRustyAudio {
+  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
+  [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDeviceEnumerator {
+    int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IMMDeviceCollection ppDevices);
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
+    int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string pwstrId, out IMMDevice ppDevice);
+  }
+  [Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDeviceCollection {
+    int GetCount(out uint pcDevices);
+    int Item(uint nDevice, out IMMDevice ppDevice);
+  }
+  [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDevice {
+    int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+    int OpenPropertyStore(int stgmAccess, out IPropertyStore ppProperties);
+    int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+  }
+  [Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPropertyStore {
+    int GetCount(out uint cProps);
+    int GetAt(uint iProp, out PROPERTYKEY pkey);
+    int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+  }
+  [StructLayout(LayoutKind.Sequential)] struct PROPERTYKEY { public Guid fmtid; public uint pid; }
+  [StructLayout(LayoutKind.Explicit)] struct PROPVARIANT {
+    [FieldOffset(0)] public ushort vt;
+    [FieldOffset(8)] public IntPtr ptr;
+  }
+  [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioEndpointVolume {
+    int RegisterControlChangeNotify(IntPtr pNotify);
+    int UnregisterControlChangeNotify(IntPtr pNotify);
+    int GetChannelCount(out uint pnChannelCount);
+    int SetMasterVolumeLevel(float fLevelDB, Guid pguidEventContext);
+    int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
+    int GetMasterVolumeLevel(out float pfLevelDB);
+    int GetMasterVolumeLevelScalar(out float pfLevel);
+    int SetChannelVolumeLevel(uint nChannel, float fLevelDB, Guid pguidEventContext);
+    int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, Guid pguidEventContext);
+    int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+    int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+    int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid pguidEventContext);
+    int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+  }
+  [Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioSessionManager2 {
+    int GetAudioSessionControl(IntPtr g, int f, out IntPtr c);
+    int GetSimpleAudioVolume(IntPtr g, int f, out IntPtr v);
+    int GetSessionEnumerator(out IAudioSessionEnumerator SessionEnum);
+  }
+  [Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioSessionEnumerator {
+    int GetCount(out int SessionCount);
+    int GetSession(int SessionIndex, out IAudioSessionControl Session);
+  }
+  [Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioSessionControl {
+    int GetState(out int pRetVal);
+    int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+  }
+  [Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioSessionControl2 {
+    int GetState(out int pRetVal);
+    int GetDisplayName([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int SetDisplayName([MarshalAs(UnmanagedType.LPWStr)] string Value, Guid EventContext);
+    int GetIconPath([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int SetIconPath([MarshalAs(UnmanagedType.LPWStr)] string Value, Guid EventContext);
+    int GetGroupingParam(out Guid pRetVal);
+    int SetGroupingParam(Guid Override, Guid EventContext);
+    int RegisterAudioSessionNotification(IntPtr NewNotifications);
+    int UnregisterAudioSessionNotification(IntPtr NewNotifications);
+    int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string pRetVal);
+    int GetProcessId(out uint pRetVal);
+    int IsSystemSoundsSession();
+  }
+  [Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface ISimpleAudioVolume {
+    int SetMasterVolume(float fLevel, Guid EventContext);
+    int GetMasterVolume(out float pfLevel);
+    int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid EventContext);
+    int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+  }
+  [ComImport, Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")] class PolicyConfigClient {}
+  [Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPolicyConfig {
+    int f1(); int f2(); int f3(); int f4(); int f5(); int f6(); int f7(); int f8(); int f9(); int f10();
+    int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string wszDeviceId, int role);
+  }
+
+  static string GetFriendlyName(IMMDevice dev) {
+    try {
+      IPropertyStore ps;
+      dev.OpenPropertyStore(0, out ps);
+      PROPERTYKEY pk = new PROPERTYKEY { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 14 };
+      PROPVARIANT pv;
+      ps.GetValue(ref pk, out pv);
+      if (pv.vt == 31 && pv.ptr != IntPtr.Zero) return Marshal.PtrToStringUni(pv.ptr);
+    } catch {}
+    return "Audio Device";
+  }
+
+  public static void SetMaster(int vol, int muteFlag) {
+    var en = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+    IMMDevice dev;
+    en.GetDefaultAudioEndpoint(0, 1, out dev);
+    Guid iid = typeof(IAudioEndpointVolume).GUID;
+    object obj;
+    dev.Activate(ref iid, 23, IntPtr.Zero, out obj);
+    var ep = (IAudioEndpointVolume)obj;
+    if (vol >= 0) ep.SetMasterVolumeLevelScalar(Math.Max(0f, Math.Min(1f, vol / 100f)), Guid.Empty);
+    if (muteFlag >= 0) ep.SetMute(muteFlag == 1, Guid.Empty);
+  }
+
+  public static bool SetMicMute(int muteFlag) {
+    var en = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+    IMMDevice dev;
+    en.GetDefaultAudioEndpoint(1, 1, out dev);
+    Guid iid = typeof(IAudioEndpointVolume).GUID;
+    object obj;
+    dev.Activate(ref iid, 23, IntPtr.Zero, out obj);
+    var ep = (IAudioEndpointVolume)obj;
+    bool cur;
+    ep.GetMute(out cur);
+    bool next = muteFlag < 0 ? !cur : (muteFlag == 1);
+    ep.SetMute(next, Guid.Empty);
+    return next;
+  }
+
+  public static void SetDefaultDevice(string devId) {
+    try {
+      var pc = (IPolicyConfig)(new PolicyConfigClient());
+      pc.SetDefaultEndpoint(devId, 0);
+      pc.SetDefaultEndpoint(devId, 1);
+      pc.SetDefaultEndpoint(devId, 2);
+    } catch {}
+  }
+
+  public static void SetAppVolume(int targetPid, int vol, int muteFlag) {
+    var en = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+    IMMDevice dev;
+    en.GetDefaultAudioEndpoint(0, 1, out dev);
+    Guid iid = typeof(IAudioSessionManager2).GUID;
+    object obj;
+    dev.Activate(ref iid, 23, IntPtr.Zero, out obj);
+    var mgr = (IAudioSessionManager2)obj;
+    IAudioSessionEnumerator se;
+    mgr.GetSessionEnumerator(out se);
+    int count;
+    se.GetCount(out count);
+    for (int i = 0; i < count; i++) {
+      IAudioSessionControl ctrl;
+      se.GetSession(i, out ctrl);
+      var c2 = ctrl as IAudioSessionControl2;
+      if (c2 == null) continue;
+      uint pid;
+      c2.GetProcessId(out pid);
+      if ((int)pid == targetPid) {
+        var sav = ctrl as ISimpleAudioVolume;
+        if (sav != null) {
+          if (vol >= 0) sav.SetMasterVolume(Math.Max(0f, Math.Min(1f, vol / 100f)), Guid.Empty);
+          if (muteFlag >= 0) sav.SetMute(muteFlag == 1, Guid.Empty);
+        }
+      }
+    }
+  }
+
+  public static Dictionary<string, object> GetSnapshot() {
+    var res = new Dictionary<string, object>();
+    var en = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+    int masterVol = 75; bool masterMute = false; bool micMute = false;
+    string defOutId = ""; string defInId = "";
+    try {
+      IMMDevice dOut; en.GetDefaultAudioEndpoint(0, 1, out dOut);
+      dOut.GetId(out defOutId);
+      Guid iid = typeof(IAudioEndpointVolume).GUID;
+      object o; dOut.Activate(ref iid, 23, IntPtr.Zero, out o);
+      var ep = (IAudioEndpointVolume)o;
+      float v; ep.GetMasterVolumeLevelScalar(out v);
+      masterVol = (int)Math.Round(v * 100f);
+      ep.GetMute(out masterMute);
+    } catch {}
+    try {
+      IMMDevice dIn; en.GetDefaultAudioEndpoint(1, 1, out dIn);
+      dIn.GetId(out defInId);
+      Guid iid = typeof(IAudioEndpointVolume).GUID;
+      object o; dIn.Activate(ref iid, 23, IntPtr.Zero, out o);
+      var ep = (IAudioEndpointVolume)o;
+      ep.GetMute(out micMute);
+    } catch {}
+    var devs = new List<Dictionary<string, object>>();
+    for (int flow = 0; flow <= 1; flow++) {
+      try {
+        IMMDeviceCollection col;
+        en.EnumAudioEndpoints(flow, 1, out col);
+        uint cnt; col.GetCount(out cnt);
+        for (uint i = 0; i < cnt && i < 16; i++) {
+          IMMDevice d; col.Item(i, out d);
+          string id; d.GetId(out id);
+          string name = GetFriendlyName(d);
+          string tr = "Internal";
+          string low = name.ToLowerInvariant();
+          if (low.Contains("bluetooth") || low.Contains("hands-free") || low.Contains("airpods") || low.Contains("buds")) tr = "Bluetooth";
+          else if (low.Contains("usb")) tr = "USB";
+          else if (low.Contains("hdmi") || low.Contains("display") || low.Contains("nvidia")) tr = "HDMI";
+          else if (low.Contains("virtual") || low.Contains("vb-audio") || low.Contains("voicemeeter")) tr = "Virtual";
+          devs.Add(new Dictionary<string, object>{
+            {"id", id}, {"name", name}, {"kind", flow == 0 ? "output" : "input"}, {"host", "pc"}, {"transport", tr}
+          });
+        }
+      } catch {}
+    }
+    var chs = new List<Dictionary<string, object>>();
+    var seenPids = new HashSet<uint>();
+    try {
+      IMMDevice dOut; en.GetDefaultAudioEndpoint(0, 1, out dOut);
+      Guid iid = typeof(IAudioSessionManager2).GUID;
+      object o; dOut.Activate(ref iid, 23, IntPtr.Zero, out o);
+      var mgr = (IAudioSessionManager2)o;
+      IAudioSessionEnumerator se; mgr.GetSessionEnumerator(out se);
+      int count; se.GetCount(out count);
+      for (int i = 0; i < count && chs.Count < 16; i++) {
+        IAudioSessionControl ctrl; se.GetSession(i, out ctrl);
+        var c2 = ctrl as IAudioSessionControl2;
+        if (c2 == null) continue;
+        uint pid; c2.GetProcessId(out pid);
+        if (pid == 0 || seenPids.Contains(pid)) continue;
+        seenPids.Add(pid);
+        string pname = "App";
+        try { pname = Process.GetProcessById((int)pid).ProcessName; } catch { continue; }
+        var sav = ctrl as ISimpleAudioVolume;
+        float sv = 1f; bool sm = false;
+        if (sav != null) { sav.GetMasterVolume(out sv); sav.GetMute(out sm); }
+        string low = pname.ToLowerInvariant();
+        string cat = "system";
+        if (low.Contains("chrome") || low.Contains("edge") || low.Contains("firefox") || low.Contains("brave") || low.Contains("opera")) cat = "browser";
+        else if (low.Contains("spotify") || low.Contains("vlc") || low.Contains("music")) cat = "music";
+        else if (low.Contains("discord") || low.Contains("teams") || low.Contains("zoom")) cat = "comms";
+        else if (low.Contains("steam") || low.Contains("game")) cat = "game";
+        chs.Add(new Dictionary<string, object>{
+          {"id", "pid-" + pid}, {"name", pname}, {"processName", pname + ".exe"}, {"category", cat},
+          {"volume", (int)Math.Round(sv * 100f)}, {"muted", sm}, {"solo", false}
+        });
+      }
+    } catch {}
+    res["masterVolume"] = masterVol;
+    res["masterMuted"] = masterMute;
+    res["micMuted"] = micMute;
+    res["activePcOutputId"] = defOutId;
+    res["activePcInputId"] = defInId;
+    res["devices"] = devs;
+    res["channels"] = chs;
+    return res;
+  }
+}
+"#;
+
+    pub fn get_audio_and_brightness_snapshot() -> Option<Value> {
+        let script = format!(
+            "$ErrorActionPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n{}\n'@ -ErrorAction SilentlyContinue; \
+             $snap = [AdRustyAudio]::GetSnapshot(); \
+             $br = 75; try {{ $m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1; if ($m -and $null -ne $m.CurrentBrightness) {{ $br = [int]$m.CurrentBrightness }} }} catch {{}}; \
+             $snap['brightness'] = $br; \
+             $snap | ConvertTo-Json -Depth 5 -Compress",
+            CORE_AUDIO_CS
+        );
+        let raw = run_powershell_silent(&script)?;
+        serde_json::from_str::<Value>(&raw).ok()
+    }
+
+    pub fn set_master_volume(volume: Option<u64>, muted: Option<bool>) {
+        let vol_arg = volume.map(|v| v.min(100) as i32).unwrap_or(-1);
+        let mute_arg = muted.map(|m| if m { 1 } else { 0 }).unwrap_or(-1);
+        let script = format!(
+            "$ErrorActionPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n{}\n'@ -ErrorAction SilentlyContinue; [AdRustyAudio]::SetMaster({}, {});",
+            CORE_AUDIO_CS, vol_arg, mute_arg
+        );
+        let _ = run_powershell_silent(&script);
+    }
+
+    pub fn set_mic_mute(muted: Option<bool>) {
+        let mute_arg = muted.map(|m| if m { 1 } else { 0 }).unwrap_or(-1);
+        let script = format!(
+            "$ErrorActionPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n{}\n'@ -ErrorAction SilentlyContinue; [AdRustyAudio]::SetMicMute({}) | Out-Null;",
+            CORE_AUDIO_CS, mute_arg
+        );
+        let _ = run_powershell_silent(&script);
+    }
+
+    pub fn set_app_channel_volume(channel_id: &str, volume: Option<u64>, muted: Option<bool>) {
+        let pid_str = channel_id.strip_prefix("pid-").unwrap_or(channel_id);
+        let Ok(pid) = pid_str.parse::<i32>() else {
+            return;
+        };
+        let vol_arg = volume.map(|v| v.min(100) as i32).unwrap_or(-1);
+        let mute_arg = muted.map(|m| if m { 1 } else { 0 }).unwrap_or(-1);
+        let script = format!(
+            "$ErrorActionPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n{}\n'@ -ErrorAction SilentlyContinue; [AdRustyAudio]::SetAppVolume({}, {}, {});",
+            CORE_AUDIO_CS, pid, vol_arg, mute_arg
+        );
+        let _ = run_powershell_silent(&script);
+    }
+
+    pub fn set_default_audio_device(device_id: &str) {
+        let safe = device_id.replace('\'', "''");
+        let script = format!(
+            "$ErrorActionPreference='SilentlyContinue'; Add-Type -TypeDefinition @'\n{}\n'@ -ErrorAction SilentlyContinue; [AdRustyAudio]::SetDefaultDevice('{}');",
+            CORE_AUDIO_CS, safe
+        );
+        let _ = run_powershell_silent(&script);
+    }
+
+    pub fn set_brightness(pct: u64) {
+        let clamped = pct.min(100);
+        let script = format!(
+            "$ErrorActionPreference='SilentlyContinue'; \
+             $m = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods | Select-Object -First 1; \
+             if ($m) {{ $m.WmiSetBrightness(0, {}) | Out-Null }}",
+            clamped
+        );
+        let _ = run_powershell_silent(&script);
+    }
+
+    pub fn focus_app_window(target: &str) {
+        let clean = target
+            .trim()
+            .trim_end_matches(".exe")
+            .trim_end_matches(".EXE")
+            .replace('\'', "''");
+        if clean.is_empty() {
+            return;
+        }
+        let script = format!(
+            "$ErrorActionPreference='SilentlyContinue'; \
+             Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AdRustyWin {{ [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int n); [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr h); }}' -ErrorAction SilentlyContinue; \
+             $p = Get-Process | Where-Object {{ $_.MainWindowHandle -ne 0 -and ($_.ProcessName -like '*{0}*' -or $_.MainWindowTitle -like '*{0}*') }} | Select-Object -First 1; \
+             if ($p) {{ [AdRustyWin]::ShowWindow($p.MainWindowHandle, 9) | Out-Null; [AdRustyWin]::SetForegroundWindow($p.MainWindowHandle) | Out-Null }}",
+            clean
+        );
+        let _ = run_powershell_silent(&script);
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -666,6 +1017,15 @@ mod win {
     pub fn launch_scrcpy() -> bool {
         false
     }
+    pub fn get_audio_and_brightness_snapshot() -> Option<Value> {
+        None
+    }
+    pub fn set_master_volume(_volume: Option<u64>, _muted: Option<bool>) {}
+    pub fn set_mic_mute(_muted: Option<bool>) {}
+    pub fn set_app_channel_volume(_channel_id: &str, _volume: Option<u64>, _muted: Option<bool>) {}
+    pub fn set_default_audio_device(_device_id: &str) {}
+    pub fn set_brightness(_pct: u64) {}
+    pub fn focus_app_window(_target: &str) {}
     pub fn https_get_string(_url: &str) -> Result<String, String> {
         Err("Native Windows updater is only available on Windows".to_string())
     }
@@ -681,9 +1041,11 @@ mod win {
 }
 
 pub use win::{
-    download_and_install_update, https_get_string, kill_process, launch_app, launch_scrcpy,
-    list_running_processes, lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute,
-    move_mouse_relative, read_clipboard_text, scan_installed_apps, send_hotkey, send_media_key,
+    download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
+    https_get_string, kill_process, launch_app, launch_scrcpy, list_running_processes,
+    lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
+    read_clipboard_text, scan_installed_apps, send_hotkey, send_media_key, set_app_channel_volume,
+    set_brightness, set_default_audio_device, set_master_volume, set_mic_mute,
     write_clipboard_text,
 };
 
@@ -702,8 +1064,12 @@ pub fn handle_touchpad_payload(payload: &Value) {
             mouse_click(button);
         }
         "scroll" => {
-            let dy = payload.get("dy").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let wheel = (dy * 6.0).round() as i32;
+            let sy = payload
+                .get("scrollY")
+                .or_else(|| payload.get("dy"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let wheel = (sy * 4.5).round() as i32;
             if wheel != 0 {
                 mouse_scroll(wheel);
             }
@@ -712,7 +1078,7 @@ pub fn handle_touchpad_payload(payload: &Value) {
             let action = payload.get("mediaAction").and_then(|v| v.as_str()).unwrap_or("");
             send_media_key(action);
         }
-        "hotkey" => {
+        "hotkey" | "macro" => {
             let shortcut = payload.get("shortcut").and_then(|v| v.as_str()).unwrap_or("");
             if !shortcut.is_empty() {
                 send_hotkey(shortcut);

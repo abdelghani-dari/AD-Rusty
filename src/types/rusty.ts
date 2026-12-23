@@ -20,11 +20,12 @@ export interface EncryptedEnvelope {
   v: 1;
   iv: string;
   ct: string;
-  mode: 'ecdh' | 'room';
+  mode: 'ecdh' | 'room' | 'pair';
 }
 
 export interface RoomPeer {
   id: string;
+  deviceUid?: string;
   role: PeerRole;
   name: string;
   deviceBrand?: string;
@@ -131,6 +132,8 @@ export interface AudioDevice {
 export interface AudioState {
   masterVolume: number;
   masterMuted: boolean;
+  micMuted?: boolean;
+  brightness?: number;
   channels: AudioChannel[];
   devices: AudioDevice[];
   activePcOutputId: string;
@@ -175,7 +178,7 @@ export interface TouchpadEventPayload {
   dy?: number;
   button?: 'left' | 'right' | 'middle' | 'double';
   scrollY?: number;
-  mediaAction?: 'play_pause' | 'next' | 'prev' | 'vol_up' | 'vol_down' | 'mute';
+  mediaAction?: 'play_pause' | 'next' | 'prev' | 'vol_up' | 'vol_down' | 'mute' | 'mic_mute';
   macroId?: string;
   macroLabel?: string;
   shortcut?: string;
@@ -210,6 +213,7 @@ export interface GalleryPhoto {
 export interface ProximityState {
   enabled: boolean;
   locked: boolean;
+  phoneLocked?: boolean;
   signalDbm: number;
   thresholdDbm: number;
   autoLockDelaySec: number;
@@ -220,6 +224,7 @@ export interface ProximityState {
 
 export interface RoomStateSnapshot {
   roomId: string;
+  pairId?: string;
   peers: RoomPeer[];
   messages: ChatMessage[];
   clipboard: ClipboardState;
@@ -248,6 +253,8 @@ export interface WebRtcSignalPayload {
   candidate?: RTCIceCandidateInit;
   senderRole: PeerRole;
   mediaTitle?: string;
+  appName?: string;
+  windowTitle?: string;
 }
 
 export interface RemoteFileEntry {

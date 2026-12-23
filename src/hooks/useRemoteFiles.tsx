@@ -9,7 +9,9 @@ import React, {
 import { FolderOpen, Lock } from 'lucide-react';
 import type { RustySessionApi } from './useRustySession';
 import type { MediaKind, PeerRole, RemoteFileEntry, RemoteFilesSignal } from '../types/rusty';
+import { getAndroidNativeBridge } from '../lib/nativePermissions';
 import { ActionSheet } from '../components/ActionSheet';
+import { ArcSpinner } from '../components/CustomIcons';
 import { RustButton } from '../components/RustButton';
 
 type DirectoryHandleLike = {
@@ -148,9 +150,11 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
   const [remoteLoading, setRemoteLoading] = useState(false);
 
   const dirHandleRef = useRef<DirectoryHandleLike | null>(null);
+  const nativeAndroidSharedRef = useRef(false);
   const fallbackFilesRef = useRef<Map<string, File>>(new Map());
   const [sharedRootName, setSharedRootName] = useState('');
   const [sharedItemCount, setSharedItemCount] = useState(0);
+  const [pickingFolder, setPickingFolder] = useState(false);
   const [incomingRequest, setIncomingRequest] = useState<{ fromName: string } | null>(null);
 
   // Optional PIN check modal before dispatching a remote access request
@@ -169,18 +173,64 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
   const [loadingFilePath, setLoadingFilePath] = useState<string | null>(null);
 
   const fallbackFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const isMobileUa =
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 
   useEffect(() => {
     const el = fallbackFolderInputRef.current;
-    if (el) {
+    // Only set webkitdirectory on desktop browsers; mobile browsers ignore/block webkitdirectory and work cleanly with multi-file picker
+    if (el && !isMobileUa) {
       el.setAttribute('webkitdirectory', '');
       el.setAttribute('directory', '');
     }
-  }, []);
+  }, [isMobileUa]);
 
   const listLocalDirectory = useCallback(async (dirPath: string): Promise<RemoteFileEntry[]> => {
     const handle = dirHandleRef.current;
     const isGalleryMode = dirPath === GALLERY_FILTER_SENTINEL;
+
+    if (nativeAndroidSharedRef.current) {
+      const bridge = getAndroidNativeBridge();
+      if (bridge?.listSharedFolder) {
+        try {
+          const rawJson = bridge.listSharedFolder(dirPath);
+          const parsed = JSON.parse(rawJson || '[]') as Array<{
+            path: string;
+            name: string;
+            kind: 'directory' | 'file';
+            sizeBytes: number;
+            mimeType: string;
+            lastModified: number;
+          }>;
+          const entries: RemoteFileEntry[] = parsed.map((item) => {
+            const mime = guessMimeType(item.name, item.mimeType || '');
+            const parentPath = item.path.includes('/')
+              ? item.path.slice(0, item.path.lastIndexOf('/'))
+              : '';
+            return {
+              path: item.path,
+              name: item.name,
+              kind: item.kind,
+              sizeBytes: item.sizeBytes || 0,
+              mimeType: item.kind === 'directory' ? 'inode/directory' : mime,
+              lastModified: item.lastModified || 0,
+              mediaKind: item.kind === 'directory' ? 'file' : classifyMediaKind(item.name, mime),
+              parentPath,
+            };
+          });
+          if (isGalleryMode) {
+            return entries.sort((a, b) => b.lastModified - a.lastModified);
+          }
+          return entries.sort((a, b) => {
+            if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
+            return a.name.localeCompare(b.name);
+          });
+        } catch {
+          return [];
+        }
+      }
+    }
 
     if (handle) {
       const results: RemoteFileEntry[] = [];
@@ -331,6 +381,29 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
   }, []);
 
   const readLocalFile = useCallback(async (filePath: string): Promise<File | null> => {
+    if (nativeAndroidSharedRef.current) {
+      const bridge = getAndroidNativeBridge();
+      if (bridge?.readSharedFileBase64) {
+        try {
+          const res = JSON.parse(bridge.readSharedFileBase64(filePath)) as {
+            ok?: boolean;
+            name?: string;
+            mimeType?: string;
+            base64?: string;
+          };
+          if (!res.ok || !res.base64) return null;
+          const binary = atob(res.base64);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          const name = res.name || filePath.split('/').pop() || 'file';
+          const mime = guessMimeType(name, res.mimeType || '');
+          return new File([bytes], name, { type: mime });
+        } catch {
+          return null;
+        }
+      }
+    }
+
     const handle = dirHandleRef.current;
     if (handle) {
       const parts = filePath.split('/').filter(Boolean);
@@ -367,28 +440,72 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
   );
 
   const pickLocalFolder = useCallback(async () => {
-    const win = window as Window & {
-      showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<DirectoryHandleLike>;
-    };
-    if (typeof win.showDirectoryPicker === 'function') {
-      try {
-        const handle = await win.showDirectoryPicker({ mode: 'read' });
-        fallbackFilesRef.current.clear();
-        dirHandleRef.current = handle;
-        await announceSharedFolder(handle.name || `${selfLabel} Folder`);
+    setPickingFolder(true);
+    try {
+      // 1. Native Android APK SAF System Folder Picker
+      const androidBridge = getAndroidNativeBridge();
+      if (androidBridge?.pickSharedFolder) {
+        const picked = await new Promise<{ ok: boolean; rootName: string }>((resolve) => {
+          let settled = false;
+          const onPicked = (ev: Event) => {
+            if (settled) return;
+            settled = true;
+            window.removeEventListener('ad-rusty-folder-picked', onPicked);
+            const detail = (ev as CustomEvent<{ ok?: boolean; rootName?: string }>).detail;
+            resolve({
+              ok: Boolean(detail?.ok),
+              rootName: detail?.rootName || `${selfLabel} Folder`,
+            });
+          };
+          window.addEventListener('ad-rusty-folder-picked', onPicked, { once: true });
+          androidBridge.pickSharedFolder?.();
+          window.setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            window.removeEventListener('ad-rusty-folder-picked', onPicked);
+            resolve({ ok: false, rootName: '' });
+          }, 60000);
+        });
+
+        if (picked.ok) {
+          dirHandleRef.current = null;
+          fallbackFilesRef.current.clear();
+          nativeAndroidSharedRef.current = true;
+          await announceSharedFolder(picked.rootName);
+        }
         return;
-      } catch (err) {
-        if ((err as DOMException)?.name === 'AbortError') return;
       }
+
+      // 2. Desktop File System Access API
+      const win = window as Window & {
+        showDirectoryPicker?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<DirectoryHandleLike>;
+      };
+      if (typeof win.showDirectoryPicker === 'function') {
+        try {
+          const handle = await win.showDirectoryPicker({ mode: 'read' });
+          nativeAndroidSharedRef.current = false;
+          fallbackFilesRef.current.clear();
+          dirHandleRef.current = handle;
+          await announceSharedFolder(handle.name || `${selfLabel} Folder`);
+          return;
+        } catch (err) {
+          if ((err as DOMException)?.name === 'AbortError') return;
+        }
+      }
+
+      // 3. Mobile Web / Browser multi-file or directory input fallback
+      fallbackFolderInputRef.current?.click();
+    } finally {
+      window.setTimeout(() => setPickingFolder(false), 320);
     }
-    fallbackFolderInputRef.current?.click();
   }, [announceSharedFolder, selfLabel]);
 
   const handleFallbackFolderSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     dirHandleRef.current = null;
+    nativeAndroidSharedRef.current = false;
     const map = new Map<string, File>();
-    let rootName = `${selfLabel} Folder`;
+    let rootName = `${selfLabel} Files`;
 
     for (const file of Array.from(files)) {
       const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
@@ -408,6 +525,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
 
   const revokeLocalShare = useCallback(() => {
     dirHandleRef.current = null;
+    nativeAndroidSharedRef.current = false;
     fallbackFilesRef.current.clear();
     setSharedRootName('');
     setSharedItemCount(0);
@@ -553,7 +671,11 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         }
 
         case 'list_req': {
-          if (!dirHandleRef.current && fallbackFilesRef.current.size === 0) {
+          if (
+            !nativeAndroidSharedRef.current &&
+            !dirHandleRef.current &&
+            fallbackFilesRef.current.size === 0
+          ) {
             session.sendFilesSignal({
               action: 'access_revoked',
               fromRole: selfRole,
@@ -766,8 +888,11 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
                 variant="primary"
                 size="lg"
                 fullWidth
+                disabled={pickingFolder}
                 onClick={() => void pickLocalFolder()}
+                className={pickingFolder ? 'btn-progress-sweep' : ''}
               >
+                {pickingFolder ? <ArcSpinner size={15} /> : null}
                 Accept &amp; Pick
               </RustButton>
             </div>

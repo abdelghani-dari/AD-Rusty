@@ -11,6 +11,7 @@ import {
   Home,
   LayoutDashboard,
   LayoutGrid,
+  Lock,
   MoreVertical,
   PictureInPicture2,
   Pointer,
@@ -49,6 +50,7 @@ import { ActionSheet, SheetOptionRow } from './ActionSheet';
 import { MobileQrScanner } from './MobileQrScanner';
 import { PinUnlockModal } from './PinUnlockModal';
 import {
+  ArcSpinner,
   MessagesChatIcon,
   OrangeCheckCircle,
   TabCountBadge,
@@ -140,33 +142,25 @@ function isNativeCapacitorApk(): boolean {
   return isNativeCapacitorApp();
 }
 
-const NeutralSpinner: React.FC<{ progress?: number; spinning?: boolean }> = ({
-  progress = 1,
-  spinning = true,
+const PhoneLockShield: React.FC<{ onUnlock: () => void; pcName?: string }> = ({
+  onUnlock,
+  pcName,
 }) => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    className={`w-[23px] h-[23px] text-[var(--text-primary)] opacity-55 ${
-      spinning ? 'animate-spin' : ''
-    }`}
-    style={!spinning ? { transform: `rotate(${Math.round(progress * 260)}deg)` } : undefined}
-  >
-    <circle
-      cx="12"
-      cy="12"
-      r="9"
-      stroke="currentColor"
-      strokeOpacity="0.22"
-      strokeWidth="2.3"
-    />
-    <path
-      d="M21 12a9 9 0 0 0-9-9"
-      stroke="currentColor"
-      strokeWidth="2.3"
-      strokeLinecap="round"
-    />
-  </svg>
+  <div className="fixed inset-0 z-[90] bg-black/92 backdrop-blur-xl flex flex-col items-center justify-center px-6 text-center select-none animate-backdrop">
+    <div className="w-16 h-16 rounded-[20px] bg-white/[0.06] border border-white/[0.1] flex items-center justify-center mb-5 text-white">
+      <Lock className="w-7 h-7" strokeWidth={1.8} />
+    </div>
+    <h2 className="font-display text-xl font-semibold text-white tracking-tight">Phone Locked</h2>
+    <p className="text-xs text-zinc-400 mt-1.5 max-w-[240px]">
+      {pcName ? `Locked remotely by ${pcName}` : 'Locked remotely from your linked PC'}
+    </p>
+    <div className="mt-7 w-full max-w-[220px]">
+      <RustButton variant="primary" size="md" fullWidth onClick={onUnlock}>
+        <Fingerprint className="w-4 h-4" />
+        Unlock Phone
+      </RustButton>
+    </div>
+  </div>
 );
 
 export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
@@ -356,6 +350,7 @@ const PairedMobileWorkspaceInner: React.FC<
   const connected =
     (session.phase === 'connected' || session.phase === 'reconnecting') && Boolean(pcPeer);
   const pcLocked = Boolean(session.state?.proximity.locked);
+  const phoneLocked = Boolean(session.state?.proximity.phoneLocked);
 
   const messages = session.state?.messages ?? [];
   const clipEntries = session.state?.clipboard.entries ?? [];
@@ -478,6 +473,9 @@ const PairedMobileWorkspaceInner: React.FC<
           onOpenQr={onOpenScanner}
         />
         {liveMirrorPill}
+        {phoneLocked && (
+          <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
+        )}
       </div>
     );
   }
@@ -489,9 +487,9 @@ const PairedMobileWorkspaceInner: React.FC<
     return (
       <div
         key={`tool-${activeTool}`}
-        className="min-h-dvh w-full app-canvas flex flex-col overflow-x-hidden section-transition"
+        className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
       >
-        <header className="sticky top-0 z-30 mobile-status-safe-top app-header border-b shrink-0 no-mobile-select">
+        <header className="shrink-0 z-30 mobile-status-safe-top app-header border-b no-mobile-select">
           <div className="h-[52px] px-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <button
@@ -521,7 +519,7 @@ const PairedMobileWorkspaceInner: React.FC<
           </div>
         </header>
 
-        <main className="flex-1 px-4 py-4 w-full max-w-full overflow-x-hidden no-scrollbar">
+        <main className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
           {session.phase === 'error' || session.phase === 'disconnected' ? (
             <div className="min-h-[65vh] flex flex-col items-center justify-center text-center gap-4 px-4">
               <p className="text-sm font-semibold">
@@ -538,6 +536,7 @@ const PairedMobileWorkspaceInner: React.FC<
               session={session}
               menuOpen={menuOpen}
               onCloseMenu={() => setMenuOpen(false)}
+              onOpenMirror={() => setActiveTool('mirror', true)}
               pwa={pwa}
               onReplayWalkthrough={onReplayWalkthrough}
             />
@@ -570,6 +569,9 @@ const PairedMobileWorkspaceInner: React.FC<
           </ActionSheet>
         )}
         {liveMirrorPill}
+        {phoneLocked && (
+          <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
+        )}
       </div>
     );
   }
@@ -595,6 +597,9 @@ const PairedMobileWorkspaceInner: React.FC<
         onInstallPwa={() => void pwa.install()}
       />
       {liveMirrorPill}
+      {phoneLocked && (
+        <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
+      )}
       {exitToast && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full surface-elevated text-xs font-medium shadow-xl whitespace-nowrap animate-backdrop">
           Press back again to exit
@@ -609,9 +614,10 @@ const ActiveToolBody: React.FC<{
   session: RustySessionApi;
   menuOpen: boolean;
   onCloseMenu: () => void;
+  onOpenMirror: () => void;
   pwa: ReturnType<typeof usePWAInstall>;
   onReplayWalkthrough?: () => void;
-}> = ({ tool, session, menuOpen, onCloseMenu, pwa, onReplayWalkthrough }) => {
+}> = ({ tool, session, menuOpen, onCloseMenu, onOpenMirror, pwa, onReplayWalkthrough }) => {
   switch (tool) {
     case 'clipboard':
       return <ClipboardView session={session} selfRole="mobile" />;
@@ -620,7 +626,15 @@ const ActiveToolBody: React.FC<{
     case 'audio':
       return <AudioMixerView session={session} />;
     case 'apps':
-      return <AppsLauncherView session={session} sheetOpen={menuOpen} onCloseSheet={onCloseMenu} />;
+      return (
+        <AppsLauncherView
+          session={session}
+          selfRole="mobile"
+          sheetOpen={menuOpen}
+          onCloseSheet={onCloseMenu}
+          onOpenMirror={onOpenMirror}
+        />
+      );
     case 'processes':
       return <ProcessesView session={session} />;
     case 'pip':
@@ -637,7 +651,7 @@ const ActiveToolBody: React.FC<{
         />
       );
     case 'lock':
-      return <ProximityLockView session={session} />;
+      return <ProximityLockView session={session} selfRole="mobile" />;
     case 'settings':
       return (
         <SettingsView
@@ -690,6 +704,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     reorderBentoCards,
     moveBentoTileTo,
     resizeBentoTile,
+    compactBentoLayout,
     resetHomeLayout,
     centerNavAction,
   } = useAppPreferences();
@@ -973,6 +988,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       setDragDelta({ x: 0, y: 0 });
       setDropTargetId(null);
       dragSessionRef.current = null;
+      if (homeViewMode === 'bento') {
+        captureTileRects();
+        compactBentoLayout();
+      }
     }
   };
 
@@ -1049,6 +1068,8 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      captureTileRects();
+      compactBentoLayout();
       window.setTimeout(() => {
         resizeStateRef.current = null;
       }, 30);
@@ -1276,7 +1297,12 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             className="pointer-events-none absolute top-2 left-0 right-0 z-30 flex items-center justify-center will-change-transform"
           >
             <div ref={pullSpinnerIconRef} className="will-change-transform">
-              <NeutralSpinner progress={1} spinning={refreshing} />
+              <ArcSpinner
+                size={23}
+                className="text-[var(--text-primary)] opacity-60"
+                progress={1}
+                spinning={refreshing}
+              />
             </div>
           </div>
         )}
@@ -1541,7 +1567,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         title="Home & Appearance"
       >
         <div className="space-y-3">
-          {/* 3-way View Switcher */}
+          {/* 3-way View Switcher — clean icon-only orange accent (no outline border or checkmark) */}
           <div className="grid grid-cols-3 gap-2">
             {(
               [
@@ -1562,16 +1588,11 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   onClick={() => setHomeViewMode(id)}
                   className={`relative h-[62px] rounded-[15px] flex flex-col items-center justify-center gap-1.5 text-xs font-semibold transition-all active:scale-95 ${
                     active
-                      ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
+                      ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
                       : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {active && (
-                    <span className="absolute top-1.5 right-1.5">
-                      <OrangeCheckCircle checked size="sm" />
-                    </span>
-                  )}
-                  <Icon className={`w-[19px] h-[19px] ${active ? 'text-[#EA580C]' : ''}`} />
+                  <Icon className={`w-[20px] h-[20px] transition-colors ${active ? 'text-[#EA580C]' : ''}`} />
                   <span>{label}</span>
                 </button>
               );
@@ -1588,7 +1609,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             }}
           />
 
-          {/* Illustrated App Theme Cards */}
+          {/* Illustrated App Theme Cards — clean checkmark circle only (no orange outline) */}
           <div className="grid grid-cols-2 gap-2.5 pt-0.5">
             {APP_THEMES.map((t) => {
               const active = appTheme === t.id;
@@ -1600,7 +1621,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   onClick={() => setAppTheme(t.id)}
                   className={`group relative h-[76px] rounded-[16px] overflow-hidden text-left transition-all active:scale-[0.98] ${
                     active
-                      ? 'ring-2 ring-[#EA580C]/80 shadow-md'
+                      ? 'brightness-110 shadow-[0_8px_24px_rgba(0,0,0,0.3)]'
                       : 'opacity-85 hover:opacity-100'
                   }`}
                 >

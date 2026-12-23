@@ -33,6 +33,7 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
   const [dragY, setDragY] = useState(0);
   const [dragging, setDragging] = useState(false);
 
+  const sheetRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const startXRef = useRef<number>(0);
   const startYRef = useRef<number>(0);
@@ -93,8 +94,8 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
   const beginTrack = (e: React.PointerEvent<HTMLDivElement>, fromHandle: boolean) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = e.target as HTMLElement | null;
-    // Never hijack range sliders or text inputs inside sheets
-    if (target && target.closest('input, textarea, select')) return;
+    // Never hijack range sliders, text inputs, or horizontal swipe-to-delete rows inside sheets
+    if (target && target.closest('input, textarea, select, [data-no-sheet-drag="true"]')) return;
 
     pointerIdRef.current = e.pointerId;
     startXRef.current = e.clientX;
@@ -126,11 +127,11 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
         trackingRef.current = false;
         return;
       }
-      if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy)) {
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
         trackingRef.current = false;
         return;
       }
-      if (dy > 12 && dy > Math.abs(dx) * 1.5) {
+      if (dy > 8 && dy > Math.abs(dx) * 1.25) {
         didDragRef.current = true;
         setDragging(true);
         startYRef.current = e.clientY;
@@ -145,7 +146,7 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     }
 
     didDragRef.current = true;
-    const nextY = dy < 0 ? Math.max(-14, dy * 0.16) : dy;
+    const nextY = dy < 0 ? Math.max(-16, dy * 0.14) : dy;
     dragYRef.current = nextY;
     setDragY(nextY);
   };
@@ -161,30 +162,35 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     setDragging(false);
 
     const currentY = dragYRef.current;
+    const sheetHeight = sheetRef.current?.offsetHeight || 320;
     const elapsed = Math.max(1, performance.now() - startTimeRef.current);
-    const velocity = currentY / elapsed;
-    if (currentY > 82 || velocity > 0.48) {
+    const velocity = currentY / elapsed; // px per ms
+
+    // Close ONLY if dragged past half the sheet's height OR crisp fast downward flick; else spring bounce back open
+    if (currentY > sheetHeight * 0.5 || (velocity > 0.68 && currentY > 44)) {
       setVisible(false);
       window.setTimeout(() => {
         onClose();
-      }, 170);
+      }, 190);
     } else {
       dragYRef.current = 0;
       setDragY(0);
     }
   };
 
-  const backdropProgress = visible ? Math.max(0.08, 1 - Math.max(0, dragY) / 380) : 0;
+  const backdropProgress = visible
+    ? Math.max(0.06, 1 - Math.max(0, dragY) / Math.max(240, sheetRef.current?.offsetHeight || 360))
+    : 0;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
       style={{
-        backgroundColor: `rgba(0, 0, 0, ${(0.58 * backdropProgress).toFixed(3)})`,
+        backgroundColor: `rgba(0, 0, 0, ${(0.56 * backdropProgress).toFixed(3)})`,
         backdropFilter: visible ? 'blur(5px)' : 'blur(0px)',
         transition: dragging
           ? 'none'
-          : 'background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), backdrop-filter 220ms ease',
+          : 'background-color 240ms cubic-bezier(0.22, 1, 0.36, 1), backdrop-filter 220ms ease',
       }}
       onClick={onClose}
       role="dialog"
@@ -192,6 +198,7 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
       aria-label={title || 'Options'}
     >
       <div
+        ref={sheetRef}
         onClick={(e) => e.stopPropagation()}
         onClickCapture={(e) => {
           if (didDragRef.current) {
@@ -206,10 +213,10 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
         onPointerCancel={finishTrack}
         style={{
           transform: visible ? `translate3d(0, ${dragY}px, 0)` : 'translate3d(0, 100%, 0)',
-          opacity: visible ? 1 : 0.65,
+          opacity: visible ? 1 : 0.72,
           transition: dragging
             ? 'none'
-            : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 210ms ease',
+            : 'transform 310ms cubic-bezier(0.18, 0.96, 0.28, 1.03), opacity 210ms ease',
         }}
         className="w-full sm:max-w-[430px] rounded-t-[26px] sm:rounded-[22px] app-sheet overflow-hidden will-change-transform select-none"
       >

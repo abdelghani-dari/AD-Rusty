@@ -74,7 +74,77 @@ interface PersistedRoomRecord {
   proximity: RoomStateSnapshot['proximity'];
 }
 
+interface PersistedPairRecord {
+  pairId: string;
+  updatedAt: number;
+  messages: ChatMessage[];
+  clipboard: RoomStateSnapshot['clipboard'];
+  macros: MacroItem[];
+  security?: Partial<RoomStateSnapshot['security']>;
+}
+
+const persistedPairs = new Map<string, PersistedPairRecord>();
+
 let persistTimer: NodeJS.Timeout | null = null;
+
+function syncPairStoreFromRoom(room: ActiveRoom) {
+  const pairId = room.state.pairId;
+  if (!pairId) return;
+  const savedMessages = room.state.messages
+    .slice(-200)
+    .filter((m) => {
+      const size = (m.envelope?.ct?.length || 0) + (m.attachment?.dataUrl?.length || 0);
+      return size < 6 * 1024 * 1024;
+    });
+  persistedPairs.set(pairId, {
+    pairId,
+    updatedAt: Date.now(),
+    messages: savedMessages,
+    clipboard: room.state.clipboard,
+    macros: room.state.macros,
+    security: {
+      disconnectOnExit: room.state.security.disconnectOnExit,
+      mutualDisconnect: room.state.security.mutualDisconnect,
+    },
+  });
+}
+
+function attachOrRestoreDevicePair(room: ActiveRoom): boolean {
+  const peers = Array.from(room.clients.values()).map((c) => c.peer);
+  const pcPeer = peers.find((p) => p.role === 'pc' && p.deviceUid);
+  const mobilePeer = peers.find((p) => p.role === 'mobile' && p.deviceUid);
+  if (!pcPeer?.deviceUid || !mobilePeer?.deviceUid) return false;
+  const nextPairId = [pcPeer.deviceUid, mobilePeer.deviceUid].sort().join(':');
+  if (room.state.pairId === nextPairId) return false;
+  room.state.pairId = nextPairId;
+
+  const saved = persistedPairs.get(nextPairId);
+  if (saved) {
+    const mergedMap = new Map<string, ChatMessage>();
+    for (const m of saved.messages || []) {
+      mergedMap.set(m.id, m);
+    }
+    for (const m of room.state.messages) {
+      mergedMap.set(m.id, m);
+    }
+    room.state.messages = Array.from(mergedMap.values())
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .slice(-MAX_ROOM_MESSAGES);
+    if (saved.clipboard && Array.isArray(saved.clipboard.entries) && saved.clipboard.entries.length > 0) {
+      const seen = new Set(room.state.clipboard.entries.map((e) => e.id));
+      for (const e of saved.clipboard.entries) {
+        if (!seen.has(e.id)) room.state.clipboard.entries.push(e);
+      }
+      room.state.clipboard.entries = room.state.clipboard.entries.slice(0, MAX_ROOM_CLIPBOARD);
+    }
+    if (Array.isArray(saved.macros) && saved.macros.length > 0) {
+      room.state.macros = saved.macros;
+    }
+  }
+  syncPairStoreFromRoom(room);
+  schedulePersistRooms();
+  return true;
+}
 
 function persistRoomsNow() {
   try {
@@ -82,7 +152,7 @@ function persistRoomsNow() {
     const records: PersistedRoomRecord[] = [];
     for (const room of rooms.values()) {
       if (now - room.lastActivityAt > ROOM_TTL_MS) continue;
-      // Only persist messages that are lightweight or encrypted envelopes <= 6MB to keep startup snappy
+      syncPairStoreFromRoom(room);
       const savedMessages = room.state.messages
         .slice(-200)
         .filter((m) => {
@@ -104,8 +174,11 @@ function persistRoomsNow() {
         proximity: room.state.proximity,
       });
     }
+    const pairRecords = Array.from(persistedPairs.values())
+      .filter((p) => now - p.updatedAt <= ROOM_TTL_MS * 3)
+      .slice(-40);
     const tmp = `${STATE_FILE_PATH}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, rooms: records }), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify({ version: 2, rooms: records, pairs: pairRecords }), 'utf8');
     fs.renameSync(tmp, STATE_FILE_PATH);
   } catch {
     // Non-fatal persistence error
@@ -124,9 +197,19 @@ function loadPersistedRooms() {
   try {
     if (!fs.existsSync(STATE_FILE_PATH)) return;
     const raw = fs.readFileSync(STATE_FILE_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as { rooms?: PersistedRoomRecord[] };
-    if (!Array.isArray(parsed?.rooms)) return;
+    const parsed = JSON.parse(raw) as {
+      rooms?: PersistedRoomRecord[];
+      pairs?: PersistedPairRecord[];
+    };
     const now = Date.now();
+    if (Array.isArray(parsed?.pairs)) {
+      for (const p of parsed.pairs) {
+        if (p?.pairId && typeof p.pairId === 'string') {
+          persistedPairs.set(p.pairId, p);
+        }
+      }
+    }
+    if (!Array.isArray(parsed?.rooms)) return;
     for (const rec of parsed.rooms) {
       if (!rec?.roomId || !rec?.token || !rec?.pinHash || !rec?.pinSalt) continue;
       if (now - (rec.lastActivityAt || 0) > ROOM_TTL_MS) continue;
@@ -168,6 +251,8 @@ function loadPersistedRooms() {
           audio: {
             masterVolume: 75,
             masterMuted: false,
+            micMuted: false,
+            brightness: 75,
             channels: [],
             devices: [],
             activePcOutputId: '',
@@ -182,6 +267,7 @@ function loadPersistedRooms() {
           proximity: rec.proximity || {
             enabled: true,
             locked: false,
+            phoneLocked: false,
             signalDbm: -46,
             thresholdDbm: -78,
             autoLockDelaySec: 8,
@@ -230,7 +316,7 @@ function isEnvelopeValid(env: unknown): env is EncryptedEnvelope {
     e.iv.length <= 64 &&
     typeof e.ct === 'string' &&
     e.ct.length >= 8 &&
-    (e.mode === 'ecdh' || e.mode === 'room')
+    (e.mode === 'ecdh' || e.mode === 'room' || e.mode === 'pair')
   );
 }
 
@@ -345,6 +431,8 @@ function createRoom(): { room: ActiveRoom; initialPin: string } {
       audio: {
         masterVolume: 75,
         masterMuted: false,
+        micMuted: false,
+        brightness: 75,
         channels: createInitialChannels(),
         devices: createInitialDevices(),
         activePcOutputId: '',
@@ -359,6 +447,7 @@ function createRoom(): { room: ActiveRoom; initialPin: string } {
       proximity: {
         enabled: true,
         locked: false,
+        phoneLocked: false,
         signalDbm: -46,
         thresholdDbm: -78,
         autoLockDelaySec: 8,
@@ -742,6 +831,7 @@ async function startServer() {
     const role: PeerRole = roleParam === 'mobile' || roleParam === 'bridge' ? roleParam : 'pc';
     const rawName = (parsedUrl.searchParams.get('name') || '').trim().slice(0, 42);
     const rawBrand = (parsedUrl.searchParams.get('brand') || '').trim().slice(0, 42);
+    const rawUid = (parsedUrl.searchParams.get('uid') || '').trim().replace(/[^a-fA-F0-9_-]/g, '').slice(0, 48).toLowerCase();
     const defaultName =
       role === 'mobile' ? 'Android Phone' : role === 'bridge' ? 'Windows Bridge' : 'Windows PC';
 
@@ -766,6 +856,7 @@ async function startServer() {
     const now = Date.now();
     const peer: RoomPeer = {
       id: clientId,
+      deviceUid: rawUid || undefined,
       role,
       name: rawName || defaultName,
       deviceBrand: rawBrand || defaultName,
@@ -777,6 +868,7 @@ async function startServer() {
     room.clients.set(clientId, clientRecord);
     room.lastActivityAt = now;
     syncRoomPeers(room);
+    const pairAttached = attachOrRestoreDevicePair(room);
 
     // Send full authoritative initial room snapshot
     ws.send(JSON.stringify({ type: 'room:init', clientId, state: room.state }));
@@ -796,6 +888,9 @@ async function startServer() {
     }
 
     broadcast(room, { type: 'room:peers', peers: room.state.peers }, clientId);
+    if (pairAttached && room.state.pairId) {
+      broadcast(room, { type: 'room:pair_synced', pairId: room.state.pairId, state: room.state }, clientId);
+    }
 
     let explicitDisconnectRequested = false;
 
@@ -1173,6 +1268,21 @@ async function startServer() {
             break;
           }
 
+          case 'audio:mic_mute': {
+            const nextMuted = typeof msg.muted === 'boolean' ? msg.muted : !room.state.audio.micMuted;
+            room.state.audio.micMuted = nextMuted;
+            broadcast(room, { type: 'audio:updated', audio: room.state.audio });
+            break;
+          }
+
+          case 'system:brightness': {
+            if (typeof msg.brightness === 'number' && Number.isFinite(msg.brightness)) {
+              room.state.audio.brightness = Math.max(0, Math.min(100, Math.round(msg.brightness)));
+              broadcast(room, { type: 'audio:updated', audio: room.state.audio });
+            }
+            break;
+          }
+
           case 'audio:device_select': {
             const { host, kind, deviceId } = msg;
             const validDevice = room.state.audio.devices.find(
@@ -1238,6 +1348,21 @@ async function startServer() {
 
           case 'apps:refresh': {
             broadcast(room, { type: 'apps:refresh', actor: role }, clientId);
+            break;
+          }
+
+          case 'app:focus': {
+            broadcast(
+              room,
+              {
+                type: 'app:focus',
+                appId: String(msg.appId || ''),
+                name: String(msg.name || ''),
+                executable: String(msg.executable || ''),
+                actor: role,
+              },
+              clientId
+            );
             break;
           }
 
@@ -1437,6 +1562,20 @@ async function startServer() {
               msg.method === 'Biometric' || msg.method === 'PIN' ? msg.method : 'Manual';
             room.state.proximity.lastChangedAt = Date.now();
             broadcast(room, { type: 'proximity:unlocked', proximity: room.state.proximity, actor: role });
+            break;
+          }
+
+          case 'proximity:lock_phone': {
+            room.state.proximity.phoneLocked = true;
+            room.state.proximity.lastChangedAt = Date.now();
+            broadcast(room, { type: 'proximity:phone_locked', proximity: room.state.proximity, actor: role });
+            break;
+          }
+
+          case 'proximity:unlock_phone': {
+            room.state.proximity.phoneLocked = false;
+            room.state.proximity.lastChangedAt = Date.now();
+            broadcast(room, { type: 'proximity:phone_unlocked', proximity: room.state.proximity, actor: role });
             break;
           }
         }

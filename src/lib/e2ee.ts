@@ -130,12 +130,44 @@ export async function deriveRoomBaseKey(roomId: string, token: string): Promise<
 }
 
 /**
+ * Derives a persistent AES-256-GCM key scoped exclusively to a specific (PC UID, Phone UID) pair.
+ * Reconnecting the exact same two devices via a new QR or after renaming restores encrypted history
+ * seamlessly, while any third device gets a completely different pairId and cannot decrypt it.
+ */
+export async function derivePairKey(pairId: string): Promise<CryptoKey> {
+  const cleanPair = pairId.trim().toLowerCase();
+  const material = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(`AD-RUSTY-PAIR-SECRET:${cleanPair}`),
+    'HKDF',
+    false,
+    ['deriveKey']
+  );
+  const salt = await crypto.subtle.digest(
+    'SHA-256',
+    encoder.encode(`AD-RUSTY-PAIR-SALT:${cleanPair}`)
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: new Uint8Array(salt),
+      info: encoder.encode('AD-RUSTY-PAIR-AES256-GCM-V1'),
+    },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+/**
  * Encrypts any JSON-serializable payload with AES-256-GCM and a fresh 96-bit IV.
  */
 export async function encryptJsonPayload(
   key: CryptoKey,
   data: unknown,
-  mode: 'ecdh' | 'room'
+  mode: 'ecdh' | 'room' | 'pair'
 ): Promise<EncryptedEnvelope> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const plain = encoder.encode(JSON.stringify(data));

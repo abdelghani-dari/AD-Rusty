@@ -194,15 +194,27 @@ struct PersistedRoom {
     proximity: Value,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+struct PersistedPair {
+    pair_id: String,
+    updated_at: u64,
+    messages: Value,
+    clipboard: Value,
+    macros: Value,
+}
+
 #[derive(Serialize, Deserialize)]
 struct PersistedFile {
     version: u32,
     rooms: Vec<PersistedRoom>,
+    #[serde(default)]
+    pairs: Vec<PersistedPair>,
 }
 
 struct AppState {
     port: u16,
     rooms: RwLock<HashMap<String, ActiveRoom>>,
+    pairs: RwLock<HashMap<String, PersistedPair>>,
     update_status: Arc<RwLock<UpdateInstallStatus>>,
     last_clipboard: Arc<RwLock<String>>,
     installed_apps_cache: Arc<RwLock<Vec<Value>>>,
@@ -216,6 +228,116 @@ impl AppState {
 
     fn local_origin(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
+    }
+
+    fn sync_pair_from_room(&self, room: &ActiveRoom) {
+        let Some(pair_id) = room.state.get("pairId").and_then(|v| v.as_str()) else {
+            return;
+        };
+        if pair_id.is_empty() {
+            return;
+        }
+        let now = now_ms();
+        let msgs = room
+            .state
+            .get("messages")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                let start = arr.len().saturating_sub(200);
+                Value::Array(arr[start..].to_vec())
+            })
+            .unwrap_or_else(|| json!([]));
+        let rec = PersistedPair {
+            pair_id: pair_id.to_string(),
+            updated_at: now,
+            messages: msgs,
+            clipboard: room
+                .state
+                .get("clipboard")
+                .cloned()
+                .unwrap_or_else(|| default_clipboard(now)),
+            macros: room
+                .state
+                .get("macros")
+                .cloned()
+                .unwrap_or_else(default_macros),
+        };
+        if let Ok(mut pguard) = self.pairs.write() {
+            pguard.insert(pair_id.to_string(), rec);
+        }
+    }
+
+    fn attach_or_restore_pair(&self, room: &mut ActiveRoom) -> bool {
+        let pc_uid = room
+            .clients
+            .values()
+            .find(|c| c.role == "pc")
+            .and_then(|c| c.peer.get("deviceUid").and_then(|v| v.as_str()))
+            .map(|s| s.to_string());
+        let mob_uid = room
+            .clients
+            .values()
+            .find(|c| c.role == "mobile")
+            .and_then(|c| c.peer.get("deviceUid").and_then(|v| v.as_str()))
+            .map(|s| s.to_string());
+        let (Some(a), Some(b)) = (pc_uid, mob_uid) else {
+            return false;
+        };
+        if a.is_empty() || b.is_empty() {
+            return false;
+        }
+        let mut parts = [a, b];
+        parts.sort();
+        let next_pair_id = format!("{}:{}", parts[0], parts[1]);
+        if room.state.get("pairId").and_then(|v| v.as_str()) == Some(next_pair_id.as_str()) {
+            return false;
+        }
+        if let Some(obj) = room.state.as_object_mut() {
+            obj.insert("pairId".to_string(), Value::String(next_pair_id.clone()));
+        }
+        let saved = self
+            .pairs
+            .read()
+            .ok()
+            .and_then(|g| g.get(&next_pair_id).cloned());
+        if let Some(prev_pair) = saved {
+            // Merge persisted messages into room state without duplicating IDs
+            let mut merged: Vec<Value> = Vec::new();
+            let mut seen: HashSet<String> = HashSet::new();
+            if let Some(arr) = prev_pair.messages.as_array() {
+                for m in arr {
+                    if let Some(id) = m.get("id").and_then(|v| v.as_str()) {
+                        if seen.insert(id.to_string()) {
+                            merged.push(m.clone());
+                        }
+                    }
+                }
+            }
+            if let Some(arr) = room.state.get("messages").and_then(|v| v.as_array()) {
+                for m in arr {
+                    if let Some(id) = m.get("id").and_then(|v| v.as_str()) {
+                        if seen.insert(id.to_string()) {
+                            merged.push(m.clone());
+                        }
+                    }
+                }
+            }
+            merged.sort_by_key(|m| m.get("createdAt").and_then(|v| v.as_u64()).unwrap_or(0));
+            if merged.len() > MAX_ROOM_MESSAGES {
+                let start = merged.len() - MAX_ROOM_MESSAGES;
+                merged = merged[start..].to_vec();
+            }
+            if let Some(obj) = room.state.as_object_mut() {
+                obj.insert("messages".to_string(), Value::Array(merged));
+                if let Some(macros_arr) = prev_pair.macros.as_array() {
+                    if !macros_arr.is_empty() {
+                        obj.insert("macros".to_string(), prev_pair.macros);
+                    }
+                }
+            }
+        }
+        self.sync_pair_from_room(room);
+        true
     }
 
     fn persist_rooms(&self) {
@@ -232,6 +354,7 @@ impl AppState {
                 .values()
                 .filter(|r| now.saturating_sub(r.last_activity_at) <= ROOM_TTL_MS)
                 .map(|r| {
+                    self.sync_pair_from_room(r);
                     let grants = r
                         .pin_grants
                         .values()
@@ -265,9 +388,16 @@ impl AppState {
                 .collect()
         };
 
+        let pair_records: Vec<PersistedPair> = self
+            .pairs
+            .read()
+            .map(|g| g.values().cloned().take(40).collect())
+            .unwrap_or_default();
+
         let payload = PersistedFile {
-            version: 1,
+            version: 2,
             rooms: records,
+            pairs: pair_records,
         };
         if let Ok(serialized) = serde_json::to_string(&payload) {
             let tmp = path.with_extension("json.tmp");
@@ -288,6 +418,13 @@ impl AppState {
             return;
         };
         let now = now_ms();
+        if let Ok(mut pguard) = self.pairs.write() {
+            for p in parsed.pairs {
+                if !p.pair_id.is_empty() {
+                    pguard.insert(p.pair_id.clone(), p);
+                }
+            }
+        }
         let Ok(mut guard) = self.rooms.write() else {
             return;
         };
@@ -359,6 +496,8 @@ fn default_audio() -> Value {
     json!({
         "masterVolume": 75,
         "masterMuted": false,
+        "micMuted": false,
+        "brightness": 75,
         "channels": [],
         "devices": [],
         "activePcOutputId": "",
@@ -398,6 +537,7 @@ fn default_proximity(now: u64) -> Value {
     json!({
         "enabled": true,
         "locked": false,
+        "phoneLocked": false,
         "signalDbm": -46,
         "thresholdDbm": -78,
         "autoLockDelaySec": 8,
@@ -545,7 +685,7 @@ fn is_valid_envelope(v: Option<&Value>) -> bool {
         .unwrap_or(false);
     let mode_ok = matches!(
         obj.get("mode").and_then(|x| x.as_str()),
-        Some("ecdh") | Some("room")
+        Some("ecdh") | Some("room") | Some("pair")
     );
     v_ok && iv_ok && ct_ok && mode_ok
 }
@@ -1013,6 +1153,7 @@ struct WsQuery {
     role: Option<String>,
     name: Option<String>,
     brand: Option<String>,
+    uid: Option<String>,
 }
 
 async fn ws_upgrade_handler(
@@ -1050,6 +1191,14 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
     } else {
         raw_brand.trim().chars().take(42).collect()
     };
+    let peer_uid: String = params
+        .uid
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(48)
+        .collect::<String>()
+        .to_ascii_lowercase();
 
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
@@ -1097,6 +1246,7 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                 } else {
                     let peer = json!({
                         "id": client_id,
+                        "deviceUid": if peer_uid.is_empty() { Value::Null } else { Value::String(peer_uid.clone()) },
                         "role": role,
                         "name": peer_name,
                         "deviceBrand": peer_brand,
@@ -1128,6 +1278,7 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                     );
                     room.last_activity_at = now;
                     sync_room_peers(room);
+                    let pair_attached = state.attach_or_restore_pair(room);
                     let init_msg = json!({
                         "type": "room:init",
                         "clientId": client_id,
@@ -1138,11 +1289,20 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                         "peers": room.state.get("peers").cloned().unwrap_or_else(|| json!([]))
                     });
                     broadcast_room(room, &peers_msg, Some(&client_id));
+                    if pair_attached {
+                        let pid = room.state.get("pairId").cloned().unwrap_or(Value::Null);
+                        broadcast_room(
+                            room,
+                            &json!({ "type": "room:pair_synced", "pairId": pid, "state": room.state }),
+                            Some(&client_id),
+                        );
+                    }
                     Ok((init_msg, existing_keys))
                 }
             } else {
                 let peer = json!({
                     "id": client_id,
+                    "deviceUid": if peer_uid.is_empty() { Value::Null } else { Value::String(peer_uid.clone()) },
                     "role": role,
                     "name": peer_name,
                     "deviceBrand": peer_brand,
@@ -1174,6 +1334,7 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                 );
                 room.last_activity_at = now;
                 sync_room_peers(room);
+                let pair_attached = state.attach_or_restore_pair(room);
                 let init_msg = json!({
                     "type": "room:init",
                     "clientId": client_id,
@@ -1184,6 +1345,14 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                     "peers": room.state.get("peers").cloned().unwrap_or_else(|| json!([]))
                 });
                 broadcast_room(room, &peers_msg, Some(&client_id));
+                if pair_attached {
+                    let pid = room.state.get("pairId").cloned().unwrap_or(Value::Null);
+                    broadcast_room(
+                        room,
+                        &json!({ "type": "room:pair_synced", "pairId": pid, "state": room.state }),
+                        Some(&client_id),
+                    );
+                }
                 Ok((init_msg, existing_keys))
             }
             }
@@ -1826,16 +1995,25 @@ fn handle_ws_message(
         }
         "audio:master_update" => {
             let mut changed = serde_json::Map::new();
+            let mut req_vol: Option<u64> = None;
+            let mut req_muted: Option<bool> = None;
             if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
                 if let Some(vol) = msg.get("volume").and_then(|v| v.as_f64()) {
                     let clamped = vol.round().clamp(0.0, 100.0) as u64;
                     audio.insert("masterVolume".to_string(), json!(clamped));
                     changed.insert("volume".to_string(), json!(clamped));
+                    req_vol = Some(clamped);
                 }
                 if let Some(muted) = msg.get("muted").and_then(|v| v.as_bool()) {
                     audio.insert("masterMuted".to_string(), Value::Bool(muted));
                     changed.insert("muted".to_string(), Value::Bool(muted));
+                    req_muted = Some(muted);
                 }
+            }
+            if req_vol.is_some() || req_muted.is_some() {
+                std::thread::spawn(move || {
+                    windows_host::set_master_volume(req_vol, req_muted);
+                });
             }
             let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
             broadcast_room(
@@ -1844,9 +2022,37 @@ fn handle_ws_message(
                 None,
             );
         }
+        "audio:mic_mute" => {
+            let mut next_muted = true;
+            if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
+                let cur = audio.get("micMuted").and_then(|v| v.as_bool()).unwrap_or(false);
+                next_muted = msg.get("muted").and_then(|v| v.as_bool()).unwrap_or(!cur);
+                audio.insert("micMuted".to_string(), Value::Bool(next_muted));
+            }
+            std::thread::spawn(move || {
+                windows_host::set_mic_mute(Some(next_muted));
+            });
+            let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
+            broadcast_room(room, &json!({ "type": "audio:updated", "audio": audio }), None);
+        }
+        "system:brightness" => {
+            if let Some(br) = msg.get("brightness").and_then(|v| v.as_f64()) {
+                let clamped = br.round().clamp(0.0, 100.0) as u64;
+                if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
+                    audio.insert("brightness".to_string(), json!(clamped));
+                }
+                std::thread::spawn(move || {
+                    windows_host::set_brightness(clamped);
+                });
+                let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
+                broadcast_room(room, &json!({ "type": "audio:updated", "audio": audio }), None);
+            }
+        }
         "audio:channel_update" => {
             if let Some(ch_id) = msg.get("channelId").and_then(|v| v.as_str()) {
                 let mut changed = serde_json::Map::new();
+                let mut req_vol: Option<u64> = None;
+                let mut req_muted: Option<bool> = None;
                 changed.insert("id".to_string(), Value::String(ch_id.to_string()));
                 if let Some(channels) = room
                     .state
@@ -1863,15 +2069,23 @@ fn handle_ws_message(
                             let clamped = vol.round().clamp(0.0, 100.0) as u64;
                             ch.insert("volume".to_string(), json!(clamped));
                             changed.insert("volume".to_string(), json!(clamped));
+                            req_vol = Some(clamped);
                         }
                         if let Some(muted) = msg.get("muted").and_then(|v| v.as_bool()) {
                             ch.insert("muted".to_string(), Value::Bool(muted));
                             changed.insert("muted".to_string(), Value::Bool(muted));
+                            req_muted = Some(muted);
                         }
                         if let Some(solo) = msg.get("solo").and_then(|v| v.as_bool()) {
                             ch.insert("solo".to_string(), Value::Bool(solo));
                         }
                     }
+                }
+                if req_vol.is_some() || req_muted.is_some() {
+                    let cid = ch_id.to_string();
+                    std::thread::spawn(move || {
+                        windows_host::set_app_channel_volume(&cid, req_vol, req_muted);
+                    });
                 }
                 let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
                 broadcast_room(
@@ -1900,6 +2114,12 @@ fn handle_ws_message(
                         .cloned()
                 });
             if let Some(valid_dev) = found {
+                if host == "pc" {
+                    let did = dev_id.to_string();
+                    std::thread::spawn(move || {
+                        windows_host::set_default_audio_device(&did);
+                    });
+                }
                 if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
                     let key = match (host, kind) {
                         ("pc", "output") => Some("activePcOutputId"),
@@ -2035,6 +2255,19 @@ fn handle_ws_message(
                     }
                 }
             });
+        }
+        "app:focus" => {
+            let target = msg
+                .get("executable")
+                .or_else(|| msg.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !target.is_empty() {
+                std::thread::spawn(move || {
+                    windows_host::focus_app_window(&target);
+                });
+            }
         }
         "process:kill" => {
             if let Some(pid) = msg.get("pid").and_then(|v| v.as_u64()) {
@@ -2261,6 +2494,22 @@ fn handle_ws_message(
             broadcast_room(room, &json!({ "type": "proximity:unlocked", "proximity": prox, "actor": role }), None);
             persist = true;
         }
+        "proximity:lock_phone" => {
+            if let Some(p) = room.state.get_mut("proximity").and_then(|v| v.as_object_mut()) {
+                p.insert("phoneLocked".to_string(), Value::Bool(true));
+                p.insert("lastChangedAt".to_string(), json!(now));
+            }
+            let prox = room.state.get("proximity").cloned().unwrap_or_else(|| default_proximity(now));
+            broadcast_room(room, &json!({ "type": "proximity:phone_locked", "proximity": prox, "actor": role }), None);
+        }
+        "proximity:unlock_phone" => {
+            if let Some(p) = room.state.get_mut("proximity").and_then(|v| v.as_object_mut()) {
+                p.insert("phoneLocked".to_string(), Value::Bool(false));
+                p.insert("lastChangedAt".to_string(), json!(now));
+            }
+            let prox = room.state.get("proximity").cloned().unwrap_or_else(|| default_proximity(now));
+            broadcast_room(room, &json!({ "type": "proximity:phone_unlocked", "proximity": prox, "actor": role }), None);
+        }
         _ => {}
     }
 
@@ -2309,6 +2558,7 @@ pub async fn run_lan_server(
     let state = Arc::new(AppState {
         port,
         rooms: RwLock::new(HashMap::new()),
+        pairs: RwLock::new(HashMap::new()),
         update_status: Arc::new(RwLock::new(UpdateInstallStatus::default())),
         last_clipboard: Arc::new(RwLock::new(String::new())),
         installed_apps_cache: Arc::new(RwLock::new(Vec::new())),
@@ -2401,6 +2651,72 @@ pub async fn run_lan_server(
                                     let a_val = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
                                     broadcast_room(room, &json!({ "type": "processes:updated", "processes": p_val }), None);
                                     broadcast_room(room, &json!({ "type": "apps:updated", "apps": a_val }), None);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Live Windows CoreAudio & Monitor Brightness Snapshot (~every 6.3s when clients connected)
+                if tick == 1 || tick % 7 == 0 {
+                    let has_clients = st_bg
+                        .rooms
+                        .read()
+                        .map(|g| g.values().any(|r| !r.clients.is_empty()))
+                        .unwrap_or(false);
+                    if has_clients {
+                        if let Some(snap) = windows_host::get_audio_and_brightness_snapshot() {
+                            if let Ok(mut guard) = st_bg.rooms.write() {
+                                for room in guard.values_mut() {
+                                    if room.clients.is_empty() {
+                                        continue;
+                                    }
+                                    let prev_str = room
+                                        .state
+                                        .get("audio")
+                                        .map(|v| v.to_string())
+                                        .unwrap_or_default();
+                                    if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
+                                        if let Some(mv) = snap.get("masterVolume") {
+                                            audio.insert("masterVolume".to_string(), mv.clone());
+                                        }
+                                        if let Some(mm) = snap.get("masterMuted") {
+                                            audio.insert("masterMuted".to_string(), mm.clone());
+                                        }
+                                        if let Some(mic) = snap.get("micMuted") {
+                                            audio.insert("micMuted".to_string(), mic.clone());
+                                        }
+                                        if let Some(br) = snap.get("brightness") {
+                                            audio.insert("brightness".to_string(), br.clone());
+                                        }
+                                        if let Some(out_id) = snap.get("activePcOutputId") {
+                                            audio.insert("activePcOutputId".to_string(), out_id.clone());
+                                        }
+                                        if let Some(in_id) = snap.get("activePcInputId") {
+                                            audio.insert("activePcInputId".to_string(), in_id.clone());
+                                        }
+                                        if let Some(chs) = snap.get("channels") {
+                                            audio.insert("channels".to_string(), chs.clone());
+                                        }
+                                        if let Some(pc_devs) = snap.get("devices").and_then(|d| d.as_array()) {
+                                            let mut merged_devs: Vec<Value> = audio
+                                                .get("devices")
+                                                .and_then(|d| d.as_array())
+                                                .map(|arr| {
+                                                    arr.iter()
+                                                        .filter(|d| d.get("host").and_then(|h| h.as_str()) != Some("pc"))
+                                                        .cloned()
+                                                        .collect()
+                                                })
+                                                .unwrap_or_default();
+                                            merged_devs.extend(pc_devs.iter().cloned());
+                                            audio.insert("devices".to_string(), Value::Array(merged_devs));
+                                        }
+                                    }
+                                    let next_val = room.state.get("audio").cloned().unwrap_or_else(default_audio);
+                                    if next_val.to_string() != prev_str {
+                                        broadcast_room(room, &json!({ "type": "audio:updated", "audio": next_val }), None);
+                                    }
                                 }
                             }
                         }

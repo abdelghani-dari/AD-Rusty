@@ -8,12 +8,17 @@ import {
 import {
   decryptJsonPayload,
   deriveEcdhSessionKey,
+  derivePairKey,
   deriveRoomBaseKey,
   encryptJsonPayload,
   generateEcdhIdentity,
   type LocalEcdhIdentity,
 } from '../lib/e2ee';
-import { detectDeviceIdentity, saveCustomDeviceName } from '../lib/deviceInfo';
+import {
+  detectDeviceIdentity,
+  getStableDeviceUid,
+  saveCustomDeviceName,
+} from '../lib/deviceInfo';
 import { sanitizeServerOrigin } from '../lib/nativePermissions';
 import type {
   ActivityToast,
@@ -211,11 +216,12 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [state, setState] = useState<RoomStateSnapshot | null>(null);
   const [toasts, setToasts] = useState<ActivityToast[]>([]);
+  const [deviceUid] = useState<string>(() => getStableDeviceUid());
   const [deviceName, setDeviceName] = useState<string>(role === 'mobile' ? 'Android Phone' : 'Windows PC');
   const [deviceBrand, setDeviceBrand] = useState<string>(role === 'mobile' ? 'Android Phone' : 'Windows PC');
   const [identityReady, setIdentityReady] = useState(false);
   const [e2eeFingerprint, setE2eeFingerprint] = useState<string>('');
-  const [e2eeMode, setE2eeMode] = useState<'ecdh' | 'room'>('room');
+  const [e2eeMode, setE2eeMode] = useState<'ecdh' | 'room' | 'pair'>('room');
   const [activeTransfers, setActiveTransfers] = useState<MediaTransferProgress[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -223,6 +229,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const ecdhIdentityRef = useRef<LocalEcdhIdentity | null>(null);
   const ecdhKeyRef = useRef<CryptoKey | null>(null);
   const roomKeyRef = useRef<CryptoKey | null>(null);
+  const pairIdRef = useRef<string>('');
+  const pairKeyRef = useRef<CryptoKey | null>(null);
   const incomingBuffersRef = useRef<Map<string, IncomingChunkBuffer>>(new Map());
   const outgoingChunksRef = useRef<
     Map<string, { chunks: string[]; messageId: string; createdAt: number }>
@@ -267,10 +275,32 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     }
   }, [state?.security]);
 
+  const ensurePairKey = useCallback(async (nextPairId?: string): Promise<CryptoKey | null> => {
+    const clean = (nextPairId || pairIdRef.current || '').trim().toLowerCase();
+    if (!clean || typeof crypto === 'undefined' || !crypto.subtle) return null;
+    if (pairIdRef.current === clean && pairKeyRef.current) {
+      return pairKeyRef.current;
+    }
+    try {
+      const key = await derivePairKey(clean);
+      pairIdRef.current = clean;
+      pairKeyRef.current = key;
+      return key;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const getVaultScopeId = useCallback(
+    () => pairIdRef.current || roomId || undefined,
+    [roomId]
+  );
+
   const getActiveCryptoKey = useCallback(async (): Promise<{
     key: CryptoKey | null;
-    mode: 'ecdh' | 'room';
+    mode: 'ecdh' | 'room' | 'pair';
   }> => {
+    if (pairKeyRef.current) return { key: pairKeyRef.current, mode: 'pair' };
     if (ecdhKeyRef.current) return { key: ecdhKeyRef.current, mode: 'ecdh' };
     if (roomKeyRef.current) return { key: roomKeyRef.current, mode: 'room' };
     if (roomId && token && typeof crypto !== 'undefined' && crypto.subtle) {
@@ -283,29 +313,28 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
   const decryptEnvelopeAuto = useCallback(
     async <T,>(envelope: EncryptedEnvelope): Promise<T | null> => {
-      try {
-        if (envelope.mode === 'ecdh' && ecdhKeyRef.current) {
-          return await decryptJsonPayload<T>(ecdhKeyRef.current, envelope);
-        }
-        if (roomKeyRef.current) {
-          return await decryptJsonPayload<T>(roomKeyRef.current, envelope);
-        }
-        if (roomId && token) {
-          const rk = await deriveRoomBaseKey(roomId, token);
-          roomKeyRef.current = rk;
-          return await decryptJsonPayload<T>(rk, envelope);
-        }
-      } catch {
-        // Try alternate key in case of handshake timing edge
+      const candidates: Array<CryptoKey | null> = [];
+      if (envelope.mode === 'pair') {
+        candidates.push(pairKeyRef.current, ecdhKeyRef.current, roomKeyRef.current);
+      } else if (envelope.mode === 'ecdh') {
+        candidates.push(ecdhKeyRef.current, pairKeyRef.current, roomKeyRef.current);
+      } else {
+        candidates.push(roomKeyRef.current, pairKeyRef.current, ecdhKeyRef.current);
+      }
+      if (!roomKeyRef.current && roomId && token && typeof crypto !== 'undefined' && crypto.subtle) {
         try {
-          if (envelope.mode === 'room' && ecdhKeyRef.current) {
-            return await decryptJsonPayload<T>(ecdhKeyRef.current, envelope);
-          }
-          if (envelope.mode === 'ecdh' && roomKeyRef.current) {
-            return await decryptJsonPayload<T>(roomKeyRef.current, envelope);
-          }
+          roomKeyRef.current = await deriveRoomBaseKey(roomId, token);
+          candidates.push(roomKeyRef.current);
         } catch {
-          return null;
+          // Ignore
+        }
+      }
+      for (const candidate of candidates) {
+        if (!candidate) continue;
+        try {
+          return await decryptJsonPayload<T>(candidate, envelope);
+        } catch {
+          // Try next key
         }
       }
       return null;
@@ -584,6 +613,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           role,
           name: deviceName,
           brand: deviceBrand,
+          uid: deviceUid,
         });
         if (pinGrant) params.set('pinGrant', pinGrant);
         const wsUrl = `${wsProto}//${wsHost}/ws?${params.toString()}`;
@@ -630,10 +660,17 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 break;
               }
 
-              case 'room:init': {
-                setClientId(msg.clientId || '');
+              case 'room:init':
+              case 'room:pair_synced': {
+                if (msg.type === 'room:init') {
+                  setClientId(msg.clientId || '');
+                }
                 const snapshot = msg.state as RoomStateSnapshot;
-                const localMsgs = await loadLocalMessages();
+                if (snapshot.pairId) {
+                  await ensurePairKey(snapshot.pairId);
+                }
+                const vaultScope = snapshot.pairId || snapshot.roomId || roomId;
+                const localMsgs = await loadLocalMessages(vaultScope);
                 const decryptedRemote = await Promise.all(
                   snapshot.messages.map((m) => decryptMessageIfNeeded(m))
                 );
@@ -642,7 +679,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                   if (!localHiddenIdsRef.current.has(m.id)) mergedMap.set(m.id, m);
                 }
                 for (const m of decryptedRemote) {
-                  if (!localHiddenIdsRef.current.has(m.id)) mergedMap.set(m.id, m);
+                  if (!localHiddenIdsRef.current.has(m.id)) {
+                    mergedMap.set(m.id, m);
+                    void saveLocalMessage(m, vaultScope);
+                  }
                 }
                 const mergedMessages = Array.from(mergedMap.values()).sort(
                   (a, b) => a.createdAt - b.createdAt
@@ -687,7 +727,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 const rawIncoming = msg.message as ChatMessage;
                 const incoming = await decryptMessageIfNeeded(rawIncoming);
                 if (localHiddenIdsRef.current.has(incoming.id)) break;
-                void saveLocalMessage(incoming);
+                void saveLocalMessage(incoming, getVaultScopeId());
                 setState((prev) => {
                   if (!prev) return prev;
                   if (prev.messages.some((m) => m.id === incoming.id)) return prev;
@@ -716,7 +756,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                   const nextMessages = prev.messages.map((m) => {
                     if (m.id !== targetId) return m;
                     const updated = { ...m, starred };
-                    void saveLocalMessage(updated);
+                    void saveLocalMessage(updated, getVaultScopeId());
                     return updated;
                   });
                   return { ...prev, messages: nextMessages };
@@ -725,7 +765,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
               }
 
               case 'chat:cleared': {
-                void clearLocalMessages();
+                void clearLocalMessages(getVaultScopeId());
                 setState((prev) => (prev ? { ...prev, messages: [] } : prev));
                 break;
               }
@@ -852,7 +892,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                       hdQuality: entry.meta.hdQuality,
                     },
                   };
-                  void saveLocalMessage(assembled);
+                  void saveLocalMessage(assembled, getVaultScopeId());
                   setState((prev) => {
                     if (!prev) return prev;
                     if (prev.messages.some((m) => m.id === assembled.id)) return prev;
@@ -1074,6 +1114,18 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 pushToast('PC Unlocked', msg.proximity?.lastUnlockMethod || 'Approved', 'accent');
                 break;
               }
+
+              case 'proximity:phone_locked': {
+                setState((prev) => (prev ? { ...prev, proximity: msg.proximity } : prev));
+                pushToast('Phone Locked', 'Screen shield engaged', 'warning');
+                break;
+              }
+
+              case 'proximity:phone_unlocked': {
+                setState((prev) => (prev ? { ...prev, proximity: msg.proximity } : prev));
+                pushToast('Phone Unlocked', 'Screen shield cleared', 'accent');
+                break;
+              }
             }
           } catch {
             // Ignore non-JSON frames
@@ -1165,12 +1217,15 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     pinGrant,
     apiBase,
     role,
+    deviceUid,
     deviceName,
     deviceBrand,
     identityReady,
     phase === 'pin_required',
     phase === 'disconnected',
     createFreshRoom,
+    ensurePairKey,
+    getVaultScopeId,
     decryptClipboardEntryIfNeeded,
     decryptEnvelopeAuto,
     decryptMessageIfNeeded,
@@ -1209,7 +1264,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         encrypted: true,
       };
 
-      void saveLocalMessage(plainMessage);
+      void saveLocalMessage(plainMessage, getVaultScopeId());
       setState((prev) =>
         prev ? { ...prev, messages: [...prev.messages, plainMessage] } : prev
       );
@@ -1238,7 +1293,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         sendRaw({ type: 'chat:send', message: plainMessage });
       }
     },
-    [role, deviceName, getActiveCryptoKey, sendRaw]
+    [role, deviceName, getActiveCryptoKey, getVaultScopeId, sendRaw]
   );
 
   // Real-time chunked encrypted media streaming with backpressure pacing, ACK/retry & reconnect resilience
@@ -1417,7 +1472,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         }
       }
 
-      void saveLocalMessage(finalMsg);
+      void saveLocalMessage(finalMsg, getVaultScopeId());
       setActiveTransfers((prev) => prev.filter((t) => t.transferId !== transferId));
       setState((prev) => {
         if (!prev) return prev;
@@ -1425,7 +1480,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         return { ...prev, messages: [...prev.messages, finalMsg] };
       });
     },
-    [role, deviceName, getActiveCryptoKey, pushToast, sendRaw]
+    [role, deviceName, getActiveCryptoKey, getVaultScopeId, pushToast, sendRaw]
   );
 
   // Send a synced gallery photo directly into Messages (in-app gallery multi-send)
@@ -1472,27 +1527,28 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     (messageId: string) => {
       if (!messageId) return;
       let nextStarred = true;
+      const scope = getVaultScopeId();
       setState((prev) => {
         if (!prev) return prev;
         const nextMessages = prev.messages.map((m) => {
           if (m.id !== messageId) return m;
           nextStarred = !m.starred;
           const updated = { ...m, starred: nextStarred };
-          void saveLocalMessage(updated);
+          void saveLocalMessage(updated, scope);
           return updated;
         });
         return { ...prev, messages: nextMessages };
       });
       sendRaw({ type: 'chat:toggle_star', messageId, starred: nextStarred });
     },
-    [sendRaw]
+    [getVaultScopeId, sendRaw]
   );
 
   const clearChat = useCallback(() => {
-    void clearLocalMessages();
+    void clearLocalMessages(getVaultScopeId());
     setState((prev) => (prev ? { ...prev, messages: [] } : prev));
     sendRaw({ type: 'chat:clear' });
-  }, [sendRaw]);
+  }, [getVaultScopeId, sendRaw]);
 
   // Encrypted Live Clipboard push with contentHash deduplication
   const pushClipboard = useCallback(
@@ -1795,6 +1851,73 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [sendRaw]
   );
 
+  const togglePcMicMute = useCallback(
+    (muted?: boolean) => {
+      let nextVal = muted;
+      setState((prev) => {
+        if (!prev) return prev;
+        const resolved = typeof muted === 'boolean' ? muted : !prev.audio.micMuted;
+        nextVal = resolved;
+        return { ...prev, audio: { ...prev.audio, micMuted: resolved } };
+      });
+      sendRaw({ type: 'audio:mic_mute', muted: nextVal });
+    },
+    [sendRaw]
+  );
+
+  const setPcBrightness = useCallback(
+    (brightness: number) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(brightness)));
+      setState((prev) =>
+        prev ? { ...prev, audio: { ...prev.audio, brightness: clamped } } : prev
+      );
+      sendRaw({ type: 'system:brightness', brightness: clamped });
+    },
+    [sendRaw]
+  );
+
+  const focusDesktopApp = useCallback(
+    (app: DesktopAppItem) => {
+      sendRaw({
+        type: 'app:focus',
+        appId: app.id,
+        name: app.name,
+        executable: app.executable,
+      });
+    },
+    [sendRaw]
+  );
+
+  const requestAppWindowStream = useCallback(
+    (app: DesktopAppItem) => {
+      sendRaw({
+        type: 'app:focus',
+        appId: app.id,
+        name: app.name,
+        executable: app.executable,
+      });
+      sendRaw({
+        type: 'webrtc:signal',
+        payload: {
+          channel: 'mirror',
+          signalType: 'request',
+          senderRole: role,
+          appName: app.name,
+          windowTitle: app.name,
+        },
+      });
+    },
+    [role, sendRaw]
+  );
+
+  const lockPhone = useCallback(() => {
+    sendRaw({ type: 'proximity:lock_phone' });
+  }, [sendRaw]);
+
+  const unlockPhone = useCallback(() => {
+    sendRaw({ type: 'proximity:unlock_phone' });
+  }, [sendRaw]);
+
   const subscribeTouchpad = useCallback((fn: (ev: TouchpadEventPayload) => void) => {
     touchpadListenersRef.current.add(fn);
     return () => {
@@ -1838,6 +1961,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     serverOrigin,
     regenerating,
     clientId,
+    deviceUid,
     phase,
     errorMsg,
     state,
@@ -1871,12 +1995,16 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     requestRemoteClipboardSync,
     updateAudioChannel,
     updateMasterAudio,
+    togglePcMicMute,
+    setPcBrightness,
     selectAudioDevice,
     syncBrowserAudioDevices,
     togglePinApp,
     addCustomApp,
     launchApp: launchDesktopApp,
     launchDesktopApp,
+    focusDesktopApp,
+    requestAppWindowStream,
     refreshNativeApps,
     killProcess,
     addMacro,
@@ -1890,6 +2018,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     removeGalleryPhoto,
     updateProximity,
     lockPc,
+    lockPhone,
+    unlockPhone,
     requestUnlock,
     approveUnlock,
     subscribeTouchpad,

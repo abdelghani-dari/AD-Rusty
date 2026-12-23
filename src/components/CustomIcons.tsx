@@ -98,14 +98,16 @@ export const TabCountBadge: React.FC<{
   count: number;
   className?: string;
   cutoutColor?: string;
-}> = ({ count, className = '', cutoutColor }) => {
+  ringColor?: string;
+}> = ({ count, className = '', cutoutColor, ringColor }) => {
   if (!count || count <= 0) return null;
   const label = count > 99 ? '99+' : String(count);
+  const ring = ringColor || cutoutColor || 'var(--badge-cutout)';
   return (
     <span
       aria-label={`${label} unread`}
       style={{
-        boxShadow: `0 0 0 2px ${cutoutColor || 'var(--badge-cutout)'}`,
+        boxShadow: `0 0 0 2px ${ring}`,
       }}
       className={`pointer-events-none absolute -top-1.5 -right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-gradient-to-tr from-[#C2410C] via-[#EA580C] to-[#FF8E47] text-white text-[9.5px] font-bold font-mono leading-none inline-flex items-center justify-center tracking-tight z-20 ${className}`}
     >
@@ -121,13 +123,15 @@ export const TabDotBadge: React.FC<{
   show?: boolean;
   className?: string;
   cutoutColor?: string;
-}> = ({ show = false, className = '', cutoutColor }) => {
+  ringColor?: string;
+}> = ({ show = false, className = '', cutoutColor, ringColor }) => {
   if (!show) return null;
+  const ring = ringColor || cutoutColor || 'var(--badge-cutout)';
   return (
     <span
       aria-hidden="true"
       style={{
-        boxShadow: `0 0 0 2.2px ${cutoutColor || 'var(--badge-cutout)'}`,
+        boxShadow: `0 0 0 2.2px ${ring}`,
       }}
       className={`pointer-events-none absolute -top-0.5 -right-0.5 w-[9px] h-[9px] rounded-full bg-gradient-to-tr from-[#C2410C] via-[#EA580C] to-[#FF8E47] z-20 ${className}`}
     />
@@ -161,3 +165,64 @@ export const OrangeCheckCircle: React.FC<{
     </span>
   );
 };
+
+/**
+ * Clean unified circular arc spinner matching the native pull-to-refresh aesthetic.
+ */
+export const ArcSpinner: React.FC<{
+  className?: string;
+  size?: number;
+  progress?: number;
+  spinning?: boolean;
+}> = ({ className = '', size, progress = 1, spinning = true }) => (
+  <svg
+    viewBox="0 0 24 24"
+    width={size}
+    height={size}
+    fill="none"
+    aria-hidden="true"
+    className={`shrink-0 ${spinning ? 'animate-spin' : ''} ${size ? '' : 'w-4 h-4'} ${className}`}
+    style={!spinning ? { transform: `rotate(${Math.round(progress * 260)}deg)` } : undefined}
+  >
+    <circle
+      cx="12"
+      cy="12"
+      r="9"
+      stroke="currentColor"
+      strokeOpacity="0.22"
+      strokeWidth="2.3"
+    />
+    <path
+      d="M21 12a9 9 0 0 0-9-9"
+      stroke="currentColor"
+      strokeWidth="2.3"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+/**
+ * Sleek modern single-arc refresh icon — spins smoothly ONLY when actively refreshing.
+ */
+export const RefreshArcIcon: React.FC<{
+  className?: string;
+  size?: number;
+  spinning?: boolean;
+}> = ({ className = '', size, spinning = false }) => (
+  <svg
+    viewBox="0 0 24 24"
+    width={size}
+    height={size}
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    className={`shrink-0 transition-transform ${spinning ? 'animate-spin' : ''} ${size ? '' : 'w-4 h-4'} ${className}`}
+  >
+    <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+    <path d="M20 4v5h-5" />
+  </svg>
+);
+

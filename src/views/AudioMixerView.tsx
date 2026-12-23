@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bluetooth,
   Laptop,
   Mic,
-  RefreshCw,
+  MicOff,
   SlidersHorizontal,
   Smartphone,
   Speaker,
@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { AudioDevice, PeerRole } from '../types/rusty';
-import { OrangeCheckCircle } from '../components/CustomIcons';
+import { OrangeCheckCircle, RefreshArcIcon } from '../components/CustomIcons';
 import { RustButton } from '../components/RustButton';
 
 interface AudioMixerViewProps {
@@ -47,8 +47,16 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   const [scanningDevices, setScanningDevices] = useState(false);
   const [needsLabelPermission, setNeedsLabelPermission] = useState(false);
 
+  // Keep sync callback in a ref so useEffect NEVER loops infinitely when session state updates
+  const syncBrowserAudioRef = useRef(session.syncBrowserAudioDevices);
+  syncBrowserAudioRef.current = session.syncBrowserAudioDevices;
+  const didInitialScanRef = useRef(false);
+
   const audio = session.state?.audio;
-  const bridgeOnline = Boolean(session.state?.peers.some((p) => p.role === 'bridge'));
+  const controlsReady =
+    session.phase === 'connected' ||
+    session.bridgeConnected ||
+    Boolean(session.state?.peers.some((p) => p.role === 'bridge' || p.role === 'pc'));
 
   const scanLocalBrowserDevices = useCallback(
     async (requestPermission = false) => {
@@ -89,17 +97,20 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             transport: inferTransport(name),
           });
         }
-        session.syncBrowserAudioDevices(resolvedRole, mapped);
+        syncBrowserAudioRef.current(resolvedRole, mapped);
       } catch {
         // Permission dismissed or unavailable
       } finally {
-        setScanningDevices(false);
+        window.setTimeout(() => setScanningDevices(false), 320);
       }
     },
-    [resolvedRole, session]
+    [resolvedRole]
   );
 
+  // Run device scan ONCE on mount — manual refresh triggers spin cleanly on click
   useEffect(() => {
+    if (didInitialScanRef.current) return;
+    didInitialScanRef.current = true;
     void scanLocalBrowserDevices(false);
   }, [scanLocalBrowserDevices]);
 
@@ -110,17 +121,18 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   const activeOut = host === 'pc' ? audio.activePcOutputId : audio.activePhoneOutputId;
   const activeIn = host === 'pc' ? audio.activePcInputId : audio.activePhoneInputId;
   const masterVal = audio.masterMuted ? 0 : audio.masterVolume;
+  const micMuted = Boolean(audio.micMuted);
 
   return (
-    <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-      {/* Left/Wide Tile: Real Windows Master & Per-App WASAPI Mixer */}
+    <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-start select-none">
+      {/* Left/Wide Tile: Real Windows Master, Mic Mute & Per-App WASAPI Mixer */}
       <section className="lg:col-span-7 surface-card rounded-2xl p-5 space-y-5">
-        <div className="flex items-center gap-3.5 pb-4 border-b border-white/[0.06]">
+        <div className="flex items-center gap-3 pb-4 border-b border-[var(--border-hairline)]">
           <button
             type="button"
-            disabled={!bridgeOnline}
+            disabled={!controlsReady}
             onClick={() => session.updateMasterAudio({ muted: !audio.masterMuted })}
-            aria-label="Toggle master mute"
+            aria-label="Toggle PC speaker mute"
             className={`w-10 h-10 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
               audio.masterMuted ? 'text-[#EA580C]' : 'text-[var(--text-primary)]'
             }`}
@@ -136,32 +148,45 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             <div className="flex justify-between items-baseline mb-2.5">
               <span className="text-sm font-semibold">PC Master Volume</span>
               <span className="text-xs font-sans font-semibold tabular-nums text-[var(--text-secondary)]">
-                {bridgeOnline ? `${masterVal}%` : '—'}
+                {controlsReady ? `${masterVal}%` : '—'}
               </span>
             </div>
             <input
               type="range"
               min="0"
               max="100"
-              disabled={!bridgeOnline}
+              disabled={!controlsReady}
               value={masterVal}
               onChange={(e) =>
                 session.updateMasterAudio({ volume: Number(e.target.value), muted: false })
               }
               aria-label="Master Volume"
-              style={sliderFillStyle(bridgeOnline ? masterVal : 0)}
+              style={sliderFillStyle(controlsReady ? masterVal : 0)}
               className="w-full rusty-audio-slider disabled:opacity-45"
             />
           </div>
+
+          <button
+            type="button"
+            disabled={!controlsReady}
+            onClick={() => session.togglePcMicMute()}
+            aria-label={micMuted ? 'Unmute PC microphone' : 'Mute PC microphone'}
+            title={micMuted ? 'PC Mic Muted' : 'Mute PC Mic'}
+            className={`w-10 h-10 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
+              micMuted ? 'text-[#EA580C]' : 'text-[var(--text-primary)]'
+            }`}
+          >
+            {micMuted ? <MicOff className="w-[18px] h-[18px]" /> : <Mic className="w-[18px] h-[18px]" />}
+          </button>
         </div>
 
-        {/* Real Windows Volume Mixer Per-App Channels (Zero Fake Apps) */}
-        {!bridgeOnline ? (
+        {/* Real Windows Volume Mixer Per-App Channels */}
+        {!controlsReady ? (
           <div className="rounded-xl bg-[var(--bg-subtle)] px-4 py-6 text-center space-y-2">
             <SlidersHorizontal className="w-6 h-6 mx-auto text-[var(--text-muted)]" />
-            <p className="text-xs font-semibold">Windows PC Host Not Running</p>
+            <p className="text-xs font-semibold">Waiting for PC Connection</p>
             <p className="text-[11px] text-[var(--text-muted)] max-w-sm mx-auto leading-relaxed">
-              Open Desktop Settings and double-click <span className="font-semibold text-[var(--text-primary)]">AD-Rusty-Host.cmd</span> to control real Windows Master Volume and live per-app audio sessions.
+              Open AD Rusty on your Windows PC to sync Master Volume, Mic mute, and live per-app audio sliders automatically.
             </p>
           </div>
         ) : audio.channels.length === 0 ? (
@@ -169,7 +194,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             <Volume2 className="w-6 h-6 mx-auto text-[var(--text-muted)]" />
             <p className="text-xs font-semibold">No Active Audio Apps on PC</p>
             <p className="text-[11px] text-[var(--text-muted)]">
-              Start playing audio in any Windows app and its live volume slider appears here automatically.
+              Play audio in any Windows app and its live volume slider appears here automatically.
             </p>
           </div>
         ) : (
@@ -262,9 +287,9 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                 type="button"
                 onClick={() => void scanLocalBrowserDevices(needsLabelPermission)}
                 aria-label="Rescan audio devices"
-                className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]"
+                className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-secondary)] active:scale-95 transition-all"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${scanningDevices ? 'animate-spin' : ''}`} />
+                <RefreshArcIcon size={14} spinning={scanningDevices} />
               </button>
             </div>
           </div>
@@ -272,7 +297,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
           {needsLabelPermission && host === resolvedRole && (
             <div className="rounded-xl bg-[var(--bg-subtle)] p-3 flex items-center justify-between gap-3">
               <p className="text-[11px] text-[var(--text-muted)] leading-snug">
-                Allow browser audio access to display real speaker &amp; headset names.
+                Allow audio access to display real speaker &amp; headset names.
               </p>
               <RustButton
                 variant="secondary"
@@ -287,7 +312,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
           {outputs.length === 0 ? (
             <p className="text-xs text-[var(--text-muted)] py-3 text-center">
               {host === resolvedRole
-                ? 'No audio outputs detected on this browser.'
+                ? 'No audio outputs detected yet.'
                 : `Open Audio on your ${host === 'pc' ? 'PC' : 'Phone'} once to sync its real audio devices.`}
             </p>
           ) : (
@@ -301,7 +326,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                     onClick={() => session.selectAudioDevice(host, 'output', dev.id)}
                     className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center justify-between gap-3 transition-colors ${
                       active
-                        ? 'bg-white/[0.08] text-[var(--text-primary)]'
+                        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
                         : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
                     }`}
                   >
@@ -343,7 +368,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                     onClick={() => session.selectAudioDevice(host, 'input', dev.id)}
                     className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center justify-between gap-3 transition-colors ${
                       active
-                        ? 'bg-white/[0.08] text-[var(--text-primary)]'
+                        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
                         : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
                     }`}
                   >

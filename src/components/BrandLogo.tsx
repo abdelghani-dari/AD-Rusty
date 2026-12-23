@@ -5,6 +5,8 @@ interface BrandLogoProps {
   className?: string;
   /** Enable kinetic staggered A + D sweep animation (used in Launch splash). */
   animated?: boolean;
+  /** Force bright silver D arc on always-dark surfaces (e.g. floating dark sidebar). */
+  forceLight?: boolean;
 }
 
 /**
@@ -16,6 +18,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   size = 32,
   className = '',
   animated = false,
+  forceLight = false,
 }) => {
   const uid = useId().replace(/:/g, '');
   const gradA = `ad-rust-a-${uid}`;
@@ -38,8 +41,14 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
           <stop offset="100%" stopColor="#7C1D05" />
         </linearGradient>
         <linearGradient id={gradD} x1="48" y1="14" x2="90" y2="86" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" style={{ stopColor: 'var(--logo-d-start, #FAFAFA)' }} />
-          <stop offset="100%" style={{ stopColor: 'var(--logo-d-end, #D4D4D8)' }} />
+          <stop
+            offset="0%"
+            style={forceLight ? { stopColor: '#FAFAFA' } : { stopColor: 'var(--logo-d-start, #FAFAFA)' }}
+          />
+          <stop
+            offset="100%"
+            style={forceLight ? { stopColor: '#D4D4D8' } : { stopColor: 'var(--logo-d-end, #D4D4D8)' }}
+          />
         </linearGradient>
       </defs>
 
@@ -59,7 +68,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         {/* Subtle inner bevel shadow adapting to Light/Dark themes */}
         <path
           d="M46.2 18.6C65.2 14.8 83.2 27.6 83.2 50.2C83.2 72.4 65.8 84.2 51.6 81.6L52.6 85.6C67.8 88.4 86.5 74.6 86.5 50.2C86.5 26 66 11.8 45.2 16L46.2 18.6Z"
-          style={{ fill: 'var(--logo-d-bevel, #71717A)' }}
+          style={forceLight ? { fill: '#71717A' } : { fill: 'var(--logo-d-bevel, #71717A)' }}
           fillOpacity="0.45"
         />
       </g>

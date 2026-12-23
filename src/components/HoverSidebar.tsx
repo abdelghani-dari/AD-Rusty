@@ -5,13 +5,11 @@ import {
   Fingerprint,
   FolderOpen,
   LayoutGrid,
-  Link2,
   PictureInPicture2,
   QrCode,
   Settings,
   SlidersHorizontal,
   Smartphone,
-  Unlink2,
 } from 'lucide-react';
 import type { RoomPeer, WorkspaceTabId } from '../types/rusty';
 import { BrandLogo } from './BrandLogo';
@@ -27,7 +25,7 @@ export interface NavTabDefinition {
  * Desktop-only workspace navigation — excludes phone-only Touchpad & Processes.
  */
 export const WORKSPACE_TABS: NavTabDefinition[] = [
-  { id: 'connect', label: 'Connect', icon: QrCode },
+  { id: 'connect', label: 'Home', icon: QrCode },
   { id: 'drop', label: 'Messages', icon: MessagesChatIcon },
   { id: 'clipboard', label: 'Clipboard', icon: Clipboard },
   { id: 'audio', label: 'Audio', icon: SlidersHorizontal },
@@ -39,7 +37,7 @@ export const WORKSPACE_TABS: NavTabDefinition[] = [
 ];
 
 export const ALL_TAB_LABELS: Record<WorkspaceTabId, string> = {
-  connect: 'Connect',
+  connect: 'Home',
   drop: 'Messages',
   clipboard: 'Clipboard',
   touchpad: 'Touchpad',
@@ -67,20 +65,12 @@ interface HoverSidebarProps {
 export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   activeTab,
   onSelectTab,
-  remotePeer,
   badges,
   canInstallPwa,
   onInstallPwa,
 }) => {
   const [expanded, setExpanded] = useState(false);
-  const connected = Boolean(remotePeer);
   const isSettingsActive = activeTab === 'settings';
-
-  const deviceLabel = remotePeer
-    ? remotePeer.name !== remotePeer.deviceBrand && remotePeer.deviceBrand
-      ? `${remotePeer.name} · ${remotePeer.deviceBrand}`
-      : remotePeer.name
-    : 'No paired device';
 
   return (
     <aside
@@ -92,32 +82,37 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           setExpanded(false);
         }
       }}
-      style={{ width: expanded ? 208 : 60 }}
-      className="fixed inset-y-0 left-0 z-40 hidden md:flex flex-col justify-between app-header border-r transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] overflow-hidden select-none"
+      style={{ width: expanded ? 226 : 68 }}
+      className="fixed top-3 bottom-3 left-3 z-40 hidden md:flex flex-col justify-between floating-sidebar rounded-[22px] transition-[width] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] select-none overflow-hidden"
       aria-label="Workspace Navigation"
     >
+      {/* Subtle low-opacity inner sheen */}
+      <div className="floating-sidebar-glow" aria-hidden="true" />
+
       {/* userSpaceOnUse gradient guarantees straight horizontal/vertical SVG strokes always render */}
       <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
         <defs>
           <linearGradient id="rusty-icon-grad" gradientUnits="userSpaceOnUse" x1="2" y1="2" x2="22" y2="22">
-            <stop offset="0%" stopColor="#FF8E47" />
-            <stop offset="55%" stopColor="#EA580C" />
-            <stop offset="100%" stopColor="#9A3412" />
+            <stop offset="0%" stopColor="#FF9852" />
+            <stop offset="52%" stopColor="#EA580C" />
+            <stop offset="100%" stopColor="#B84308" />
           </linearGradient>
         </defs>
       </svg>
 
-      <div className="flex flex-col min-h-0 overflow-hidden">
-        {/* Background-free Compact Logo */}
-        <div className="h-[52px] flex items-center px-[16px] shrink-0 overflow-hidden">
+      <div className="relative z-10 flex flex-col min-h-0">
+        {/* Clean Brand Logo Header */}
+        <div className="h-[60px] flex items-center px-[18px] shrink-0">
           <button
             type="button"
             onClick={() => onSelectTab('connect')}
-            className="flex items-center gap-2.5 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] rounded-lg"
+            className="flex items-center gap-3 min-w-0 outline-none focus:outline-none rounded-xl"
           >
-            <BrandLogo size={28} />
+            <span className="w-8 h-8 flex items-center justify-center shrink-0">
+              <BrandLogo size={30} forceLight />
+            </span>
             <span
-              className={`font-display font-bold text-[14px] tracking-tight whitespace-nowrap transition-opacity duration-150 ${
+              className={`font-display font-bold text-[15px] tracking-tight text-white whitespace-nowrap transition-opacity duration-200 ${
                 expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
               }`}
             >
@@ -126,8 +121,8 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           </button>
         </div>
 
-        {/* Compact Zero-Scrollbar Workspace Tabs */}
-        <nav className="py-1.5 px-2 space-y-[3px] overflow-hidden">
+        {/* Workspace Navigation — zero background pill on active item, icon-only orange gradient */}
+        <nav className="py-1.5 px-2.5 space-y-1">
           {WORKSPACE_TABS.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -141,27 +136,27 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
                 onClick={() => onSelectTab(tab.id)}
                 title={expanded ? undefined : tab.label}
                 aria-current={isActive ? 'page' : undefined}
-                className={`group w-full h-[36px] rounded-lg flex items-center px-2.5 gap-3 overflow-hidden transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] ${
+                className={`group w-full h-[42px] rounded-xl flex items-center px-3 gap-3.5 outline-none focus:outline-none transition-colors duration-150 ${
                   isActive
-                    ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                    ? 'text-white'
+                    : 'text-[#8E93A6] hover:text-white/95 hover:bg-white/[0.045]'
                 }`}
               >
-                <span className="relative w-5 h-5 flex items-center justify-center shrink-0">
+                <span className="relative w-6 h-6 flex items-center justify-center shrink-0 overflow-visible">
                   <Icon
-                    className="w-[17px] h-[17px]"
+                    className="w-[20px] h-[20px] transition-transform duration-150 group-hover:scale-[1.06]"
                     stroke={isActive ? 'url(#rusty-icon-grad)' : 'currentColor'}
                   />
                   {badgeCount > 0 ? (
-                    <TabCountBadge count={badgeCount} />
+                    <TabCountBadge count={badgeCount} ringColor="#14151C" />
                   ) : showDot ? (
-                    <TabDotBadge show />
+                    <TabDotBadge show ringColor="#14151C" />
                   ) : null}
                 </span>
                 <span
-                  className={`text-[12.5px] font-medium whitespace-nowrap transition-opacity duration-150 ${
+                  className={`text-[13.5px] whitespace-nowrap transition-opacity duration-200 ${
                     expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                  } ${isActive ? 'font-semibold' : ''}`}
+                  } ${isActive ? 'font-semibold text-white' : 'font-medium'}`}
                 >
                   {tab.label}
                 </span>
@@ -171,46 +166,20 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         </nav>
       </div>
 
-      {/* Compact Bottom Settings + Install + Link Status */}
-      <div className="p-2 space-y-[3px] border-t border-[var(--border-hairline)] shrink-0 overflow-hidden">
-        <button
-          type="button"
-          onClick={() => onSelectTab('settings')}
-          title={expanded ? undefined : 'Settings'}
-          aria-current={isSettingsActive ? 'page' : undefined}
-          className={`w-full h-[34px] rounded-lg flex items-center px-2.5 gap-3 overflow-hidden transition-colors ${
-            isSettingsActive
-              ? 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-          }`}
-        >
-          <span className="w-5 h-5 flex items-center justify-center shrink-0">
-            <Settings
-              className="w-[17px] h-[17px]"
-              stroke={isSettingsActive ? 'url(#rusty-icon-grad)' : 'currentColor'}
-            />
-          </span>
-          <span
-            className={`text-[12.5px] font-medium whitespace-nowrap transition-opacity duration-150 ${
-              expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-            } ${isSettingsActive ? 'font-semibold' : ''}`}
-          >
-            Settings
-          </span>
-        </button>
-
+      {/* Bottom Settings & Install */}
+      <div className="relative z-10 p-2.5 space-y-1 border-t border-white/[0.07] shrink-0">
         {canInstallPwa && onInstallPwa && (
           <button
             type="button"
             onClick={onInstallPwa}
-            title="Install App"
-            className="w-full h-[34px] rounded-lg flex items-center px-2.5 gap-3 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] overflow-hidden transition-colors"
+            title={expanded ? undefined : 'Install App'}
+            className="w-full h-[40px] rounded-xl flex items-center px-3 gap-3.5 text-[#8E93A6] hover:text-white hover:bg-white/[0.045] outline-none focus:outline-none transition-colors"
           >
-            <span className="w-5 h-5 flex items-center justify-center shrink-0">
-              <Download className="w-[16px] h-[16px]" />
+            <span className="w-6 h-6 flex items-center justify-center shrink-0">
+              <Download className="w-[19px] h-[19px]" />
             </span>
             <span
-              className={`whitespace-nowrap transition-opacity duration-150 ${
+              className={`text-[13px] font-medium whitespace-nowrap transition-opacity duration-200 ${
                 expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
               }`}
             >
@@ -219,30 +188,31 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           </button>
         )}
 
-        <div
-          title={connected ? `Connected to ${deviceLabel}` : 'Disconnected'}
-          className="h-9 px-2.5 flex items-center gap-3 overflow-hidden"
+        <button
+          type="button"
+          onClick={() => onSelectTab('settings')}
+          title={expanded ? undefined : 'Settings'}
+          aria-current={isSettingsActive ? 'page' : undefined}
+          className={`w-full h-[42px] rounded-xl flex items-center px-3 gap-3.5 outline-none focus:outline-none transition-colors ${
+            isSettingsActive
+              ? 'text-white'
+              : 'text-[#8E93A6] hover:text-white hover:bg-white/[0.045]'
+          }`}
         >
-          <span className="w-5 h-5 flex items-center justify-center shrink-0">
-            {connected ? (
-              <Link2 className="w-[18px] h-[18px] text-[#EA580C]" strokeWidth={2.2} />
-            ) : (
-              <Unlink2 className="w-[18px] h-[18px] text-[var(--text-muted)]" strokeWidth={2} />
-            )}
+          <span className="w-6 h-6 flex items-center justify-center shrink-0">
+            <Settings
+              className="w-[20px] h-[20px]"
+              stroke={isSettingsActive ? 'url(#rusty-icon-grad)' : 'currentColor'}
+            />
           </span>
-          <div
-            className={`min-w-0 transition-opacity duration-150 ${
+          <span
+            className={`text-[13.5px] whitespace-nowrap transition-opacity duration-200 ${
               expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-            }`}
+            } ${isSettingsActive ? 'font-semibold text-white' : 'font-medium'}`}
           >
-            <p className="text-[11px] font-medium leading-tight whitespace-nowrap truncate">
-              {connected ? 'Connected' : 'Disconnected'}
-            </p>
-            <p className="text-[9.5px] text-[var(--text-muted)] leading-tight whitespace-nowrap truncate">
-              {deviceLabel}
-            </p>
-          </div>
-        </div>
+            Settings
+          </span>
+        </button>
       </div>
     </aside>
   );

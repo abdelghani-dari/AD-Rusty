@@ -15,15 +15,22 @@ export interface AndroidNativeBridge {
   canRequestPackageInstalls?: () => boolean;
   openInstallUnknownAppsSettings?: () => void;
   downloadAndInstallUpdate?: (apkUrl: string) => void;
+  pickSharedFolder?: () => void;
+  listSharedFolder?: (relPath: string) => string;
+  readSharedFileBase64?: (relPath: string) => string;
 }
 
 const LAST_SERVER_ORIGIN_KEY = 'ad_rusty_last_server_origin_v1';
 const DESKTOP_STARTUP_PROMPTED_KEY = 'ad_rusty_desktop_perm_primed_v1';
 
-function getAndroidBridge(): AndroidNativeBridge | null {
+export function getAndroidNativeBridge(): AndroidNativeBridge | null {
   if (typeof window === 'undefined') return null;
   const bridge = (window as unknown as { AdRustyAndroid?: AndroidNativeBridge }).AdRustyAndroid;
   return bridge && typeof bridge.getPermissionStatus === 'function' ? bridge : null;
+}
+
+function getAndroidBridge(): AndroidNativeBridge | null {
+  return getAndroidNativeBridge();
 }
 
 export function hasAndroidPermissionBridge(): boolean {

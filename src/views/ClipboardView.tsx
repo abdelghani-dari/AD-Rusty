@@ -6,13 +6,13 @@ import {
   Laptop,
   Maximize2,
   Plus,
-  RefreshCw,
   Smartphone,
   Trash2,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { ClipboardEntry, PeerRole } from '../types/rusty';
 import { ActionSheet } from '../components/ActionSheet';
+import { RefreshArcIcon } from '../components/CustomIcons';
 import { RustButton } from '../components/RustButton';
 
 interface ClipboardViewProps {
@@ -183,7 +183,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
           </button>
 
           <RustButton variant="secondary" size="sm" onClick={() => void handleSyncNow()}>
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            <RefreshArcIcon spinning={syncing} className="w-3.5 h-3.5" />
             Sync
           </RustButton>
         </div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Loader2, Lock } from 'lucide-react';
+import { ArrowLeft, Lock } from 'lucide-react';
+import { ArcSpinner } from './CustomIcons';
 import { useBackHandler } from '../hooks/useBackStack';
 
 interface PinUnlockModalProps {
@@ -136,11 +137,11 @@ export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
 
       <main className="flex-1 flex flex-col items-center justify-center px-5 py-8">
         <div className="w-full max-w-[340px] surface-card rounded-[22px] p-6 text-center space-y-6">
-          <div className="w-12 h-12 mx-auto rounded-[15px] bg-white/[0.08] flex items-center justify-center">
+          <div className="w-12 h-12 mx-auto rounded-[15px] bg-[var(--bg-subtle)] flex items-center justify-center">
             {submitting ? (
-              <Loader2 className="w-5 h-5 text-[#EA580C] animate-spin" />
+              <ArcSpinner className="w-5 h-5 text-[#EA580C]" />
             ) : (
-              <Lock className="w-5 h-5 text-white" />
+              <Lock className="w-5 h-5 text-[var(--text-primary)]" />
             )}
           </div>
 

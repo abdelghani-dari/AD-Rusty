@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MoreVertical, Play, QrCode, Radio, Tv, WifiOff, X } from 'lucide-react';
+import { AppWindow, Link2, MoreVertical, Play, QrCode, Radio, Tv, WifiOff, X } from 'lucide-react';
 import { useRustySession, type RustySessionApi } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider } from './hooks/useAppPreferences';
@@ -276,6 +276,7 @@ const DesktopWorkspaceInner: React.FC<{
   const [qrOpen, setQrOpen] = useState(false);
   const [toolSheetOpen, setToolSheetOpen] = useState(false);
   const [pipRequestBanner, setPipRequestBanner] = useState(false);
+  const [windowStreamReq, setWindowStreamReq] = useState<string | null>(null);
   const [autoStartPip, setAutoStartPip] = useState(false);
   const [lastSeenChatTs, setLastSeenChatTs] = useState<number>(() => Date.now());
   const [lastSeenClipTs, setLastSeenClipTs] = useState<number>(() => Date.now());
@@ -284,6 +285,7 @@ const DesktopWorkspaceInner: React.FC<{
   const mirror = useMirrorStream();
 
   // Desktop Escape key cleanly dismisses active popovers/sheets/banners in LIFO order
+  useBackHandler(Boolean(windowStreamReq), () => setWindowStreamReq(null));
   useBackHandler(pipRequestBanner && activeTab !== 'pip', () => setPipRequestBanner(false));
   useBackHandler(toolSheetOpen, () => setToolSheetOpen(false));
   useBackHandler(qrOpen, () => setQrOpen(false));
@@ -349,7 +351,7 @@ const DesktopWorkspaceInner: React.FC<{
     }
   };
 
-  // Global listener so phone can summon PC Video PiP from ANY desktop tab
+  // Global listener so phone can summon PC Video PiP or live App Window Stream from ANY desktop tab
   useEffect(() => {
     return session.subscribeWebRtc((signal) => {
       if (signal.channel === 'pip' && signal.signalType === 'request') {
@@ -358,6 +360,8 @@ const DesktopWorkspaceInner: React.FC<{
         }
       } else if (signal.channel === 'pip' && signal.signalType === 'stop') {
         setPipRequestBanner(false);
+      } else if (signal.channel === 'mirror' && signal.signalType === 'request' && signal.senderRole === 'mobile') {
+        setWindowStreamReq(signal.appName || signal.windowTitle || 'Desktop Window');
       }
     });
   }, [activeTab, session]);
@@ -368,11 +372,11 @@ const DesktopWorkspaceInner: React.FC<{
   const hasToolSheet = activeTab === 'apps' || activeTab === 'gallery';
 
   return (
-    <div className="relative min-h-screen app-canvas flex overflow-x-hidden">
+    <div className="relative h-screen overflow-hidden app-canvas flex select-none">
       <AmbientGlowBackdrop />
       <DesktopRemoteCursor session={session} />
 
-      {/* Hover-Expand Matte Sidebar */}
+      {/* Floating Detached Dark Sidebar */}
       <HoverSidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -382,11 +386,11 @@ const DesktopWorkspaceInner: React.FC<{
         onInstallPwa={() => void pwa.install()}
       />
 
-      {/* Main Canvas */}
+      {/* Main Canvas — Locked Viewport with Stable Scroll Pane so Header Never Scrolls or Shakes */}
       {isFullBleedMessages ? (
         <div
           key="desk-drop"
-          className="relative z-10 flex-1 pl-[60px] h-screen min-w-0 flex flex-col section-transition"
+          className="relative z-10 flex-1 pl-[92px] h-screen min-w-0 flex flex-col section-transition"
         >
           <DropChatView
             session={session}
@@ -395,9 +399,9 @@ const DesktopWorkspaceInner: React.FC<{
           />
         </div>
       ) : (
-        <div className="relative z-10 flex-1 pl-[60px] flex flex-col min-w-0">
-          {/* Ultra-Minimal Desktop Header */}
-          <header className="sticky top-0 z-30 h-[56px] px-7 app-header border-b flex items-center justify-between gap-4">
+        <div className="relative z-10 flex-1 pl-[92px] h-screen flex flex-col min-w-0 overflow-hidden">
+          {/* Locked Non-Scrolling Desktop Header */}
+          <header className="shrink-0 z-30 h-[56px] px-7 app-header border-b flex items-center justify-between gap-4">
             <h1 className="font-display text-[15px] font-semibold tracking-tight truncate">
               {ALL_TAB_LABELS[activeTab]}
             </h1>
@@ -414,6 +418,16 @@ const DesktopWorkspaceInner: React.FC<{
                   Live Mirror
                 </button>
               )}
+
+              {remotePeer && (
+                <div
+                  title={`Connected to ${remotePeer.name}`}
+                  className="w-9 h-9 rounded-xl flex items-center justify-center text-emerald-500"
+                >
+                  <Link2 className="w-[18px] h-[18px]" strokeWidth={2.2} />
+                </div>
+              )}
+
               {hasToolSheet && (
                 <button
                   type="button"
@@ -424,6 +438,7 @@ const DesktopWorkspaceInner: React.FC<{
                   <MoreVertical className="w-[18px] h-[18px]" />
                 </button>
               )}
+
               {!remotePeer && activeTab !== 'connect' && activeTab !== 'settings' && (
                 <button
                   type="button"
@@ -437,8 +452,11 @@ const DesktopWorkspaceInner: React.FC<{
             </div>
           </header>
 
-          {/* Single-Purpose Minimalist Workspace */}
-          <main key={`desk-${activeTab}`} className="flex-1 px-7 py-6 section-transition">
+          {/* Stable Internal Scroll Area */}
+          <main
+            key={`desk-${activeTab}`}
+            className="flex-1 min-h-0 overflow-y-auto desktop-scroll-pane px-7 py-6 section-transition"
+          >
             {activeTab === 'connect' && (
               <ConnectHubView
                 session={session}
@@ -452,8 +470,10 @@ const DesktopWorkspaceInner: React.FC<{
             {activeTab === 'apps' && (
               <AppsLauncherView
                 session={session}
+                selfRole="pc"
                 sheetOpen={toolSheetOpen}
                 onCloseSheet={() => setToolSheetOpen(false)}
+                onOpenMirror={() => setActiveTab('mirror')}
               />
             )}
             {activeTab === 'pip' && (
@@ -473,7 +493,7 @@ const DesktopWorkspaceInner: React.FC<{
                 onCloseMenu={() => setToolSheetOpen(false)}
               />
             )}
-            {activeTab === 'lock' && <ProximityLockView session={session} />}
+            {activeTab === 'lock' && <ProximityLockView session={session} selfRole="pc" />}
             {activeTab === 'settings' && (
               <SettingsView
                 session={session}
@@ -486,9 +506,44 @@ const DesktopWorkspaceInner: React.FC<{
         </div>
       )}
 
+      {/* Floating Desktop Prompt when Phone requests Live App Window Control */}
+      {windowStreamReq && (
+        <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated border border-[var(--border-hairline)] px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
+          <span className="w-9 h-9 rounded-xl bg-emerald-500/14 text-emerald-500 flex items-center justify-center shrink-0">
+            <AppWindow className="w-4 h-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold truncate">Stream {windowStreamReq}</p>
+            <p className="text-[11px] text-[var(--text-muted)] truncate">
+              Phone wants to view &amp; control this window
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setWindowStreamReq(null);
+              setActiveTab('mirror');
+              void mirror.startScreenShare();
+            }}
+            className="btn-primary-rust h-8 px-3 rounded-lg text-xs font-semibold text-white flex items-center gap-1 shrink-0"
+          >
+            <Play className="w-3 h-3" />
+            Share
+          </button>
+          <button
+            type="button"
+            onClick={() => setWindowStreamReq(null)}
+            aria-label="Dismiss"
+            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Floating Desktop Prompt when Phone requests Video PiP from another tab */}
-      {pipRequestBanner && activeTab !== 'pip' && (
-        <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
+      {pipRequestBanner && activeTab !== 'pip' && !windowStreamReq && (
+        <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated border border-[var(--border-hairline)] px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
           <span className="w-9 h-9 rounded-xl bg-[#EA580C]/16 text-[#EA580C] flex items-center justify-center shrink-0">
             <Tv className="w-4 h-4" />
           </span>

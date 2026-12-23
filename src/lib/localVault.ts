@@ -1,8 +1,12 @@
 import type { ChatMessage } from '../types/rusty';
 
 const DB_NAME = 'ad-rusty-local-vault';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_MESSAGES = 'messages';
+
+interface StoredVaultRecord extends ChatMessage {
+  _scopeId?: string;
+}
 
 function openVault(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -23,13 +27,14 @@ function openVault(): Promise<IDBDatabase | null> {
   });
 }
 
-export async function saveLocalMessage(message: ChatMessage): Promise<void> {
+export async function saveLocalMessage(message: ChatMessage, scopeId?: string): Promise<void> {
   const db = await openVault();
   if (!db) return;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_MESSAGES, 'readwrite');
-      tx.objectStore(STORE_MESSAGES).put(message);
+      const record: StoredVaultRecord = scopeId ? { ...message, _scopeId: scopeId } : { ...message };
+      tx.objectStore(STORE_MESSAGES).put(record);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {
@@ -38,7 +43,7 @@ export async function saveLocalMessage(message: ChatMessage): Promise<void> {
   });
 }
 
-export async function loadLocalMessages(): Promise<ChatMessage[]> {
+export async function loadLocalMessages(scopeId?: string): Promise<ChatMessage[]> {
   const db = await openVault();
   if (!db) return [];
   return new Promise((resolve) => {
@@ -46,9 +51,17 @@ export async function loadLocalMessages(): Promise<ChatMessage[]> {
       const tx = db.transaction(STORE_MESSAGES, 'readonly');
       const req = tx.objectStore(STORE_MESSAGES).getAll();
       req.onsuccess = () => {
-        const items = (req.result as ChatMessage[]) || [];
-        items.sort((a, b) => a.createdAt - b.createdAt);
-        resolve(items.slice(-80));
+        const all = (req.result as StoredVaultRecord[]) || [];
+        const filtered = scopeId
+          ? all.filter((item) => item._scopeId === scopeId)
+          : all.filter((item) => !item._scopeId);
+        filtered.sort((a, b) => a.createdAt - b.createdAt);
+        resolve(
+          filtered.slice(-120).map((rec) => {
+            const { _scopeId: _omit, ...msg } = rec;
+            return msg;
+          })
+        );
       };
       req.onerror = () => resolve([]);
     } catch {
@@ -76,13 +89,28 @@ export async function deleteLocalMessages(ids: string[]): Promise<void> {
   });
 }
 
-export async function clearLocalMessages(): Promise<void> {
+export async function clearLocalMessages(scopeId?: string): Promise<void> {
   const db = await openVault();
   if (!db) return;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_MESSAGES, 'readwrite');
-      tx.objectStore(STORE_MESSAGES).clear();
+      const store = tx.objectStore(STORE_MESSAGES);
+      if (!scopeId) {
+        store.clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        return;
+      }
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const items = (req.result as StoredVaultRecord[]) || [];
+        for (const item of items) {
+          if (item._scopeId === scopeId) {
+            store.delete(item.id);
+          }
+        }
+      };
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {

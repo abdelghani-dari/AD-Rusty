@@ -44,7 +44,7 @@ export const PremiumQrCode: React.FC<PremiumQrCodeProps> = ({ value, size = 236 
 
   return (
     <div
-      className="inline-block rounded-2xl overflow-hidden bg-white shadow-[0_18px_50px_rgba(0,0,0,0.55)]"
+      className="inline-block rounded-2xl overflow-hidden bg-white border border-[var(--border-hairline)] dark:border-transparent dark:shadow-[0_14px_38px_rgba(0,0,0,0.42)]"
       style={{ width: size, height: size }}
     >
       {matrix && (

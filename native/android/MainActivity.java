@@ -1,13 +1,17 @@
 package com.adrusty.companion;
 
 import android.Manifest;
+import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebSettings;
@@ -21,6 +25,7 @@ import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -34,9 +39,11 @@ public class MainActivity extends BridgeActivity {
     private static final int REQ_STARTUP_PERMISSIONS = 4101;
     private static final int REQ_WEBVIEW_PERMISSIONS = 4102;
     private static final int REQ_JS_PERMISSIONS = 4103;
+    private static final int REQ_PICK_FOLDER = 4105;
     private static final String PREFS_NAME = "ad_rusty_perm_prefs";
 
     private PermissionRequest pendingWebViewRequest = null;
+    private Uri sharedTreeUri = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -216,6 +223,152 @@ public class MainActivity extends BridgeActivity {
         }
 
         notifyWebPermissionsChanged();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_FOLDER) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                Uri treeUri = data.getData();
+                try {
+                    int flags = data.getFlags()
+                        & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    getContentResolver().takePersistableUriPermission(
+                        treeUri,
+                        flags != 0 ? flags : Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    );
+                } catch (Exception ignored) {
+                }
+                sharedTreeUri = treeUri;
+                String rootName = resolveTreeDisplayName(treeUri);
+                notifyWebFolderPicked(true, rootName);
+            } else {
+                notifyWebFolderPicked(false, "");
+            }
+        }
+    }
+
+    private String resolveTreeDisplayName(Uri treeUri) {
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+            try (Cursor c = getContentResolver().query(
+                docUri,
+                new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                null,
+                null,
+                null
+            )) {
+                if (c != null && c.moveToFirst()) {
+                    String name = c.getString(0);
+                    if (name != null && !name.isEmpty()) return name;
+                }
+            }
+            if (docId != null && docId.contains(":")) {
+                String tail = docId.substring(docId.lastIndexOf(':') + 1);
+                if (!tail.isEmpty()) return tail;
+            }
+        } catch (Exception ignored) {
+        }
+        return "Phone Folder";
+    }
+
+    private void notifyWebFolderPicked(boolean ok, String rootName) {
+        final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-folder-picked',{detail:{"
+            + "\"ok\":" + (ok ? "true" : "false") + ","
+            + "\"rootName\":\"" + escapeJsString(rootName) + "\""
+            + "}}));";
+        runOnUiThread(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    private String findChildDocId(Uri treeUri, String parentDocId, String name) {
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
+        String[] proj = new String[]{
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME
+        };
+        try (Cursor c = getContentResolver().query(childrenUri, proj, null, null, null)) {
+            if (c != null) {
+                while (c.moveToNext()) {
+                    String docName = c.getString(1);
+                    if (name.equals(docName)) {
+                        return c.getString(0);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private String resolveDocIdForRelPath(Uri treeUri, String relPath) {
+        String current = DocumentsContract.getTreeDocumentId(treeUri);
+        if (relPath == null || relPath.trim().isEmpty()) return current;
+        String[] parts = relPath.split("/");
+        for (String part : parts) {
+            if (part == null || part.isEmpty()) continue;
+            String next = findChildDocId(treeUri, current, part);
+            if (next == null) return null;
+            current = next;
+        }
+        return current;
+    }
+
+    private static boolean isGalleryMedia(String name, String mime) {
+        String m = mime == null ? "" : mime.toLowerCase();
+        String n = name == null ? "" : name.toLowerCase();
+        if (m.startsWith("image/") || m.startsWith("video/")) return true;
+        return n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png")
+            || n.endsWith(".webp") || n.endsWith(".gif") || n.endsWith(".heic")
+            || n.endsWith(".mp4") || n.endsWith(".webm") || n.endsWith(".mov");
+    }
+
+    private void collectGalleryEntries(
+        Uri treeUri,
+        String dirDocId,
+        String prefix,
+        int depth,
+        List<String> outJson
+    ) {
+        if (depth > 3 || outJson.size() >= 180) return;
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirDocId);
+        String[] proj = new String[]{
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        };
+        try (Cursor c = getContentResolver().query(childrenUri, proj, null, null, null)) {
+            if (c == null) return;
+            while (c.moveToNext() && outJson.size() < 180) {
+                String docId = c.getString(0);
+                String name = c.getString(1);
+                String mime = c.getString(2);
+                long size = c.isNull(3) ? 0L : c.getLong(3);
+                long modified = c.isNull(4) ? 0L : c.getLong(4);
+                if (name == null || name.isEmpty()) continue;
+                String rel = prefix.isEmpty() ? name : (prefix + "/" + name);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    collectGalleryEntries(treeUri, docId, rel, depth + 1, outJson);
+                } else if (isGalleryMedia(name, mime)) {
+                    outJson.add("{"
+                        + "\"path\":\"" + escapeJsString(rel) + "\","
+                        + "\"name\":\"" + escapeJsString(name) + "\","
+                        + "\"kind\":\"file\","
+                        + "\"sizeBytes\":" + size + ","
+                        + "\"mimeType\":\"" + escapeJsString(mime != null ? mime : "") + "\","
+                        + "\"lastModified\":" + modified
+                        + "}");
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -445,6 +598,126 @@ public class MainActivity extends BridgeActivity {
                     if (conn != null) conn.disconnect();
                 }
             }).start();
+        }
+
+        @JavascriptInterface
+        public void pickSharedFolder() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    intent.addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                    );
+                    startActivityForResult(intent, REQ_PICK_FOLDER);
+                } catch (Exception e) {
+                    notifyWebFolderPicked(false, "");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String listSharedFolder(String relPath) {
+            if (sharedTreeUri == null) return "[]";
+            try {
+                if ("__gallery__".equals(relPath)) {
+                    List<String> items = new ArrayList<>();
+                    collectGalleryEntries(
+                        sharedTreeUri,
+                        DocumentsContract.getTreeDocumentId(sharedTreeUri),
+                        "",
+                        0,
+                        items
+                    );
+                    StringBuilder sb = new StringBuilder("[");
+                    for (int i = 0; i < items.size(); i++) {
+                        if (i > 0) sb.append(",");
+                        sb.append(items.get(i));
+                    }
+                    sb.append("]");
+                    return sb.toString();
+                }
+
+                String dirDocId = resolveDocIdForRelPath(sharedTreeUri, relPath);
+                if (dirDocId == null) return "[]";
+                Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(sharedTreeUri, dirDocId);
+                String[] proj = new String[]{
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                };
+                StringBuilder sb = new StringBuilder("[");
+                boolean first = true;
+                String cleanPrefix = (relPath == null || relPath.isEmpty()) ? "" : relPath;
+                try (Cursor c = getContentResolver().query(childrenUri, proj, null, null, null)) {
+                    if (c != null) {
+                        while (c.moveToNext()) {
+                            String name = c.getString(0);
+                            String mime = c.getString(1);
+                            long size = c.isNull(2) ? 0L : c.getLong(2);
+                            long modified = c.isNull(3) ? 0L : c.getLong(3);
+                            if (name == null || name.isEmpty()) continue;
+                            boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+                            String itemPath = cleanPrefix.isEmpty() ? name : (cleanPrefix + "/" + name);
+                            if (!first) sb.append(",");
+                            first = false;
+                            sb.append("{")
+                                .append("\"path\":\"").append(escapeJsString(itemPath)).append("\",")
+                                .append("\"name\":\"").append(escapeJsString(name)).append("\",")
+                                .append("\"kind\":\"").append(isDir ? "directory" : "file").append("\",")
+                                .append("\"sizeBytes\":").append(isDir ? 0L : size).append(",")
+                                .append("\"mimeType\":\"").append(escapeJsString(isDir ? "inode/directory" : (mime != null ? mime : ""))).append("\",")
+                                .append("\"lastModified\":").append(isDir ? 0L : modified)
+                                .append("}");
+                        }
+                    }
+                }
+                sb.append("]");
+                return sb.toString();
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+
+        @JavascriptInterface
+        public String readSharedFileBase64(String relPath) {
+            if (sharedTreeUri == null || relPath == null || relPath.isEmpty()) {
+                return "{\"ok\":false,\"error\":\"No folder linked\"}";
+            }
+            try {
+                String docId = resolveDocIdForRelPath(sharedTreeUri, relPath);
+                if (docId == null) {
+                    return "{\"ok\":false,\"error\":\"File not found\"}";
+                }
+                Uri docUri = DocumentsContract.buildDocumentUriUsingTree(sharedTreeUri, docId);
+                String mime = getContentResolver().getType(docUri);
+                if (mime == null || mime.isEmpty()) mime = "application/octet-stream";
+                String name = relPath.contains("/") ? relPath.substring(relPath.lastIndexOf('/') + 1) : relPath;
+
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                long total = 0L;
+                long maxBytes = 18L * 1024L * 1024L;
+                try (InputStream in = getContentResolver().openInputStream(docUri)) {
+                    if (in == null) return "{\"ok\":false,\"error\":\"Could not open file\"}";
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        total += n;
+                        if (total > maxBytes) {
+                            return "{\"ok\":false,\"error\":\"File exceeds 18 MB live transfer limit\"}";
+                        }
+                        baos.write(buf, 0, n);
+                    }
+                }
+                String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                return "{\"ok\":true,\"name\":\"" + escapeJsString(name)
+                    + "\",\"mimeType\":\"" + escapeJsString(mime)
+                    + "\",\"base64\":\"" + b64 + "\"}";
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":\"" + escapeJsString(e.getMessage()) + "\"}";
+            }
         }
     }
 }
