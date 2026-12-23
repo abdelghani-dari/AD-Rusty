@@ -4,18 +4,24 @@ import {
   Camera,
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderOpen,
+  Github,
   KeyRound,
+  Linkedin,
+  Mail,
   Mic,
   Palette,
   Power,
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  User,
   X,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
@@ -32,6 +38,8 @@ import { useSharedUpdater } from '../lib/appVersion';
 import { BrandLogo } from '../components/BrandLogo';
 import { RustButton } from '../components/RustButton';
 import { OrangeCheckCircle, RefreshArcIcon } from '../components/CustomIcons';
+import { useBackHandler } from '../hooks/useBackStack';
+import { ActionSheet } from '../components/ActionSheet';
 
 interface SettingsViewProps {
   /** Optional so Settings works fully offline / before scanning a QR code */
@@ -167,6 +175,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const [openCategory, setOpenCategory] = useState<SettingsCategoryId | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
+
+  useBackHandler(aboutOpen, () => setAboutOpen(false));
   const [showPin, setShowPin] = useState(true);
   const [pinDraft, setPinDraft] = useState('');
   const [copiedPin, setCopiedPin] = useState(false);
@@ -795,6 +806,127 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         ) : null}
       </section>
+
+      {/* About / À Propos Developer Card */}
+      <button
+        type="button"
+        onClick={() => setAboutOpen(true)}
+        className="w-full surface-card rounded-[18px] p-4 flex items-center justify-between gap-3 text-left hover:brightness-105 active:scale-[0.995] transition-all"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-[12px] bg-[#EA580C]/14 text-[#FF9442] flex items-center justify-center shrink-0">
+            <User className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-display text-[14px] font-semibold text-[var(--text-primary)] leading-tight">
+              About · AbdelGhani Dari
+            </p>
+            <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
+              Full-Stack Web Developer · Credits & Links
+            </p>
+          </div>
+        </div>
+        <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+      </button>
+
+      {aboutOpen && (() => {
+        const aboutBody = (
+          <div className="space-y-5 text-center">
+            <div className="relative mx-auto w-28 h-28 rounded-[26px] bg-gradient-to-br from-white/[0.08] via-white/[0.03] to-[#EA580C]/12 border border-white/[0.1] flex items-center justify-center shadow-xl overflow-hidden">
+              <BrandLogo size={76} animated />
+            </div>
+
+            <div className="space-y-1.5 px-2">
+              <h3 className="font-display text-lg font-bold tracking-tight">AbdelGhani Dari</h3>
+              <p className="text-xs font-semibold text-[#FF9442]">Full-Stack Web Developer</p>
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed max-w-sm mx-auto pt-1">
+                Passionate about coding, modern technologies, and building clean, practical software solutions that make everyday life easier.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 text-left">
+              <a
+                href="https://github.com/abdelghani-dari"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 px-3.5 py-2.5 flex items-center justify-between gap-3 transition-all"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Github className="w-4 h-4 text-[var(--text-primary)] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold">GitHub</p>
+                    <p className="text-[11px] text-[var(--text-muted)] truncate">github.com/abdelghani-dari</p>
+                  </div>
+                </div>
+                <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+              </a>
+
+              <a
+                href="https://www.linkedin.com/in/abdelghani-dari"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 px-3.5 py-2.5 flex items-center justify-between gap-3 transition-all"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Linkedin className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold">LinkedIn</p>
+                    <p className="text-[11px] text-[var(--text-muted)] truncate">in/abdelghani-dari</p>
+                  </div>
+                </div>
+                <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+              </a>
+
+              <a
+                href="mailto:abdelghanidari.main@gmail.com"
+                className="rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 px-3.5 py-2.5 flex items-center justify-between gap-3 transition-all"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Mail className="w-4 h-4 text-[#FF9442] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold">Email</p>
+                    <p className="text-[11px] text-[var(--text-muted)] truncate">abdelghanidari.main@gmail.com</p>
+                  </div>
+                </div>
+                <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+              </a>
+            </div>
+          </div>
+        );
+
+        return (
+          <>
+            <div className="md:hidden">
+              <ActionSheet open={aboutOpen} onClose={() => setAboutOpen(false)} title="About">
+                {aboutBody}
+              </ActionSheet>
+            </div>
+            <div
+              onClick={() => setAboutOpen(false)}
+              className="hidden md:flex fixed inset-0 z-50 bg-black/60 backdrop-blur-sm items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md rounded-[24px] surface-elevated p-6 space-y-4 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-display text-sm font-semibold text-[var(--text-muted)]">
+                    Produced by AbdelGhani Dari
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAboutOpen(false)}
+                    className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {aboutBody}
+              </div>
+            </div>
+          </>
+        );
+      })()}
     </div>
   );
 };

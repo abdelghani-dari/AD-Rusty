@@ -237,37 +237,13 @@
   color: rgba(255, 255, 255, 0.82) !important;
 }
 
-/* Subtle crystalline corner ice frost effect on cards when Snow Mode is enabled */
-[data-snow-mode="on"] .glass-bento-card::after,
-[data-snow-mode="on"] .surface-card::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 15;
-  background:
-    radial-gradient(48% 58% at 100% 0%, rgba(226, 240, 255, 0.14) 0%, rgba(205, 228, 255, 0.04) 48%, transparent 74%),
-    radial-gradient(42% 52% at 0% 100%, rgba(226, 240, 255, 0.11) 0%, rgba(205, 228, 255, 0.03) 46%, transparent 72%),
-    radial-gradient(circle at 92% 14%, rgba(255, 255, 255, 0.28) 0.7px, transparent 1.1px),
-    radial-gradient(circle at 86% 8%, rgba(255, 255, 255, 0.22) 0.6px, transparent 1px),
-    radial-gradient(circle at 95% 24%, rgba(255, 255, 255, 0.2) 0.6px, transparent 1px),
-    radial-gradient(circle at 8% 88%, rgba(255, 255, 255, 0.22) 0.7px, transparent 1.1px),
-    radial-gradient(circle at 14% 94%, rgba(255, 255, 255, 0.18) 0.6px, transparent 1px);
-  box-shadow: inset 0 1px 0 rgba(235, 245, 255, 0.18);
-}
-
-/* Ultra-low-opacity ambient dark depth (barely perceptible, clean & refined) */
+/* Clean architectural canvas without distracting corner glow blobs */
 .ambient-dark-depth {
-  background:
-    radial-gradient(62% 50% at 14% 12%, rgba(234, 88, 12, 0.055) 0%, transparent 66%),
-    radial-gradient(56% 48% at 88% 86%, rgba(120, 130, 180, 0.048) 0%, transparent 68%);
+  background: none;
 }
 
 [data-theme="light"] .ambient-dark-depth {
-  background:
-    radial-gradient(60% 45% at 15% 10%, rgba(234, 88, 12, 0.03) 0%, transparent 65%),
-    radial-gradient(50% 45% at 88% 88%, rgba(15, 23, 42, 0.025) 0%, transparent 65%);
+  background: none;
 }
 
 /* Relative sleek dark desktop sidebar in both Dark and Light themes */

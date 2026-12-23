@@ -1409,7 +1409,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease'
         : 'none';
       spinnerWrapEl.style.opacity = String(opacity);
-      spinnerWrapEl.style.transform = `translate3d(0, ${(y * 0.48 - 16).toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+      spinnerWrapEl.style.transform = `translate3d(0, ${(y * 0.45).toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
     }
     if (spinnerIconEl && !animate) {
       spinnerIconEl.style.transform = `rotate(${Math.round(y * 4.5)}deg)`;
@@ -1603,13 +1603,13 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           <div
             ref={pullSpinnerWrapRef}
             aria-hidden="true"
-            style={{ opacity: 0, transform: 'translate3d(0, -16px, 0) scale(0.65)' }}
-            className="pointer-events-none absolute top-2 left-0 right-0 z-30 flex items-center justify-center will-change-transform"
+            style={{ opacity: 0, transform: 'translate3d(0, 0px, 0) scale(0.65)' }}
+            className="pointer-events-none absolute top-[calc(3.4rem+env(safe-area-inset-top))] left-0 right-0 z-30 flex items-center justify-center will-change-transform"
           >
             <div ref={pullSpinnerIconRef} className="will-change-transform">
               <ArcSpinner
-                size={23}
-                className="text-[var(--text-primary)] opacity-60"
+                size={28}
+                className="text-[var(--text-primary)] opacity-75"
                 progress={1}
                 spinning={refreshing}
               />

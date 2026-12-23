@@ -301,14 +301,15 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
                   ? 'wide'
                   : 'compact';
             return (
-              <GlassToolCard
-                key={slot.id}
-                toolId={slot.id}
-                variant={variant}
-                onClick={() => openTool(slot.id)}
-                onContextMenu={(e) => handleCardContextMenu(slot.id, e)}
-                className={spanClass}
-              />
+              <div key={slot.id} data-tool-tile={`desk-${slot.id}`} className={spanClass}>
+                <GlassToolCard
+                  toolId={slot.id}
+                  variant={variant}
+                  onClick={() => openTool(slot.id)}
+                  onContextMenu={(e) => handleCardContextMenu(slot.id, e)}
+                  className="w-full h-full"
+                />
+              </div>
             );
           })}
         </div>
