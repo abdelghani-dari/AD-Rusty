@@ -701,9 +701,43 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       const safeCol = clampSpan(targetCol, 0, BENTO_COLS - tile.colSpan);
       const safeRow = Math.max(0, Math.round(targetRow));
       if (tile.col === safeCol && tile.row === safeRow) return prev;
-      const updated = prev.bentoLayout.map((item) =>
-        item.id === id ? { ...item, col: safeCol, row: safeRow } : item
+
+      const movedTile: BentoTileConfig = { ...tile, col: safeCol, row: safeRow };
+      const colliding = prev.bentoLayout.filter(
+        (other) => other.id !== id && rectsOverlap(movedTile, other)
       );
+
+      let swappedId: ToolCardId | null = null;
+      let swappedSlot: { col: number; row: number } | null = null;
+
+      // Smart swap: if exactly one card occupies the drop target and fits cleanly in the origin slot, swap them
+      if (colliding.length === 1) {
+        const blocker = colliding[0];
+        const candidateCol = clampSpan(tile.col, 0, BENTO_COLS - blocker.colSpan);
+        const candidate: BentoTileConfig = {
+          ...blocker,
+          col: candidateCol,
+          row: tile.row,
+        };
+        const fitsOrigin =
+          !rectsOverlap(candidate, movedTile) &&
+          !prev.bentoLayout.some(
+            (other) =>
+              other.id !== id && other.id !== blocker.id && rectsOverlap(candidate, other)
+          );
+        if (fitsOrigin) {
+          swappedId = blocker.id;
+          swappedSlot = { col: candidate.col, row: candidate.row };
+        }
+      }
+
+      const updated = prev.bentoLayout.map((item) => {
+        if (item.id === id) return movedTile;
+        if (swappedId && swappedSlot && item.id === swappedId) {
+          return { ...item, col: swappedSlot.col, row: swappedSlot.row };
+        }
+        return item;
+      });
       return { ...prev, bentoLayout: resolveWidgetLayout(updated, id) };
     });
   }, []);

@@ -407,19 +407,33 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         wsRef.current = null;
       }
 
+      const existingPin = manual ? localPin || readSavedHostRoom()?.initialPin || '' : '';
+      const existingRequirePin =
+        manual && state?.security ? state.security.requirePin : undefined;
+
       let lastErr = '';
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const res = await fetch(`${apiBase}/api/rooms`, { method: 'POST' });
+          const res = await fetch(`${apiBase}/api/rooms`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(
+              existingPin
+                ? { preservePin: existingPin, requirePin: existingRequirePin }
+                : {}
+            ),
+          });
           if (!res.ok) {
             lastErr = `Relay responded with ${res.status}`;
           } else {
             const data = (await res.json()) as StoredRoomCreds;
             if (data.roomId && data.token) {
-              saveHostRoom(data);
+              const keptPin = existingPin || data.initialPin || '';
+              const savedCreds: StoredRoomCreds = { ...data, initialPin: keptPin };
+              saveHostRoom(savedCreds);
               setRoomId(data.roomId);
               setToken(data.token);
-              setLocalPin(data.initialPin || '');
+              setLocalPin(keptPin);
               const cleanLan = sanitizeServerOrigin(data.lanOrigin);
               if (cleanLan) setLanOrigin(cleanLan);
               else void refreshHostInfo();
@@ -427,7 +441,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 setRegenerating(false);
                 pushToast('New QR ready', `Room ${data.roomId}`, 'accent');
               }
-              return data;
+              return savedCreds;
             }
             lastErr = 'Invalid room payload';
           }
@@ -444,7 +458,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       setErrorMsg(lastErr || 'Could not reach the AD Rusty local relay.');
       return null;
     },
-    [apiBase, pushToast, refreshHostInfo]
+    [apiBase, localPin, pushToast, refreshHostInfo, state?.security]
   );
 
   // Bootstrap room credentials

@@ -8,12 +8,13 @@ interface IconProps {
 }
 
 /**
- * Sleek flagship pill-bubble Messages glyph (supports userSpaceOnUse SVG gradient strokes).
+ * WhatsApp-style rounded rectangular chat bubble with top-left tail and dual horizontal message lines
+ * (supports userSpaceOnUse SVG gradient strokes when active).
  */
 export const MessagesChatIcon: React.FC<IconProps> = ({
   className = 'w-5 h-5',
   stroke = 'currentColor',
-  strokeWidth = 1.9,
+  strokeWidth = 2,
 }) => (
   <svg
     viewBox="0 0 24 24"
@@ -25,10 +26,9 @@ export const MessagesChatIcon: React.FC<IconProps> = ({
     className={className}
     aria-hidden="true"
   >
-    <path d="M12 3.2c4.97 0 9 3.63 9 8.1 0 4.48-4.03 8.1-9 8.1a10 10 0 0 1-3.35-.57L4.2 20.5a.65.65 0 0 1-.86-.78l1.02-3.42A7.54 7.54 0 0 1 3 11.3c0-4.47 4.03-8.1 9-8.1Z" />
-    <circle cx="8.8" cy="11.3" r="0.9" fill={stroke === 'currentColor' ? 'currentColor' : '#EA580C'} stroke="none" />
-    <circle cx="12" cy="11.3" r="0.9" fill={stroke === 'currentColor' ? 'currentColor' : '#EA580C'} stroke="none" />
-    <circle cx="15.2" cy="11.3" r="0.9" fill={stroke === 'currentColor' ? 'currentColor' : '#EA580C'} stroke="none" />
+    <path d="M3.2 4.5h14.6a2.7 2.7 0 0 1 2.7 2.7v9.6a2.7 2.7 0 0 1-2.7 2.7H8.2a2.7 2.7 0 0 1-2.7-2.7V8.7L2.6 5.6a.65.65 0 0 1 .6-1.1Z" />
+    <line x1="9.2" y1="10.2" x2="16.4" y2="10.2" />
+    <line x1="9.2" y1="14.2" x2="13.8" y2="14.2" />
   </svg>
 );
 
@@ -159,7 +159,7 @@ export const OrangeCheckCircle: React.FC<{
   return (
     <span
       aria-hidden="true"
-      className={`${dims} rounded-full bg-[#EA580C] text-white shrink-0 inline-flex items-center justify-center shadow-[0_2px_10px_rgba(234,88,12,0.45)] transition-transform ${className}`}
+      className={`${dims} rounded-full bg-[#EA580C] text-white shrink-0 inline-flex items-center justify-center animate-check-pop ${className}`}
     >
       <Check className={iconDims} strokeWidth={3} />
     </span>

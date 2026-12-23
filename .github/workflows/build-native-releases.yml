@@ -18,10 +18,27 @@ concurrency:
 jobs:
   build-web:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      version_code: ${{ steps.ver.outputs.version_code }}
+      tag: ${{ steps.ver.outputs.tag }}
     env:
       CI: "true"
     steps:
       - uses: actions/checkout@v4
+      - name: Compute monotonic release version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="1.2.${GITHUB_RUN_NUMBER}"
+          fi
+          VCODE=$((10200 + GITHUB_RUN_NUMBER))
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VCODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: v${VER} (Android versionCode ${VCODE})"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -30,6 +47,9 @@ jobs:
           rm -f package-lock.json
           npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
       - name: Build slim production web bundle
+        env:
+          VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
+          VITE_BUILD_SHA: ${{ github.sha }}
         run: |
           npm run build
           rm -rf dist/assets/aistudio
@@ -44,6 +64,7 @@ jobs:
     runs-on: windows-latest
     env:
       CI: "true"
+      APP_VERSION: ${{ needs.build-web.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -57,6 +78,23 @@ jobs:
         with:
           name: web-dist
           path: dist
+      - name: Stamp Windows Tauri & Rust host version
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const v = process.env.APP_VERSION;
+            const conf = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+            conf.version = v;
+            fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(conf, null, 2) + "\n");
+            let cargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
+            cargo = cargo.replace(/^version\s*=\s*"[^"]+"/m, `version = "${v}"`);
+            fs.writeFileSync("src-tauri/Cargo.toml", cargo);
+            let lan = fs.readFileSync("src-tauri/src/lan_server.rs", "utf8");
+            lan = lan.replace(/const APP_VERSION: &str = "[^"]+";/, `const APP_VERSION: &str = "${v}";`);
+            fs.writeFileSync("src-tauri/src/lan_server.rs", lan);
+            console.log("Stamped Rust/Tauri version:", v);
+          '
       - name: Build Pure-Rust Windows NSIS Setup (.exe) via Tauri v2
         shell: bash
         run: |
@@ -76,6 +114,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CI: "true"
+      APP_VERSION: ${{ needs.build-web.outputs.version }}
+      APP_VERSION_CODE: ${{ needs.build-web.outputs.version_code }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -103,10 +143,9 @@ jobs:
           cp native/assets/splash.png assets/splash.png
           cp native/assets/splash-dark.png assets/splash-dark.png
           npx cap add android
-          npx capacitor-assets generate --android --iconBackgroundColor '#0B0B0D' --iconBackgroundColorDark '#0B0B0D' --splashBackgroundColor '#0B0B0D' --splashBackgroundColorDark '#0B0B0D'
+          npx capacitor-assets generate --android --iconBackgroundColor '#08080C' --iconBackgroundColorDark '#08080C' --splashBackgroundColor '#08080C' --splashBackgroundColorDark '#08080C'
           npx cap sync android
 
-          # Apply native Android permissions, WebView camera grant bridge, LAN cleartext config, and R8 rules
           mkdir -p android/app/src/main/res/xml android/app/src/main/java/com/adrusty/companion
           cp native/android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp native/android/network_security_config.xml android/app/src/main/res/xml/network_security_config.xml
@@ -114,7 +153,6 @@ jobs:
           cp native/android/MainActivity.java android/app/src/main/java/com/adrusty/companion/MainActivity.java
           cp native/android/proguard-rules.pro android/app/proguard-rules.pro
 
-          # Generate signing keystore (uses repo secret if configured, else ephemeral CI release keystore)
           export KEYSTORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-$(openssl rand -hex 16)}"
           export KEY_ALIAS="${ANDROID_KEY_ALIAS:-adrusty}"
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
@@ -128,7 +166,6 @@ jobs:
               -dname "CN=AD Rusty, OU=Companion, O=AD Rusty, L=Local, S=Local, C=US"
           fi
 
-          # Enable R8 minification, resource shrinking, PNG crunching, and release signing
           node native/android/patch-gradle.cjs
 
           chmod +x android/gradlew
@@ -141,7 +178,7 @@ jobs:
           path: AD-Rusty.apk
 
   publish-release:
-    needs: [build-windows-exe, build-android-apk]
+    needs: [build-web, build-windows-exe, build-android-apk]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -150,8 +187,9 @@ jobs:
       - name: Publish GitHub Release with direct .exe & .apk downloads
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.0' }}
-          name: "AD Rusty ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.1.0' }}"
+          tag_name: ${{ needs.build-web.outputs.tag }}
+          name: "AD Rusty ${{ needs.build-web.outputs.tag }}"
+          generate_release_notes: true
           make_latest: true
           files: |
             artifacts/windows-exe/AD-Rusty-Setup.exe

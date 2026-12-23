@@ -156,13 +156,13 @@ export const ORDERED_TOOL_IDS: ToolCardId[] = [
 ];
 
 /**
- * Ultra-subtle architectural micro-dot texture replacing heavy radial AI glow blobs.
+ * Ultra-low-opacity ambient dark depth + subtle micro-dot surface finish.
  */
 export const AmbientGlowBackdrop: React.FC = () => (
-  <div
-    className="pointer-events-none fixed inset-0 z-0 overflow-hidden subtle-canvas-texture"
-    aria-hidden="true"
-  />
+  <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+    <div className="absolute inset-0 ambient-dark-depth" />
+    <div className="absolute inset-0 subtle-canvas-texture" />
+  </div>
 );
 
 interface GlassToolCardProps {

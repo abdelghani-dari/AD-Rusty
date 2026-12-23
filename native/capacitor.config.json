@@ -13,6 +13,12 @@
     "webContentsDebuggingEnabled": false
   },
   "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 0,
+      "launchAutoHide": true,
+      "backgroundColor": "#08080c",
+      "showSpinner": false
+    },
     "StatusBar": {
       "overlaysWebView": true,
       "style": "DARK",

@@ -12,7 +12,6 @@ import {
   Palette,
   RotateCcw,
   Smartphone,
-  Wifi,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import { APP_THEMES, useAppPreferences } from '../hooks/useAppPreferences';
@@ -238,13 +237,6 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
             <span aria-hidden="true">·</span>
             <span>{phonePeer ? `${phonePeer.name} linked` : 'Scan with phone'}</span>
           </div>
-
-          {session.lanOrigin && (
-            <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-muted)]">
-              <Wifi className="w-3 h-3 text-[var(--text-muted)]" />
-              <span>{session.lanOrigin.replace(/^https?:\/\//, '')}</span>
-            </div>
-          )}
 
           {/* 6-Digit Pairing Password Display */}
           {requirePin && session.localPin && (

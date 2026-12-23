@@ -43,7 +43,6 @@ import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import {
   ArcSpinner,
   DoubleCheckIcon,
-  MessagesChatIcon,
   OrangeCheckCircle,
   SharpSendIcon,
 } from '../components/CustomIcons';
@@ -864,7 +863,11 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       }}
       className="relative flex flex-col w-full h-full app-canvas overflow-hidden select-none"
     >
-      {/* Subtle low-opacity wallpaper pattern + chat theme tint */}
+      {/* Subtle low-opacity atmospheric dark depth + wallpaper pattern + chat theme tint */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 ambient-dark-depth opacity-85"
+      />
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0"
@@ -1070,9 +1073,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         )}
 
         {groupedTimeline.length === 0 && transfers.length === 0 ? (
-          <div className="h-full flex items-center justify-center pointer-events-none select-none">
-            <MessagesChatIcon className="w-14 h-14 text-zinc-500/25" strokeWidth={1.25} />
-          </div>
+          <div className="h-full" aria-hidden="true" />
         ) : (
           <>
             {groupedTimeline.map((entry) => {

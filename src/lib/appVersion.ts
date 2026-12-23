@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { AndroidNativeBridge } from './nativePermissions';
 
-export const APP_VERSION = '1.1.0';
+const ENV_META = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
+export const APP_VERSION = (ENV_META.VITE_APP_VERSION || '1.2.0').replace(/^v/i, '');
+export const APP_BUILD_SHA = (ENV_META.VITE_BUILD_SHA || '').slice(0, 7);
+
 const AUTO_CHECK_STORAGE_KEY = 'ad_rusty_auto_update_check_v1';
-const DEFAULT_GITHUB_REPO = 'abdelghani-dari/AD-Rusty';
+const DISMISSED_VERSION_KEY = 'ad_rusty_dismissed_update_v1';
+export const DEFAULT_GITHUB_REPO = 'abdelghani-dari/AD-Rusty';
 
 export interface UpdateCheckInfo {
   currentVersion: string;
@@ -46,7 +50,7 @@ export function getInstalledAppVersion(): string {
   if (bridge?.getAppVersion) {
     try {
       const v = bridge.getAppVersion();
-      if (v && v.trim()) return v.trim();
+      if (v && v.trim()) return v.trim().replace(/^v/i, '');
     } catch {
       // Fallback
     }
@@ -54,7 +58,28 @@ export function getInstalledAppVersion(): string {
   return APP_VERSION;
 }
 
-export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
+export interface AppUpdaterApi {
+  currentVersion: string;
+  buildSha: string;
+  info: UpdateCheckInfo | null;
+  phase: UpdateInstallPhase;
+  percent: number;
+  statusMessage: string;
+  errorMessage: string | null;
+  lastCheckedAt: number | null;
+  autoCheck: boolean;
+  bannerDismissed: boolean;
+  dismissBanner: () => void;
+  setAutoCheck: (next: boolean) => void;
+  checkForUpdates: (repoOverride?: string) => Promise<UpdateCheckInfo | null>;
+  installUpdateNow: () => Promise<void>;
+  isDirectCapable: boolean;
+}
+
+export function useAppUpdater(
+  selfRole: 'pc' | 'mobile' | 'bridge',
+  disabled = false
+): AppUpdaterApi {
   const [currentVersion] = useState<string>(() => getInstalledAppVersion());
   const [info, setInfo] = useState<UpdateCheckInfo | null>(null);
   const [phase, setPhase] = useState<UpdateInstallPhase>('idle');
@@ -62,6 +87,13 @@ export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
+  const [dismissedVersion, setDismissedVersion] = useState<string>(() => {
+    try {
+      return localStorage.getItem(DISMISSED_VERSION_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [autoCheck, setAutoCheckState] = useState<boolean>(() => {
     try {
       const raw = localStorage.getItem(AUTO_CHECK_STORAGE_KEY);
@@ -72,6 +104,7 @@ export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
   });
 
   const pollTimerRef = useRef<number | null>(null);
+  const initialCheckedRef = useRef(false);
 
   const setAutoCheck = useCallback((next: boolean) => {
     setAutoCheckState(next);
@@ -82,8 +115,19 @@ export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
     }
   }, []);
 
+  const dismissBanner = useCallback(() => {
+    const target = info?.latestVersion || '';
+    setDismissedVersion(target);
+    try {
+      if (target) localStorage.setItem(DISMISSED_VERSION_KEY, target);
+    } catch {
+      // Ignore
+    }
+  }, [info?.latestVersion]);
+
   // Listen for native Android APK download/install progress events
   useEffect(() => {
+    if (disabled) return;
     const onAndroidProgress = (ev: Event) => {
       const detail = (ev as CustomEvent<{
         status?: UpdateInstallPhase;
@@ -99,7 +143,7 @@ export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
     };
     window.addEventListener('ad-rusty-update-progress', onAndroidProgress);
     return () => window.removeEventListener('ad-rusty-update-progress', onAndroidProgress);
-  }, []);
+  }, [disabled]);
 
   useEffect(() => {
     return () => {
@@ -166,6 +210,7 @@ export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
     try {
       const gh = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
         headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store',
       });
       if (!gh.ok) {
         throw new Error('No published release found yet');
@@ -210,6 +255,16 @@ export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
     }
   }, [currentVersion]);
 
+  // Quiet background check shortly after app launch when Auto-Check is enabled
+  useEffect(() => {
+    if (disabled || !autoCheck || initialCheckedRef.current) return;
+    initialCheckedRef.current = true;
+    const timer = window.setTimeout(() => {
+      void checkForUpdates();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [disabled, autoCheck, checkForUpdates]);
+
   // Trigger direct in-place install (Windows .exe via built-in Rust WinINet OR Android .apk via FileProvider)
   const installUpdateNow = useCallback(async () => {
     const targetInfo = info || (await checkForUpdates());
@@ -219,7 +274,7 @@ export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
     if (selfRole === 'mobile' && androidBridge?.downloadAndInstallUpdate) {
       setPhase('downloading');
       setPercent(2);
-      setStatusMessage('Preparing Android update...');
+      setStatusMessage('Downloading update...');
       setErrorMessage(null);
       androidBridge.downloadAndInstallUpdate(targetInfo.androidApkUrl);
       return;
@@ -228,7 +283,7 @@ export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
     if (selfRole === 'pc' && targetInfo.supportsDirectInstall) {
       setPhase('downloading');
       setPercent(2);
-      setStatusMessage('Starting Windows in-place update...');
+      setStatusMessage('Downloading update...');
       setErrorMessage(null);
       try {
         const res = await fetch('/api/updates/install', {
@@ -282,8 +337,11 @@ export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
     document.body.removeChild(a);
   }, [info, checkForUpdates, selfRole]);
 
+  const bannerDismissed = Boolean(info?.latestVersion && dismissedVersion === info.latestVersion);
+
   return {
     currentVersion,
+    buildSha: APP_BUILD_SHA,
     info,
     phase,
     percent,
@@ -291,10 +349,28 @@ export function useAppUpdater(selfRole: 'pc' | 'mobile' | 'bridge') {
     errorMessage,
     lastCheckedAt,
     autoCheck,
+    bannerDismissed,
+    dismissBanner,
     setAutoCheck,
     checkForUpdates,
     installUpdateNow,
     isDirectCapable:
       Boolean(getAndroidBridge()?.downloadAndInstallUpdate) || Boolean(info?.supportsDirectInstall),
   };
+}
+
+const AppUpdaterContext = createContext<AppUpdaterApi | null>(null);
+
+export const AppUpdaterProvider: React.FC<{
+  selfRole: 'pc' | 'mobile';
+  children: React.ReactNode;
+}> = ({ selfRole, children }) => {
+  const updater = useAppUpdater(selfRole);
+  return React.createElement(AppUpdaterContext.Provider, { value: updater }, children);
+};
+
+export function useSharedUpdater(fallbackRole: 'pc' | 'mobile' = 'pc'): AppUpdaterApi {
+  const ctx = useContext(AppUpdaterContext);
+  const local = useAppUpdater(fallbackRole, Boolean(ctx));
+  return ctx || local;
 }

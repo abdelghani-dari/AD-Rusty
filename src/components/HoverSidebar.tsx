@@ -82,8 +82,8 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           setExpanded(false);
         }
       }}
-      style={{ width: expanded ? 226 : 68 }}
-      className="fixed top-3 bottom-3 left-3 z-40 hidden md:flex flex-col justify-between floating-sidebar rounded-[22px] transition-[width] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] select-none overflow-hidden"
+      style={{ width: expanded ? 224 : 68 }}
+      className="relative h-full shrink-0 z-30 hidden md:flex flex-col justify-between floating-sidebar rounded-[22px] transition-[width] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] select-none overflow-hidden"
       aria-label="Workspace Navigation"
     >
       {/* Subtle low-opacity inner sheen */}
@@ -199,11 +199,12 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
               : 'text-[#8E93A6] hover:text-white hover:bg-white/[0.045]'
           }`}
         >
-          <span className="w-6 h-6 flex items-center justify-center shrink-0">
+          <span className="relative w-6 h-6 flex items-center justify-center shrink-0 overflow-visible">
             <Settings
               className="w-[20px] h-[20px]"
               stroke={isSettingsActive ? 'url(#rusty-icon-grad)' : 'currentColor'}
             />
+            {badges?.settings === true && <TabDotBadge show ringColor="#14151C" />}
           </span>
           <span
             className={`text-[13.5px] whitespace-nowrap transition-opacity duration-200 ${

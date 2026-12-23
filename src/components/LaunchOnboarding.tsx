@@ -17,21 +17,21 @@ const STEPS = [
     title: 'Pair Once. Stay Private.',
     body: 'Link your PC and phone directly on your local Wi-Fi with zero cloud storage, end-to-end encryption, and a 6-digit security code.',
     artwork: '/src/assets/images/art_proximity_lock_1797975146680.jpg',
-    tint: 'from-[#EA580C]/25 via-[#141010]/70 to-[#08080C]',
+    tint: 'from-[#EA580C]/22 via-[#141010]/72 to-[#08080C]',
   },
   {
     eyebrow: '02 · Instant Sync',
     title: 'Messages, Media & Clipboard',
     body: 'Stream original-quality photos and files with real-time progress rings, and sync your clipboard seamlessly between devices.',
     artwork: '/src/assets/images/art_messages_rust_1797972792678.jpg',
-    tint: 'from-[#D97706]/22 via-[#121218]/70 to-[#08080C]',
+    tint: 'from-[#D97706]/20 via-[#121218]/72 to-[#08080C]',
   },
   {
     eyebrow: '03 · Full Control',
     title: 'Mirror, Browse & Control',
     body: 'Stream and control your PC screen in real time, explore remote folders on demand, and customize your Home layout with drag and resize.',
     artwork: '/src/assets/images/art_mirror_screen_1797972790767.jpg',
-    tint: 'from-[#4F46E5]/25 via-[#101220]/70 to-[#08080C]',
+    tint: 'from-[#4F46E5]/22 via-[#101220]/72 to-[#08080C]',
   },
 ];
 
@@ -50,9 +50,10 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
       return;
     }
 
+    // Fast, crisp single-screen launch reveal (~640ms total, zero lag)
     const exitTimer = window.setTimeout(() => {
       setStage('exiting');
-    }, 880);
+    }, 460);
 
     const doneTimer = window.setTimeout(() => {
       let seen = false;
@@ -62,7 +63,7 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
         // Ignore storage errors
       }
       setStage(seen ? 'done' : 'walkthrough');
-    }, 1100);
+    }, 660);
 
     return () => {
       window.clearTimeout(exitTimer);
@@ -87,63 +88,30 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
   if (stage === 'splash' || stage === 'exiting') {
     return (
       <div
-        aria-label="Loading AD Rusty"
-        className={`fixed inset-0 z-[100] app-canvas flex flex-col items-center justify-center select-none overflow-hidden transition-opacity duration-200 ${
+        aria-label="Opening AD Rusty"
+        className={`fixed inset-0 z-[100] bg-[#08080C] flex flex-col items-center justify-center select-none overflow-hidden transition-opacity duration-200 ${
           stage === 'exiting' ? 'opacity-0 pointer-events-none' : 'opacity-100'
         }`}
       >
-        <div className="relative flex flex-col items-center">
-          {/* Precision kinetic orbital ring */}
-          <div className="relative w-28 h-28 flex items-center justify-center">
-            <svg
-              viewBox="0 0 112 112"
-              className="absolute inset-0 w-full h-full animate-splash-ring"
-              aria-hidden="true"
-            >
-              <circle
-                cx="56"
-                cy="56"
-                r="50"
-                fill="none"
-                stroke="var(--border-hairline)"
-                strokeWidth="1.2"
-              />
-              <circle
-                cx="56"
-                cy="56"
-                r="50"
-                fill="none"
-                stroke="#EA580C"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeDasharray="68 250"
-                className="opacity-85"
-              />
-            </svg>
+        {/* Darkened editorial layer — zero bright glow, zero spinner */}
+        <img
+          src="/src/assets/images/art_settings_dials_1797975147031.jpg"
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-[0.16] scale-105"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#08080C]/80 via-[#08080C]/88 to-[#08080C]"
+        />
 
-            {/* Kinetic Staggered A + D Emblem */}
-            <div className="relative overflow-hidden rounded-2xl p-2">
-              <BrandLogo size={72} animated className="relative z-10" />
-              {/* Diagonal crisp metallic sheen pass */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 z-20 animate-splash-sheen"
-                style={{
-                  background:
-                    'linear-gradient(112deg, transparent 28%, rgba(255,255,255,0.28) 50%, transparent 72%)',
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="mt-5 flex flex-col items-center animate-splash-wordmark">
-            <span className="font-display font-bold text-[20px] tracking-tight text-[var(--text-primary)]">
-              AD Rusty
-            </span>
-            <span className="mt-1 text-[10.5px] font-mono uppercase tracking-[0.26em] text-[var(--text-muted)]">
-              Direct LAN Companion
-            </span>
-          </div>
+        {/* Crisp GPU-only SVG Emblem Reveal */}
+        <div className="relative z-10 flex flex-col items-center animate-launch-mark">
+          <BrandLogo size={76} animated forceLight />
+          <span className="mt-4 font-display font-bold text-[19px] tracking-tight text-white animate-splash-wordmark">
+            AD Rusty
+          </span>
         </div>
       </div>
     );
@@ -186,7 +154,7 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
       <header className="relative z-10 mobile-status-safe-top max-w-2xl w-full mx-auto">
         <div className="h-16 px-6 sm:px-10 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <BrandLogo size={28} />
+            <BrandLogo size={28} forceLight />
             <span className="font-display font-bold text-sm tracking-tight text-white">AD Rusty</span>
           </div>
           <button

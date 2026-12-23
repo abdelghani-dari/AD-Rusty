@@ -15,8 +15,9 @@ interface ActionSheetProps {
 
 /**
  * Smooth native-style animated bottom sheet:
- * - Full-surface smart drag-down from anywhere on the sheet (when inner scrollTop <= 0)
- * - Clean >12px downward deadzone so normal card/option clicks work cleanly and never misfire
+ * - Full-surface swipe-down to close from ANYWHERE inside the sheet (content rows, empty space, or handle)
+ *   using non-passive touch listeners so Android/iOS WebView never hijacks downward drag at scrollTop === 0
+ * - Mouse drag also supported cleanly from both handle and content
  * - Zero scrollbar flicker or viewport width shrink during open/close/drag
  * - Registers on global hardware-Back LIFO stack so phone Back closes it first
  */
@@ -35,12 +36,16 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const handleRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   const startXRef = useRef<number>(0);
   const startYRef = useRef<number>(0);
   const startTimeRef = useRef<number>(0);
-  const pointerIdRef = useRef<number | null>(null);
   const trackingRef = useRef<boolean>(false);
-  const isHandleDragRef = useRef<boolean>(false);
+  const engagedRef = useRef<boolean>(false);
+  const fromHandleRef = useRef<boolean>(false);
   const didDragRef = useRef<boolean>(false);
   const dragYRef = useRef<number>(0);
 
@@ -89,94 +94,149 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!rendered) return null;
+  // Unified native non-passive touch + mouse full-surface swipe-down listener
+  useEffect(() => {
+    if (!rendered) return;
+    const sheetEl = sheetRef.current;
+    if (!sheetEl) return;
 
-  const beginTrack = (e: React.PointerEvent<HTMLDivElement>, fromHandle: boolean) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const target = e.target as HTMLElement | null;
-    // Never hijack range sliders, text inputs, or horizontal swipe-to-delete rows inside sheets
-    if (target && target.closest('input, textarea, select, [data-no-sheet-drag="true"]')) return;
+    const shouldIgnoreTarget = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      return Boolean(el && el.closest('input, textarea, select, [data-no-sheet-drag="true"]'));
+    };
 
-    pointerIdRef.current = e.pointerId;
-    startXRef.current = e.clientX;
-    startYRef.current = e.clientY;
-    startTimeRef.current = performance.now();
-    trackingRef.current = true;
-    isHandleDragRef.current = fromHandle;
-    didDragRef.current = false;
-
-    if (fromHandle) {
-      setDragging(true);
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore
-      }
-    }
-  };
-
-  const handleSheetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!trackingRef.current || pointerIdRef.current !== e.pointerId) return;
-    const dx = e.clientX - startXRef.current;
-    const dy = e.clientY - startYRef.current;
-
-    if (!dragging) {
-      // Only engage full-surface drag when inner content is at top and gesture is clearly downward
-      const scrollTop = contentRef.current?.scrollTop ?? 0;
-      if (scrollTop > 2) {
-        trackingRef.current = false;
-        return;
-      }
-      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
-        trackingRef.current = false;
-        return;
-      }
-      if (dy > 8 && dy > Math.abs(dx) * 1.25) {
-        didDragRef.current = true;
+    const startGesture = (clientX: number, clientY: number, target: EventTarget | null) => {
+      if (shouldIgnoreTarget(target)) return;
+      const onHandle = Boolean(
+        handleRef.current && target instanceof Node && handleRef.current.contains(target)
+      );
+      startXRef.current = clientX;
+      startYRef.current = clientY;
+      startTimeRef.current = performance.now();
+      trackingRef.current = true;
+      fromHandleRef.current = onHandle;
+      didDragRef.current = false;
+      engagedRef.current = onHandle;
+      if (onHandle) {
         setDragging(true);
-        startYRef.current = e.clientY;
-        startTimeRef.current = performance.now();
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {
-          // Ignore
-        }
       }
-      return;
-    }
+    };
 
-    didDragRef.current = true;
-    const nextY = dy < 0 ? Math.max(-16, dy * 0.14) : dy;
-    dragYRef.current = nextY;
-    setDragY(nextY);
-  };
+    const moveGesture = (clientX: number, clientY: number, preventDefault?: () => void) => {
+      if (!trackingRef.current) return;
+      const dx = clientX - startXRef.current;
+      const dy = clientY - startYRef.current;
 
-  const finishTrack = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!trackingRef.current || pointerIdRef.current !== e.pointerId) return;
-    const wasDragging = dragging;
-    trackingRef.current = false;
-    pointerIdRef.current = null;
-    isHandleDragRef.current = false;
+      if (!engagedRef.current) {
+        const scrollTop = contentRef.current?.scrollTop ?? 0;
+        // If user is scrolled down inside the sheet body, let native vertical scroll happen
+        if (scrollTop > 1) {
+          trackingRef.current = false;
+          return;
+        }
+        // Horizontal gesture (e.g. swipe row) or upward scroll — do not hijack
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+          trackingRef.current = false;
+          return;
+        }
+        if (dy < -6) {
+          trackingRef.current = false;
+          return;
+        }
+        // Engage full-surface drag-to-close cleanly after 6px downward movement
+        if (dy > 6 && dy >= Math.abs(dx) * 1.15) {
+          engagedRef.current = true;
+          didDragRef.current = true;
+          startYRef.current = clientY;
+          startTimeRef.current = performance.now();
+          setDragging(true);
+          preventDefault?.();
+        }
+        return;
+      }
 
-    if (!wasDragging) return;
-    setDragging(false);
+      preventDefault?.();
+      didDragRef.current = true;
+      const nextY = dy < 0 ? Math.max(-16, dy * 0.14) : dy;
+      dragYRef.current = nextY;
+      setDragY(nextY);
+    };
 
-    const currentY = dragYRef.current;
-    const sheetHeight = sheetRef.current?.offsetHeight || 320;
-    const elapsed = Math.max(1, performance.now() - startTimeRef.current);
-    const velocity = currentY / elapsed; // px per ms
+    const endGesture = () => {
+      if (!trackingRef.current) return;
+      const wasEngaged = engagedRef.current;
+      trackingRef.current = false;
+      engagedRef.current = false;
+      fromHandleRef.current = false;
 
-    // Close ONLY if dragged past half the sheet's height OR crisp fast downward flick; else spring bounce back open
-    if (currentY > sheetHeight * 0.5 || (velocity > 0.68 && currentY > 44)) {
-      setVisible(false);
-      window.setTimeout(() => {
-        onClose();
-      }, 190);
-    } else {
-      dragYRef.current = 0;
-      setDragY(0);
-    }
-  };
+      if (!wasEngaged) return;
+      setDragging(false);
+
+      const currentY = dragYRef.current;
+      const sheetHeight = sheetRef.current?.offsetHeight || 320;
+      const elapsed = Math.max(1, performance.now() - startTimeRef.current);
+      const velocity = currentY / elapsed; // px per ms
+
+      if (currentY > Math.min(sheetHeight * 0.42, 160) || (velocity > 0.55 && currentY > 36)) {
+        setVisible(false);
+        window.setTimeout(() => {
+          onCloseRef.current();
+        }, 185);
+      } else {
+        dragYRef.current = 0;
+        setDragY(0);
+      }
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      startGesture(t.clientX, t.clientY, e.target);
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!trackingRef.current || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      moveGesture(t.clientX, t.clientY, () => {
+        if (e.cancelable) e.preventDefault();
+      });
+    };
+
+    const onTouchEnd = () => endGesture();
+
+    // Desktop mouse drag support from anywhere inside the sheet
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      startGesture(e.clientX, e.clientY, e.target);
+    };
+    const onMouseMove = (e: MouseEvent) => {
+      if (!trackingRef.current) return;
+      moveGesture(e.clientX, e.clientY, () => e.preventDefault());
+    };
+    const onMouseUp = () => endGesture();
+
+    sheetEl.addEventListener('touchstart', onTouchStart, { passive: true });
+    sheetEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    sheetEl.addEventListener('touchend', onTouchEnd, { passive: true });
+    sheetEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    sheetEl.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+
+    return () => {
+      sheetEl.removeEventListener('touchstart', onTouchStart);
+      sheetEl.removeEventListener('touchmove', onTouchMove);
+      sheetEl.removeEventListener('touchend', onTouchEnd);
+      sheetEl.removeEventListener('touchcancel', onTouchEnd);
+
+      sheetEl.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [rendered]);
+
+  if (!rendered) return null;
 
   const backdropProgress = visible
     ? Math.max(0.06, 1 - Math.max(0, dragY) / Math.max(240, sheetRef.current?.offsetHeight || 360))
@@ -207,25 +267,18 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
             didDragRef.current = false;
           }
         }}
-        onPointerDown={(e) => beginTrack(e, false)}
-        onPointerMove={handleSheetPointerMove}
-        onPointerUp={finishTrack}
-        onPointerCancel={finishTrack}
         style={{
           transform: visible ? `translate3d(0, ${dragY}px, 0)` : 'translate3d(0, 100%, 0)',
           opacity: visible ? 1 : 0.72,
           transition: dragging
             ? 'none'
-            : 'transform 310ms cubic-bezier(0.18, 0.96, 0.28, 1.03), opacity 210ms ease',
+            : 'transform 290ms cubic-bezier(0.18, 0.96, 0.28, 1.02), opacity 200ms ease',
         }}
         className="w-full sm:max-w-[430px] rounded-t-[26px] sm:rounded-[22px] app-sheet overflow-hidden will-change-transform select-none"
       >
         {/* Swipe-down Drag Pill Handle */}
         <div
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            beginTrack(e, true);
-          }}
+          ref={handleRef}
           className="touch-none select-none cursor-grab active:cursor-grabbing pt-3 pb-2 flex flex-col items-center"
         >
           <span className="w-10 h-1 rounded-full bg-zinc-500/35" />
@@ -268,7 +321,7 @@ interface SheetOptionRowProps {
 
 /**
  * Clean spacious 54px+ touch menu row:
- * - Selected state uses subtle theme-adaptive luminance + compact orange checkmark badge.
+ * - Selected state uses subtle theme-adaptive luminance + glow-free orange checkmark badge.
  * - Danger menu items use clean neutral row surface with subtle red icon & label.
  */
 export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({

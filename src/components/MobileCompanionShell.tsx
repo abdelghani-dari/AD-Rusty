@@ -62,6 +62,8 @@ import {
   type ResizeEdge,
   type ToolCardId,
 } from './GlassToolCard';
+import { FloatingUpdateBadge } from './FloatingUpdateBadge';
+import { useSharedUpdater } from '../lib/appVersion';
 import { DropChatView } from '../views/DropChatView';
 import { ClipboardView } from '../views/ClipboardView';
 import { TouchpadView } from '../views/TouchpadView';
@@ -172,14 +174,21 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
 }) => {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [pendingTool, setPendingTool] = useState<MobileToolId | null>(null);
+  const [unpairedSettingsOpen, setUnpairedSettingsOpen] = useState(false);
   const [unpairedExitToast, setUnpairedExitToast] = useState(false);
   const lastUnpairedBackRef = useRef<number>(0);
   const pwa = usePWAInstall();
+  const updater = useSharedUpdater('mobile');
 
   // Hardware Back closes scanner overlay first
   useBackHandler(scannerOpen, () => {
     setPendingTool(null);
     setScannerOpen(false);
+  });
+
+  // Hardware Back closes offline Settings screen when unpaired
+  useBackHandler(!pair && unpairedSettingsOpen && !scannerOpen, () => {
+    setUnpairedSettingsOpen(false);
   });
 
   // Root hardware Back when unpaired: require double-back to exit (never closes while editing Home!)
@@ -209,6 +218,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
     serverOrigin?: string;
   }) => {
     setScannerOpen(false);
+    setUnpairedSettingsOpen(false);
     const targetTab =
       creds.tab && creds.tab !== 'connect' ? creds.tab : pendingTool || undefined;
     setPendingTool(null);
@@ -244,6 +254,67 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
     );
   }
 
+  if (unpairedSettingsOpen) {
+    return (
+      <div
+        key="tool-settings-unpaired"
+        className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
+      >
+        <header className="shrink-0 z-30 mobile-status-safe-top app-header border-b no-mobile-select">
+          <div className="h-[52px] px-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setUnpairedSettingsOpen(false)}
+                aria-label="Back to home"
+                className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h1 className="font-display text-[15px] font-semibold truncate">Settings</h1>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingTool(null);
+                setScannerOpen(true);
+              }}
+              aria-label="Scan PC QR"
+              className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
+            >
+              <QrCode className="w-[19px] h-[19px]" strokeWidth={1.9} />
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
+          <SettingsView
+            selfRole="mobile"
+            pwa={pwa}
+            onReplayWalkthrough={onReplayWalkthrough}
+          />
+        </main>
+
+        {scannerOpen && (
+          <MobileQrScanner
+            onPaired={handlePairedFromScanner}
+            onClose={() => {
+              setPendingTool(null);
+              setScannerOpen(false);
+            }}
+          />
+        )}
+      </div>
+    );
+  }
+
+  const unpairedBadges: MobileBadgeState = {
+    messagesCount: 0,
+    dots: {
+      settings: Boolean(updater.info?.updateAvailable),
+    },
+  };
+
   return (
     <>
       <MobileHomeView
@@ -252,7 +323,12 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
         roomId={null}
         e2eeActive={false}
         pcLocked={false}
+        badges={unpairedBadges}
         onSelectTool={(toolId) => {
+          if (toolId === 'settings') {
+            setUnpairedSettingsOpen(true);
+            return;
+          }
           setPendingTool(toolId);
           setScannerOpen(true);
         }}
@@ -263,6 +339,12 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
         canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
         onInstallPwa={() => void pwa.install()}
       />
+      {!scannerOpen && (
+        <FloatingUpdateBadge
+          updater={updater}
+          positionClass="fixed bottom-[78px] right-3.5 z-40"
+        />
+      )}
       {scannerOpen && (
         <MobileQrScanner
           onPaired={handlePairedFromScanner}
@@ -335,6 +417,7 @@ const PairedMobileWorkspaceInner: React.FC<
 
   const remoteFiles = useRemoteFiles();
   const mirror = useMirrorStream();
+  const updater = useSharedUpdater('mobile');
 
   // Track unread incoming PC messages & clipboard updates while outside those tools
   const [lastSeenChatTs, setLastSeenChatTs] = useState<number>(() => Date.now());
@@ -386,6 +469,7 @@ const PairedMobileWorkspaceInner: React.FC<
         lock:
           activeTool !== 'lock' &&
           (pcLocked || Boolean(session.state?.proximity.unlockRequestPending)),
+        settings: activeTool !== 'settings' && Boolean(updater.info?.updateAvailable),
       },
     };
   }, [
@@ -398,6 +482,7 @@ const PairedMobileWorkspaceInner: React.FC<
     mirror.active,
     pcLocked,
     session.state?.proximity.unlockRequestPending,
+    updater.info?.updateAvailable,
   ]);
 
   const setActiveTool = useCallback((tool: MobileToolId | null, pushHistory = true) => {
@@ -597,6 +682,12 @@ const PairedMobileWorkspaceInner: React.FC<
         onInstallPwa={() => void pwa.install()}
       />
       {liveMirrorPill}
+      <FloatingUpdateBadge
+        updater={updater}
+        positionClass={
+          mirror.active ? 'fixed bottom-[122px] right-3.5 z-40' : 'fixed bottom-[78px] right-3.5 z-40'
+        }
+      />
       {phoneLocked && (
         <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
       )}
@@ -714,6 +805,30 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   const [selectedEditId, setSelectedEditId] = useState<ToolCardId | null>(null);
   const [draggingId, setDraggingId] = useState<ToolCardId | null>(null);
   const [dragDelta, setDragDelta] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [dragPreviewSlot, setDragPreviewSlot] = useState<{
+    col: number;
+    row: number;
+    colSpan: number;
+    rowSpan: number;
+  } | null>(null);
+  const dragPreviewSlotRef = useRef<{
+    col: number;
+    row: number;
+    colSpan: number;
+    rowSpan: number;
+  } | null>(null);
+  const [liveResize, setLiveResize] = useState<{
+    id: ToolCardId;
+    edge: ResizeEdge;
+    dx: number;
+    dy: number;
+    origWidth: number;
+    origHeight: number;
+    targetCol: number;
+    targetRow: number;
+    targetColSpan: number;
+    targetRowSpan: number;
+  } | null>(null);
   const [dropTargetId, setDropTargetId] = useState<ToolCardId | null>(null);
   const [androidApkUrl, setAndroidApkUrl] = useState<string>(DEFAULT_ANDROID_APK_URL);
 
@@ -886,7 +1001,6 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     if (editMode) {
       setSelectedEditId(toolId);
       const rect = e.currentTarget.getBoundingClientRect();
-      // Keep card naturally centered/anchored at exact touch point (or card center)
       const grabOffsetX = e.clientX - rect.left;
       const grabOffsetY = e.clientY - rect.top;
       dragSessionRef.current = {
@@ -902,6 +1016,8 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       setDraggingId(toolId);
       setDragDelta({ x: 0, y: 0 });
       setDropTargetId(null);
+      dragPreviewSlotRef.current = null;
+      setDragPreviewSlot(null);
       e.currentTarget.setPointerCapture(e.pointerId);
       return;
     }
@@ -940,27 +1056,34 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       if (Math.abs(dx) > 5 || Math.abs(dy) > 5) drag.moved = true;
       setDragDelta({ x: dx, y: dy });
 
-      const now = performance.now();
       if (homeViewMode === 'bento' && bentoGridRef.current) {
-        if (now - drag.lastSwapAt > 85) {
-          const gridRect = bentoGridRef.current.getBoundingClientRect();
-          const unitStep = cellSize + BENTO_GAP_PX;
-          const cardLeft = e.clientX - drag.grabOffsetX - gridRect.left;
-          const cardTop = e.clientY - drag.grabOffsetY - gridRect.top;
-          const targetCol = Math.max(0, Math.round(cardLeft / unitStep));
+        // Float card freely over neighbors without prematurely pushing them; show snapped drop guide only
+        const gridRect = bentoGridRef.current.getBoundingClientRect();
+        const unitStep = cellSize + BENTO_GAP_PX;
+        const cardLeft = e.clientX - drag.grabOffsetX - gridRect.left;
+        const cardTop = e.clientY - drag.grabOffsetY - gridRect.top;
+        const currentTile = bentoLayout.find((t) => t.id === drag.id);
+        if (currentTile && drag.moved) {
+          const targetCol = Math.max(
+            0,
+            Math.min(BENTO_COLS - currentTile.colSpan, Math.round(cardLeft / unitStep))
+          );
           const targetRow = Math.max(0, Math.round(cardTop / unitStep));
-          const currentTile = bentoLayout.find((t) => t.id === drag.id);
-          if (currentTile) {
-            const clampedCol = Math.min(BENTO_COLS - currentTile.colSpan, targetCol);
-            if (clampedCol !== currentTile.col || targetRow !== currentTile.row) {
-              drag.lastSwapAt = now;
-              captureTileRects();
-              moveBentoTileTo(drag.id, clampedCol, targetRow);
-            }
+          const prevSlot = dragPreviewSlotRef.current;
+          if (!prevSlot || prevSlot.col !== targetCol || prevSlot.row !== targetRow) {
+            const nextSlot = {
+              col: targetCol,
+              row: targetRow,
+              colSpan: currentTile.colSpan,
+              rowSpan: currentTile.rowSpan,
+            };
+            dragPreviewSlotRef.current = nextSlot;
+            setDragPreviewSlot(nextSlot);
           }
         }
       } else {
         // Grid / List reorder by hovered neighbor tile
+        const now = performance.now();
         const prevPe = el.style.pointerEvents;
         el.style.pointerEvents = 'none';
         const underneath = document.elementFromPoint(e.clientX, e.clientY);
@@ -984,18 +1107,24 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     clearLongPress();
     const drag = dragSessionRef.current;
     if (editMode && drag && drag.pointerId === e.pointerId) {
+      const targetSlot = dragPreviewSlotRef.current;
+      const didMove = drag.moved;
+      dragPreviewSlotRef.current = null;
+      dragSessionRef.current = null;
+      setDragPreviewSlot(null);
       setDraggingId(null);
       setDragDelta({ x: 0, y: 0 });
       setDropTargetId(null);
-      dragSessionRef.current = null;
-      if (homeViewMode === 'bento') {
+
+      if (homeViewMode === 'bento' && didMove && targetSlot) {
         captureTileRects();
+        moveBentoTileTo(drag.id, targetSlot.col, targetSlot.row);
         compactBentoLayout();
       }
     }
   };
 
-  // True iOS/Android 4-edge anchored 2D widget resize (active card NEVER jumps away; neighbors push down cleanly)
+  // Butter-smooth 1:1 linear 4-edge widget resize — ZERO blinking/reflow while dragging, single FLIP commit on release
   const startResizeDrag = (
     tile: BentoTileConfig,
     edge: ResizeEdge,
@@ -1003,6 +1132,12 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   ) => {
     setSelectedEditId(tile.id);
     const unitStep = cellSize + BENTO_GAP_PX;
+    const origWidth = tile.colSpan * cellSize + (tile.colSpan - 1) * BENTO_GAP_PX;
+    const origHeight = tile.rowSpan * cellSize + (tile.rowSpan - 1) * BENTO_GAP_PX;
+    const minWidth = 4 * cellSize + 3 * BENTO_GAP_PX;
+    const minHeight = 2 * cellSize + BENTO_GAP_PX;
+    const maxHeight = 9 * cellSize + 8 * BENTO_GAP_PX;
+
     resizeStateRef.current = {
       id: tile.id,
       edge,
@@ -1018,58 +1153,98 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       lastRowSpan: tile.rowSpan,
     };
 
+    setLiveResize({
+      id: tile.id,
+      edge,
+      dx: 0,
+      dy: 0,
+      origWidth,
+      origHeight,
+      targetCol: tile.col,
+      targetRow: tile.row,
+      targetColSpan: tile.colSpan,
+      targetRowSpan: tile.rowSpan,
+    });
+
     const onMove = (ev: PointerEvent) => {
       const st = resizeStateRef.current;
       if (!st) return;
-      const stepX = Math.round((ev.clientX - st.startX) / unitStep);
-      const stepY = Math.round((ev.clientY - st.startY) / unitStep);
+      const rawDx = ev.clientX - st.startX;
+      const rawDy = ev.clientY - st.startY;
+      const stepX = Math.round(rawDx / unitStep);
+      const stepY = Math.round(rawDy / unitStep);
 
       let nextCol = st.origCol;
       let nextRow = st.origRow;
       let nextColSpan = st.origColSpan;
       let nextRowSpan = st.origRowSpan;
+      let clampedDx = 0;
+      let clampedDy = 0;
 
       if (st.edge === 'right') {
-        // Left edge stays anchored; right edge expands/shrinks smoothly up to column 12
         const maxSpan = BENTO_COLS - st.origCol;
         nextColSpan = Math.max(4, Math.min(maxSpan, st.origColSpan + stepX));
+        const maxWidth = maxSpan * cellSize + (maxSpan - 1) * BENTO_GAP_PX;
+        clampedDx = Math.max(minWidth - origWidth, Math.min(maxWidth - origWidth, rawDx));
       } else if (st.edge === 'left') {
-        // Right edge stays anchored; left edge expands/shrinks toward column 0
         const origRight = st.origCol + st.origColSpan;
         nextCol = Math.max(0, Math.min(origRight - 4, st.origCol + stepX));
         nextColSpan = origRight - nextCol;
+        const maxLeftPull = -(st.origCol * unitStep);
+        const maxRightPush = origWidth - minWidth;
+        clampedDx = Math.max(maxLeftPull, Math.min(maxRightPush, rawDx));
       } else if (st.edge === 'bottom') {
-        // Top row stays anchored; bottom grows/shrinks and pushes lower cards down
         nextRowSpan = Math.max(2, Math.min(9, st.origRowSpan + stepY));
+        clampedDy = Math.max(minHeight - origHeight, Math.min(maxHeight - origHeight, rawDy));
       } else if (st.edge === 'top') {
-        // Bottom edge stays anchored; top grows upward toward row 0
         const origBottom = st.origRow + st.origRowSpan;
         nextRow = Math.max(0, Math.min(origBottom - 2, st.origRow + stepY));
         nextRowSpan = Math.min(9, origBottom - nextRow);
         nextRow = origBottom - nextRowSpan;
+        const maxUpByGrid = -(st.origRow * unitStep);
+        const maxUpBySpan = origHeight - maxHeight;
+        const maxUpPull = Math.max(maxUpByGrid, maxUpBySpan);
+        const maxDownPush = origHeight - minHeight;
+        clampedDy = Math.max(maxUpPull, Math.min(maxDownPush, rawDy));
       }
 
-      if (
-        nextCol !== st.lastCol ||
-        nextRow !== st.lastRow ||
-        nextColSpan !== st.lastColSpan ||
-        nextRowSpan !== st.lastRowSpan
-      ) {
-        st.lastCol = nextCol;
-        st.lastRow = nextRow;
-        st.lastColSpan = nextColSpan;
-        st.lastRowSpan = nextRowSpan;
-        captureTileRects();
-        resizeBentoTile(st.id, nextCol, nextRow, nextColSpan, nextRowSpan);
-      }
+      st.lastCol = nextCol;
+      st.lastRow = nextRow;
+      st.lastColSpan = nextColSpan;
+      st.lastRowSpan = nextRowSpan;
+
+      setLiveResize({
+        id: st.id,
+        edge: st.edge,
+        dx: clampedDx,
+        dy: clampedDy,
+        origWidth,
+        origHeight,
+        targetCol: nextCol,
+        targetRow: nextRow,
+        targetColSpan: nextColSpan,
+        targetRowSpan: nextRowSpan,
+      });
     };
 
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
-      captureTileRects();
-      compactBentoLayout();
+      const st = resizeStateRef.current;
+      setLiveResize(null);
+      if (st) {
+        const changed =
+          st.lastCol !== st.origCol ||
+          st.lastRow !== st.origRow ||
+          st.lastColSpan !== st.origColSpan ||
+          st.lastRowSpan !== st.origRowSpan;
+        if (changed) {
+          captureTileRects();
+          resizeBentoTile(st.id, st.lastCol, st.lastRow, st.lastColSpan, st.lastRowSpan);
+          compactBentoLayout();
+        }
+      }
       window.setTimeout(() => {
         resizeStateRef.current = null;
       }, 30);
@@ -1317,10 +1492,65 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               gridAutoRows: `${cellSize}px`,
               gap: `${BENTO_GAP_PX}px`,
             }}
-            className="pb-2"
+            className="relative pb-2"
           >
+            {/* Quiet snapped drop slot guide while floating a dragged Bento card */}
+            {dragPreviewSlot && draggingId && (
+              <div
+                aria-hidden="true"
+                style={{
+                  gridColumn: `${dragPreviewSlot.col + 1} / span ${dragPreviewSlot.colSpan}`,
+                  gridRow: `${dragPreviewSlot.row + 1} / span ${dragPreviewSlot.rowSpan}`,
+                }}
+                className="pointer-events-none rounded-[18px] border border-dashed border-[#EA580C]/55 bg-[#EA580C]/[0.07] z-[5] transition-all duration-100"
+              />
+            )}
+
+            {/* Quiet snapped footprint guide during smooth linear 1:1 Bento resize */}
+            {liveResize && (
+              <div
+                aria-hidden="true"
+                style={{
+                  gridColumn: `${liveResize.targetCol + 1} / span ${liveResize.targetColSpan}`,
+                  gridRow: `${liveResize.targetRow + 1} / span ${liveResize.targetRowSpan}`,
+                }}
+                className="pointer-events-none rounded-[18px] border border-dashed border-[#EA580C]/55 bg-[#EA580C]/[0.06] z-[5]"
+              />
+            )}
+
             {bentoLayout.map((tile) => {
               const isDraggingThis = draggingId === tile.id;
+              const isResizingThis = liveResize?.id === tile.id;
+
+              const tileStyle: React.CSSProperties = {
+                gridColumn: `${tile.col + 1} / span ${tile.colSpan}`,
+                gridRow: `${tile.row + 1} / span ${tile.rowSpan}`,
+                zIndex: isDraggingThis
+                  ? 50
+                  : isResizingThis
+                    ? 46
+                    : selectedEditId === tile.id
+                      ? 25
+                      : 1,
+                transition: isDraggingThis || isResizingThis ? 'none' : undefined,
+              };
+
+              if (isDraggingThis) {
+                tileStyle.transform = `translate3d(${dragDelta.x}px, ${dragDelta.y}px, 0) scale(1.02)`;
+              } else if (isResizingThis && liveResize) {
+                if (liveResize.edge === 'right') {
+                  tileStyle.width = `${Math.max(40, liveResize.origWidth + liveResize.dx)}px`;
+                } else if (liveResize.edge === 'left') {
+                  tileStyle.width = `${Math.max(40, liveResize.origWidth - liveResize.dx)}px`;
+                  tileStyle.transform = `translate3d(${liveResize.dx}px, 0, 0)`;
+                } else if (liveResize.edge === 'bottom') {
+                  tileStyle.height = `${Math.max(36, liveResize.origHeight + liveResize.dy)}px`;
+                } else if (liveResize.edge === 'top') {
+                  tileStyle.height = `${Math.max(36, liveResize.origHeight - liveResize.dy)}px`;
+                  tileStyle.transform = `translate3d(0, ${liveResize.dy}px, 0)`;
+                }
+              }
+
               return (
                 <div
                   key={tile.id}
@@ -1334,15 +1564,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   onPointerMove={handleCardPointerMove}
                   onPointerUp={handleCardPointerUp}
                   onPointerCancel={handleCardPointerUp}
-                  style={{
-                    gridColumn: `${tile.col + 1} / span ${tile.colSpan}`,
-                    gridRow: `${tile.row + 1} / span ${tile.rowSpan}`,
-                    transform: isDraggingThis
-                      ? `translate3d(${dragDelta.x}px, ${dragDelta.y}px, 0)`
-                      : undefined,
-                    zIndex: isDraggingThis ? 45 : selectedEditId === tile.id ? 25 : 1,
-                    transition: isDraggingThis ? 'none' : undefined,
-                  }}
+                  style={tileStyle}
                   className={editMode ? 'touch-none' : ''}
                 >
                   <GlassToolCard
@@ -1555,7 +1777,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           onClick={() => onSelectTool('settings')}
           className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
-          <Settings className="w-[19px] h-[19px]" strokeWidth={1.8} />
+          <span className="relative inline-flex">
+            <Settings className="w-[19px] h-[19px]" strokeWidth={1.8} />
+            <TabDotBadge show={Boolean(badges?.dots.settings)} />
+          </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Settings</span>
         </button>
       </nav>
@@ -1634,11 +1859,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   <div className={`absolute inset-0 bg-gradient-to-br ${t.cardOverlay}`} />
 
                   <div className="relative z-10 h-full p-3 flex flex-col justify-between">
-                    <div className="flex items-center justify-between">
-                      <span
-                        className="w-3 h-3 rounded-full shadow-sm"
-                        style={{ backgroundColor: t.previewAccent }}
-                      />
+                    <div className="flex items-center justify-end min-h-[20px]">
                       {active && <OrangeCheckCircle checked size="sm" />}
                     </div>
                     <p

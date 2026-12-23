@@ -55,7 +55,7 @@ const MAX_ROOM_MESSAGES = 400;
 const MAX_ROOM_CLIPBOARD = 40;
 const MAX_ROOM_GALLERY = 60;
 const ROOM_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const APP_VERSION = '1.1.0';
+const APP_VERSION = process.env.VITE_APP_VERSION || '1.2.0';
 const DEFAULT_GITHUB_REPO = 'abdelghani-dari/AD-Rusty';
 const STATE_FILE_PATH = path.resolve(__dirname, '.ad-rusty-state.json');
 
@@ -393,10 +393,17 @@ function createInitialGallery(): GalleryPhoto[] {
   return [];
 }
 
-function createRoom(): { room: ActiveRoom; initialPin: string } {
+function createRoom(opts?: {
+  preservePin?: string;
+  requirePin?: boolean;
+}): { room: ActiveRoom; initialPin: string } {
   const roomId = crypto.randomBytes(5).toString('hex').toUpperCase();
   const token = crypto.randomBytes(16).toString('base64url');
-  const initialPin = generateSixDigitPin();
+  const candidatePin =
+    typeof opts?.preservePin === 'string' && /^\d{4,12}$/.test(opts.preservePin.trim())
+      ? opts.preservePin.trim()
+      : '';
+  const initialPin = candidatePin || generateSixDigitPin();
   const pinSalt = crypto.randomBytes(16).toString('hex');
   const pinHash = hashPin(initialPin, pinSalt);
   const now = Date.now();
@@ -423,7 +430,7 @@ function createRoom(): { room: ActiveRoom; initialPin: string } {
         entries: [],
       },
       security: {
-        requirePin: true,
+        requirePin: typeof opts?.requirePin === 'boolean' ? opts.requirePin : true,
         disconnectOnExit: false,
         mutualDisconnect: false,
         pinConfigured: true,
@@ -617,9 +624,13 @@ async function startServer() {
     });
   });
 
-  // Create a fresh ephemeral LAN pairing room with default random 6-digit PIN
-  app.post('/api/rooms', (_req, res) => {
-    const { room, initialPin } = createRoom();
+  // Create a fresh ephemeral LAN pairing room (preserves existing PIN when rotating QR)
+  app.post('/api/rooms', (req, res) => {
+    const body = (req.body || {}) as { preservePin?: string; requirePin?: boolean };
+    const { room, initialPin } = createRoom({
+      preservePin: body.preservePin,
+      requirePin: typeof body.requirePin === 'boolean' ? body.requirePin : undefined,
+    });
     res.json({
       roomId: room.roomId,
       token: room.token,

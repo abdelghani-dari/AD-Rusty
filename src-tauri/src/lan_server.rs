@@ -26,7 +26,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::windows_host::{self, UpdateInstallStatus};
 
-const APP_VERSION: &str = "1.1.0";
+const APP_VERSION: &str = "1.2.0";
 const DEFAULT_LAN_PORT: u16 = 47321;
 const MAX_ROOM_MESSAGES: usize = 400;
 const MAX_ROOM_CLIPBOARD: usize = 40;
@@ -754,14 +754,35 @@ async fn api_host_info(State(state): State<Arc<AppState>>) -> Json<Value> {
     }))
 }
 
-async fn api_create_room(State(state): State<Arc<AppState>>) -> Json<Value> {
+async fn api_create_room(
+    State(state): State<Arc<AppState>>,
+    body: Option<Json<Value>>,
+) -> Json<Value> {
+    let payload = body.map(|Json(v)| v);
+    let preserved_pin = payload
+        .as_ref()
+        .and_then(|v| v.get("preservePin"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| s.len() >= 4 && s.len() <= 12 && s.chars().all(|c| c.is_ascii_digit()))
+        .map(|s| s.to_string());
+    let preserved_require_pin = payload
+        .as_ref()
+        .and_then(|v| v.get("requirePin"))
+        .and_then(|v| v.as_bool());
+
     let room_id = random_hex(5).to_ascii_uppercase();
     let token = random_b64url(16);
-    let initial_pin = generate_six_digit_pin();
+    let initial_pin = preserved_pin.unwrap_or_else(generate_six_digit_pin);
     let pin_salt = random_hex(16);
     let pin_hash = hash_pin(&initial_pin, &pin_salt);
     let now = now_ms();
-    let security = default_security();
+    let mut security = default_security();
+    if let Some(req_pin) = preserved_require_pin {
+        if let Some(obj) = security.as_object_mut() {
+            obj.insert("requirePin".to_string(), json!(req_pin));
+        }
+    }
 
     let cached_apps = state
         .installed_apps_cache
@@ -776,7 +797,7 @@ async fn api_create_room(State(state): State<Arc<AppState>>) -> Json<Value> {
         "peers": if windows_host::is_supported_platform() { vec![windows_host::builtin_bridge_peer(now)] } else { vec![] },
         "messages": [],
         "clipboard": default_clipboard(now),
-        "security": security,
+        "security": security.clone(),
         "audio": default_audio(),
         "apps": cached_apps,
         "processes": [],
@@ -808,7 +829,7 @@ async fn api_create_room(State(state): State<Arc<AppState>>) -> Json<Value> {
         "token": token,
         "initialPin": initial_pin,
         "createdAt": now,
-        "security": default_security(),
+        "security": security,
         "lanOrigin": state.lan_origin()
     }))
 }

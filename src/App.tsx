@@ -7,12 +7,14 @@ import { RemoteFilesProvider, useRemoteFiles } from './hooks/useRemoteFiles';
 import { MirrorStreamProvider, useMirrorStream } from './hooks/useMirrorStream';
 import { useBackHandler } from './hooks/useBackStack';
 import { primeStartupPermissions, sanitizeServerOrigin } from './lib/nativePermissions';
+import { AppUpdaterProvider, useSharedUpdater } from './lib/appVersion';
 import type { WorkspaceTabId } from './types/rusty';
 import { ALL_TAB_LABELS, HoverSidebar, type TabBadgeMap } from './components/HoverSidebar';
 import { TabQrPopover } from './components/TabQrPopover';
 import { PcLockOverlay } from './components/PcLockOverlay';
 import { MobileCompanionShell, type MobileToolId } from './components/MobileCompanionShell';
 import { LaunchOnboarding } from './components/LaunchOnboarding';
+import { FloatingUpdateBadge } from './components/FloatingUpdateBadge';
 import { AmbientGlowBackdrop } from './components/GlassToolCard';
 import { DesktopRemoteCursor } from './components/DesktopRemoteCursor';
 import { ConnectHubView } from './views/ConnectHubView';
@@ -208,7 +210,7 @@ function AppRoot() {
       />
 
       {shouldUseMobileFlow ? (
-        <>
+        <AppUpdaterProvider selfRole="mobile">
           <MobileCompanionShell
             pair={
               mobilePair
@@ -230,13 +232,15 @@ function AppRoot() {
               Offline
             </div>
           )}
-        </>
+        </AppUpdaterProvider>
       ) : (
-        <DesktopWorkspace
-          initialTab={initialDesktopTab}
-          isOnline={isOnline}
-          onReplayWalkthrough={() => setReplayTutorial(true)}
-        />
+        <AppUpdaterProvider selfRole="pc">
+          <DesktopWorkspace
+            initialTab={initialDesktopTab}
+            isOnline={isOnline}
+            onReplayWalkthrough={() => setReplayTutorial(true)}
+          />
+        </AppUpdaterProvider>
       )}
     </>
   );
@@ -283,6 +287,7 @@ const DesktopWorkspaceInner: React.FC<{
 
   const remoteFiles = useRemoteFiles();
   const mirror = useMirrorStream();
+  const updater = useSharedUpdater('pc');
 
   // Desktop Escape key cleanly dismisses active popovers/sheets/banners in LIFO order
   useBackHandler(Boolean(windowStreamReq), () => setWindowStreamReq(null));
@@ -325,6 +330,7 @@ const DesktopWorkspaceInner: React.FC<{
         activeTab !== 'lock' && Boolean(session.state?.proximity.unlockRequestPending)
           ? true
           : undefined,
+      settings: activeTab !== 'settings' && updater.info?.updateAvailable ? true : undefined,
     };
   }, [
     activeTab,
@@ -336,6 +342,7 @@ const DesktopWorkspaceInner: React.FC<{
     pipRequestBanner,
     mirror.active,
     session.state?.proximity.unlockRequestPending,
+    updater.info?.updateAvailable,
   ]);
 
   const setActiveTab = (tab: WorkspaceTabId) => {
@@ -372,11 +379,11 @@ const DesktopWorkspaceInner: React.FC<{
   const hasToolSheet = activeTab === 'apps' || activeTab === 'gallery';
 
   return (
-    <div className="relative h-screen overflow-hidden app-canvas flex select-none">
+    <div className="relative h-screen overflow-hidden app-canvas flex p-3 gap-3 select-none">
       <AmbientGlowBackdrop />
       <DesktopRemoteCursor session={session} />
 
-      {/* Floating Detached Dark Sidebar */}
+      {/* Relative Dark Sidebar — smoothly expands & shrinks adjacent workspace box */}
       <HoverSidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -386,25 +393,23 @@ const DesktopWorkspaceInner: React.FC<{
         onInstallPwa={() => void pwa.install()}
       />
 
-      {/* Main Canvas — Locked Viewport with Stable Scroll Pane so Header Never Scrolls or Shakes */}
-      {isFullBleedMessages ? (
-        <div
-          key="desk-drop"
-          className="relative z-10 flex-1 pl-[92px] h-screen min-w-0 flex flex-col section-transition"
-        >
-          <DropChatView
-            session={session}
-            selfRole="pc"
-            onOpenQr={() => setQrOpen((v) => !v)}
-          />
-        </div>
-      ) : (
-        <div className="relative z-10 flex-1 pl-[92px] h-screen flex flex-col min-w-0 overflow-hidden">
-          {/* Locked Non-Scrolling Desktop Header */}
-          <header className="shrink-0 z-30 h-[56px] px-7 app-header border-b flex items-center justify-between gap-4">
-            <h1 className="font-display text-[15px] font-semibold tracking-tight truncate">
-              {ALL_TAB_LABELS[activeTab]}
-            </h1>
+      {/* Framed Height-Matched Desktop Workspace Box (Header + Internal Scroll Pane) */}
+      <div className="relative z-10 flex-1 min-w-0 h-full rounded-[22px] desktop-workspace-box overflow-hidden flex flex-col">
+        {isFullBleedMessages ? (
+          <div key="desk-drop" className="relative flex-1 min-h-0 min-w-0 flex flex-col section-transition">
+            <DropChatView
+              session={session}
+              selfRole="pc"
+              onOpenQr={() => setQrOpen((v) => !v)}
+            />
+          </div>
+        ) : (
+          <>
+            {/* Locked Non-Scrolling Header Inside Framed Box */}
+            <header className="shrink-0 z-30 h-[56px] px-6 app-header border-b flex items-center justify-between gap-4">
+              <h1 className="font-display text-[15px] font-semibold tracking-tight truncate">
+                {ALL_TAB_LABELS[activeTab]}
+              </h1>
 
             <div className="flex items-center gap-2">
               {mirror.active && activeTab !== 'mirror' && (
@@ -502,9 +507,13 @@ const DesktopWorkspaceInner: React.FC<{
                 onReplayWalkthrough={onReplayWalkthrough}
               />
             )}
-          </main>
-        </div>
-      )}
+            </main>
+          </>
+        )}
+      </div>
+
+      {/* Quiet Floating In-App Update Button when a newer GitHub Release exists */}
+      <FloatingUpdateBadge updater={updater} positionClass="fixed bottom-6 right-6 z-40" />
 
       {/* Floating Desktop Prompt when Phone requests Live App Window Control */}
       {windowStreamReq && (
