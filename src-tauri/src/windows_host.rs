@@ -119,6 +119,41 @@ mod win {
         fn InternetCloseHandle(h_internet: *mut c_void) -> i32;
     }
 
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(
+            lp_mutex_attributes: *mut c_void,
+            b_initial_owner: i32,
+            lp_name: *const u16,
+        ) -> *mut c_void;
+        fn GetLastError() -> u32;
+    }
+
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+
+    pub fn try_acquire_single_instance() -> bool {
+        let name = to_wide_null("Local\\AD_Rusty_Single_Instance_v1");
+        unsafe {
+            let handle = CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr());
+            if handle.is_null() {
+                return true;
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                if let Ok(mut stream) = std::net::TcpStream::connect_timeout(
+                    &std::net::SocketAddr::from(([127, 0, 0, 1], 47321)),
+                    std::time::Duration::from_millis(400),
+                ) {
+                    use std::io::Write;
+                    let _ = stream.write_all(
+                        b"POST /api/window/show HTTP/1.1\r\nHost: 127.0.0.1:47321\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                }
+                return false;
+            }
+            true
+        }
+    }
+
     fn to_wide_null(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
@@ -1276,6 +1311,9 @@ mod win {
     pub fn scan_wifi_network() -> Value {
         json!({ "ssid": "", "interfaceName": "", "localIp": "", "gatewayIp": "", "devices": [] })
     }
+    pub fn try_acquire_single_instance() -> bool {
+        true
+    }
     pub fn get_audio_and_brightness_snapshot() -> Option<Value> {
         None
     }
@@ -1305,7 +1343,7 @@ pub use win::{
     lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
     read_clipboard_text, scan_installed_apps, scan_wifi_network, send_hotkey, send_media_key,
     set_app_channel_volume, set_brightness, set_default_audio_device, set_master_volume,
-    set_mic_mute, write_clipboard_text,
+    set_mic_mute, try_acquire_single_instance, write_clipboard_text,
 };
 
 pub fn handle_touchpad_payload(payload: &Value) {

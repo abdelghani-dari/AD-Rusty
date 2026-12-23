@@ -12,6 +12,7 @@ interface Flake {
   r: number;
   alpha: number;
   phase: number;
+  fromShake?: boolean;
 }
 
 interface SurfaceTracker {
@@ -22,22 +23,28 @@ interface SurfaceTracker {
   height: number;
   isCircle: boolean;
   isTopExposed: boolean;
+  /** Once any peak reaches MAX_PILE_PX, lock accumulation so the organic shape is preserved (never flattens!) */
+  locked: boolean;
+  /** Smooth opacity multiplier for natural zone melting */
+  opacity: number;
   bins: Float32Array;
 }
 
 const BIN_PX = 4;
-const MAX_PILE_PX = 9.0;
-const BASE_MELT_PER_SEC = 0.0018; // Very slow natural melting (~10+ minutes)
+const MAX_PILE_PX = 8.5;
+const BASE_MELT_PER_SEC = 0.0014; // Very slow height melt
 
-// Persist snow piles across tool navigation so entering a card doesn't wipe snow from other cards
-const persistedPiles = new Map<string, { width: number; bins: Float32Array }>();
+const persistedPiles = new Map<
+  string,
+  { width: number; locked: boolean; opacity: number; bins: Float32Array }
+>();
 
 /**
  * Lightweight 60fps physics-based snow canvas:
- * - Syncs surface positions every frame so snow stays 100% locked during scrolling
- * - Smooth wide-bell quadratic-bezier snow drifts (no isolated spiky dots)
- * - Higher opacity on top sky-exposed cards; lower cards only catch flakes through real gaps
- * - Ultra-slow natural melting so snow actually stays accumulated
+ * - Positioned at z-[35] so cards (z-10) & navbar (z-30) catch snow, while center circle (z-40) sits cleanly above it
+ * - Freezes card accumulation once any peak reaches MAX_PILE_PX so organic shapes never flatten
+ * - Links separated snow patches on the same card with a subtle low-opacity bridge
+ * - Smooth opacity-fade melting & real phone shake detection (devicemotion) to scatter snow off cards
  */
 export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enabled }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -97,11 +104,12 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         const saved = persistedPiles.get(key);
 
         if (!existing) {
-          const bins =
-            saved && Math.abs(saved.width - rect.width) <= 4 && saved.bins.length === binCount
-              ? saved.bins
-              : new Float32Array(binCount);
-          persistedPiles.set(key, { width: rect.width, bins });
+          const validSaved =
+            saved && Math.abs(saved.width - rect.width) <= 4 && saved.bins.length === binCount;
+          const bins = validSaved ? saved.bins : new Float32Array(binCount);
+          const locked = validSaved ? saved.locked : false;
+          const opacity = validSaved ? saved.opacity : 1;
+          persistedPiles.set(key, { width: rect.width, locked, opacity, bins });
           surfaceMap.set(key, {
             key,
             left: rect.left,
@@ -110,16 +118,20 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
             height: rect.height,
             isCircle,
             isTopExposed,
+            locked,
+            opacity,
             bins,
           });
         } else if (Math.abs(existing.width - rect.width) > 4 || Math.abs(existing.left - rect.left) > 10) {
           const fresh = new Float32Array(binCount);
-          persistedPiles.set(key, { width: rect.width, bins: fresh });
+          persistedPiles.set(key, { width: rect.width, locked: false, opacity: 1, bins: fresh });
           existing.left = rect.left;
           existing.top = rect.top;
           existing.width = rect.width;
           existing.height = rect.height;
           existing.isTopExposed = isTopExposed;
+          existing.locked = false;
+          existing.opacity = 1;
           existing.bins = fresh;
         } else {
           existing.left = rect.left;
@@ -138,7 +150,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     syncSurfaces();
 
-    const flakeCount = Math.min(64, Math.max(34, Math.round(width / 16)));
+    const flakeCount = Math.min(60, Math.max(32, Math.round(width / 18)));
     const makeFlake = (randomY: boolean): Flake => {
       const depth = Math.random();
       return {
@@ -147,12 +159,51 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         vx: (Math.random() - 0.5) * 0.16,
         vy: 0.4 + depth * 0.78,
         r: 0.7 + depth * 1.25,
-        alpha: 0.16 + depth * 0.38,
+        alpha: 0.16 + depth * 0.36,
         phase: Math.random() * Math.PI * 2,
       };
     };
 
     const flakes: Flake[] = Array.from({ length: flakeCount }, () => makeFlake(true));
+    const scatterFlakes: Flake[] = [];
+
+    // Phone shake detection: scatter & shed accumulated snow naturally when shaking the device
+    let lastShakeAt = 0;
+    const onDeviceMotion = (e: DeviceMotionEvent) => {
+      const acc = e.acceleration || e.accelerationIncludingGravity;
+      if (!acc) return;
+      const mag = Math.abs(acc.x || 0) + Math.abs(acc.y || 0) + Math.abs(acc.z || 0);
+      const threshold = e.acceleration ? 16 : 26;
+      const now = performance.now();
+      if (mag > threshold && now - lastShakeAt > 180) {
+        lastShakeAt = now;
+        for (const s of surfaceMap.values()) {
+          if (s.isCircle) continue;
+          s.locked = false;
+          for (let i = 0; i < s.bins.length; i++) {
+            if (s.bins[i] > 0.35 && Math.random() < 0.38) {
+              const shed = s.bins[i] * 0.55;
+              s.bins[i] = Math.max(0, s.bins[i] - shed);
+              if (scatterFlakes.length < 90) {
+                scatterFlakes.push({
+                  x: s.left + i * BIN_PX + BIN_PX * 0.5,
+                  y: s.top - s.bins[i],
+                  vx: (Math.random() - 0.5) * 3.2,
+                  vy: -0.6 + Math.random() * 2.4,
+                  r: 0.9 + Math.random() * 1.3,
+                  alpha: 0.5 + Math.random() * 0.35,
+                  phase: Math.random() * Math.PI * 2,
+                  fromShake: true,
+                });
+              }
+            }
+          }
+          const saved = persistedPiles.get(s.key);
+          if (saved) saved.locked = false;
+        }
+      }
+    };
+    window.addEventListener('devicemotion', onDeviceMotion);
 
     let lastTs = performance.now();
 
@@ -191,22 +242,71 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       for (const s of surfaces) {
         if (s.isCircle) continue;
         const bins = s.bins;
+        let maxH = 0;
+        let firstNonZero = -1;
+        let lastNonZero = -1;
+
         for (let i = 0; i < bins.length; i++) {
           if (bins[i] > 0) {
-            const melt = BASE_MELT_PER_SEC + bins[i] * 0.0015;
-            bins[i] = Math.max(0, bins[i] - melt * dt);
+            bins[i] = Math.max(0, bins[i] - BASE_MELT_PER_SEC * dt);
+            if (bins[i] > maxH) maxH = bins[i];
+            if (bins[i] >= 0.18) {
+              if (firstNonZero === -1) firstNonZero = i;
+              lastNonZero = i;
+            }
           }
         }
 
-        // Draw smooth quadratic-bezier patches where snow >= 0.18
-        let i = 0;
-        while (i < bins.length) {
+        // Smooth opacity fade when locked & melting down
+        if (s.locked) {
+          s.opacity = Math.max(0, s.opacity - 0.004 * dt);
+          if (s.opacity <= 0.04) {
+            bins.fill(0);
+            s.locked = false;
+            s.opacity = 1;
+          }
+        } else {
+          s.opacity = Math.min(1, s.opacity + 0.15 * dt);
+        }
+        const saved = persistedPiles.get(s.key);
+        if (saved) {
+          saved.locked = s.locked;
+          saved.opacity = s.opacity;
+        }
+
+        if (firstNonZero === -1) continue;
+
+        const baseAlpha = (s.isTopExposed ? 0.78 : s.key === 'bar' ? 0.65 : 0.44) * s.opacity;
+
+        // Subtle thin low-opacity snow bridge linking separated patches on the same card
+        if (lastNonZero - firstNonZero > 2) {
+          ctx.beginPath();
+          let started = false;
+          for (let j = firstNonZero; j <= lastNonZero; j++) {
+            const px = s.left + j * BIN_PX + BIN_PX * 0.5;
+            const sy = getSurfaceTopAt(s, px);
+            if (sy === null) continue;
+            if (!started) {
+              ctx.moveTo(px, sy);
+              started = true;
+            } else {
+              ctx.lineTo(px, sy);
+            }
+          }
+          ctx.strokeStyle = `rgba(242, 247, 255, ${(baseAlpha * 0.34).toFixed(2)})`;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        }
+
+        // Draw smooth quadratic-bezier drift mounds
+        let i = firstNonZero;
+        while (i <= lastNonZero) {
           if (bins[i] < 0.18) {
             i++;
             continue;
           }
           const segStart = i;
-          while (i < bins.length && bins[i] >= 0.18) {
+          while (i <= lastNonZero && bins[i] >= 0.18) {
             i++;
           }
           const segEnd = i - 1;
@@ -249,11 +349,28 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
               ctx.lineTo(botPts[k][0], botPts[k][1]);
             }
             ctx.closePath();
-            const pileAlpha = s.isTopExposed ? 0.78 : s.key === 'bar' ? 0.65 : 0.44;
-            ctx.fillStyle = `rgba(242, 247, 255, ${pileAlpha})`;
+            ctx.fillStyle = `rgba(242, 247, 255, ${baseAlpha.toFixed(2)})`;
             ctx.fill();
           }
         }
+      }
+
+      // Update & draw shake-scattered particles
+      for (let i = scatterFlakes.length - 1; i >= 0; i--) {
+        const f = scatterFlakes[i];
+        f.vy += 0.06 * (dt * 60);
+        f.vx *= 0.98;
+        f.x += f.vx * (dt * 60);
+        f.y += f.vy * (dt * 60);
+        f.alpha -= 0.008 * (dt * 60);
+        if (f.y > height + 10 || f.alpha <= 0.02) {
+          scatterFlakes.splice(i, 1);
+          continue;
+        }
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 255, 255, ${f.alpha.toFixed(2)})`;
+        ctx.fill();
       }
 
       // Update & draw falling flakes
@@ -292,19 +409,22 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           if (prevY <= pileY + 2.5 && f.y >= pileY) {
             const relX = f.x - s.left;
             const onCorner = relX < 15 || relX > s.width - 15;
-            if (onCorner || s.bins[binIdx] >= MAX_PILE_PX) {
+            // Once locked at peak height, flakes slide/pass instead of flattening the drift!
+            if (onCorner || s.locked || s.bins[binIdx] >= MAX_PILE_PX) {
               const dir = relX < s.width / 2 ? -1 : 1;
-              f.x += dir * 2.0;
+              f.x += dir * 2.2;
               f.y = surfY + 1.5;
-              f.vx = dir * 0.55;
+              f.vx = dir * 0.6;
             } else {
-              // Wide, smooth Gaussian-like bell deposit so drifts merge naturally without isolated dots
-              const add = 0.48 + f.r * 0.32;
+              const add = 0.45 + f.r * 0.3;
               const weights = [0.14, 0.34, 0.62, 0.86, 1.0, 0.86, 0.62, 0.34, 0.14];
               for (let offset = -4; offset <= 4; offset++) {
                 const idx = binIdx + offset;
                 if (idx >= 0 && idx < s.bins.length) {
                   s.bins[idx] = Math.min(MAX_PILE_PX, s.bins[idx] + add * weights[offset + 4]);
+                  if (s.bins[idx] >= MAX_PILE_PX - 0.15) {
+                    s.locked = true;
+                  }
                 }
               }
               flakes[i] = makeFlake(false);
@@ -335,6 +455,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      window.removeEventListener('devicemotion', onDeviceMotion);
     };
   }, [enabled]);
 
@@ -344,7 +465,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-[48]"
+      className="pointer-events-none fixed inset-0 z-[35]"
     />
   );
 };

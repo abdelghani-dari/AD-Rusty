@@ -17,6 +17,10 @@ fn show_main_window(app: &tauri::AppHandle) {
 }
 
 fn main() {
+    if !windows_host::try_acquire_single_instance() {
+        return;
+    }
+
     let (port_tx, port_rx) = std::sync::mpsc::channel::<u16>();
     let (win_tx, win_rx) = std::sync::mpsc::channel::<&'static str>();
 
@@ -70,6 +74,9 @@ fn main() {
                             }
                             "close" => {
                                 let _ = win.hide();
+                            }
+                            "show" => {
+                                show_main_window(&handle_for_win);
                             }
                             "drag" => {
                                 let _ = win.start_dragging();

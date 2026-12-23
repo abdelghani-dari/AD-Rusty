@@ -2817,6 +2817,7 @@ async fn api_window_action(
         "minimize" => Some("minimize"),
         "maximize" => Some("maximize"),
         "close" => Some("close"),
+        "show" => Some("show"),
         "drag" => Some("drag"),
         _ => None,
     };

@@ -1889,7 +1889,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   }}
                   aria-label={centerSpec.label}
                   data-snow-surface="circle"
-                  className="-mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
+                  className="relative z-[40] -mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
                 >
                   <CenterIcon className="w-5 h-5 text-white" strokeWidth={2} />
                 </button>
@@ -1901,7 +1901,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               onClick={onOpenScanner}
               aria-label="Scan PC QR Code"
               data-snow-surface="circle"
-              className="-mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
+              className="relative z-[40] -mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
             >
               <QrCode className="w-5 h-5 text-white" strokeWidth={2} />
             </button>
