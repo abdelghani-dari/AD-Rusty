@@ -9,6 +9,7 @@ export type WorkspaceTabId =
   | 'pip'
   | 'mirror'
   | 'gallery'
+  | 'network'
   | 'lock'
   | 'settings';
 

@@ -927,6 +927,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
                 autoComplete="one-time-code"
                 maxLength={1}
                 value={digit}
+                placeholder=" "
                 onChange={(e) => {
                   const val = e.target.value.replace(/\D/g, '').slice(-1);
                   const next = [...pinDigits];
@@ -945,8 +946,8 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
                     pinInputsRef.current[idx - 1]?.focus();
                   }
                 }}
-                className={`w-10 h-12 rounded-[12px] bg-[var(--bg-input)] text-center text-lg font-mono font-semibold focus:outline-none focus:ring-2 ${
-                  pinError ? 'ring-2 ring-[#DC2626]' : 'focus:ring-[#EA580C]'
+                className={`pin-digit-box w-10 h-12 rounded-[12px] text-center text-lg font-mono font-bold border-0 outline-none focus:outline-none focus:ring-0 transition-all ${
+                  pinError ? 'pin-digit-error' : ''
                 }`}
               />
             ))}

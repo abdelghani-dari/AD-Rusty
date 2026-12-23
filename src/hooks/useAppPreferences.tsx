@@ -287,8 +287,9 @@ export const DEFAULT_BENTO_LAYOUT: BentoTileConfig[] = [
   { id: 'apps', col: 0, row: 12, colSpan: 6, rowSpan: 3 },
   { id: 'processes', col: 0, row: 15, colSpan: 6, rowSpan: 3 },
   { id: 'pip', col: 6, row: 15, colSpan: 6, rowSpan: 3 },
-  { id: 'lock', col: 0, row: 18, colSpan: 6, rowSpan: 3 },
-  { id: 'settings', col: 6, row: 18, colSpan: 6, rowSpan: 3 },
+  { id: 'network', col: 0, row: 18, colSpan: 12, rowSpan: 3 },
+  { id: 'lock', col: 0, row: 21, colSpan: 6, rowSpan: 3 },
+  { id: 'settings', col: 6, row: 21, colSpan: 6, rowSpan: 3 },
 ];
 
 const PREFS_STORAGE_KEY = 'ad_rusty_app_prefs_v3';

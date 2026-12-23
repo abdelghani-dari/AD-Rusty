@@ -32,6 +32,7 @@ import { PhoneMirrorView } from './views/PhoneMirrorView';
 import { GalleryView } from './views/GalleryView';
 import { ProximityLockView } from './views/ProximityLockView';
 import { SettingsView } from './views/SettingsView';
+import { NetworkMonitorView } from './views/NetworkMonitorView';
 
 const MOBILE_PAIR_STORAGE_KEY = 'ad_rusty_mobile_pair_v1';
 const DESKTOP_TAB_STORAGE_KEY = 'ad_rusty_desktop_active_tab_v1';
@@ -594,6 +595,7 @@ const DesktopWorkspaceInner: React.FC<{
                 onCloseMenu={() => setToolSheetOpen(false)}
               />
             )}
+            {activeTab === 'network' && <NetworkMonitorView session={session} />}
             {activeTab === 'lock' && <ProximityLockView session={session} selfRole="pc" />}
             {activeTab === 'settings' && (
               <SettingsView

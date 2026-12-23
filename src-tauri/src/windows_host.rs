@@ -1111,6 +1111,60 @@ public class AdRustyAudio {
         );
         let _ = run_powershell_silent(&script);
     }
+
+    pub fn scan_wifi_network() -> Value {
+        let script = r#"
+$ErrorActionPreference='SilentlyContinue'
+$ssid = ''
+try {
+  $wlan = netsh wlan show interfaces | Out-String
+  if ($wlan -match 'SSID\s*:\s*(.+)') { $ssid = $matches[1].Trim() }
+} catch {}
+$cfg = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -ne $null -and $_.NetAdapter.Status -eq 'Up' } | Select-Object -First 1
+$localIp = if ($cfg -and $cfg.IPv4Address) { $cfg.IPv4Address[0].IPAddress } else { '' }
+$gwIp = if ($cfg -and $cfg.IPv4DefaultGateway) { $cfg.IPv4DefaultGateway[0].NextHop } else { '' }
+$ifaceAlias = if ($cfg) { $cfg.InterfaceAlias } else { '' }
+if ($localIp -match '^(\d+\.\d+\.\d+)\.') {
+  $prefix = $matches[1]
+  try {
+    $ping = New-Object System.Net.NetworkInformation.Ping
+    $tasks = 1..254 | ForEach-Object { $ping.SendPingAsync("$prefix.$_", 120) }
+    [System.Threading.Tasks.Task]::WaitAll($tasks, 900) | Out-Null
+  } catch {}
+}
+$neigh = @()
+try {
+  $arpRows = Get-NetNeighbor -AddressFamily IPv4 | Where-Object { $_.State -in @('Reachable','Stale','Permanent','Delay') -and $_.IPAddress -notlike '224.*' -and $_.IPAddress -notlike '239.*' -and $_.IPAddress -ne '255.255.255.255' -and $_.LinkLayerAddress -and $_.LinkLayerAddress -ne '00-00-00-00-00-00' -and $_.LinkLayerAddress -ne 'FF-FF-FF-FF-FF-FF' }
+  foreach ($r in $arpRows) {
+    $ip = $r.IPAddress
+    $mac = ($r.LinkLayerAddress -replace '-', ':').ToUpper()
+    $hn = ''
+    try { $hn = ([System.Net.Dns]::GetHostEntry($ip)).HostName } catch {}
+    $neigh += [pscustomobject]@{
+      ip = $ip
+      mac = $mac
+      hostname = $hn
+      isGateway = ($ip -eq $gwIp)
+      isSelf = ($ip -eq $localIp)
+      online = ($r.State -eq 'Reachable' -or $ip -eq $gwIp -or $ip -eq $localIp)
+    }
+  }
+} catch {}
+[pscustomobject]@{
+  ssid = $ssid
+  interfaceName = $ifaceAlias
+  localIp = $localIp
+  gatewayIp = $gwIp
+  devices = $neigh
+} | ConvertTo-Json -Depth 4 -Compress
+"#;
+        if let Some(raw) = run_powershell_silent(script) {
+            if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                return v;
+            }
+        }
+        json!({ "ssid": "", "interfaceName": "", "localIp": "", "gatewayIp": "", "devices": [] })
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -1141,6 +1195,9 @@ mod win {
     pub fn launch_scrcpy() -> bool {
         false
     }
+    pub fn scan_wifi_network() -> Value {
+        json!({ "ssid": "", "interfaceName": "", "localIp": "", "gatewayIp": "", "devices": [] })
+    }
     pub fn get_audio_and_brightness_snapshot() -> Option<Value> {
         None
     }
@@ -1168,9 +1225,9 @@ pub use win::{
     download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
     https_get_string, kill_process, launch_app, launch_scrcpy, list_running_processes,
     lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
-    read_clipboard_text, scan_installed_apps, send_hotkey, send_media_key, set_app_channel_volume,
-    set_brightness, set_default_audio_device, set_master_volume, set_mic_mute,
-    write_clipboard_text,
+    read_clipboard_text, scan_installed_apps, scan_wifi_network, send_hotkey, send_media_key,
+    set_app_channel_volume, set_brightness, set_default_audio_device, set_master_volume,
+    set_mic_mute, write_clipboard_text,
 };
 
 pub fn handle_touchpad_payload(payload: &Value) {

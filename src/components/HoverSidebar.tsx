@@ -10,6 +10,7 @@ import {
   Settings,
   SlidersHorizontal,
   Smartphone,
+  Wifi,
 } from 'lucide-react';
 import type { RoomPeer, WorkspaceTabId } from '../types/rusty';
 import { BrandLogo } from './BrandLogo';
@@ -33,6 +34,7 @@ export const WORKSPACE_TABS: NavTabDefinition[] = [
   { id: 'pip', label: 'Video PiP', icon: PictureInPicture2 },
   { id: 'mirror', label: 'Mirror', icon: Smartphone },
   { id: 'gallery', label: 'Files & Gallery', icon: FolderOpen },
+  { id: 'network', label: 'Wi-Fi Monitor', icon: Wifi },
   { id: 'lock', label: 'Lock', icon: Fingerprint },
 ];
 
@@ -47,6 +49,7 @@ export const ALL_TAB_LABELS: Record<WorkspaceTabId, string> = {
   pip: 'Video PiP',
   mirror: 'Mirror',
   gallery: 'Files & Gallery',
+  network: 'Wi-Fi Monitor',
   lock: 'Lock',
   settings: 'Settings',
 };
@@ -125,7 +128,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         <div className="mx-3.5 h-px bg-white/[0.08] shrink-0" />
 
         {/* Top-aligned Workspace Navigation — zero background pill on active item, icon-only orange gradient */}
-        <nav className="pt-2.5 pb-1.5 px-2.5 space-y-1 overflow-y-auto">
+        <nav className="pt-2.5 pb-1.5 px-2.5 space-y-1 overflow-y-auto overflow-x-hidden no-scrollbar">
           {WORKSPACE_TABS.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;

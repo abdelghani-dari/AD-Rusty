@@ -177,15 +177,12 @@ export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
                   maxLength={6}
                   disabled={submitting}
                   value={digit}
+                  placeholder=" "
                   aria-label={`Digit ${idx + 1}`}
                   onChange={(e) => handleChange(idx, e.target.value)}
                   onKeyDown={(e) => handleKeyDown(idx, e)}
-                  className={`h-[52px] w-full rounded-[13px] text-center text-xl font-mono font-semibold bg-[var(--bg-input)] text-[var(--text-primary)] outline-none transition-all ${
-                    error
-                      ? 'ring-2 ring-red-500/80'
-                      : filled
-                        ? 'ring-2 ring-[#EA580C]'
-                        : 'ring-1 ring-[var(--border-hairline)] focus:ring-2 focus:ring-[#EA580C]'
+                  className={`pin-digit-box h-[52px] w-full rounded-[13px] text-center text-xl font-mono font-bold border-0 outline-none focus:outline-none focus:ring-0 transition-all ${
+                    error ? 'pin-digit-error' : ''
                   }`}
                 />
               );

@@ -232,11 +232,25 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
   const startScreenShare = useCallback(async () => {
     cleanup();
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      session.pushToast(
-        'Screen share is controlled from PC or native app',
-        'Start sharing from your PC to watch & control it here',
-        'warning'
-      );
+      if (selfRole === 'mobile') {
+        session.sendWebRtcSignal({
+          channel: 'mirror',
+          signalType: 'request',
+          senderRole: 'mobile',
+          appName: 'Phone Screen (scrcpy)',
+        });
+        session.pushToast(
+          'Requested PC Mirror (scrcpy)',
+          'Approve on your PC to mirror phone screen',
+          'accent'
+        );
+      } else {
+        session.pushToast(
+          'Screen share unavailable',
+          'Use Native scrcpy or a browser with display capture',
+          'warning'
+        );
+      }
       return;
     }
     try {

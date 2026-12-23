@@ -2771,8 +2771,44 @@ pub async fn run_lan_server(
         .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
         .allow_headers([header::CONTENT_TYPE, header::ACCEPT]);
 
+async fn api_clipboard_write(Json(body): Json<Value>) -> Response {
+    let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("");
+    if text.trim().is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response();
+    }
+    let ok = windows_host::write_clipboard_text(text);
+    Json(json!({ "ok": ok })).into_response()
+}
+
+async fn api_network_scan() -> Response {
+    let result = tokio::task::spawn_blocking(windows_host::scan_wifi_network)
+        .await
+        .unwrap_or_else(|_| json!({ "ssid": "", "interfaceName": "", "localIp": "", "gatewayIp": "", "devices": [] }));
+    Json(result).into_response()
+}
+
+async fn api_network_speedtest_download() -> Response {
+    let payload = vec![0x55u8; 4 * 1024 * 1024];
+    (
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        payload,
+    )
+        .into_response()
+}
+
+async fn api_network_speedtest_upload(_body: axum::body::Bytes) -> Response {
+    Json(json!({ "ok": true })).into_response()
+}
+
     let app = Router::new()
         .route("/api/host/info", get(api_host_info))
+        .route("/api/clipboard/write", post(api_clipboard_write))
+        .route("/api/network/scan", get(api_network_scan))
+        .route("/api/network/speedtest/download", get(api_network_speedtest_download))
+        .route("/api/network/speedtest/upload", post(api_network_speedtest_upload))
         .route("/api/rooms", post(api_create_room))
         .route("/api/rooms/:room_id/verify", get(api_verify_room))
         .route("/api/rooms/verify-pin", post(api_verify_pin))

@@ -10,6 +10,7 @@ import {
   Settings,
   SlidersHorizontal,
   Smartphone,
+  Wifi,
 } from 'lucide-react';
 import type { WorkspaceTabId } from '../types/rusty';
 import { MessagesChatIcon, TabCountBadge, TabDotBadge } from './CustomIcons';
@@ -139,6 +140,16 @@ export const TOOL_CARD_SPECS: Record<ToolCardId, ToolCardSpec> = {
     ambientOrb: 'bg-[#94A3B8]/18',
     icon: Settings,
   },
+  network: {
+    id: 'network',
+    label: 'Wi-Fi Monitor',
+    subtitle: 'Speed test & LAN devices',
+    artwork: '/src/assets/images/art_settings_dials_1797975147031.jpg',
+    artworkPosition: 'object-center',
+    glassGradient: 'from-[#EA580C]/24 via-[#241610]/74 to-[#101016]/94',
+    ambientOrb: 'bg-[#FF9442]/22',
+    icon: Wifi,
+  },
 };
 
 export const ORDERED_TOOL_IDS: ToolCardId[] = [
@@ -151,6 +162,7 @@ export const ORDERED_TOOL_IDS: ToolCardId[] = [
   'apps',
   'processes',
   'pip',
+  'network',
   'lock',
   'settings',
 ];

@@ -2,9 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Lock,
-  Mic,
-  MicOff,
   Monitor,
+  Pause,
   Play,
   Plus,
   SkipBack,
@@ -52,14 +51,15 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   const [cursor, setCursor] = useState({ x: 50, y: 50 });
   const [touchActive, setTouchActive] = useState(false);
   const [clickPulse, setClickPulse] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [sensitivity, setSensitivityState] = useState(() => {
     try {
       const saved = Number(localStorage.getItem('ad_rusty_touchpad_speed_v1'));
-      if (Number.isFinite(saved) && saved >= 0.3 && saved <= 2.2) return saved;
+      if (Number.isFinite(saved) && saved >= 0.5 && saved <= 3.5) return saved;
     } catch {
       // Ignore
     }
-    return 0.85;
+    return 1.65;
   });
   const setSensitivity = (val: number) => {
     setSensitivityState(val);
@@ -83,7 +83,6 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   const audio = session.state?.audio;
   const masterVolume = audio?.masterVolume ?? 50;
   const masterMuted = Boolean(audio?.masterMuted);
-  const micMuted = Boolean(audio?.micMuted);
   const brightness = audio?.brightness ?? 75;
 
   const customMacros = (session.state?.macros ?? []).filter((m) => {
@@ -205,8 +204,8 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             const speed = Math.hypot(rawDx, rawDy);
             if (speed < 0.25) return;
 
-            // Gentle laptop-trackpad precision curve: steady & accurate on slow moves, smooth on fast glides
-            const curve = speed < 3 ? 0.68 : speed < 10 ? 0.92 : 1.12;
+            // Responsive laptop-trackpad precision curve: steady on micro-moves, snappy on glides
+            const curve = speed < 2.5 ? 0.85 : speed < 10 ? 1.25 : 1.55;
             const dx = rawDx * sensitivity * curve;
             const dy = rawDy * sensitivity * curve;
             lastEmitRef.current = now;
@@ -342,10 +341,17 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
         <button
           type="button"
           aria-label="Play or pause"
-          onClick={() => emit({ kind: 'media', mediaAction: 'play_pause' })}
+          onClick={() => {
+            setIsPlaying((p) => !p);
+            emit({ kind: 'media', mediaAction: 'play_pause' });
+          }}
           className="h-11 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-primary)] flex items-center justify-center active:scale-95 transition-all"
         >
-          <Play className="w-[18px] h-[18px]" strokeWidth={2} />
+          {isPlaying ? (
+            <Pause className="w-[18px] h-[18px]" strokeWidth={2} />
+          ) : (
+            <Play className="w-[18px] h-[18px]" strokeWidth={2} />
+          )}
         </button>
 
         <button
@@ -372,21 +378,6 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             <VolumeX className="w-[18px] h-[18px]" strokeWidth={2} />
           ) : (
             <Volume2 className="w-[18px] h-[18px]" strokeWidth={1.9} />
-          )}
-        </button>
-
-        <button
-          type="button"
-          aria-label={micMuted ? 'Unmute PC microphone' : 'Mute PC microphone'}
-          onClick={() => session.togglePcMicMute()}
-          className={`h-11 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center active:scale-95 transition-all ${
-            micMuted ? 'text-[#EA580C]' : 'text-[var(--text-primary)]'
-          }`}
-        >
-          {micMuted ? (
-            <MicOff className="w-[18px] h-[18px]" strokeWidth={2} />
-          ) : (
-            <Mic className="w-[18px] h-[18px]" strokeWidth={1.9} />
           )}
         </button>
       </div>
@@ -418,9 +409,9 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
                   session.pushToast(lbl, undefined, 'neutral');
                 }
               }}
-              className="h-12 px-2.5 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center gap-1.5 text-xs font-medium text-[var(--text-primary)] transition-all active:scale-95"
+              className="h-11 px-2 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center gap-1.5 text-[10.5px] font-medium text-[var(--text-primary)]/75 transition-all active:scale-95"
             >
-              <Icon className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+              <Icon className="w-3.5 h-3.5 text-[var(--text-secondary)]/80 shrink-0" />
               <span className="truncate">{lbl}</span>
             </button>
           ))}
@@ -430,7 +421,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
               <button
                 type="button"
                 onClick={() => triggerMacro(m)}
-                className="w-full h-12 px-2.5 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-xs font-medium text-[var(--text-primary)] truncate transition-all active:scale-95"
+                className="w-full h-11 px-2 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[10.5px] font-medium text-[var(--text-primary)]/75 truncate transition-all active:scale-95"
               >
                 <span className="truncate">{m.label}</span>
               </button>
@@ -457,8 +448,8 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             </div>
             <input
               type="range"
-              min="0.3"
-              max="2.2"
+              min="0.5"
+              max="3.5"
               step="0.05"
               value={sensitivity}
               onChange={(e) => setSensitivity(Number(e.target.value))}

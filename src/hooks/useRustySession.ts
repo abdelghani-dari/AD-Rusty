@@ -1010,22 +1010,30 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                       }
                     : prev
                 );
-                // If Live Auto-Sync is enabled and the update came from the remote peer, write to local clipboard silently if focused
+                // If Live Auto-Sync is enabled and the update came from the remote peer, write to local clipboard
                 if (
                   incomingClip.liveSyncEnabled &&
                   msg.latestEntry &&
                   msg.latestEntry.sourceRole !== (role === 'mobile' ? 'mobile' : 'pc') &&
-                  latestText &&
-                  document.hasFocus()
+                  latestText
                 ) {
-                  void navigator.clipboard?.writeText(latestText).catch(() => {});
+                  if (role === 'pc') {
+                    void fetch('/api/clipboard/write', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ text: latestText }),
+                    }).catch(() => {});
+                  }
+                  if (document.hasFocus()) {
+                    void navigator.clipboard?.writeText(latestText).catch(() => {});
+                  }
                 }
                 break;
               }
 
               case 'clipboard:request_sync': {
                 // Remote peer requested our live clipboard text — read & push if focused/permitted
-                if (msg.requesterRole !== role) {
+                if ((msg.actor || msg.requesterRole) !== role) {
                   void (async () => {
                     try {
                       const text = await navigator.clipboard?.readText();

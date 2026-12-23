@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   Circle,
   Expand,
+  Eye,
+  EyeOff,
   GripHorizontal,
   Maximize2,
   Minimize2,
@@ -519,19 +521,19 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             )}
           </div>
 
-          {/* Top Fullscreen HUD Toolbar */}
+          {/* Top Fullscreen HUD Toolbar — compact icon-only controls + hide toggle */}
           <div
-            className={`fixed top-0 inset-x-0 z-[85] px-4 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 bg-gradient-to-b from-black/80 via-black/45 to-transparent flex items-center justify-between gap-2 transition-opacity duration-200 ${
+            className={`fixed top-0 inset-x-0 z-[85] px-3 pt-[calc(0.65rem+env(safe-area-inset-top))] pb-2.5 bg-gradient-to-b from-black/80 via-black/40 to-transparent flex items-center justify-between gap-1.5 transition-opacity duration-200 ${
               hudVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
             }`}
           >
             <button
               type="button"
               onClick={exitFullscreenMode}
-              className="h-10 px-3.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-xs font-semibold text-white flex items-center gap-1.5"
+              aria-label="Exit fullscreen"
+              className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white flex items-center justify-center shrink-0"
             >
               <Minimize2 className="w-4 h-4" />
-              Exit
             </button>
 
             <div className="flex items-center gap-1.5">
@@ -539,30 +541,29 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 <button
                   type="button"
                   onClick={() => setInteractiveControl((v) => !v)}
-                  className={`h-10 px-3 rounded-full backdrop-blur-md text-xs font-semibold flex items-center gap-1.5 bg-white/15 hover:bg-white/25 ${
+                  aria-label={interactiveControl ? 'Control mode' : 'View mode'}
+                  className={`w-9 h-9 rounded-full backdrop-blur-md flex items-center justify-center bg-white/15 hover:bg-white/25 ${
                     interactiveControl ? 'text-[#FF853D]' : 'text-white'
                   }`}
                 >
                   <MousePointerClick className="w-4 h-4" />
-                  <span className="hidden sm:inline">{interactiveControl ? 'Control' : 'View'}</span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => rotateScreen(true)}
-                aria-label="Rotate screen"
-                className="h-10 px-3.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-xs font-semibold text-white flex items-center gap-1.5"
+                aria-label={`Rotate (${rotation}°)`}
+                className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white flex items-center justify-center"
               >
                 <RotateCw className="w-4 h-4" />
-                <span className="font-mono">{rotation}°</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setFillMode((f) => (f === 'contain' ? 'cover' : 'contain'))}
                 aria-label="Toggle fit or fill"
-                className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white flex items-center justify-center"
+                className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white flex items-center justify-center"
               >
                 {fillMode === 'contain' ? <Expand className="w-4 h-4" /> : <Shrink className="w-4 h-4" />}
               </button>
@@ -571,11 +572,20 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 type="button"
                 onClick={() => setMuted((m) => !m)}
                 aria-label={muted ? 'Unmute' : 'Mute'}
-                className={`w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md flex items-center justify-center ${
+                className={`w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md flex items-center justify-center ${
                   muted ? 'text-[#FF853D]' : 'text-white'
                 }`}
               >
                 {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setHudVisible(false)}
+                aria-label="Hide controls"
+                className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-white/85 flex items-center justify-center"
+              >
+                <EyeOff className="w-4 h-4" />
               </button>
 
               {active && (
@@ -586,10 +596,9 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                     exitFullscreenMode();
                   }}
                   aria-label="Stop sharing"
-                  className="h-10 px-3.5 rounded-full bg-[#DC2626] hover:bg-[#EF4444] text-xs font-semibold text-white flex items-center gap-1.5"
+                  className="w-9 h-9 rounded-full bg-[#DC2626] hover:bg-[#EF4444] text-white flex items-center justify-center"
                 >
                   <StopCircle className="w-4 h-4" />
-                  Stop
                 </button>
               )}
             </div>
@@ -600,9 +609,9 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
               type="button"
               onClick={() => setHudVisible(true)}
               aria-label="Show mirror controls"
-              className="fixed top-[calc(0.75rem+env(safe-area-inset-top))] right-4 z-[86] h-9 px-3 rounded-full bg-black/55 backdrop-blur-md text-white/80 text-[11px] font-medium"
+              className="fixed top-[calc(0.65rem+env(safe-area-inset-top))] right-3 z-[86] w-9 h-9 rounded-full bg-black/60 backdrop-blur-md text-white/85 flex items-center justify-center"
             >
-              Controls
+              <Eye className="w-4 h-4" />
             </button>
           )}
 

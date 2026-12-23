@@ -78,6 +78,7 @@ import { PhoneMirrorView } from '../views/PhoneMirrorView';
 import { GalleryView } from '../views/GalleryView';
 import { ProximityLockView } from '../views/ProximityLockView';
 import { SettingsView } from '../views/SettingsView';
+import { NetworkMonitorView } from '../views/NetworkMonitorView';
 
 export type MobileToolId = Exclude<WorkspaceTabId, 'connect'>;
 
@@ -776,6 +777,8 @@ const ActiveToolBody: React.FC<{
           onCloseMenu={onCloseMenu}
         />
       );
+    case 'network':
+      return <NetworkMonitorView session={session} />;
     case 'lock':
       return <ProximityLockView session={session} selfRole="mobile" />;
     case 'settings':
