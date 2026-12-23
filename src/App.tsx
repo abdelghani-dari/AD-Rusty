@@ -8,7 +8,10 @@ import { MirrorStreamProvider, useMirrorStream } from './hooks/useMirrorStream';
 import { useBackHandler } from './hooks/useBackStack';
 import { primeStartupPermissions, sanitizeServerOrigin } from './lib/nativePermissions';
 import { AppUpdaterProvider, useSharedUpdater } from './lib/appVersion';
-import type { WorkspaceTabId } from './types/rusty';
+import type { ChatMessage, ClipboardEntry, WorkspaceTabId } from './types/rusty';
+
+const EMPTY_MESSAGES: ChatMessage[] = [];
+const EMPTY_CLIP_ENTRIES: ClipboardEntry[] = [];
 import { ALL_TAB_LABELS, HoverSidebar, type TabBadgeMap } from './components/HoverSidebar';
 import { TabQrPopover } from './components/TabQrPopover';
 import { PcLockOverlay } from './components/PcLockOverlay';
@@ -202,6 +205,18 @@ function AppRoot() {
   const initialDesktopTab: WorkspaceTabId =
     launch.tab && DESKTOP_VALID_TABS.includes(launch.tab) ? launch.tab : readSavedDesktopTab();
 
+  const memoMobilePair = useMemo(
+    () =>
+      mobilePair
+        ? {
+            roomId: mobilePair.roomId,
+            token: mobilePair.token,
+            serverOrigin: mobilePair.serverOrigin,
+          }
+        : null,
+    [mobilePair]
+  );
+
   return (
     <>
       <LaunchOnboarding
@@ -212,15 +227,7 @@ function AppRoot() {
       {shouldUseMobileFlow ? (
         <AppUpdaterProvider selfRole="mobile">
           <MobileCompanionShell
-            pair={
-              mobilePair
-                ? {
-                    roomId: mobilePair.roomId,
-                    token: mobilePair.token,
-                    serverOrigin: mobilePair.serverOrigin,
-                  }
-                : null
-            }
+            pair={memoMobilePair}
             initialTool={mobilePair?.initialTool ?? null}
             onPaired={handleMobilePaired}
             onClearPair={handleClearPair}
@@ -295,22 +302,34 @@ const DesktopWorkspaceInner: React.FC<{
   useBackHandler(toolSheetOpen, () => setToolSheetOpen(false));
   useBackHandler(qrOpen, () => setQrOpen(false));
 
-  const messages = session.state?.messages ?? [];
-  const clipEntries = session.state?.clipboard.entries ?? [];
+  const messages = session.state?.messages ?? EMPTY_MESSAGES;
+  const clipEntries = session.state?.clipboard.entries ?? EMPTY_CLIP_ENTRIES;
+  const latestMsgTs = useMemo(
+    () => messages.reduce((acc, m) => Math.max(acc, m.createdAt), 0),
+    [messages]
+  );
+  const latestClipTs = useMemo(
+    () => clipEntries.reduce((acc, c) => Math.max(acc, c.createdAt), 0),
+    [clipEntries]
+  );
 
   useEffect(() => {
     if (activeTab === 'drop') {
-      const latest = messages.reduce((acc, m) => Math.max(acc, m.createdAt), Date.now());
-      setLastSeenChatTs(latest);
+      setLastSeenChatTs((prev) => {
+        const next = Math.max(prev, latestMsgTs, Date.now());
+        return next > prev ? next : prev;
+      });
     }
-  }, [activeTab, messages]);
+  }, [activeTab, latestMsgTs]);
 
   useEffect(() => {
     if (activeTab === 'clipboard') {
-      const latest = clipEntries.reduce((acc, c) => Math.max(acc, c.createdAt), Date.now());
-      setLastSeenClipTs(latest);
+      setLastSeenClipTs((prev) => {
+        const next = Math.max(prev, latestClipTs, Date.now());
+        return next > prev ? next : prev;
+      });
     }
-  }, [activeTab, clipEntries]);
+  }, [activeTab, latestClipTs]);
 
   const badges = useMemo<TabBadgeMap>(() => {
     const unreadMsgs =

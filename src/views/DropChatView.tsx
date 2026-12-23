@@ -38,7 +38,11 @@ import type {
   ChatReplyPreview,
   MediaTransferProgress,
   PeerRole,
+  RoomPeer,
 } from '../types/rusty';
+
+const EMPTY_MESSAGES: ChatMessage[] = [];
+const EMPTY_PEERS: RoomPeer[] = [];
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import {
   ArcSpinner,
@@ -443,9 +447,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const restoringScrollRef = useRef<{ prevHeight: number; prevTop: number } | null>(null);
   const messageNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
 
-  const messages = session.state?.messages ?? [];
+  const messages = session.state?.messages ?? EMPTY_MESSAGES;
   const transfers = session.activeTransfers;
-  const peers = session.state?.peers ?? [];
+  const peers = session.state?.peers ?? EMPTY_PEERS;
   const remotePeer = peers.find((p) => p.role !== selfRole && p.role !== 'bridge');
   const selectMode = selectedMsgIds.length > 0;
   const starredMessages = useMemo(

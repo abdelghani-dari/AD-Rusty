@@ -352,11 +352,11 @@ function packSequentialTiles(
 }
 
 /**
- * True Apple iOS / Android OneUI 2D Widget Collision & Gravity Solver:
- * - The `pinnedId` tile stays 100% LOCKED at its requested (col, row, colSpan, rowSpan) —
- *   it is NEVER kicked to another row while the user is resizing or dragging it!
- * - Any overlapping neighbor is pushed cleanly downward to the next non-colliding row.
- * - Gentle vertical compaction closes empty vertical holes for non-pinned tiles.
+ * True Apple iOS / Android OneUI 2D Widget Collision & Dense Left-Then-Right Gravity Solver:
+ * - The `pinnedId` tile stays LOCKED at its requested (col, row) while dragging/resizing
+ *   (and only pulls flush upward if empty unobstructed rows open above it).
+ * - Non-pinned tiles pack tightly row-by-row, LEFT FIRST THEN RIGHT, so the right column
+ *   is NEVER left empty while cards stack in a single left column!
  */
 export function resolveWidgetLayout(
   inputTiles: BentoTileConfig[],
@@ -365,7 +365,17 @@ export function resolveWidgetLayout(
   const tiles = inputTiles.map((t) => {
     const colSpan = clampSpan(t.colSpan, 4, BENTO_COLS);
     const rowSpan = clampSpan(t.rowSpan, 2, 9);
-    const col = clampSpan(t.col, 0, BENTO_COLS - colSpan);
+    let col = clampSpan(t.col, 0, BENTO_COLS - colSpan);
+    // Prevent stranding unusable <4-col slivers on left/right edges
+    if (colSpan === 6) {
+      col = col < 3 ? 0 : 6;
+    } else if (colSpan >= 9) {
+      col = 0;
+    } else if (col > 0 && col < 4) {
+      col = 0;
+    } else if (BENTO_COLS - (col + colSpan) > 0 && BENTO_COLS - (col + colSpan) < 4) {
+      col = BENTO_COLS - colSpan;
+    }
     const row = Math.max(0, Math.round(t.row));
     return { ...t, col, row, colSpan, rowSpan };
   });
@@ -393,48 +403,65 @@ export function resolveWidgetLayout(
     resolved.push(cur);
   }
 
-  // Iterative upward + leftward gravity compaction so no card floats with empty space above or to its left
-  for (let pass = 0; pass < 4; pass++) {
-    let movedAny = false;
-    const compactOrder = resolved
-      .filter((t) => t.id !== pinnedId)
-      .sort((a, b) => a.row - b.row || a.col - b.col);
+  // Dense Left-First-Then-Right 2D Gravity Compaction:
+  // Pulls tiles into the earliest available (row, col) scanning top-to-bottom, left-to-right,
+  // so rows always fill left then right with zero stranded empty right-column gaps.
+  const runDensePack = (skipId?: ToolCardId) => {
+    for (let pass = 0; pass < 6; pass++) {
+      let movedAny = false;
+      const order = resolved
+        .filter((t) => t.id !== skipId)
+        .sort((a, b) => a.row - b.row || a.col - b.col);
 
-    for (const tile of compactOrder) {
-      // Pull upward as far as unobstructed
-      while (tile.row > 0) {
-        const testUp = { ...tile, row: tile.row - 1 };
+      for (const tile of order) {
+        let placedEarlier = false;
+        const maxCol = BENTO_COLS - tile.colSpan;
+
+        for (let r = 0; r <= tile.row && !placedEarlier; r++) {
+          const colLimit = r === tile.row ? tile.col - 1 : maxCol;
+          for (let c = 0; c <= colLimit; c++) {
+            // Keep 6-col tiles cleanly aligned to left (0) or right (6) column
+            if (tile.colSpan === 6 && c !== 0 && c !== 6) continue;
+            const candidate: BentoTileConfig = { ...tile, col: c, row: r };
+            const collides = resolved.some(
+              (other) => other.id !== tile.id && rectsOverlap(candidate, other)
+            );
+            if (!collides) {
+              tile.col = c;
+              tile.row = r;
+              movedAny = true;
+              placedEarlier = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!movedAny) break;
+    }
+  };
+
+  runDensePack(pinnedId);
+
+  // If the pinned tile itself has open unobstructed rows directly above it (e.g. after swapping below a card),
+  // pull it flush upward so it never floats with an empty gap above it, then re-pack neighbors around it.
+  if (pinnedId) {
+    const pinnedTile = resolved.find((t) => t.id === pinnedId);
+    if (pinnedTile) {
+      let pulled = false;
+      while (pinnedTile.row > 0) {
+        const testUp: BentoTileConfig = { ...pinnedTile, row: pinnedTile.row - 1 };
         const collidesUp = resolved.some(
-          (other) => other.id !== tile.id && rectsOverlap(testUp, other)
+          (other) => other.id !== pinnedTile.id && rectsOverlap(testUp, other)
         );
         if (collidesUp) break;
-        tile.row -= 1;
-        movedAny = true;
+        pinnedTile.row -= 1;
+        pulled = true;
       }
-
-      // Slide leftward if unobstructed space exists on the same row
-      while (tile.col > 0) {
-        const testLeft = { ...tile, col: tile.col - 1 };
-        const collidesLeft = resolved.some(
-          (other) => other.id !== tile.id && rectsOverlap(testLeft, other)
-        );
-        if (collidesLeft) break;
-        tile.col -= 1;
-        movedAny = true;
-      }
-
-      // Check upward once more after sliding left in case an upper-left slot opened
-      while (tile.row > 0) {
-        const testUpAgain = { ...tile, row: tile.row - 1 };
-        const collidesUpAgain = resolved.some(
-          (other) => other.id !== tile.id && rectsOverlap(testUpAgain, other)
-        );
-        if (collidesUpAgain) break;
-        tile.row -= 1;
-        movedAny = true;
+      if (pulled) {
+        runDensePack(pinnedId);
       }
     }
-    if (!movedAny) break;
   }
 
   // Return sorted visually (top-to-bottom, left-to-right) so Grid & List views mirror Bento order
@@ -702,42 +729,9 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       const safeRow = Math.max(0, Math.round(targetRow));
       if (tile.col === safeCol && tile.row === safeRow) return prev;
 
-      const movedTile: BentoTileConfig = { ...tile, col: safeCol, row: safeRow };
-      const colliding = prev.bentoLayout.filter(
-        (other) => other.id !== id && rectsOverlap(movedTile, other)
+      const updated = prev.bentoLayout.map((item) =>
+        item.id === id ? { ...item, col: safeCol, row: safeRow } : item
       );
-
-      let swappedId: ToolCardId | null = null;
-      let swappedSlot: { col: number; row: number } | null = null;
-
-      // Smart swap: if exactly one card occupies the drop target and fits cleanly in the origin slot, swap them
-      if (colliding.length === 1) {
-        const blocker = colliding[0];
-        const candidateCol = clampSpan(tile.col, 0, BENTO_COLS - blocker.colSpan);
-        const candidate: BentoTileConfig = {
-          ...blocker,
-          col: candidateCol,
-          row: tile.row,
-        };
-        const fitsOrigin =
-          !rectsOverlap(candidate, movedTile) &&
-          !prev.bentoLayout.some(
-            (other) =>
-              other.id !== id && other.id !== blocker.id && rectsOverlap(candidate, other)
-          );
-        if (fitsOrigin) {
-          swappedId = blocker.id;
-          swappedSlot = { col: candidate.col, row: candidate.row };
-        }
-      }
-
-      const updated = prev.bentoLayout.map((item) => {
-        if (item.id === id) return movedTile;
-        if (swappedId && swappedSlot && item.id === swappedId) {
-          return { ...item, col: swappedSlot.col, row: swappedSlot.row };
-        }
-        return item;
-      });
       return { ...prev, bentoLayout: resolveWidgetLayout(updated, id) };
     });
   }, []);
