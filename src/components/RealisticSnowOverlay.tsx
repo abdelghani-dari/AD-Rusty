@@ -165,7 +165,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         const isCircle = el.dataset.snowSurface === 'circle';
         const isBar = el.dataset.snowSurface === 'bar';
         const isHomeTile = Boolean(el.dataset.toolTile);
-        const isHeader = el.classList.contains('app-header');
+        const isHeader = el.classList.contains('app-header') && !isBar;
         const isButton =
           el.classList.contains('btn-primary-rust') || el.classList.contains('btn-specular');
 
@@ -447,13 +447,15 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     // Realistic organic micro-speckle & hairline frost: unique per card and unique per corner
     const drawOrganicFrost = (s: SurfaceTracker, isLight: boolean) => {
-      if (s.isCircle || s.isBar) return;
+      if (s.isCircle) return;
 
       const lightBoost = isLight ? 1.32 : 1.0;
       let masterAlpha: number;
       if (s.isHomeTile) {
         const rowFactor = maxRowRank > 0 ? Math.max(0.52, 1 - (s.rowRank / maxRowRank) * 0.48) : 1;
         masterAlpha = Math.min(0.76, 0.58 * rowFactor * s.frostLevel * lightBoost);
+      } else if (s.isBar) {
+        masterAlpha = Math.min(0.46, 0.34 * s.frostLevel * lightBoost);
       } else if (s.isHeader) {
         masterAlpha = Math.min(0.36, 0.26 * s.frostLevel * lightBoost);
       } else if (s.isButton) {

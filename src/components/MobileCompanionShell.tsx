@@ -189,6 +189,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   const lastUnpairedBackRef = useRef<number>(0);
   const pwa = usePWAInstall();
   const updater = useSharedUpdater('mobile');
+  const { snowMode } = useAppPreferences();
 
   // Hardware Back closes scanner overlay first
   useBackHandler(scannerOpen, () => {
@@ -312,6 +313,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
             }}
           />
         )}
+        <RealisticSnowOverlay enabled={snowMode} />
       </div>
     );
   }
@@ -369,6 +371,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
           Press back again to exit
         </div>
       )}
+      <RealisticSnowOverlay enabled={snowMode} />
     </>
   );
 };
@@ -463,6 +466,7 @@ const PairedMobileWorkspaceInner: React.FC<
   }, [rawConnected, session.phase]);
   const pcLocked = Boolean(session.state?.proximity.locked);
   const phoneLocked = Boolean(session.state?.proximity.phoneLocked);
+  const { snowMode } = useAppPreferences();
 
   const messages = session.state?.messages ?? EMPTY_MESSAGES;
   const clipEntries = session.state?.clipboard.entries ?? EMPTY_CLIP_ENTRIES;
@@ -602,6 +606,7 @@ const PairedMobileWorkspaceInner: React.FC<
         {phoneLocked && (
           <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
         )}
+        <RealisticSnowOverlay enabled={snowMode} />
       </div>
     );
   }
@@ -698,6 +703,7 @@ const PairedMobileWorkspaceInner: React.FC<
         {phoneLocked && (
           <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
         )}
+        <RealisticSnowOverlay enabled={snowMode} />
       </div>
     );
   }
@@ -737,6 +743,7 @@ const PairedMobileWorkspaceInner: React.FC<
           Press back again to exit
         </div>
       )}
+      <RealisticSnowOverlay enabled={snowMode} />
     </>
   );
 };
@@ -1846,7 +1853,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       <nav
         aria-label="Mobile Navigation"
         data-snow-surface="bar"
-        className="relative z-[40] shrink-0 h-[64px] pb-[env(safe-area-inset-bottom)] app-header border-t grid grid-cols-5 items-center px-1.5"
+        className="relative shrink-0 h-[64px] pb-[env(safe-area-inset-bottom)] app-header border-t grid grid-cols-5 items-center px-1.5"
       >
         <button
           type="button"
@@ -1889,7 +1896,9 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   }}
                   aria-label={centerSpec.label}
                   data-snow-surface="circle"
-                  className="relative z-[40] -mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
+                  className={`relative z-[40] -mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform ${
+                    snowMode ? 'shadow-[0_0_0_1px_rgba(210,232,255,0.34),0_0_14px_rgba(180,214,255,0.2)]' : ''
+                  }`}
                 >
                   <CenterIcon className="w-5 h-5 text-white" strokeWidth={2} />
                 </button>
@@ -1901,7 +1910,9 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               onClick={onOpenScanner}
               aria-label="Scan PC QR Code"
               data-snow-surface="circle"
-              className="relative z-[40] -mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
+              className={`relative z-[40] -mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform ${
+                snowMode ? 'shadow-[0_0_0_1px_rgba(210,232,255,0.34),0_0_14px_rgba(180,214,255,0.2)]' : ''
+              }`}
             >
               <QrCode className="w-5 h-5 text-white" strokeWidth={2} />
             </button>
@@ -1934,7 +1945,6 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       </nav>
 
       {/* Unified 3-Dot Menu Bottom Sheet: Layout + Theme + Connection Info */}
-      <RealisticSnowOverlay enabled={snowMode} />
       <ActionSheet
         open={layoutSheetOpen}
         onClose={() => setLayoutSheetOpen(false)}
