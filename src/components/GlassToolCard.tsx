@@ -235,60 +235,60 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
     const showHandles = Boolean(onStartResize);
     return (
       <>
-        {/* Inset inner selection outline ONLY on the currently selected card */}
+        {/* Inset selection outline ONLY on the currently selected card */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-[3px] rounded-[12.5px] ring-[1.5px] ring-white/80 shadow-[0_0_0_1px_rgba(0,0,0,0.28)] transition-all duration-150 z-20"
+          className="pointer-events-none absolute inset-[3px] rounded-[12.5px] ring-[1.5px] ring-white/85 shadow-[0_0_0_1px_rgba(0,0,0,0.3)] transition-all duration-150 z-20"
         />
 
         {showHandles && onStartResize && (
           <>
-            {/* Top-edge handle seated directly on the inset outline */}
+            {/* Top-edge handle seated dead-center ON the top outline stroke */}
             <div
               role="presentation"
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onStartResize('top', e);
               }}
-              className="absolute -top-[7px] left-1/2 -translate-x-1/2 z-30 h-6 w-14 flex items-center justify-center touch-none cursor-ns-resize"
+              className="absolute top-[3px] left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 h-11 w-16 flex items-center justify-center touch-none cursor-ns-resize"
             >
-              <span className="h-[3.5px] w-7 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.75)] translate-y-[2.5px]" />
+              <span className="h-[3.5px] w-8 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.85)]" />
             </div>
 
-            {/* Bottom-edge handle seated directly on the inset outline */}
+            {/* Bottom-edge handle seated dead-center ON the bottom outline stroke */}
             <div
               role="presentation"
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onStartResize('bottom', e);
               }}
-              className="absolute -bottom-[7px] left-1/2 -translate-x-1/2 z-30 h-6 w-14 flex items-center justify-center touch-none cursor-ns-resize"
+              className="absolute bottom-[3px] left-1/2 -translate-x-1/2 translate-y-1/2 z-30 h-11 w-16 flex items-center justify-center touch-none cursor-ns-resize"
             >
-              <span className="h-[3.5px] w-7 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.75)] -translate-y-[2.5px]" />
+              <span className="h-[3.5px] w-8 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.85)]" />
             </div>
 
-            {/* Left-edge handle seated directly on the inset outline */}
+            {/* Left-edge handle seated dead-center ON the left outline stroke */}
             <div
               role="presentation"
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onStartResize('left', e);
               }}
-              className="absolute top-1/2 -left-[7px] -translate-y-1/2 z-30 w-6 h-14 flex items-center justify-center touch-none cursor-ew-resize"
+              className="absolute top-1/2 left-[3px] -translate-x-1/2 -translate-y-1/2 z-30 w-11 h-16 flex items-center justify-center touch-none cursor-ew-resize"
             >
-              <span className="w-[3.5px] h-7 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.75)] translate-x-[2.5px]" />
+              <span className="w-[3.5px] h-8 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.85)]" />
             </div>
 
-            {/* Right-edge handle seated directly on the inset outline */}
+            {/* Right-edge handle seated dead-center ON the right outline stroke */}
             <div
               role="presentation"
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onStartResize('right', e);
               }}
-              className="absolute top-1/2 -right-[7px] -translate-y-1/2 z-30 w-6 h-14 flex items-center justify-center touch-none cursor-ew-resize"
+              className="absolute top-1/2 right-[3px] translate-x-1/2 -translate-y-1/2 z-30 w-11 h-16 flex items-center justify-center touch-none cursor-ew-resize"
             >
-              <span className="w-[3.5px] h-7 rounded-full bg-white shadow-[0_1px_5px_rgba(0,0,0,0.75)] -translate-x-[2.5px]" />
+              <span className="w-[3.5px] h-8 rounded-full bg-white shadow-[0_1px_6px_rgba(0,0,0,0.85)]" />
             </div>
           </>
         )}

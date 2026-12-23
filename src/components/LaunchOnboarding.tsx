@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
+import { useBackHandler } from '../hooks/useBackStack';
 import { BrandLogo } from './BrandLogo';
 import { RustButton } from './RustButton';
 
@@ -72,6 +73,8 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
     onWalkthroughFinished?.();
   };
 
+  useBackHandler(stage === 'walkthrough', finishWalkthrough);
+
   if (stage === 'done') return null;
 
   if (stage === 'splash') {
@@ -133,18 +136,20 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
       </div>
 
       {/* Top Bar */}
-      <header className="relative z-10 h-16 px-6 sm:px-10 flex items-center justify-between max-w-2xl w-full mx-auto">
-        <div className="flex items-center gap-2.5">
-          <BrandLogo size={28} />
-          <span className="font-display font-bold text-sm tracking-tight text-white">AD Rusty</span>
+      <header className="relative z-10 mobile-status-safe-top max-w-2xl w-full mx-auto">
+        <div className="h-16 px-6 sm:px-10 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <BrandLogo size={28} />
+            <span className="font-display font-bold text-sm tracking-tight text-white">AD Rusty</span>
+          </div>
+          <button
+            type="button"
+            onClick={finishWalkthrough}
+            className="h-9 px-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium text-white transition-colors"
+          >
+            Skip
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={finishWalkthrough}
-          className="h-9 px-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium text-white transition-colors"
-        >
-          Skip
-        </button>
       </header>
 
       {/* Bottom Editorial Copy + Navigation Controls */}

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { ArrowLeft, Camera, KeyRound, ScanLine } from 'lucide-react';
 import type { WorkspaceTabId } from '../types/rusty';
+import { useBackHandler } from '../hooks/useBackStack';
 import { BrandLogo } from './BrandLogo';
 import { RustButton } from './RustButton';
 
@@ -24,6 +25,8 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useBackHandler(showCodeEntry, () => setShowCodeEntry(false));
 
   useEffect(() => {
     let active = true;
@@ -142,33 +145,35 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
   return (
     <div className="fixed inset-0 z-50 h-dvh w-full bg-[#09090B] text-zinc-100 flex flex-col justify-between">
       {/* Slim Top Navbar */}
-      <header className="h-[54px] px-3 bg-[#0C0C0F] border-b border-white/[0.06] flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2">
-          {onClose ? (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Back"
-              className="w-9 h-9 rounded-full hover:bg-white/[0.06] text-zinc-200 flex items-center justify-center transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-          ) : (
-            <div className="pl-1">
-              <BrandLogo size={28} />
-            </div>
-          )}
-          <span className="text-sm font-semibold text-white">Scan PC QR</span>
-        </div>
+      <header className="bg-[#0C0C0F] border-b border-white/[0.06] shrink-0 mobile-status-safe-top">
+        <div className="h-[54px] px-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            {onClose ? (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Back"
+                className="w-9 h-9 rounded-full hover:bg-white/[0.06] text-zinc-200 flex items-center justify-center transition-colors"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+            ) : (
+              <div className="pl-1">
+                <BrandLogo size={28} />
+              </div>
+            )}
+            <span className="text-sm font-semibold text-white">Scan PC QR</span>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => setShowCodeEntry((v) => !v)}
-          className="h-8 px-3 rounded-lg btn-specular text-xs font-medium text-zinc-200 flex items-center gap-1.5"
-        >
-          <KeyRound className="w-3.5 h-3.5 text-zinc-400" />
-          {showCodeEntry ? 'Camera' : 'Code'}
-        </button>
+          <button
+            type="button"
+            onClick={() => setShowCodeEntry((v) => !v)}
+            className="h-8 px-3 rounded-lg btn-specular text-xs font-medium text-zinc-200 flex items-center gap-1.5"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-zinc-400" />
+            {showCodeEntry ? 'Camera' : 'Code'}
+          </button>
+        </div>
       </header>
 
       {/* Center Live Viewfinder or Code Entry */}

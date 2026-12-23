@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Loader2, Lock } from 'lucide-react';
+import { useBackHandler } from '../hooks/useBackStack';
 
 interface PinUnlockModalProps {
   roomId: string;
@@ -21,6 +22,10 @@ export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const verifyingRef = useRef(false);
+
+  useBackHandler(Boolean(onCancel), () => {
+    onCancel?.();
+  });
 
   useEffect(() => {
     inputRefs.current[0]?.focus();
@@ -113,18 +118,20 @@ export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
 
   return (
     <div className="min-h-dvh w-full app-canvas flex flex-col no-mobile-select">
-      <header className="h-[54px] px-3 app-header border-b flex items-center gap-2 shrink-0">
-        {onCancel && (
-          <button
-            type="button"
-            onClick={onCancel}
-            aria-label="Back"
-            className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-        )}
-        <span className="font-display text-[15px] font-semibold">Security Code</span>
+      <header className="app-header border-b shrink-0 mobile-status-safe-top">
+        <div className="h-[54px] px-3 flex items-center gap-2">
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              aria-label="Back"
+              className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          )}
+          <span className="font-display text-[15px] font-semibold">Security Code</span>
+        </div>
       </header>
 
       <main className="flex-1 flex flex-col items-center justify-center px-5 py-8">

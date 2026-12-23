@@ -143,6 +143,29 @@
   color: var(--text-primary);
 }
 
+/* Status-bar safe-area inset: themed space for phone notification bar & battery (default ON, toggleable in Settings) */
+:root {
+  --ad-status-bar-inset: env(safe-area-inset-top, 0px);
+}
+
+[data-native-apk="true"][data-status-bar-space="on"] {
+  --ad-status-bar-inset: max(env(safe-area-inset-top, 0px), 30px);
+}
+
+[data-status-bar-space="off"] {
+  --ad-status-bar-inset: 0px;
+}
+
+.mobile-status-safe-top {
+  padding-top: var(--ad-status-bar-inset);
+}
+
+.mobile-status-bar-strip {
+  height: var(--ad-status-bar-inset);
+  background-color: var(--bg-canvas);
+  transition: height 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms ease;
+}
+
 .app-header {
   background-color: var(--bg-header);
   backdrop-filter: blur(18px);

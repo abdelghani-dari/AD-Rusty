@@ -71,8 +71,9 @@ async function createMainWindow() {
     height: 820,
     minWidth: 960,
     minHeight: 640,
-    backgroundColor: '#09090B',
+    backgroundColor: '#08080C',
     title: 'AD Rusty',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,

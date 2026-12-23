@@ -541,7 +541,12 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       />
 
       {/* Slim Clean Top Navbar — Peer Name Only + WhatsApp 3-Vertical-Dots Menu */}
-      <header className="relative z-20 h-[54px] px-3 sm:px-5 app-header border-b flex items-center justify-between gap-2.5 shrink-0 no-mobile-select">
+      <header
+        className={`relative z-20 app-header border-b shrink-0 no-mobile-select ${
+          selfRole === 'mobile' ? 'mobile-status-safe-top' : ''
+        }`}
+      >
+        <div className="h-[54px] px-3 sm:px-5 flex items-center justify-between gap-2.5">
         {searchOpen ? (
           <div className="flex items-center gap-2 w-full">
             <button
@@ -698,6 +703,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
             </button>
           </>
         )}
+        </div>
       </header>
 
       {/* Bottom-Anchored Borderless Message Feed with Top Progressive Loader */}

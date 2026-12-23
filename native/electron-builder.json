@@ -17,6 +17,7 @@
     "main": "native/electron-main.cjs"
   },
   "win": {
+    "icon": "native/assets/icon.ico",
     "target": [
       {
         "target": "nsis",
@@ -27,6 +28,8 @@
   },
   "nsis": {
     "oneClick": false,
-    "allowToChangeInstallationDirectory": true
+    "allowToChangeInstallationDirectory": true,
+    "installerIcon": "native/assets/icon.ico",
+    "uninstallerIcon": "native/assets/icon.ico"
   }
 }

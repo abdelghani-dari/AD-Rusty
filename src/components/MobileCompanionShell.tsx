@@ -28,12 +28,18 @@ import { useRustySession, type RustySessionApi } from '../hooks/useRustySession'
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   APP_THEMES,
+  BENTO_COLS,
   useAppPreferences,
   type BentoTileConfig,
   type CenterNavAction,
   type HomeViewMode,
 } from '../hooks/useAppPreferences';
-import { hasActiveOverlayBackHandler, useBackHandler } from '../hooks/useBackStack';
+import {
+  exitNativeApp,
+  isNativeCapacitorApp,
+  useBackHandler,
+  useRootBackHandler,
+} from '../hooks/useBackStack';
 import { RemoteFilesProvider } from '../hooks/useRemoteFiles';
 import type { RoomPeer, WorkspaceTabId } from '../types/rusty';
 import { BrandLogo } from './BrandLogo';
@@ -120,10 +126,7 @@ function readSavedMobileTool(): MobileToolId | null {
  * NEVER in mobile web browsers or web-installed PWAs.
  */
 function isNativeCapacitorApk(): boolean {
-  if (typeof window === 'undefined') return false;
-  const cap = (window as Window & { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
-  if (!cap) return false;
-  return typeof cap.isNativePlatform === 'function' ? cap.isNativePlatform() : true;
+  return isNativeCapacitorApp();
 }
 
 const NeutralSpinner: React.FC<{ progress?: number; spinning?: boolean }> = ({
@@ -164,12 +167,34 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
 }) => {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [pendingTool, setPendingTool] = useState<MobileToolId | null>(null);
+  const [unpairedExitToast, setUnpairedExitToast] = useState(false);
+  const lastUnpairedBackRef = useRef<number>(0);
   const pwa = usePWAInstall();
 
   // Hardware Back closes scanner overlay first
   useBackHandler(scannerOpen, () => {
     setPendingTool(null);
     setScannerOpen(false);
+  });
+
+  // Root hardware Back when unpaired: require double-back to exit (never closes while editing Home!)
+  useRootBackHandler(() => {
+    if (pair) return;
+    const now = Date.now();
+    if (now - lastUnpairedBackRef.current < 2000) {
+      exitNativeApp();
+      return;
+    }
+    lastUnpairedBackRef.current = now;
+    setUnpairedExitToast(true);
+    window.setTimeout(() => setUnpairedExitToast(false), 2000);
+    if (!isNativeCapacitorApk()) {
+      try {
+        window.history.pushState({ adRustyGuard: 'home' }, '');
+      } catch {
+        // Ignore
+      }
+    }
   });
 
   const handlePairedFromScanner = (creds: {
@@ -237,6 +262,11 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
           promptHint={pendingTool ? `Scan PC QR to open ${TOOL_TITLES[pendingTool]}` : undefined}
         />
       )}
+      {unpairedExitToast && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full surface-elevated text-xs font-medium shadow-xl whitespace-nowrap animate-backdrop">
+          Press back again to exit
+        </div>
+      )}
     </>
   );
 };
@@ -286,39 +316,42 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
     } catch {
       // Ignore
     }
-    if (tool && pushHistory) {
+    if (tool && pushHistory && !isNativeCapacitorApk()) {
       window.history.pushState({ adRustyTool: tool }, '');
     }
   }, []);
 
-  // Root hardware-Back handler: only runs when no overlay (sheet/lightbox/search/edit) consumed the event
-  useEffect(() => {
-    window.history.replaceState({ adRustyGuard: 'root' }, '');
-    window.history.pushState({ adRustyGuard: 'home' }, '');
+  // Unified native Android + browser root Back handler (only runs when no overlay/Edit Mode consumed Back)
+  useRootBackHandler(() => {
+    if (activeToolRef.current !== null) {
+      setMenuOpen(false);
+      setActiveTool(null, false);
+      if (!isNativeCapacitorApk()) {
+        try {
+          window.history.pushState({ adRustyGuard: 'home' }, '');
+        } catch {
+          // Ignore
+        }
+      }
+      return;
+    }
 
-    const onPopState = () => {
-      // Defer 1 microtick so LIFO overlay stack listener runs first if an overlay was open
-      if (hasActiveOverlayBackHandler()) return;
-      if (activeToolRef.current !== null) {
-        setMenuOpen(false);
-        setActiveTool(null, false);
+    const now = Date.now();
+    if (now - lastBackHomeTsRef.current < 2000) {
+      exitNativeApp();
+      return;
+    }
+    lastBackHomeTsRef.current = now;
+    setExitToast(true);
+    window.setTimeout(() => setExitToast(false), 2000);
+    if (!isNativeCapacitorApk()) {
+      try {
         window.history.pushState({ adRustyGuard: 'home' }, '');
-        return;
+      } catch {
+        // Ignore
       }
-
-      const now = Date.now();
-      if (now - lastBackHomeTsRef.current < 2000) {
-        return;
-      }
-      lastBackHomeTsRef.current = now;
-      setExitToast(true);
-      window.setTimeout(() => setExitToast(false), 2000);
-      window.history.pushState({ adRustyGuard: 'home' }, '');
-    };
-
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [setActiveTool]);
+    }
+  });
 
   if (session.phase === 'pin_required') {
     return (
@@ -353,7 +386,8 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
           key={`tool-${activeTool}`}
           className="min-h-dvh w-full app-canvas flex flex-col overflow-x-hidden section-transition"
         >
-          <header className="sticky top-0 z-30 h-[52px] px-3 app-header border-b flex items-center justify-between gap-3 shrink-0 no-mobile-select">
+          <header className="sticky top-0 z-30 mobile-status-safe-top app-header border-b shrink-0 no-mobile-select">
+            <div className="h-[52px] px-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
@@ -379,6 +413,7 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = ({
             >
               <MoreVertical className="w-5 h-5" />
             </button>
+            </div>
           </header>
 
           <main className="flex-1 px-4 py-4 w-full max-w-full overflow-x-hidden no-scrollbar">
@@ -556,7 +591,8 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     setHomeViewMode,
     bentoLayout,
     reorderBentoCards,
-    resizeBentoCard,
+    moveBentoTileTo,
+    resizeBentoTile,
     resetHomeLayout,
     centerNavAction,
   } = useAppPreferences();
@@ -621,12 +657,19 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     setSelectedEditId(null);
   });
 
-  const [pullY, setPullY] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const pullContentRef = useRef<HTMLDivElement | null>(null);
+  const pullSpinnerWrapRef = useRef<HTMLDivElement | null>(null);
+  const pullSpinnerIconRef = useRef<HTMLDivElement | null>(null);
   const pullStartYRef = useRef<number | null>(null);
+  const pullStartXRef = useRef<number | null>(null);
+  const pullEngagedRef = useRef<boolean>(false);
+  const pullOffsetRef = useRef<number>(0);
+  const pullThresholdHitRef = useRef<boolean>(false);
+  const pullRafRef = useRef<number | null>(null);
 
-  // Smooth direct-manipulation drag (finger-centered) & 4-edge snap-to-square resize refs
+  // Smooth direct-manipulation drag (finger-centered) & 4-edge anchored 2D widget resize refs
   const longPressRef = useRef<number | null>(null);
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const dragSessionRef = useRef<{
@@ -646,8 +689,12 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     startY: number;
     origCol: number;
     origRow: number;
+    origColSpan: number;
+    origRowSpan: number;
     lastCol: number;
     lastRow: number;
+    lastColSpan: number;
+    lastRowSpan: number;
   } | null>(null);
 
   // FLIP layout animation: smoothly glides every affected tile whenever layout changes
@@ -783,22 +830,42 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       if (Math.abs(dx) > 5 || Math.abs(dy) > 5) drag.moved = true;
       setDragDelta({ x: dx, y: dy });
 
-      // Look directly underneath the finger to detect hovered neighbor tile
-      const prevPe = el.style.pointerEvents;
-      el.style.pointerEvents = 'none';
-      const underneath = document.elementFromPoint(e.clientX, e.clientY);
-      el.style.pointerEvents = prevPe;
-
-      const tileEl = underneath?.closest('[data-tool-tile]') as HTMLElement | null;
-      const hoveredId = tileEl?.dataset.toolTile as ToolCardId | undefined;
       const now = performance.now();
-      if (hoveredId && hoveredId !== drag.id && now - drag.lastSwapAt > 140) {
-        drag.lastSwapAt = now;
-        setDropTargetId(hoveredId);
-        captureTileRects();
-        reorderBentoCards(drag.id, hoveredId);
-      } else if (!hoveredId || hoveredId === drag.id) {
-        setDropTargetId(null);
+      if (homeViewMode === 'bento' && bentoGridRef.current) {
+        if (now - drag.lastSwapAt > 85) {
+          const gridRect = bentoGridRef.current.getBoundingClientRect();
+          const unitStep = cellSize + BENTO_GAP_PX;
+          const cardLeft = e.clientX - drag.grabOffsetX - gridRect.left;
+          const cardTop = e.clientY - drag.grabOffsetY - gridRect.top;
+          const targetCol = Math.max(0, Math.round(cardLeft / unitStep));
+          const targetRow = Math.max(0, Math.round(cardTop / unitStep));
+          const currentTile = bentoLayout.find((t) => t.id === drag.id);
+          if (currentTile) {
+            const clampedCol = Math.min(BENTO_COLS - currentTile.colSpan, targetCol);
+            if (clampedCol !== currentTile.col || targetRow !== currentTile.row) {
+              drag.lastSwapAt = now;
+              captureTileRects();
+              moveBentoTileTo(drag.id, clampedCol, targetRow);
+            }
+          }
+        }
+      } else {
+        // Grid / List reorder by hovered neighbor tile
+        const prevPe = el.style.pointerEvents;
+        el.style.pointerEvents = 'none';
+        const underneath = document.elementFromPoint(e.clientX, e.clientY);
+        el.style.pointerEvents = prevPe;
+
+        const tileEl = underneath?.closest('[data-tool-tile]') as HTMLElement | null;
+        const hoveredId = tileEl?.dataset.toolTile as ToolCardId | undefined;
+        if (hoveredId && hoveredId !== drag.id && now - drag.lastSwapAt > 140) {
+          drag.lastSwapAt = now;
+          setDropTargetId(hoveredId);
+          captureTileRects();
+          reorderBentoCards(drag.id, hoveredId);
+        } else if (!hoveredId || hoveredId === drag.id) {
+          setDropTargetId(null);
+        }
       }
     }
   };
@@ -814,7 +881,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     }
   };
 
-  // All 4 sides (top, right, bottom, left) smooth snap-to-square resize with FLIP reflow
+  // True iOS/Android 4-edge anchored 2D widget resize (active card NEVER jumps away; neighbors push down cleanly)
   const startResizeDrag = (
     tile: BentoTileConfig,
     edge: ResizeEdge,
@@ -827,35 +894,59 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       edge,
       startX: e.clientX,
       startY: e.clientY,
-      origCol: tile.colSpan,
-      origRow: tile.rowSpan,
-      lastCol: tile.colSpan,
-      lastRow: tile.rowSpan,
+      origCol: tile.col,
+      origRow: tile.row,
+      origColSpan: tile.colSpan,
+      origRowSpan: tile.rowSpan,
+      lastCol: tile.col,
+      lastRow: tile.row,
+      lastColSpan: tile.colSpan,
+      lastRowSpan: tile.rowSpan,
     };
 
     const onMove = (ev: PointerEvent) => {
       const st = resizeStateRef.current;
       if (!st) return;
-      const dx = ev.clientX - st.startX;
-      const dy = ev.clientY - st.startY;
+      const stepX = Math.round((ev.clientX - st.startX) / unitStep);
+      const stepY = Math.round((ev.clientY - st.startY) / unitStep);
+
       let nextCol = st.origCol;
       let nextRow = st.origRow;
+      let nextColSpan = st.origColSpan;
+      let nextRowSpan = st.origRowSpan;
 
       if (st.edge === 'right') {
-        nextCol = Math.max(4, Math.min(12, st.origCol + Math.round(dx / unitStep)));
+        // Left edge stays anchored; right edge expands/shrinks smoothly up to column 12
+        const maxSpan = BENTO_COLS - st.origCol;
+        nextColSpan = Math.max(4, Math.min(maxSpan, st.origColSpan + stepX));
       } else if (st.edge === 'left') {
-        nextCol = Math.max(4, Math.min(12, st.origCol - Math.round(dx / unitStep)));
+        // Right edge stays anchored; left edge expands/shrinks toward column 0
+        const origRight = st.origCol + st.origColSpan;
+        nextCol = Math.max(0, Math.min(origRight - 4, st.origCol + stepX));
+        nextColSpan = origRight - nextCol;
       } else if (st.edge === 'bottom') {
-        nextRow = Math.max(2, Math.min(9, st.origRow + Math.round(dy / unitStep)));
+        // Top row stays anchored; bottom grows/shrinks and pushes lower cards down
+        nextRowSpan = Math.max(2, Math.min(9, st.origRowSpan + stepY));
       } else if (st.edge === 'top') {
-        nextRow = Math.max(2, Math.min(9, st.origRow - Math.round(dy / unitStep)));
+        // Bottom edge stays anchored; top grows upward toward row 0
+        const origBottom = st.origRow + st.origRowSpan;
+        nextRow = Math.max(0, Math.min(origBottom - 2, st.origRow + stepY));
+        nextRowSpan = Math.min(9, origBottom - nextRow);
+        nextRow = origBottom - nextRowSpan;
       }
 
-      if (nextCol !== st.lastCol || nextRow !== st.lastRow) {
+      if (
+        nextCol !== st.lastCol ||
+        nextRow !== st.lastRow ||
+        nextColSpan !== st.lastColSpan ||
+        nextRowSpan !== st.lastRowSpan
+      ) {
         st.lastCol = nextCol;
         st.lastRow = nextRow;
+        st.lastColSpan = nextColSpan;
+        st.lastRowSpan = nextRowSpan;
         captureTileRects();
-        resizeBentoCard(st.id, nextCol, nextRow);
+        resizeBentoTile(st.id, nextCol, nextRow, nextColSpan, nextRowSpan);
       }
     };
 
@@ -873,39 +964,117 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
-  // Native-APK-only pull-to-refresh handlers
+  // GPU compositor-only 60/120fps rubber-band pull-to-refresh (Native APK ONLY — zero height reflow!)
+  const applyPullTransforms = useCallback((y: number, animate: boolean) => {
+    const contentEl = pullContentRef.current;
+    const spinnerWrapEl = pullSpinnerWrapRef.current;
+    const spinnerIconEl = pullSpinnerIconRef.current;
+    const transitionVal = animate ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+
+    if (contentEl) {
+      contentEl.style.transition = transitionVal;
+      contentEl.style.transform = y > 0.5 ? `translate3d(0, ${y.toFixed(1)}px, 0)` : 'translate3d(0, 0, 0)';
+    }
+    if (spinnerWrapEl) {
+      const opacity = y <= 2 ? 0 : Math.min(1, y / 38);
+      const scale = 0.65 + 0.35 * Math.min(1, y / 52);
+      spinnerWrapEl.style.transition = animate
+        ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease'
+        : 'none';
+      spinnerWrapEl.style.opacity = String(opacity);
+      spinnerWrapEl.style.transform = `translate3d(0, ${(y * 0.48 - 16).toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+    }
+    if (spinnerIconEl && !animate) {
+      spinnerIconEl.style.transform = `rotate(${Math.round(y * 4.5)}deg)`;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pullRafRef.current) cancelAnimationFrame(pullRafRef.current);
+    };
+  }, []);
+
   const handlePullTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isNativeApk || editMode) return;
-    if ((mainScrollRef.current?.scrollTop ?? 0) <= 0) {
-      pullStartYRef.current = e.touches[0]?.clientY ?? null;
+    if (!isNativeApk || editMode || refreshing) return;
+    if ((mainScrollRef.current?.scrollTop ?? 0) <= 1) {
+      const t = e.touches[0];
+      pullStartYRef.current = t?.clientY ?? null;
+      pullStartXRef.current = t?.clientX ?? null;
+      pullEngagedRef.current = false;
+      pullThresholdHitRef.current = false;
     } else {
       pullStartYRef.current = null;
+      pullStartXRef.current = null;
     }
   };
 
   const handlePullTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isNativeApk || editMode || pullStartYRef.current === null) return;
-    const delta = (e.touches[0]?.clientY ?? 0) - pullStartYRef.current;
-    if (delta > 0 && (mainScrollRef.current?.scrollTop ?? 0) <= 0) {
-      setPullY(Math.min(68, delta * 0.45));
-    } else {
-      setPullY(0);
+    if (!isNativeApk || editMode || refreshing || pullStartYRef.current === null) return;
+    const t = e.touches[0];
+    if (!t) return;
+    const dy = t.clientY - pullStartYRef.current;
+    const dx = pullStartXRef.current !== null ? Math.abs(t.clientX - pullStartXRef.current) : 0;
+
+    if (!pullEngagedRef.current) {
+      if (dy <= 4 || dx > dy) return;
+      if ((mainScrollRef.current?.scrollTop ?? 0) > 1) {
+        pullStartYRef.current = null;
+        return;
+      }
+      pullEngagedRef.current = true;
     }
+
+    if (dy <= 0) {
+      pullOffsetRef.current = 0;
+      if (pullRafRef.current) cancelAnimationFrame(pullRafRef.current);
+      pullRafRef.current = requestAnimationFrame(() => applyPullTransforms(0, false));
+      return;
+    }
+
+    // Smooth iOS/Android rubber-band resistance curve (max 84px)
+    const damped = 84 * (1 - Math.exp(-dy / 165));
+    pullOffsetRef.current = damped;
+
+    if (damped >= 52 && !pullThresholdHitRef.current) {
+      pullThresholdHitRef.current = true;
+      if (navigator.vibrate) navigator.vibrate(8);
+    } else if (damped < 48) {
+      pullThresholdHitRef.current = false;
+    }
+
+    if (pullRafRef.current) cancelAnimationFrame(pullRafRef.current);
+    pullRafRef.current = requestAnimationFrame(() => applyPullTransforms(damped, false));
   };
 
   const handlePullTouchEnd = () => {
-    if (!isNativeApk) return;
-    if (pullY >= 48 && !refreshing) {
+    if (!isNativeApk || !pullEngagedRef.current) {
+      pullStartYRef.current = null;
+      pullStartXRef.current = null;
+      return;
+    }
+    const pulled = pullOffsetRef.current;
+    pullEngagedRef.current = false;
+    pullStartYRef.current = null;
+    pullStartXRef.current = null;
+    pullOffsetRef.current = 0;
+
+    if (pullRafRef.current) {
+      cancelAnimationFrame(pullRafRef.current);
+      pullRafRef.current = null;
+    }
+
+    if (pulled >= 52 && !refreshing) {
       setRefreshing(true);
+      applyPullTransforms(46, true);
       onRefreshSession?.();
       window.setTimeout(() => {
         setRefreshing(false);
-        setPullY(0);
-      }, 750);
+        applyPullTransforms(0, true);
+      }, 650);
     } else {
-      setPullY(0);
+      applyPullTransforms(0, true);
     }
-    pullStartYRef.current = null;
   };
 
   const getBentoVariant = (tile: BentoTileConfig): 'tall' | 'wide' | 'compact' => {
@@ -917,6 +1086,9 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   return (
     <div className="relative h-dvh w-full app-canvas flex flex-col overflow-hidden no-mobile-select section-transition">
       <AmbientGlowBackdrop />
+
+      {/* Theme-matched top Status Bar safe-area strip (default ON, toggleable in Settings) */}
+      <div aria-hidden="true" className="relative z-20 mobile-status-bar-strip shrink-0 w-full" />
 
       {/* Slim Minimal Top Navbar */}
       <header className="relative z-20 h-[52px] px-4 flex items-center justify-between gap-2 shrink-0">
@@ -1005,35 +1177,40 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         </div>
       )}
 
-      {/* Native-APK-Only Pull-to-Refresh Neutral Low-Opacity Spinner */}
-      {isNativeApk && (pullY > 6 || refreshing) && (
-        <div
-          style={{ height: refreshing ? 36 : pullY }}
-          className="relative z-20 flex items-center justify-center overflow-hidden transition-[height] duration-150 shrink-0"
-        >
-          <NeutralSpinner progress={pullY / 56} spinning={refreshing} />
-        </div>
-      )}
-
-      {/* Main Home Canvas — 12-Col Square-Snapping Bento / Grid / List */}
+      {/* Main Home Canvas — Explicit 12-Col 2D Widget Bento / Grid / List with 60fps Compositor Pull-to-Refresh */}
       <main
         ref={mainScrollRef}
         onTouchStart={handlePullTouchStart}
         onTouchMove={handlePullTouchMove}
         onTouchEnd={handlePullTouchEnd}
+        onTouchCancel={handlePullTouchEnd}
         onClick={() => {
           if (editMode) setSelectedEditId(null);
         }}
         className="relative z-10 flex-1 min-h-0 px-3.5 pt-1 pb-4 overflow-y-auto overflow-x-hidden no-scrollbar"
       >
+        {/* Native-APK-Only Floating GPU-Composited Pull-to-Refresh Spinner */}
+        {isNativeApk && (
+          <div
+            ref={pullSpinnerWrapRef}
+            aria-hidden="true"
+            style={{ opacity: 0, transform: 'translate3d(0, -16px, 0) scale(0.65)' }}
+            className="pointer-events-none absolute top-2 left-0 right-0 z-30 flex items-center justify-center will-change-transform"
+          >
+            <div ref={pullSpinnerIconRef} className="will-change-transform">
+              <NeutralSpinner progress={1} spinning={refreshing} />
+            </div>
+          </div>
+        )}
+
+        <div ref={pullContentRef} className="will-change-transform">
         {homeViewMode === 'bento' && (
           <div
             ref={bentoGridRef}
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
+              gridTemplateColumns: `repeat(${BENTO_COLS}, minmax(0, 1fr))`,
               gridAutoRows: `${cellSize}px`,
-              gridAutoFlow: 'dense',
               gap: `${BENTO_GAP_PX}px`,
             }}
             className="pb-2"
@@ -1054,8 +1231,8 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   onPointerUp={handleCardPointerUp}
                   onPointerCancel={handleCardPointerUp}
                   style={{
-                    gridColumn: `span ${tile.colSpan} / span ${tile.colSpan}`,
-                    gridRow: `span ${tile.rowSpan} / span ${tile.rowSpan}`,
+                    gridColumn: `${tile.col + 1} / span ${tile.colSpan}`,
+                    gridRow: `${tile.row + 1} / span ${tile.rowSpan}`,
                     transform: isDraggingThis
                       ? `translate3d(${dragDelta.x}px, ${dragDelta.y}px, 0)`
                       : undefined,
@@ -1188,6 +1365,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
           </a>
         )}
+        </div>
       </main>
 
       {/* Permanently Sticky Pinned 5-Slot Bottom Navigation Bar */}

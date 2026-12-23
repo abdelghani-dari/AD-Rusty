@@ -4,6 +4,7 @@ import { useRustySession } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider } from './hooks/useAppPreferences';
 import { RemoteFilesProvider } from './hooks/useRemoteFiles';
+import { useBackHandler } from './hooks/useBackStack';
 import type { WorkspaceTabId } from './types/rusty';
 import { ALL_TAB_LABELS, HoverSidebar } from './components/HoverSidebar';
 import { TabQrPopover } from './components/TabQrPopover';
@@ -222,6 +223,11 @@ const DesktopWorkspace: React.FC<{
 
   const session = useRustySession('pc');
   const pwa = usePWAInstall();
+
+  // Desktop Escape key cleanly dismisses active popovers/sheets/banners in LIFO order
+  useBackHandler(pipRequestBanner && activeTab !== 'pip', () => setPipRequestBanner(false));
+  useBackHandler(toolSheetOpen, () => setToolSheetOpen(false));
+  useBackHandler(qrOpen, () => setQrOpen(false));
 
   const setActiveTab = (tab: WorkspaceTabId) => {
     const safeTab = tab === 'touchpad' || tab === 'processes' ? 'connect' : tab;

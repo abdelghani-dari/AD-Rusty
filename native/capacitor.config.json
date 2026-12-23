@@ -6,6 +6,13 @@
     "androidScheme": "https"
   },
   "android": {
-    "backgroundColor": "#09090B"
+    "backgroundColor": "#08080C"
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": true,
+      "style": "DARK",
+      "backgroundColor": "#00000000"
+    }
   }
 }

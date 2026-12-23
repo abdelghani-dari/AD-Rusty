@@ -84,9 +84,17 @@ jobs:
         run: |
           rm -f package-lock.json
           cp native/capacitor.config.json capacitor.config.json
-          npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-          rm -rf android
+          npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/status-bar@7
+          npm install -D --no-package-lock --legacy-peer-deps --no-audit --no-fund @capacitor/assets@3
+          rm -rf android assets
+          mkdir -p assets
+          cp native/assets/icon-only.png assets/icon-only.png
+          cp native/assets/icon-foreground.png assets/icon-foreground.png
+          cp native/assets/icon-background.png assets/icon-background.png
+          cp native/assets/splash.png assets/splash.png
+          cp native/assets/splash-dark.png assets/splash-dark.png
           npx cap add android
+          npx capacitor-assets generate --android --iconBackgroundColor '#0B0B0D' --iconBackgroundColorDark '#0B0B0D' --splashBackgroundColor '#0B0B0D' --splashBackgroundColorDark '#0B0B0D'
           npx cap sync android
           chmod +x android/gradlew
           (cd android && ./gradlew assembleDebug --no-daemon)

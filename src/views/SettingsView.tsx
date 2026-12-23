@@ -150,6 +150,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAnimateTransitions,
     centerNavAction,
     setCenterNavAction,
+    statusBarSpace,
+    setStatusBarSpace,
     resetHomeLayout,
   } = useAppPreferences();
 
@@ -412,6 +414,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {isMobile && (
           <>
+            {/* Top Status Bar Safe-Area Space (default ON; turn off for full screen) */}
+            <div className="pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-[var(--text-primary)]">
+                  Top Status Bar Space
+                </p>
+                <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                  Reserve theme-colored space at top for notifications &amp; battery (off for full screen)
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={statusBarSpace}
+                onChange={setStatusBarSpace}
+                label="Toggle top status bar space"
+              />
+            </div>
+
             {/* Customizable Center Bottom-Bar Shortcut when paired */}
             <div className="space-y-2.5 pt-3 border-t border-[var(--border-hairline)]">
               <div className="min-w-0">

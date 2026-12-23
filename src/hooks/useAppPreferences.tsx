@@ -26,11 +26,16 @@ export const CENTER_NAV_OPTIONS: { id: CenterNavAction; label: string }[] = [
   { id: 'lock', label: 'Lock' },
 ];
 
+export const BENTO_COLS = 12;
+
 /**
- * 12-column square-cell Bento tile dimensions (colSpan: 4..12, rowSpan: 3..9).
+ * Explicit 12-column 2D square-cell Bento tile coordinates:
+ * col: 0..11, row: 0..N, colSpan: 4..12, rowSpan: 2..9.
  */
 export interface BentoTileConfig {
   id: ToolCardId;
+  col: number;
+  row: number;
   colSpan: number;
   rowSpan: number;
 }
@@ -269,22 +274,21 @@ export const BUBBLE_SHAPES: BubbleShapeMeta[] = [
 ];
 
 /**
- * 12-column square-cell default layout:
- * Every row height == 1 column width (perfect invisible square grid!).
- * 6 cols = half width, 12 cols = full width, 3 rows = compact card, 6 rows = tall card.
+ * Default 12-column explicit 2D coordinate Bento layout.
+ * Every row height == 1 column width (invisible square grid!).
  */
 export const DEFAULT_BENTO_LAYOUT: BentoTileConfig[] = [
-  { id: 'drop', colSpan: 6, rowSpan: 6 },
-  { id: 'mirror', colSpan: 6, rowSpan: 3 },
-  { id: 'clipboard', colSpan: 6, rowSpan: 3 },
-  { id: 'touchpad', colSpan: 12, rowSpan: 3 },
-  { id: 'audio', colSpan: 6, rowSpan: 3 },
-  { id: 'gallery', colSpan: 6, rowSpan: 6 },
-  { id: 'apps', colSpan: 6, rowSpan: 3 },
-  { id: 'processes', colSpan: 6, rowSpan: 3 },
-  { id: 'pip', colSpan: 6, rowSpan: 3 },
-  { id: 'lock', colSpan: 6, rowSpan: 3 },
-  { id: 'settings', colSpan: 6, rowSpan: 3 },
+  { id: 'drop', col: 0, row: 0, colSpan: 6, rowSpan: 6 },
+  { id: 'mirror', col: 6, row: 0, colSpan: 6, rowSpan: 3 },
+  { id: 'clipboard', col: 6, row: 3, colSpan: 6, rowSpan: 3 },
+  { id: 'touchpad', col: 0, row: 6, colSpan: 12, rowSpan: 3 },
+  { id: 'audio', col: 0, row: 9, colSpan: 6, rowSpan: 3 },
+  { id: 'gallery', col: 6, row: 9, colSpan: 6, rowSpan: 6 },
+  { id: 'apps', col: 0, row: 12, colSpan: 6, rowSpan: 3 },
+  { id: 'processes', col: 0, row: 15, colSpan: 6, rowSpan: 3 },
+  { id: 'pip', col: 6, row: 15, colSpan: 6, rowSpan: 3 },
+  { id: 'lock', col: 0, row: 18, colSpan: 6, rowSpan: 3 },
+  { id: 'settings', col: 6, row: 18, colSpan: 6, rowSpan: 3 },
 ];
 
 const PREFS_STORAGE_KEY = 'ad_rusty_app_prefs_v3';
@@ -296,6 +300,7 @@ interface StoredPrefs {
   bubbleShape: ChatBubbleShapeId;
   animateCards: boolean;
   animateTransitions: boolean;
+  statusBarSpace: boolean;
   homeViewMode: HomeViewMode;
   centerNavAction: CenterNavAction;
   bentoLayout: BentoTileConfig[];
@@ -309,6 +314,101 @@ const VALID_TOOL_IDS = new Set<ToolCardId>(DEFAULT_BENTO_LAYOUT.map((t) => t.id)
 
 function clampSpan(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+function rectsOverlap(a: BentoTileConfig, b: BentoTileConfig): boolean {
+  return (
+    a.col < b.col + b.colSpan &&
+    a.col + a.colSpan > b.col &&
+    a.row < b.row + b.rowSpan &&
+    a.row + a.rowSpan > b.row
+  );
+}
+
+/**
+ * Packs a sequence of tiles without coordinates into clean non-overlapping 12-col 2D slots
+ * (used when migrating older saved layouts).
+ */
+function packSequentialTiles(
+  items: { id: ToolCardId; colSpan: number; rowSpan: number }[]
+): BentoTileConfig[] {
+  const placed: BentoTileConfig[] = [];
+  for (const item of items) {
+    const colSpan = clampSpan(item.colSpan, 4, BENTO_COLS);
+    const rowSpan = clampSpan(item.rowSpan, 2, 9);
+    let found: BentoTileConfig | null = null;
+    for (let row = 0; row < 200 && !found; row++) {
+      for (let col = 0; col <= BENTO_COLS - colSpan; col++) {
+        const candidate: BentoTileConfig = { id: item.id, col, row, colSpan, rowSpan };
+        if (!placed.some((p) => rectsOverlap(candidate, p))) {
+          found = candidate;
+          break;
+        }
+      }
+    }
+    placed.push(found || { id: item.id, col: 0, row: placed.length * 3, colSpan, rowSpan });
+  }
+  return placed;
+}
+
+/**
+ * True Apple iOS / Android OneUI 2D Widget Collision & Gravity Solver:
+ * - The `pinnedId` tile stays 100% LOCKED at its requested (col, row, colSpan, rowSpan) —
+ *   it is NEVER kicked to another row while the user is resizing or dragging it!
+ * - Any overlapping neighbor is pushed cleanly downward to the next non-colliding row.
+ * - Gentle vertical compaction closes empty vertical holes for non-pinned tiles.
+ */
+export function resolveWidgetLayout(
+  inputTiles: BentoTileConfig[],
+  pinnedId?: ToolCardId
+): BentoTileConfig[] {
+  const tiles = inputTiles.map((t) => {
+    const colSpan = clampSpan(t.colSpan, 4, BENTO_COLS);
+    const rowSpan = clampSpan(t.rowSpan, 2, 9);
+    const col = clampSpan(t.col, 0, BENTO_COLS - colSpan);
+    const row = Math.max(0, Math.round(t.row));
+    return { ...t, col, row, colSpan, rowSpan };
+  });
+
+  // Sort processing order: pinned tile first, then top-to-bottom, left-to-right
+  const pinned = pinnedId ? tiles.find((t) => t.id === pinnedId) : undefined;
+  const others = tiles
+    .filter((t) => t.id !== pinnedId)
+    .sort((a, b) => a.row - b.row || a.col - b.col);
+
+  const resolved: BentoTileConfig[] = [];
+  if (pinned) {
+    resolved.push({ ...pinned });
+  }
+
+  for (const raw of others) {
+    const cur = { ...raw };
+    // Push down until it no longer collides with any already-resolved tile (including pinned)
+    let guard = 0;
+    while (guard++ < 200) {
+      const blocker = resolved.find((r) => rectsOverlap(cur, r));
+      if (!blocker) break;
+      cur.row = blocker.row + blocker.rowSpan;
+    }
+    resolved.push(cur);
+  }
+
+  // Gentle vertical gravity compaction for non-pinned tiles so shrinking/moving leaves no ugly gaps
+  const compactOrder = resolved
+    .filter((t) => t.id !== pinnedId)
+    .sort((a, b) => a.row - b.row || a.col - b.col);
+
+  for (const tile of compactOrder) {
+    while (tile.row > 0) {
+      const test = { ...tile, row: tile.row - 1 };
+      const collides = resolved.some((other) => other.id !== tile.id && rectsOverlap(test, other));
+      if (collides) break;
+      tile.row -= 1;
+    }
+  }
+
+  // Return sorted visually (top-to-bottom, left-to-right) so Grid & List views mirror Bento order
+  return resolved.sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
 function readStoredPrefs(): StoredPrefs {
@@ -343,23 +443,48 @@ function readStoredPrefs(): StoredPrefs {
         : 'home';
 
       let bentoLayout = DEFAULT_BENTO_LAYOUT;
-      if (Array.isArray(parsed.bentoLayout)) {
+      if (Array.isArray(parsed.bentoLayout) && parsed.bentoLayout.length > 0) {
+        const hasExplicitCoords = parsed.bentoLayout.every(
+          (item) => item && typeof item.col === 'number' && typeof item.row === 'number'
+        );
         const seen = new Set<ToolCardId>();
-        const cleaned: BentoTileConfig[] = [];
-        for (const item of parsed.bentoLayout) {
-          if (item && VALID_TOOL_IDS.has(item.id) && !seen.has(item.id)) {
-            seen.add(item.id);
-            cleaned.push({
-              id: item.id,
-              colSpan: clampSpan(Number(item.colSpan) || 6, 4, 12),
-              rowSpan: clampSpan(Number(item.rowSpan) || 3, 2, 9),
-            });
+        if (hasExplicitCoords) {
+          const cleaned: BentoTileConfig[] = [];
+          for (const item of parsed.bentoLayout) {
+            if (item && VALID_TOOL_IDS.has(item.id) && !seen.has(item.id)) {
+              seen.add(item.id);
+              const colSpan = clampSpan(Number(item.colSpan) || 6, 4, BENTO_COLS);
+              cleaned.push({
+                id: item.id,
+                col: clampSpan(Number(item.col) || 0, 0, BENTO_COLS - colSpan),
+                row: Math.max(0, Math.round(Number(item.row) || 0)),
+                colSpan,
+                rowSpan: clampSpan(Number(item.rowSpan) || 3, 2, 9),
+              });
+            }
           }
+          for (const def of DEFAULT_BENTO_LAYOUT) {
+            if (!seen.has(def.id)) cleaned.push(def);
+          }
+          bentoLayout = resolveWidgetLayout(cleaned);
+        } else {
+          // Seamless migration from older span-only layout
+          const seq: { id: ToolCardId; colSpan: number; rowSpan: number }[] = [];
+          for (const item of parsed.bentoLayout) {
+            if (item && VALID_TOOL_IDS.has(item.id) && !seen.has(item.id)) {
+              seen.add(item.id);
+              seq.push({
+                id: item.id,
+                colSpan: clampSpan(Number(item.colSpan) || 6, 4, BENTO_COLS),
+                rowSpan: clampSpan(Number(item.rowSpan) || 3, 2, 9),
+              });
+            }
+          }
+          for (const def of DEFAULT_BENTO_LAYOUT) {
+            if (!seen.has(def.id)) seq.push({ id: def.id, colSpan: def.colSpan, rowSpan: def.rowSpan });
+          }
+          bentoLayout = packSequentialTiles(seq);
         }
-        for (const def of DEFAULT_BENTO_LAYOUT) {
-          if (!seen.has(def.id)) cleaned.push(def);
-        }
-        bentoLayout = cleaned;
       }
 
       return {
@@ -369,6 +494,8 @@ function readStoredPrefs(): StoredPrefs {
         animateCards: typeof parsed.animateCards === 'boolean' ? parsed.animateCards : true,
         animateTransitions:
           typeof parsed.animateTransitions === 'boolean' ? parsed.animateTransitions : true,
+        statusBarSpace:
+          typeof parsed.statusBarSpace === 'boolean' ? parsed.statusBarSpace : true,
         homeViewMode,
         centerNavAction,
         bentoLayout,
@@ -383,10 +510,19 @@ function readStoredPrefs(): StoredPrefs {
     bubbleShape: 'tail',
     animateCards: true,
     animateTransitions: true,
+    statusBarSpace: true,
     homeViewMode: 'bento',
     centerNavAction: 'home',
     bentoLayout: DEFAULT_BENTO_LAYOUT,
   };
+}
+
+interface CapacitorStatusBarPlugin {
+  setOverlaysWebView?: (opts: { overlay: boolean }) => Promise<void>;
+  setBackgroundColor?: (opts: { color: string }) => Promise<void>;
+  setStyle?: (opts: { style: 'DARK' | 'LIGHT' | 'DEFAULT' }) => Promise<void>;
+  show?: () => Promise<void>;
+  hide?: () => Promise<void>;
 }
 
 interface AppPreferencesContextValue extends StoredPrefs {
@@ -398,10 +534,19 @@ interface AppPreferencesContextValue extends StoredPrefs {
   setBubbleShape: (shape: ChatBubbleShapeId) => void;
   setAnimateCards: (enabled: boolean) => void;
   setAnimateTransitions: (enabled: boolean) => void;
+  setStatusBarSpace: (enabled: boolean) => void;
   setHomeViewMode: (mode: HomeViewMode) => void;
   setCenterNavAction: (action: CenterNavAction) => void;
   reorderBentoCards: (fromId: ToolCardId, toId: ToolCardId) => void;
+  moveBentoTileTo: (id: ToolCardId, targetCol: number, targetRow: number) => void;
   resizeBentoCard: (id: ToolCardId, colSpan: number, rowSpan: number) => void;
+  resizeBentoTile: (
+    id: ToolCardId,
+    col: number,
+    row: number,
+    colSpan: number,
+    rowSpan: number
+  ) => void;
   resetHomeLayout: () => void;
 }
 
@@ -420,12 +565,54 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
     root.dataset.theme = prefs.appTheme;
     root.dataset.animateCards = prefs.animateCards ? 'on' : 'off';
     root.dataset.animateTransitions = prefs.animateTransitions ? 'on' : 'off';
-    if (prefs.appTheme === 'light') {
+    root.dataset.statusBarSpace = prefs.statusBarSpace ? 'on' : 'off';
+
+    const themeMeta = APP_THEMES.find((t) => t.id === prefs.appTheme) || APP_THEMES[0];
+    const isLight = prefs.appTheme === 'light';
+
+    if (isLight) {
       root.classList.remove('dark');
       root.classList.add('light');
     } else {
       root.classList.add('dark');
       root.classList.remove('light');
+    }
+
+    // Keep browser & Android system theme-color bar synced with active AD Rusty theme
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', themeMeta.previewBg);
+    }
+
+    // Mark native Capacitor APK on root element for uniform Android 10-16 status-bar spacer sizing
+    const cap = (
+      window as Window & {
+        Capacitor?: {
+          isNativePlatform?: () => boolean;
+          Plugins?: { StatusBar?: CapacitorStatusBarPlugin };
+        };
+      }
+    ).Capacitor;
+    const isNative = Boolean(
+      cap && (typeof cap.isNativePlatform === 'function' ? cap.isNativePlatform() : true)
+    );
+    root.dataset.nativeApk = isNative ? 'true' : 'false';
+
+    // Sync native Android Capacitor StatusBar plugin when running inside APK
+    const statusBar = cap?.Plugins?.StatusBar;
+    if (statusBar) {
+      try {
+        void statusBar.setOverlaysWebView?.({ overlay: true });
+        void statusBar.setBackgroundColor?.({ color: '#00000000' });
+        void statusBar.setStyle?.({ style: isLight ? 'LIGHT' : 'DARK' });
+        if (prefs.statusBarSpace) {
+          void statusBar.show?.();
+        } else {
+          void statusBar.hide?.();
+        }
+      } catch {
+        // Ignore if native StatusBar unavailable
+      }
     }
   }, [prefs]);
 
@@ -449,6 +636,10 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
     setPrefs((prev) => ({ ...prev, animateTransitions }));
   }, []);
 
+  const setStatusBarSpace = useCallback((statusBarSpace: boolean) => {
+    setPrefs((prev) => ({ ...prev, statusBarSpace }));
+  }, []);
+
   const setHomeViewMode = useCallback((homeViewMode: HomeViewMode) => {
     setPrefs((prev) => ({ ...prev, homeViewMode }));
   }, []);
@@ -460,25 +651,74 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
   const reorderBentoCards = useCallback((fromId: ToolCardId, toId: ToolCardId) => {
     if (fromId === toId) return;
     setPrefs((prev) => {
-      const next = [...prev.bentoLayout];
-      const fromIdx = next.findIndex((item) => item.id === fromId);
-      const toIdx = next.findIndex((item) => item.id === toId);
-      if (fromIdx === -1 || toIdx === -1) return prev;
-      const [moved] = next.splice(fromIdx, 1);
-      next.splice(toIdx, 0, moved);
-      return { ...prev, bentoLayout: next };
+      const fromTile = prev.bentoLayout.find((t) => t.id === fromId);
+      const toTile = prev.bentoLayout.find((t) => t.id === toId);
+      if (!fromTile || !toTile) return prev;
+      const targetCol = clampSpan(toTile.col, 0, BENTO_COLS - fromTile.colSpan);
+      const targetRow = toTile.row;
+      const updated = prev.bentoLayout.map((item) =>
+        item.id === fromId ? { ...item, col: targetCol, row: targetRow } : item
+      );
+      return { ...prev, bentoLayout: resolveWidgetLayout(updated, fromId) };
     });
   }, []);
 
+  const moveBentoTileTo = useCallback((id: ToolCardId, targetCol: number, targetRow: number) => {
+    setPrefs((prev) => {
+      const tile = prev.bentoLayout.find((t) => t.id === id);
+      if (!tile) return prev;
+      const safeCol = clampSpan(targetCol, 0, BENTO_COLS - tile.colSpan);
+      const safeRow = Math.max(0, Math.round(targetRow));
+      if (tile.col === safeCol && tile.row === safeRow) return prev;
+      const updated = prev.bentoLayout.map((item) =>
+        item.id === id ? { ...item, col: safeCol, row: safeRow } : item
+      );
+      return { ...prev, bentoLayout: resolveWidgetLayout(updated, id) };
+    });
+  }, []);
+
+  const resizeBentoTile = useCallback(
+    (id: ToolCardId, col: number, row: number, colSpan: number, rowSpan: number) => {
+      const safeColSpan = clampSpan(colSpan, 4, BENTO_COLS);
+      const safeRowSpan = clampSpan(rowSpan, 2, 9);
+      const safeCol = clampSpan(col, 0, BENTO_COLS - safeColSpan);
+      const safeRow = Math.max(0, Math.round(row));
+      setPrefs((prev) => {
+        const current = prev.bentoLayout.find((t) => t.id === id);
+        if (
+          current &&
+          current.col === safeCol &&
+          current.row === safeRow &&
+          current.colSpan === safeColSpan &&
+          current.rowSpan === safeRowSpan
+        ) {
+          return prev;
+        }
+        const updated = prev.bentoLayout.map((item) =>
+          item.id === id
+            ? { ...item, col: safeCol, row: safeRow, colSpan: safeColSpan, rowSpan: safeRowSpan }
+            : item
+        );
+        return { ...prev, bentoLayout: resolveWidgetLayout(updated, id) };
+      });
+    },
+    []
+  );
+
   const resizeBentoCard = useCallback((id: ToolCardId, colSpan: number, rowSpan: number) => {
-    const safeCol = clampSpan(colSpan, 4, 12);
-    const safeRow = clampSpan(rowSpan, 2, 9);
-    setPrefs((prev) => ({
-      ...prev,
-      bentoLayout: prev.bentoLayout.map((item) =>
-        item.id === id ? { ...item, colSpan: safeCol, rowSpan: safeRow } : item
-      ),
-    }));
+    setPrefs((prev) => {
+      const current = prev.bentoLayout.find((t) => t.id === id);
+      if (!current) return prev;
+      const safeColSpan = clampSpan(colSpan, 4, BENTO_COLS);
+      const safeRowSpan = clampSpan(rowSpan, 2, 9);
+      const safeCol = clampSpan(current.col, 0, BENTO_COLS - safeColSpan);
+      const updated = prev.bentoLayout.map((item) =>
+        item.id === id
+          ? { ...item, col: safeCol, colSpan: safeColSpan, rowSpan: safeRowSpan }
+          : item
+      );
+      return { ...prev, bentoLayout: resolveWidgetLayout(updated, id) };
+    });
   }, []);
 
   const resetHomeLayout = useCallback(() => {
@@ -512,10 +752,13 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setBubbleShape,
       setAnimateCards,
       setAnimateTransitions,
+      setStatusBarSpace,
       setHomeViewMode,
       setCenterNavAction,
       reorderBentoCards,
+      moveBentoTileTo,
       resizeBentoCard,
+      resizeBentoTile,
       resetHomeLayout,
     }),
     [
@@ -528,10 +771,13 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setBubbleShape,
       setAnimateCards,
       setAnimateTransitions,
+      setStatusBarSpace,
       setHomeViewMode,
       setCenterNavAction,
       reorderBentoCards,
+      moveBentoTileTo,
       resizeBentoCard,
+      resizeBentoTile,
       resetHomeLayout,
     ]
   );
