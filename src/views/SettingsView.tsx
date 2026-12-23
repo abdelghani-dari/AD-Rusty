@@ -147,8 +147,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAnimateTransitions,
     snowMode,
     setSnowMode,
-    showCardDescriptions,
-    setShowCardDescriptions,
+    hideCardDescriptions,
+    setHideCardDescriptions,
     centerNavAction,
     setCenterNavAction,
     statusBarSpace,
@@ -346,20 +346,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
-          <span className="text-[12.5px] text-[var(--text-primary)]">Show Card Descriptions</span>
+          <span className="text-[12.5px] text-[var(--text-primary)]">Hide Card Descriptions</span>
           <ToggleSwitch
-            checked={showCardDescriptions}
-            onChange={setShowCardDescriptions}
-            label="Toggle descriptions under home card titles"
+            checked={hideCardDescriptions}
+            onChange={setHideCardDescriptions}
+            label="Hide descriptions under home card titles"
           />
         </div>
 
         <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
-          <span className="text-[12.5px] text-[var(--text-primary)]">Card Snow Effect</span>
+          <span className="text-[12.5px] text-[var(--text-primary)]">Realistic Snow Mode</span>
           <ToggleSwitch
             checked={snowMode}
             onChange={setSnowMode}
-            label="Toggle snow accumulation on home cards"
+            label="Toggle realistic falling and accumulating snow"
           />
         </div>
 

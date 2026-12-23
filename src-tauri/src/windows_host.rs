@@ -670,16 +670,40 @@ $procs | ConvertTo-Json -Compress
                  }}\n\
                  Get-Process -Name 'ad-rusty' -ErrorAction SilentlyContinue | Stop-Process -Force\n\
                  Start-Sleep -Milliseconds 900\n\
-                 $installer = '{installer}'\n\\
+                 $uninstPaths = @(\n\
+                   (Join-Path $env:LOCALAPPDATA 'AD Rusty\\uninstall.exe'),\n\
+                   (Join-Path $env:LOCALAPPDATA 'Programs\\AD Rusty\\uninstall.exe')\n\
+                 )\n\
+                 try {{\n\
+                   Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | ForEach-Object {{\n\
+                     if ($_.DisplayName -like '*AD Rusty*' -and $_.UninstallString) {{\n\
+                       $u = ($_.UninstallString -replace '\"','').Trim()\n\
+                       if (Test-Path $u) {{ $uninstPaths += $u }}\n\
+                     }}\n\
+                   }}\n\
+                 }} catch {{}}\n\
+                 foreach ($u in ($uninstPaths | Select-Object -Unique)) {{\n\
+                   if (Test-Path $u) {{\n\
+                     Start-Process -FilePath $u -ArgumentList '/S' -Wait\n\
+                     Start-Sleep -Milliseconds 500\n\
+                     break\n\
+                   }}\n\
+                 }}\n\
+                 $installer = '{installer}'\n\
                  $appExe = '{app_exe}'\n\
                  Start-Process -FilePath $installer -ArgumentList '/S' -Wait\n\
-                 Start-Sleep -Milliseconds 400\n\
+                 Start-Sleep -Milliseconds 600\n\
                  try {{ Start-Process 'ie4uinit.exe' -ArgumentList '-show' -WindowStyle Hidden }} catch {{}}\n\
-                 $installedExe = Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'\n\
-                 if (Test-Path $installedExe) {{\n\
-                   Start-Process -FilePath $installedExe\n\
-                 }} elseif ($appExe -and (Test-Path $appExe)) {{\n\
-                   Start-Process -FilePath $appExe\n\
+                 $launchCandidates = @(\n\
+                   (Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'),\n\
+                   (Join-Path $env:LOCALAPPDATA 'Programs\\AD Rusty\\ad-rusty.exe'),\n\
+                   $appExe\n\
+                 )\n\
+                 foreach ($cand in $launchCandidates) {{\n\
+                   if ($cand -and (Test-Path $cand)) {{\n\
+                     Start-Process -FilePath $cand\n\
+                     break\n\
+                   }}\n\
                  }}\n\
                  Remove-Item -Force $installer -ErrorAction SilentlyContinue\n\
                  Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n",

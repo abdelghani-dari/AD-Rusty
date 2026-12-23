@@ -302,7 +302,7 @@ interface StoredPrefs {
   animateCards: boolean;
   animateTransitions: boolean;
   snowMode: boolean;
-  showCardDescriptions: boolean;
+  hideCardDescriptions: boolean;
   statusBarSpace: boolean;
   homeViewMode: HomeViewMode;
   centerNavAction: CenterNavAction;
@@ -554,9 +554,9 @@ function readStoredPrefs(): StoredPrefs {
         animateCards: typeof parsed.animateCards === 'boolean' ? parsed.animateCards : true,
         animateTransitions:
           typeof parsed.animateTransitions === 'boolean' ? parsed.animateTransitions : true,
-        snowMode: typeof parsed.snowMode === 'boolean' ? parsed.snowMode : true,
-        showCardDescriptions:
-          typeof parsed.showCardDescriptions === 'boolean' ? parsed.showCardDescriptions : false,
+        snowMode: typeof parsed.snowMode === 'boolean' ? parsed.snowMode : false,
+        hideCardDescriptions:
+          typeof parsed.hideCardDescriptions === 'boolean' ? parsed.hideCardDescriptions : false,
         statusBarSpace:
           typeof parsed.statusBarSpace === 'boolean' ? parsed.statusBarSpace : true,
         homeViewMode,
@@ -573,8 +573,8 @@ function readStoredPrefs(): StoredPrefs {
     bubbleShape: 'tail',
     animateCards: true,
     animateTransitions: true,
-    snowMode: true,
-    showCardDescriptions: false,
+    snowMode: false,
+    hideCardDescriptions: false,
     statusBarSpace: true,
     homeViewMode: 'bento',
     centerNavAction: 'home',
@@ -600,7 +600,7 @@ interface AppPreferencesContextValue extends StoredPrefs {
   setAnimateCards: (enabled: boolean) => void;
   setAnimateTransitions: (enabled: boolean) => void;
   setSnowMode: (enabled: boolean) => void;
-  setShowCardDescriptions: (enabled: boolean) => void;
+  setHideCardDescriptions: (enabled: boolean) => void;
   setStatusBarSpace: (enabled: boolean) => void;
   setHomeViewMode: (mode: HomeViewMode) => void;
   setCenterNavAction: (action: CenterNavAction) => void;
@@ -709,8 +709,8 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
     setPrefs((prev) => ({ ...prev, snowMode }));
   }, []);
 
-  const setShowCardDescriptions = useCallback((showCardDescriptions: boolean) => {
-    setPrefs((prev) => ({ ...prev, showCardDescriptions }));
+  const setHideCardDescriptions = useCallback((hideCardDescriptions: boolean) => {
+    setPrefs((prev) => ({ ...prev, hideCardDescriptions }));
   }, []);
 
   const setStatusBarSpace = useCallback((statusBarSpace: boolean) => {
@@ -838,7 +838,7 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setAnimateCards,
       setAnimateTransitions,
       setSnowMode,
-      setShowCardDescriptions,
+      setHideCardDescriptions,
       setStatusBarSpace,
       setHomeViewMode,
       setCenterNavAction,
@@ -860,7 +860,7 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setAnimateCards,
       setAnimateTransitions,
       setSnowMode,
-      setShowCardDescriptions,
+      setHideCardDescriptions,
       setStatusBarSpace,
       setHomeViewMode,
       setCenterNavAction,

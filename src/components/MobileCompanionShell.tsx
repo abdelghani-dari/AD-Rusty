@@ -48,6 +48,7 @@ import type { ChatMessage, ClipboardEntry, RoomPeer, WorkspaceTabId } from '../t
 const EMPTY_MESSAGES: ChatMessage[] = [];
 const EMPTY_CLIP_ENTRIES: ClipboardEntry[] = [];
 import { BrandLogo } from './BrandLogo';
+import { RealisticSnowOverlay } from './RealisticSnowOverlay';
 import { RustButton } from './RustButton';
 import { ActionSheet, SheetOptionRow } from './ActionSheet';
 import { MobileQrScanner } from './MobileQrScanner';
@@ -840,6 +841,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     compactBentoLayout,
     resetHomeLayout,
     centerNavAction,
+    snowMode,
   } = useAppPreferences();
 
   const [layoutSheetOpen, setLayoutSheetOpen] = useState(false);
@@ -1844,6 +1846,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       {/* Permanently Sticky Pinned 5-Slot Bottom Navigation Bar */}
       <nav
         aria-label="Mobile Navigation"
+        data-snow-surface="bar"
         className="relative z-30 shrink-0 h-[64px] pb-[env(safe-area-inset-bottom)] app-header border-t grid grid-cols-5 items-center px-1.5"
       >
         <button
@@ -1886,6 +1889,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     }
                   }}
                   aria-label={centerSpec.label}
+                  data-snow-surface="circle"
                   className="-mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
                 >
                   <CenterIcon className="w-5 h-5 text-white" strokeWidth={2} />
@@ -1897,6 +1901,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               type="button"
               onClick={onOpenScanner}
               aria-label="Scan PC QR Code"
+              data-snow-surface="circle"
               className="-mt-6 w-[52px] h-[52px] rounded-full btn-center-matte ring-4 ring-[var(--bg-canvas)] flex items-center justify-center active:scale-95 transition-transform"
             >
               <QrCode className="w-5 h-5 text-white" strokeWidth={2} />
@@ -1930,6 +1935,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       </nav>
 
       {/* Unified 3-Dot Menu Bottom Sheet: Layout + Theme + Connection Info */}
+      <RealisticSnowOverlay enabled={snowMode} />
       <ActionSheet
         open={layoutSheetOpen}
         onClose={() => setLayoutSheetOpen(false)}

@@ -234,9 +234,9 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
   const spec = TOOL_CARD_SPECS[toolId];
   const Icon = spec.icon;
   const [imgFailed, setImgFailed] = useState(false);
-  const { snowMode, showCardDescriptions } = useAppPreferences();
+  const { hideCardDescriptions } = useAppPreferences();
   const showArtwork = Boolean(spec.artwork && !imgFailed);
-  const snowCap = snowMode ? <div aria-hidden="true" className="card-snow-cap" /> : null;
+  const showDesc = !hideCardDescriptions;
 
   const editOuterClass = editMode
     ? isDragging
@@ -352,13 +352,12 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
             <p className="font-display text-[15px] font-semibold text-white tracking-tight leading-snug truncate">
               {spec.label}
             </p>
-            {showCardDescriptions && (
+            {showDesc && (
               <p className="text-[11px] text-white/65 leading-tight mt-0.5 truncate">
                 {spec.subtitle}
               </p>
             )}
           </div>
-          {snowCap}
         </div>
       );
     }
@@ -400,13 +399,12 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
               <p className="font-display text-[14.5px] font-semibold text-white tracking-tight leading-snug truncate">
                 {spec.label}
               </p>
-            {showCardDescriptions && (
+            {showDesc && (
               <p className="text-[11px] text-white/62 leading-tight mt-0.5 truncate">
                 {spec.subtitle}
               </p>
             )}
           </div>
-          {snowCap}
           </div>
         </div>
       );
@@ -451,13 +449,12 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
             <p className="font-display text-[14px] font-semibold text-white tracking-tight leading-snug truncate">
               {spec.label}
             </p>
-            {showCardDescriptions && (
+            {showDesc && (
               <p className="text-[11px] text-white/60 leading-tight mt-0.5 truncate">
                 {spec.subtitle}
               </p>
             )}
           </div>
-          {snowCap}
         </div>
       );
     }
@@ -501,13 +498,12 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
             <p className="font-display text-[13.5px] font-semibold text-white tracking-tight leading-snug truncate">
               {spec.label}
             </p>
-            {showCardDescriptions && (
+            {showDesc && (
               <p className="text-[10.5px] text-white/60 leading-tight mt-0.5 truncate">
                 {spec.subtitle}
               </p>
             )}
           </div>
-          {snowCap}
         </div>
       );
     }
@@ -551,13 +547,12 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
           <p className="font-display text-[13.5px] font-semibold text-white tracking-tight leading-snug truncate">
             {spec.label}
           </p>
-          {showCardDescriptions && (
+          {showDesc && (
             <p className="text-[10px] text-white/60 leading-tight mt-0.5 truncate">
               {spec.subtitle}
             </p>
           )}
         </div>
-        {snowCap}
       </div>
     );
   })();

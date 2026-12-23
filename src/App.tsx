@@ -21,6 +21,7 @@ import { LandingPage } from './components/LandingPage';
 import { LaunchOnboarding } from './components/LaunchOnboarding';
 import { FloatingUpdateBadge } from './components/FloatingUpdateBadge';
 import { AmbientGlowBackdrop } from './components/GlassToolCard';
+import { RealisticSnowOverlay } from './components/RealisticSnowOverlay';
 import { DesktopRemoteCursor } from './components/DesktopRemoteCursor';
 import { ConnectHubView } from './views/ConnectHubView';
 import { DropChatView } from './views/DropChatView';
@@ -373,6 +374,7 @@ const DesktopWorkspaceInner: React.FC<{
   const remoteFiles = useRemoteFiles();
   const mirror = useMirrorStream();
   const updater = useSharedUpdater('pc');
+  const { snowMode } = useAppPreferences();
 
   // Desktop Escape key cleanly dismisses active popovers/sheets/banners in LIFO order
   useBackHandler(Boolean(windowStreamReq), () => setWindowStreamReq(null));
@@ -481,6 +483,7 @@ const DesktopWorkspaceInner: React.FC<{
   return (
     <div className="relative h-screen overflow-hidden app-canvas flex p-3.5 gap-3.5 select-none">
       <AmbientGlowBackdrop />
+      <RealisticSnowOverlay enabled={snowMode} />
       <DesktopRemoteCursor session={session} />
 
       {/* Relative Dark Sidebar — smoothly expands & shrinks adjacent workspace box */}
