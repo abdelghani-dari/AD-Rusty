@@ -13,13 +13,13 @@ import {
   Smartphone,
   Wifi,
   WifiOff,
-  X,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { NetworkDeviceControl } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner } from '../components/CustomIcons';
 import { ActionSheet } from '../components/ActionSheet';
+import { ViewportModal } from '../components/ViewportModal';
 import { VerticalControlPill } from '../components/VerticalControlPill';
 import { useBackHandler } from '../hooks/useBackStack';
 
@@ -208,6 +208,17 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   const [draftSpeedPct, setDraftSpeedPct] = useState(100);
   const [draftTrusted, setDraftTrusted] = useState(false);
   const [networkInfoOpen, setNetworkInfoOpen] = useState(false);
+  const [engineInstallState, setEngineInstallState] = useState<{
+    status: 'idle' | 'installing' | 'ready' | 'error';
+    message: string;
+  }>({ status: 'idle', message: '' });
+  const enginePollRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (enginePollRef.current) window.clearInterval(enginePollRef.current);
+    };
+  }, []);
 
   const deviceControls = useMemo<Record<string, NetworkDeviceControl>>(() => {
     return { ...localControls, ...(session.state?.networkControls || {}) };
@@ -266,12 +277,14 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
 
   const [speedPhase, setSpeedPhase] = useState<SpeedPhase>('idle');
   const [liveMbps, setLiveMbps] = useState(0);
+  const [gaugeDirection, setGaugeDirection] = useState<'down' | 'up'>('down');
   const [downloadMbps, setDownloadMbps] = useState<number | null>(null);
   const [uploadMbps, setUploadMbps] = useState<number | null>(null);
   const [pingIdle, setPingIdle] = useState<number | null>(null);
   const [pingDown, setPingDown] = useState<number | null>(null);
   const [pingUp, setPingUp] = useState<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const xhrRef = useRef<XMLHttpRequest | null>(null);
 
   useBackHandler(Boolean(selectedDevice), () => setSelectedDevice(null));
   useBackHandler(networkInfoOpen, () => setNetworkInfoOpen(false));
@@ -433,11 +446,55 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
     return dev.ip;
   };
 
+  const triggerEngineInstall = useCallback(async () => {
+    if (engineInstallState.status === 'installing') return;
+    setEngineInstallState({ status: 'installing', message: 'Starting Wi-Fi Cut Engine setup...' });
+    try {
+      const res = await fetch(`${apiBase}/api/network/install-engine`, { method: 'POST' });
+      if (!res.ok) throw new Error('Install endpoint unavailable');
+      if (enginePollRef.current) window.clearInterval(enginePollRef.current);
+      enginePollRef.current = window.setInterval(async () => {
+        try {
+          const stRes = await fetch(`${apiBase}/api/network/engine-status`, { cache: 'no-store' });
+          if (!stRes.ok) return;
+          const st = (await stRes.json()) as {
+            status?: 'idle' | 'installing' | 'ready' | 'error';
+            message?: string;
+            npcapAvailable?: boolean;
+          };
+          const nextStatus = st.npcapAvailable ? 'ready' : st.status || 'installing';
+          setEngineInstallState({
+            status: nextStatus,
+            message: st.message || (st.npcapAvailable ? 'Wi-Fi Cut Engine active' : 'Installing...'),
+          });
+          if (st.npcapAvailable || nextStatus === 'ready' || nextStatus === 'error') {
+            if (enginePollRef.current) {
+              window.clearInterval(enginePollRef.current);
+              enginePollRef.current = null;
+            }
+            if (st.npcapAvailable) {
+              setScan((prev) => ({ ...prev, npcapAvailable: true }));
+              void runWifiScan();
+            }
+          }
+        } catch {
+          // Keep polling quietly
+        }
+      }, 900);
+    } catch {
+      setEngineInstallState({
+        status: 'error',
+        message: 'Could not start automatic install. Install Npcap on PC.',
+      });
+    }
+  }, [apiBase, engineInstallState.status, runWifiScan]);
+
   const runSpeedTest = async () => {
     if (speedPhase !== 'idle' && speedPhase !== 'done') {
       abortRef.current?.abort();
+      xhrRef.current?.abort();
+      xhrRef.current = null;
       setSpeedPhase('idle');
-      setLiveMbps(0);
       return;
     }
 
@@ -448,7 +505,9 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
     setPingIdle(null);
     setPingDown(null);
     setPingUp(null);
-    setLiveMbps(0);
+    setGaugeDirection('down');
+
+    let smoothed = liveMbps > 0 ? liveMbps * 0.35 : 0;
 
     try {
       setSpeedPhase('ping');
@@ -476,6 +535,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
       }
 
       setSpeedPhase('download');
+      setGaugeDirection('down');
       const dlUrl = useInternet
         ? `https://speed.cloudflare.com/__down?bytes=16000000&r=${Math.random()}`
         : `${apiBase}/api/network/speedtest/download?r=${Math.random()}`;
@@ -483,23 +543,32 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
       const dlRes = await fetch(dlUrl, { cache: 'no-store', signal: ac.signal });
       const reader = dlRes.body?.getReader();
       let totalBytes = 0;
+      let finalDown = 0;
       if (reader) {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           totalBytes += value.byteLength;
-          const elapsedSec = Math.max(0.05, (performance.now() - dlStart) / 1000);
+          const elapsedSec = Math.max(0.06, (performance.now() - dlStart) / 1000);
           const curMbps = (totalBytes * 8) / (elapsedSec * 1_000_000);
-          setLiveMbps(curMbps);
+          smoothed = smoothed > 0 ? smoothed * 0.62 + curMbps * 0.38 : curMbps;
+          finalDown = curMbps;
+          setLiveMbps(smoothed);
           setDownloadMbps(curMbps);
         }
       } else {
         const buf = await dlRes.arrayBuffer();
         totalBytes = buf.byteLength;
-        const elapsedSec = Math.max(0.05, (performance.now() - dlStart) / 1000);
-        const curMbps = (totalBytes * 8) / (elapsedSec * 1_000_000);
-        setLiveMbps(curMbps);
-        setDownloadMbps(curMbps);
+        const elapsedSec = Math.max(0.06, (performance.now() - dlStart) / 1000);
+        finalDown = (totalBytes * 8) / (elapsedSec * 1_000_000);
+        smoothed = finalDown;
+        setLiveMbps(finalDown);
+        setDownloadMbps(finalDown);
+      }
+      if (finalDown > 0) {
+        smoothed = finalDown;
+        setLiveMbps(finalDown);
+        setDownloadMbps(finalDown);
       }
 
       if (useInternet) {
@@ -511,24 +580,53 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         setPingDown(Math.max(1, Math.round(performance.now() - pt0)));
       }
 
+      // Transition smoothly into Upload WITHOUT resetting liveMbps to 0!
       setSpeedPhase('upload');
-      setLiveMbps(0);
+      setGaugeDirection('up');
       const upBytes = useInternet ? 4 * 1024 * 1024 : 2 * 1024 * 1024;
       const payload = new Uint8Array(upBytes);
       const upUrl = useInternet
         ? 'https://speed.cloudflare.com/__up'
         : `${apiBase}/api/network/speedtest/upload`;
-      const upStart = performance.now();
-      await fetch(upUrl, {
-        method: 'POST',
-        body: payload,
-        cache: 'no-store',
-        signal: ac.signal,
+
+      const finalUp = await new Promise<number>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhrRef.current = xhr;
+        const upStart = performance.now();
+        let lastSent = 0;
+
+        xhr.upload.onprogress = (ev) => {
+          if (ev.loaded <= 0) return;
+          lastSent = ev.loaded;
+          const elapsedSec = Math.max(0.08, (performance.now() - upStart) / 1000);
+          const curMbps = (ev.loaded * 8) / (elapsedSec * 1_000_000);
+          smoothed = smoothed > 0 ? smoothed * 0.55 + curMbps * 0.45 : curMbps;
+          setLiveMbps(smoothed);
+          setUploadMbps(curMbps);
+        };
+        xhr.onload = () => {
+          xhrRef.current = null;
+          const elapsedSec = Math.max(0.06, (performance.now() - upStart) / 1000);
+          const bytes = Math.max(lastSent, upBytes);
+          resolve((bytes * 8) / (elapsedSec * 1_000_000));
+        };
+        xhr.onerror = () => {
+          xhrRef.current = null;
+          reject(new Error('Upload failed'));
+        };
+        xhr.onabort = () => {
+          xhrRef.current = null;
+          reject(new Error('Aborted'));
+        };
+
+        ac.signal.addEventListener('abort', () => xhr.abort(), { once: true });
+        xhr.open('POST', upUrl, true);
+        xhr.send(payload);
       });
-      const upElapsed = Math.max(0.05, (performance.now() - upStart) / 1000);
-      const finalUp = (upBytes * 8) / (upElapsed * 1_000_000);
-      setLiveMbps(finalUp);
+
+      // Keep needle & readout cleanly settled on the exact final measured speed (NEVER drop to 0!)
       setUploadMbps(finalUp);
+      setLiveMbps(finalUp);
 
       if (useInternet) {
         const pt1 = performance.now();
@@ -541,6 +639,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
 
       setSpeedPhase('done');
     } catch {
+      xhrRef.current = null;
       setSpeedPhase('idle');
     }
   };
@@ -730,18 +829,28 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         )}
 
         {needsNpcapHint && (
-          <div className="rounded-xl bg-[#EA580C]/10 px-3.5 py-2.5 flex items-center justify-between gap-3 text-[11.5px]">
-            <span className="text-[var(--text-secondary)]">
-              Install Npcap driver on PC for full router-level Wi-Fi cut &amp; throttling.
-            </span>
-            <a
-              href="https://npcap.com/#download"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="shrink-0 font-semibold text-[#FF9442] hover:underline"
+          <div className="rounded-xl bg-[#EA580C]/12 px-3.5 py-2.5 flex items-center justify-between gap-3 text-[11.5px]">
+            <div className="min-w-0">
+              <p className="font-medium text-[var(--text-primary)]">
+                {engineInstallState.status === 'installing'
+                  ? engineInstallState.message
+                  : engineInstallState.status === 'error'
+                    ? engineInstallState.message
+                    : 'Wi-Fi Cut Engine needs Npcap driver on PC'}
+              </p>
+              <p className="text-[10.5px] text-[var(--text-muted)]">
+                One-click install enables real NetCut-level phone &amp; Wi-Fi cutoff
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={engineInstallState.status === 'installing'}
+              onClick={() => void triggerEngineInstall()}
+              className="shrink-0 h-8 px-3 rounded-lg bg-[#EA580C] hover:bg-[#FF7A33] text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-70"
             >
-              Get Npcap
-            </a>
+              {engineInstallState.status === 'installing' && <ArcSpinner size={12} />}
+              <span>{engineInstallState.status === 'installing' ? 'Installing...' : 'Enable Now'}</span>
+            </button>
           </div>
         )}
 
@@ -1014,7 +1123,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               textAnchor="middle"
               className="fill-current opacity-60 text-[12px] font-medium"
             >
-              {speedPhase === 'upload' ? '↑ Mbps' : '↓ Mbps'}
+              {gaugeDirection === 'up' ? '↑ Mbps' : '↓ Mbps'}
             </text>
           </svg>
 
@@ -1154,7 +1263,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         )}
       </div>
 
-      {/* Mobile Bottom Sheet / Desktop Modal for Device Rename & Info */}
+      {/* Mobile Bottom Sheet / Viewport-Centered Desktop Modal for Device Control & Info */}
       {selectedDevice && (
         <>
           <div className="md:hidden">
@@ -1162,40 +1271,24 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               open={Boolean(selectedDevice)}
               onClose={() => setSelectedDevice(null)}
               title={getDeviceDisplayName(selectedDevice)}
+              showHeader
             >
               {deviceModalContent}
             </ActionSheet>
           </div>
-          <div
-            onClick={() => setSelectedDevice(null)}
-            className="hidden md:flex fixed inset-0 z-50 bg-black/60 backdrop-blur-sm items-center justify-center p-4 animate-backdrop"
+          <ViewportModal
+            open={Boolean(selectedDevice)}
+            onClose={() => setSelectedDevice(null)}
+            desktopOnly
+            snowModalId="device-info"
+            title={getDeviceDisplayName(selectedDevice)}
           >
-            <div
-              data-snow-modal="device-info"
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-[22px] surface-elevated p-5 space-y-4 shadow-2xl animate-popover-pop"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-[15px] font-semibold">
-                  {getDeviceDisplayName(selectedDevice)}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setSelectedDevice(null)}
-                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              {deviceModalContent}
-            </div>
-          </div>
+            {deviceModalContent}
+          </ViewportModal>
         </>
       )}
 
-      {/* Mobile Bottom Sheet / Desktop Modal for Network Details */}
+      {/* Mobile Bottom Sheet / Viewport-Centered Desktop Modal for Network Details */}
       {networkInfoOpen && (
         <>
           <div className="md:hidden">
@@ -1203,37 +1296,25 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               open={networkInfoOpen}
               onClose={() => setNetworkInfoOpen(false)}
               title="Network Details"
+              showHeader
             >
               {networkInfoContent}
             </ActionSheet>
           </div>
-          <div
-            onClick={() => setNetworkInfoOpen(false)}
-            className="hidden md:flex fixed inset-0 z-50 bg-black/60 backdrop-blur-sm items-center justify-center p-4 animate-backdrop"
+          <ViewportModal
+            open={networkInfoOpen}
+            onClose={() => setNetworkInfoOpen(false)}
+            desktopOnly
+            snowModalId="network-info"
+            title={
+              <>
+                <Globe className="w-4 h-4 text-[#FF9442]" />
+                <span>Network Details</span>
+              </>
+            }
           >
-            <div
-              data-snow-modal="network-info"
-              role="dialog"
-              aria-modal="true"
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-[22px] surface-elevated p-5 space-y-4 shadow-2xl animate-popover-pop"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-[15px] font-semibold flex items-center gap-2">
-                  <Globe className="w-4 h-4 text-[#FF9442]" />
-                  Network Details
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setNetworkInfoOpen(false)}
-                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              {networkInfoContent}
-            </div>
-          </div>
+            {networkInfoContent}
+          </ViewportModal>
         </>
       )}
     </div>

@@ -24,7 +24,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use crate::windows_host::{self, UpdateInstallStatus};
+use crate::windows_host::{self, EngineInstallStatus, UpdateInstallStatus};
 
 const APP_VERSION: &str = "1.2.0";
 const DEFAULT_LAN_PORT: u16 = 47321;
@@ -259,6 +259,7 @@ struct AppState {
     rooms: RwLock<HashMap<String, ActiveRoom>>,
     pairs: RwLock<HashMap<String, PersistedPair>>,
     update_status: Arc<RwLock<UpdateInstallStatus>>,
+    engine_install_status: Arc<RwLock<EngineInstallStatus>>,
     last_clipboard: Arc<RwLock<String>>,
     installed_apps_cache: Arc<RwLock<Vec<Value>>>,
     win_tx: std::sync::mpsc::Sender<&'static str>,
@@ -2985,6 +2986,7 @@ pub async fn run_lan_server(
         rooms: RwLock::new(HashMap::new()),
         pairs: RwLock::new(HashMap::new()),
         update_status: Arc::new(RwLock::new(UpdateInstallStatus::default())),
+        engine_install_status: Arc::new(RwLock::new(EngineInstallStatus::default())),
         last_clipboard: Arc::new(RwLock::new(String::new())),
         installed_apps_cache: Arc::new(RwLock::new(Vec::new())),
         win_tx,
@@ -3231,6 +3233,70 @@ async fn api_network_device_control(Json(body): Json<Value>) -> Response {
     Json(res).into_response()
 }
 
+async fn api_network_install_engine(State(state): State<Arc<AppState>>) -> Response {
+    if windows_host::is_npcap_present() {
+        if let Ok(mut guard) = state.engine_install_status.write() {
+            guard.status = "ready".to_string();
+            guard.message = "Wi-Fi Cut Engine active".to_string();
+            guard.npcap_available = true;
+        }
+        return Json(json!({
+            "ok": true,
+            "status": "ready",
+            "npcapAvailable": true
+        }))
+        .into_response();
+    }
+    let already_running = state
+        .engine_install_status
+        .read()
+        .map(|s| s.status == "installing")
+        .unwrap_or(false);
+    if already_running {
+        return Json(json!({
+            "ok": true,
+            "alreadyRunning": true,
+            "status": "installing"
+        }))
+        .into_response();
+    }
+    let status_arc = state.engine_install_status.clone();
+    if let Ok(mut guard) = status_arc.write() {
+        guard.status = "installing".to_string();
+        guard.message = "Starting Wi-Fi Cut Engine setup...".to_string();
+        guard.npcap_available = false;
+    }
+    std::thread::spawn(move || {
+        windows_host::install_npcap_engine(status_arc);
+    });
+    Json(json!({
+        "ok": true,
+        "status": "installing"
+    }))
+    .into_response()
+}
+
+async fn api_network_engine_status(State(state): State<Arc<AppState>>) -> Response {
+    let npcap_now = windows_host::is_npcap_present();
+    let (mut status, mut message) = state
+        .engine_install_status
+        .read()
+        .map(|s| (s.status.clone(), s.message.clone()))
+        .unwrap_or_else(|_| ("idle".to_string(), String::new()));
+    if npcap_now {
+        status = "ready".to_string();
+        if message.is_empty() {
+            message = "Wi-Fi Cut Engine active".to_string();
+        }
+    }
+    Json(json!({
+        "status": status,
+        "message": message,
+        "npcapAvailable": npcap_now
+    }))
+    .into_response()
+}
+
 async fn api_handoff_open(Json(body): Json<Value>) -> Response {
     let url = body.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let ok = tokio::task::spawn_blocking(move || windows_host::open_external_url(&url))
@@ -3283,6 +3349,8 @@ async fn api_window_action(
         .route("/api/bluetooth/set", post(api_bluetooth_set))
         .route("/api/network/scan", get(api_network_scan))
         .route("/api/network/device/control", post(api_network_device_control))
+        .route("/api/network/install-engine", post(api_network_install_engine))
+        .route("/api/network/engine-status", get(api_network_engine_status))
         .route("/api/system/metrics", get(api_system_metrics))
         .route("/api/network/speedtest/download", get(api_network_speedtest_download))
         .route("/api/network/speedtest/upload", post(api_network_speedtest_upload))

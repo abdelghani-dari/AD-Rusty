@@ -755,10 +755,18 @@
   animation: osJiggle 260ms ease-in-out infinite;
 }
 
-/* Gated by user's Settings -> Animations switches (instant premium spring transition) */
+/* Gated by user's Settings -> Animations switches (instant premium spring transition without trapping fixed modals) */
 [data-animate-transitions="on"] .section-transition {
-  will-change: transform, opacity;
-  animation: sectionEnter 135ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: sectionEnter 135ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Hard scroll lock on all background scroll containers when any modal or sheet is open */
+html[data-modal-open="true"],
+body[data-modal-open="true"],
+body[data-modal-open="true"] main,
+body[data-modal-open="true"] .desktop-scroll-pane {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
 }
 
 [data-animate-cards="on"] .bento-art-motion {
@@ -974,14 +982,14 @@ input[type="range"].rusty-audio-slider::-moz-range-thumb {
   transition: opacity 280ms ease;
 }
 
-/* Zero-lag GPU-composited 3D snow cap stuck directly to each card (never above headers or modals!) */
+/* Zero-lag GPU-composited organic 3D snow cap stuck directly to each card (never above headers or modals!) */
 [data-ad-snow-cap="1"]::after {
   content: "";
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  height: var(--ad-snow-cap-h, 11px);
+  height: var(--ad-snow-cap-h, 16px);
   border-top-left-radius: inherit;
   border-top-right-radius: inherit;
   pointer-events: none;
@@ -990,7 +998,9 @@ input[type="range"].rusty-audio-slider::-moz-range-thumb {
   background-size: 100% 100%;
   background-repeat: no-repeat;
   opacity: var(--ad-snow-cap-opacity, 0);
-  transition: opacity 320ms ease;
+  transform-origin: center top;
+  transform: scaleY(var(--ad-snow-cap-scale, 1));
+  transition: opacity 460ms ease, transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html.theme-light [data-ad-frost="1"]::before {

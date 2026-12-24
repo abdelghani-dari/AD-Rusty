@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronRight } from 'lucide-react';
 import { useBackHandler } from '../hooks/useBackStack';
 import { OrangeCheckCircle } from './CustomIcons';
+import { acquireModalScrollLock } from './ViewportModal';
 
 interface ActionSheetProps {
   open: boolean;
@@ -72,17 +74,10 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     }
   }, [open, rendered]);
 
-  // Lock background scroll cleanly without causing scrollbar gutter layout shift
+  // Lock background scroll cleanly across body & inner scroll containers
   useEffect(() => {
     if (!rendered) return;
-    const prevOverflow = document.body.style.overflow;
-    const prevOverscroll = document.body.style.overscrollBehavior;
-    document.body.style.overflow = 'hidden';
-    document.body.style.overscrollBehavior = 'none';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      document.body.style.overscrollBehavior = prevOverscroll;
-    };
+    return acquireModalScrollLock();
   }, [rendered]);
 
   useEffect(() => {
@@ -236,15 +231,15 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     };
   }, [rendered]);
 
-  if (!rendered) return null;
+  if (!rendered || typeof document === 'undefined') return null;
 
   const backdropProgress = visible
     ? Math.max(0.06, 1 - Math.max(0, dragY) / Math.max(240, sheetRef.current?.offsetHeight || 360))
     : 0;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
+      className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
       style={{
         backgroundColor: `rgba(0, 0, 0, ${(0.56 * backdropProgress).toFixed(3)})`,
         backdropFilter: visible ? 'blur(5px)' : 'blur(0px)',
@@ -302,7 +297,8 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
           {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
@@ -338,7 +334,7 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
   href,
   download,
 }) => {
-  const baseClasses = `w-full min-h-[54px] px-3.5 py-2.5 rounded-[15px] flex items-center justify-between gap-3.5 text-left transition-all active:scale-[0.985] ${
+  const baseClasses = `relative overflow-hidden w-full min-h-[54px] px-3.5 py-2.5 rounded-[15px] flex items-center justify-between gap-3.5 text-left transition-all active:scale-[0.985] ${
     solidDanger
       ? 'bg-[#DC2626] hover:bg-[#EF4444] text-white'
       : active
@@ -395,14 +391,14 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
 
   if (href) {
     return (
-      <a href={href} download={download} onClick={onClick} className={baseClasses}>
+      <a href={href} download={download} onClick={onClick} data-snow-frost="row" className={baseClasses}>
         {content}
       </a>
     );
   }
 
   return (
-    <button type="button" onClick={onClick} className={baseClasses}>
+    <button type="button" onClick={onClick} data-snow-frost="row" className={baseClasses}>
       {content}
     </button>
   );

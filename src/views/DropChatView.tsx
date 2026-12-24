@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   Camera,
@@ -44,6 +45,7 @@ import type {
 const EMPTY_MESSAGES: ChatMessage[] = [];
 const EMPTY_PEERS: RoomPeer[] = [];
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
+import { acquireModalScrollLock } from '../components/ViewportModal';
 import { WhatsAppCameraModal } from '../components/WhatsAppCameraModal';
 import {
   ArcSpinner,
@@ -455,6 +457,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   // Hardware Back dismisses overlays inside Messages in LIFO order before leaving Messages
   useBackHandler(Boolean(desktopPopover), () => setDesktopPopover(null));
   useBackHandler(Boolean(lightboxMedia), () => setLightboxMedia(null));
+  useEffect(() => {
+    if (!lightboxMedia) return;
+    return acquireModalScrollLock();
+  }, [lightboxMedia]);
   useBackHandler(searchOpen, () => {
     setSearchOpen(false);
     setSearchQuery('');
@@ -1573,10 +1579,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </button>
       </form>
 
-      {/* Compact WhatsApp-Desktop Floating Right-Click Popover (PC ONLY — never a modal!) */}
-      {desktopPopover && (
+      {/* Compact WhatsApp-Desktop Floating Right-Click Popover (PC ONLY — portaled cleanly!) */}
+      {desktopPopover && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-50"
+          className="fixed inset-0 z-[95]"
           onClick={() => setDesktopPopover(null)}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -1585,13 +1591,15 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         >
           <div
             role="menu"
+            data-snow-modal="popover"
+            data-snow-frost="card"
             aria-label="Message actions"
             onClick={(e) => e.stopPropagation()}
             style={{
               left: `${desktopPopover.x}px`,
               top: `${desktopPopover.y}px`,
             }}
-            className="fixed w-[192px] rounded-[13px] desktop-popover p-1.5 animate-popover-pop select-none"
+            className="fixed w-[192px] rounded-[13px] desktop-popover p-1.5 animate-popover-pop select-none overflow-hidden"
           >
             <button
               type="button"
@@ -1672,7 +1680,8 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               <span>Delete</span>
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Clean Headerless Media Attachment Sheet */}
@@ -1685,6 +1694,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
+              data-snow-frost="card"
               onClick={() => mediaInputRef.current?.click()}
               className="group relative col-span-2 h-[88px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-r from-[#0284C7]/30 via-[#10263C]/78 to-[#0E1118]/95 p-4 flex items-center gap-3.5 text-left"
             >
@@ -1706,6 +1716,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
             <button
               type="button"
+              data-snow-frost="card"
               onClick={() => {
                 setAttachSheetOpen(false);
                 setCameraOpen(true);
@@ -1727,6 +1738,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
             <button
               type="button"
+              data-snow-frost="card"
               onClick={() => void handleOpenAllFilesDirect()}
               className="group relative h-[98px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-br from-[#0D9488]/30 via-[#103237]/78 to-[#0E1218]/95 p-3.5 flex flex-col justify-between text-left"
             >
@@ -1909,6 +1921,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 <button
                   key={t.id}
                   type="button"
+                  data-snow-frost="card"
                   onClick={() => setChatTheme(t.id)}
                   className={`relative h-[68px] rounded-[14px] overflow-hidden flex flex-col justify-end p-1.5 text-left transition-all active:scale-95 ${
                     active ? 'opacity-100 shadow-md' : 'opacity-78 hover:opacity-100'
@@ -1947,8 +1960,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 <button
                   key={shape.id}
                   type="button"
+                  data-snow-frost="row"
                   onClick={() => setBubbleShape(shape.id)}
-                  className={`relative h-[50px] rounded-[13px] flex flex-col items-center justify-center gap-1 transition-all active:scale-95 ${
+                  className={`relative overflow-hidden h-[50px] rounded-[13px] flex flex-col items-center justify-center gap-1 transition-all active:scale-95 ${
                     active
                       ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-[var(--border-hairline)]'
                       : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -2059,10 +2073,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* Fullscreen Media Lightbox — click anywhere on dark backdrop around photo/video to close */}
-      {lightboxMedia && (
+      {/* Fullscreen Media Lightbox — portaled cleanly to viewport */}
+      {lightboxMedia && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-50 bg-black/96 flex flex-col justify-between p-4 sm:p-6 animate-backdrop"
+          className="fixed inset-0 z-[100] bg-black/96 flex flex-col justify-between p-4 sm:p-6 animate-backdrop"
           onClick={() => setLightboxMedia(null)}
         >
           <div
@@ -2116,7 +2130,8 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
       {/* WhatsApp-Style In-App Camera with Snow/Ice Filter */}
       <WhatsAppCameraModal

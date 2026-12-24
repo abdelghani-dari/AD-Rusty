@@ -40,6 +40,7 @@ import { RustButton } from '../components/RustButton';
 import { OrangeCheckCircle, RefreshArcIcon } from '../components/CustomIcons';
 import { useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet } from '../components/ActionSheet';
+import { ViewportModal } from '../components/ViewportModal';
 
 interface SettingsViewProps {
   /** Optional so Settings works fully offline / before scanning a QR code */
@@ -971,29 +972,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {aboutBody}
               </ActionSheet>
             </div>
-            <div
-              onClick={() => setAboutOpen(false)}
-              className="hidden md:flex fixed inset-0 z-50 bg-black/60 backdrop-blur-sm items-center justify-center p-4"
+            <ViewportModal
+              open={aboutOpen}
+              onClose={() => setAboutOpen(false)}
+              desktopOnly
+              snowModalId="about"
+              title={
+                <span className="text-sm font-semibold text-[var(--text-muted)]">
+                  Produced by AbdelGhani Dari
+                </span>
+              }
             >
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-md rounded-[24px] surface-elevated p-6 space-y-4 shadow-2xl"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-display text-sm font-semibold text-[var(--text-muted)]">
-                    Produced by AbdelGhani Dari
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setAboutOpen(false)}
-                    className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                {aboutBody}
-              </div>
-            </div>
+              {aboutBody}
+            </ViewportModal>
           </>
         );
       })()}
