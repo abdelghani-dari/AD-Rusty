@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   Bluetooth,
+  BluetoothOff,
   Gauge,
   Laptop,
   Mic,
@@ -14,6 +15,8 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
+import { useAudioRelay } from '../hooks/useAudioRelay';
+import { getAndroidNativeBridge } from '../lib/nativePermissions';
 import type { AudioDevice, PeerRole } from '../types/rusty';
 import { OrangeCheckCircle, RefreshArcIcon } from '../components/CustomIcons';
 import { RustButton } from '../components/RustButton';
@@ -51,242 +54,29 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   const [scanningDevices, setScanningDevices] = useState(false);
   const [needsLabelPermission, setNeedsLabelPermission] = useState(false);
 
-  // Low-latency Wi-Fi Audio Relay (Turned OFF by default, 40ms default jitter target)
-  const [relayOn, setRelayOn] = useState(false);
-  const [relaySource, setRelaySource] = useState<'phone' | 'pc'>('phone');
-  const [relayLatencyMs, setRelayLatencyMs] = useState(40);
-  const [relayRawStudio, setRelayRawStudio] = useState(true);
-  const [relayStatus, setRelayStatus] = useState<'Off' | 'Connecting' | 'Live' | 'Error'>('Off');
+  const {
+    relayOn,
+    relaySource,
+    setRelaySource,
+    relayCaptureMode,
+    setRelayCaptureMode,
+    relayLatencyMs,
+    setRelayLatencyMs,
+    relayRawStudio,
+    setRelayRawStudio,
+    relayStatus,
+    relayHint,
+    toggleRelay,
+  } = useAudioRelay();
 
-  const relayPcRef = useRef<RTCPeerConnection | null>(null);
-  const relayStreamRef = useRef<MediaStream | null>(null);
-  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
-  const relayLatencyRef = useRef(relayLatencyMs);
-  relayLatencyRef.current = relayLatencyMs;
-
-  const stopRelayLocal = useCallback((notifyPeer = false) => {
-    try {
-      relayPcRef.current?.close();
-    } catch {
-      // Ignore
-    }
-    relayPcRef.current = null;
-    relayStreamRef.current?.getTracks().forEach((t) => t.stop());
-    relayStreamRef.current = null;
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.srcObject = null;
-    }
-    setRelayOn(false);
-    setRelayStatus('Off');
-    if (notifyPeer) {
-      session.sendWebRtcSignal({
-        channel: 'audio_relay',
-        signalType: 'stop',
-        senderRole: resolvedRole === 'phone' ? 'mobile' : 'pc',
-      });
-    }
-  }, [resolvedRole, session]);
-
-  const applyReceiverLatency = useCallback((pc: RTCPeerConnection, ms: number) => {
-    const sec = Math.max(0.01, ms / 1000);
-    for (const rx of pc.getReceivers()) {
-      const r = rx as RTCRtpReceiver & { playoutDelayHint?: number; jitterBufferTarget?: number };
-      try {
-        if ('playoutDelayHint' in r) r.playoutDelayHint = sec;
-        if ('jitterBufferTarget' in r) r.jitterBufferTarget = ms;
-      } catch {
-        // Ignore unsupported browser property
-      }
-    }
-  }, []);
-
-  const startRelaySender = useCallback(
-    async (rawStudio: boolean) => {
-      stopRelayLocal(false);
-      setRelayOn(true);
-      setRelayStatus('Connecting');
-      try {
-        let stream: MediaStream | null = null;
-        if (resolvedRole === 'pc' && navigator.mediaDevices?.getDisplayMedia) {
-          try {
-            const disp = await navigator.mediaDevices.getDisplayMedia({
-              video: true,
-              audio: {
-                echoCancellation: !rawStudio,
-                noiseSuppression: !rawStudio,
-                autoGainControl: !rawStudio,
-              },
-            });
-            disp.getVideoTracks().forEach((t) => t.stop());
-            if (disp.getAudioTracks().length > 0) {
-              stream = new MediaStream(disp.getAudioTracks());
-            }
-          } catch {
-            stream = null;
-          }
-        }
-        if (!stream && navigator.mediaDevices?.getUserMedia) {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: !rawStudio,
-              noiseSuppression: !rawStudio,
-              autoGainControl: !rawStudio,
-              channelCount: 2,
-              sampleRate: 48000,
-            },
-          });
-        }
-        if (!stream) {
-          setRelayStatus('Error');
-          setRelayOn(false);
-          return;
-        }
-        relayStreamRef.current = stream;
-        const pc = new RTCPeerConnection({ iceServers: [] });
-        relayPcRef.current = pc;
-        for (const track of stream.getAudioTracks()) {
-          pc.addTrack(track, stream);
-        }
-        pc.onicecandidate = (e) => {
-          if (e.candidate) {
-            session.sendWebRtcSignal({
-              channel: 'audio_relay',
-              signalType: 'ice',
-              candidate: e.candidate.toJSON(),
-              senderRole: resolvedRole === 'phone' ? 'mobile' : 'pc',
-            });
-          }
-        };
-        pc.onconnectionstatechange = () => {
-          if (pc.connectionState === 'connected') setRelayStatus('Live');
-          else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-            setRelayStatus('Error');
-          }
-        };
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        session.sendWebRtcSignal({
-          channel: 'audio_relay',
-          signalType: 'offer',
-          sdp: offer,
-          senderRole: resolvedRole === 'phone' ? 'mobile' : 'pc',
-        });
-      } catch {
-        setRelayStatus('Error');
-        setRelayOn(false);
-      }
+  const handleLatencyPctChange = useCallback(
+    (pct: number) => {
+      setRelayLatencyMs(Math.round(10 + (pct / 100) * 150));
     },
-    [resolvedRole, session, stopRelayLocal]
+    [setRelayLatencyMs]
   );
 
-  useEffect(() => {
-    const unsub = session.subscribeWebRtc(async (sig) => {
-      if (sig.channel !== 'audio_relay') return;
-      const mySenderRole = resolvedRole === 'phone' ? 'mobile' : 'pc';
-      if (sig.senderRole === mySenderRole) return;
-
-      if (sig.signalType === 'stop') {
-        stopRelayLocal(false);
-        return;
-      }
-      if (sig.signalType === 'request') {
-        let raw = relayRawStudio;
-        if (sig.mediaTitle) {
-          try {
-            const parsed = JSON.parse(sig.mediaTitle) as { rawStudio?: boolean; latencyMs?: number };
-            if (typeof parsed.rawStudio === 'boolean') raw = parsed.rawStudio;
-          } catch {
-            // Ignore
-          }
-        }
-        setRelaySource(resolvedRole);
-        void startRelaySender(raw);
-        return;
-      }
-      if (sig.signalType === 'offer' && sig.sdp) {
-        stopRelayLocal(false);
-        setRelayOn(true);
-        setRelayStatus('Connecting');
-        const pc = new RTCPeerConnection({ iceServers: [] });
-        relayPcRef.current = pc;
-        pc.ontrack = (ev) => {
-          const [remoteStream] = ev.streams;
-          if (remoteAudioRef.current && remoteStream) {
-            remoteAudioRef.current.srcObject = remoteStream;
-            void remoteAudioRef.current.play().catch(() => {});
-          }
-          applyReceiverLatency(pc, relayLatencyRef.current);
-          setRelayStatus('Live');
-        };
-        pc.onicecandidate = (e) => {
-          if (e.candidate) {
-            session.sendWebRtcSignal({
-              channel: 'audio_relay',
-              signalType: 'ice',
-              candidate: e.candidate.toJSON(),
-              senderRole: mySenderRole,
-            });
-          }
-        };
-        await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        session.sendWebRtcSignal({
-          channel: 'audio_relay',
-          signalType: 'answer',
-          sdp: answer,
-          senderRole: mySenderRole,
-        });
-        return;
-      }
-      if (sig.signalType === 'answer' && sig.sdp && relayPcRef.current) {
-        await relayPcRef.current.setRemoteDescription(new RTCSessionDescription(sig.sdp));
-        setRelayStatus('Live');
-        return;
-      }
-      if (sig.signalType === 'ice' && sig.candidate && relayPcRef.current) {
-        try {
-          await relayPcRef.current.addIceCandidate(new RTCIceCandidate(sig.candidate));
-        } catch {
-          // Ignore stale ICE
-        }
-      }
-    });
-    return () => {
-      unsub();
-    };
-  }, [applyReceiverLatency, relayRawStudio, resolvedRole, session, startRelaySender, stopRelayLocal]);
-
-  useEffect(() => {
-    if (relayPcRef.current) {
-      applyReceiverLatency(relayPcRef.current, relayLatencyMs);
-    }
-  }, [applyReceiverLatency, relayLatencyMs]);
-
-  useEffect(() => {
-    return () => {
-      stopRelayLocal(false);
-    };
-  }, [stopRelayLocal]);
-
-  const toggleRelay = () => {
-    if (relayOn) {
-      stopRelayLocal(true);
-      return;
-    }
-    if (relaySource === resolvedRole) {
-      void startRelaySender(relayRawStudio);
-    } else {
-      setRelayOn(true);
-      setRelayStatus('Connecting');
-      session.sendWebRtcSignal({
-        channel: 'audio_relay',
-        signalType: 'request',
-        senderRole: resolvedRole === 'phone' ? 'mobile' : 'pc',
-        mediaTitle: JSON.stringify({ latencyMs: relayLatencyMs, rawStudio: relayRawStudio }),
-      });
-    }
-  };
+  const formatLatencyMs = useCallback((pct: number) => `${Math.round(10 + (pct / 100) * 150)}ms`, []);
 
   // Keep sync callback in a ref so useEffect NEVER loops infinitely when session state updates
   const syncBrowserAudioRef = useRef(session.syncBrowserAudioDevices);
@@ -353,7 +143,22 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
     if (didInitialScanRef.current) return;
     didInitialScanRef.current = true;
     void scanLocalBrowserDevices(false);
-  }, [scanLocalBrowserDevices]);
+    if (resolvedRole === 'pc') {
+      fetch(`${session.serverOrigin || ''}/api/bluetooth/state`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { ok?: boolean; enabled?: boolean } | null) => {
+          if (d?.ok && typeof d.enabled === 'boolean') {
+            session.toggleBluetooth('pc', d.enabled);
+          }
+        })
+        .catch(() => {});
+    } else {
+      const bridge = getAndroidNativeBridge();
+      if (bridge?.isBluetoothEnabled) {
+        session.toggleBluetooth('phone', Boolean(bridge.isBluetoothEnabled()));
+      }
+    }
+  }, [resolvedRole, scanLocalBrowserDevices, session]);
 
   if (!audio) return null;
 
@@ -363,6 +168,8 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   const activeIn = host === 'pc' ? audio.activePcInputId : audio.activePhoneInputId;
   const masterVal = audio.masterMuted ? 0 : audio.masterVolume;
   const micMuted = Boolean(audio.micMuted);
+  const bluetoothEnabled =
+    host === 'pc' ? (audio.pcBluetoothEnabled ?? true) : (audio.phoneBluetoothEnabled ?? true);
 
   return (
     <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-start select-none">
@@ -494,14 +301,15 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
 
       {/* Right Column: Real Detected PC / Phone Hardware Outputs & Microphones */}
       <div className="lg:col-span-5 grid grid-cols-1 gap-4">
-        {/* Wi-Fi Low-Latency Audio Relay (Off by default, 40ms default vertical slider) */}
+        {/* Wi-Fi Low-Latency Direct Audio Relay (App-wide persistent stream, System + Mic) */}
         <section className="surface-card rounded-2xl p-5 space-y-4">
-          <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Radio className={`w-4 h-4 ${relayOn ? 'text-[#EA580C]' : 'text-[var(--text-muted)]'}`} />
-              <span className="text-xs font-semibold">Relay</span>
-              <span className="text-[11px] text-[var(--text-muted)]">· {relayStatus}</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <Radio className={`w-4 h-4 shrink-0 ${relayOn ? 'text-[#EA580C]' : 'text-[var(--text-muted)]'}`} />
+              <span className="text-xs font-semibold">Audio Relay</span>
+              <span className="text-[11px] text-[var(--text-muted)] truncate">
+                · {relayStatus}
+              </span>
             </div>
 
             <button
@@ -510,7 +318,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
               aria-checked={relayOn}
               aria-label="Toggle audio relay"
               onClick={toggleRelay}
-              className={`relative inline-flex h-[24px] w-11 shrink-0 rounded-full transition-colors ${
+              className={`relative inline-flex h-[24px] w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
                 relayOn ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
               }`}
             >
@@ -523,14 +331,14 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
           </div>
 
           <div className="flex items-stretch gap-3">
-            <div className="flex-1 space-y-3 min-w-0">
+            <div className="flex-1 space-y-2.5 min-w-0">
               {/* Direction Selector */}
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-input)]">
                 <button
                   type="button"
                   data-snow-frost={relaySource === 'phone' ? 'tab' : undefined}
-                  onClick={() => !relayOn && setRelaySource('phone')}
-                  className={`h-8 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
+                  onClick={() => setRelaySource('phone')}
+                  className={`h-8 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
                     relaySource === 'phone'
                       ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                       : 'text-[var(--text-muted)]'
@@ -542,8 +350,8 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                 <button
                   type="button"
                   data-snow-frost={relaySource === 'pc' ? 'tab' : undefined}
-                  onClick={() => !relayOn && setRelaySource('pc')}
-                  className={`h-8 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
+                  onClick={() => setRelaySource('pc')}
+                  className={`h-8 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
                     relaySource === 'pc'
                       ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                       : 'text-[var(--text-muted)]'
@@ -554,7 +362,35 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                 </button>
               </div>
 
-              {/* Best Quality Options */}
+              {/* Audio Source Mode: System Audio (default) or Microphone */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-input)]">
+                <button
+                  type="button"
+                  onClick={() => setRelayCaptureMode('system')}
+                  className={`h-7 px-2 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    relayCaptureMode === 'system'
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  System Audio
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRelayCaptureMode('mic')}
+                  className={`h-7 px-2 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    relayCaptureMode === 'mic'
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  Microphone
+                </button>
+              </div>
+
+              {/* Quality & Live Info */}
               <div className="rounded-xl bg-[var(--bg-subtle)] p-2.5 space-y-2">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-[var(--text-secondary)] font-medium">Opus 48 kHz Wi-Fi</span>
@@ -562,27 +398,35 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                 </div>
                 <button
                   type="button"
-                  onClick={() => setRelayRawStudio((v) => !v)}
-                  className="w-full flex items-center justify-between gap-2 text-[11px] text-[var(--text-primary)] pt-1 border-t border-[var(--border-hairline)]"
+                  onClick={() => setRelayRawStudio(!relayRawStudio)}
+                  className="w-full flex items-center justify-between gap-2 text-[11px] text-[var(--text-primary)] pt-1 border-t border-[var(--border-hairline)] cursor-pointer"
                 >
-                  <span className="flex items-center gap-1.5 text-[var(--text-muted)]">
-                    <ArrowRightLeft className="w-3.5 h-3.5" />
-                    {relayRawStudio ? 'Studio Raw (Music / Low DSP)' : 'Voice Clean (Echo Cancel)'}
+                  <span className="flex items-center gap-1.5 text-[var(--text-muted)] truncate">
+                    <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {relayRawStudio ? 'Studio Raw (Music / Low DSP)' : 'Voice Clean (Echo Cancel)'}
+                    </span>
                   </span>
-                  <span className="text-[10px] font-semibold text-[#FF9442]">
+                  <span className="text-[10px] font-semibold text-[#FF9442] shrink-0">
                     {relayRawStudio ? 'RAW' : 'VOICE'}
                   </span>
                 </button>
+                {relayHint && (
+                  <p className="text-[10.5px] text-[var(--text-muted)] leading-snug pt-0.5">
+                    {relayHint}
+                  </p>
+                )}
               </div>
             </div>
 
-            {/* Vertical Latency Slider (40ms default, 10–160ms) */}
+            {/* Vertical Latency Slider (40ms default, 10–160ms, zero-lag pointer drag) */}
             <VerticalControlPill
               value={Math.round(((relayLatencyMs - 10) / 150) * 100)}
-              onChange={(pct) => setRelayLatencyMs(Math.round(10 + (pct / 100) * 150))}
+              onChange={handleLatencyPctChange}
+              formatValue={formatLatencyMs}
               icon={<Gauge className="w-[17px] h-[17px]" strokeWidth={2} />}
               label={`Relay latency ${relayLatencyMs}ms`}
-              heightClass="h-[118px] shrink-0"
+              heightClass="h-[154px] shrink-0"
             />
           </div>
         </section>
@@ -626,6 +470,49 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                 <RefreshArcIcon size={14} spinning={scanningDevices} />
               </button>
             </div>
+          </div>
+
+          {/* Real PC / Phone Bluetooth Radio ON/OFF Control */}
+          <div className="rounded-xl bg-[var(--bg-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                  bluetoothEnabled
+                    ? 'bg-[#EA580C]/16 text-[#FF9442]'
+                    : 'bg-white/[0.05] text-[var(--text-muted)]'
+                }`}
+              >
+                {bluetoothEnabled ? (
+                  <Bluetooth className="w-4 h-4" />
+                ) : (
+                  <BluetoothOff className="w-4 h-4" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold truncate">
+                  {host === 'pc' ? 'PC Bluetooth' : 'Phone Bluetooth'}
+                </p>
+                <p className="text-[10.5px] text-[var(--text-muted)]">
+                  {bluetoothEnabled ? 'On · Ready for wireless audio' : 'Off'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={bluetoothEnabled}
+              aria-label={`Toggle ${host === 'pc' ? 'PC' : 'Phone'} Bluetooth`}
+              onClick={() => session.toggleBluetooth(host, !bluetoothEnabled)}
+              className={`relative inline-flex h-[24px] w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
+                bluetoothEnabled ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform mt-0.5 ${
+                  bluetoothEnabled ? 'translate-x-[22px]' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
           </div>
 
           {needsLabelPermission && host === resolvedRole && (

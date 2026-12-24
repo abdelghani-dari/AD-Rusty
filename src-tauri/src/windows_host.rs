@@ -1327,6 +1327,135 @@ if ($localIp -and -not $seen.ContainsKey($localIp)) {
         }
         json!({ "ssid": "", "interfaceName": "", "localIp": "", "gatewayIp": "", "devices": [] })
     }
+
+    pub fn open_external_url(url: &str) -> bool {
+        let trimmed = url.trim();
+        if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+            return false;
+        }
+        if trimmed.contains('"') || trimmed.contains('\n') || trimmed.contains('\r') {
+            return false;
+        }
+        Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .is_ok()
+    }
+
+    pub fn get_bluetooth_enabled() -> Option<bool> {
+        let script = r#"
+$ErrorActionPreference='SilentlyContinue'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Await($WinRtTask, $ResultType) {
+  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+  $netTask = $asTask.Invoke($null, @($WinRtTask))
+  $netTask.Wait(2500) | Out-Null
+  return $netTask.Result
+}
+[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+$radios = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+$bt = $radios | Where-Object { $_.Kind -eq 'Bluetooth' } | Select-Object -First 1
+if ($bt) { Write-Output ($bt.State -eq 'On') }
+"#;
+        let out = run_powershell_silent(script)?;
+        match out.trim().to_ascii_lowercase().as_str() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        }
+    }
+
+    pub fn set_bluetooth_enabled(enabled: bool) -> bool {
+        let state_str = if enabled { "On" } else { "Off" };
+        let script = format!(
+            r#"
+$ErrorActionPreference='SilentlyContinue'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{ $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' }})[0]
+function Await($WinRtTask, $ResultType) {{
+  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+  $netTask = $asTask.Invoke($null, @($WinRtTask))
+  $netTask.Wait(3000) | Out-Null
+  return $netTask.Result
+}}
+[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+[Windows.Devices.Radios.RadioAccessStatus,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+[Windows.Devices.Radios.RadioState,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+$null = Await ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus])
+$radios = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+$bt = $radios | Where-Object {{ $_.Kind -eq 'Bluetooth' }} | Select-Object -First 1
+if ($bt) {{
+  $null = Await ($bt.SetStateAsync('{state}')) ([Windows.Devices.Radios.RadioAccessStatus])
+  Write-Output 'OK'
+}}
+"#,
+            state = state_str
+        );
+        run_powershell_silent(&script)
+            .map(|s| s.contains("OK"))
+            .unwrap_or(false)
+    }
+
+    pub fn apply_device_network_control(
+        ip: &str,
+        _mac: &str,
+        blocked: bool,
+        speed_limit_percent: u8,
+    ) -> Value {
+        let safe_ip: String = ip
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        if safe_ip.is_empty() {
+            return json!({ "ok": false, "enforced": "none" });
+        }
+        let rule_in = format!("AD-Rusty-Cut-In-{}", safe_ip);
+        let rule_out = format!("AD-Rusty-Cut-Out-{}", safe_ip);
+        let qos_name = format!("AD-Rusty-Limit-{}", safe_ip);
+        let pct = if blocked { 0 } else { speed_limit_percent.min(100) };
+
+        // Map 1..99% to a clean Windows NetQosPolicy bit rate (500 Kbps .. 120 Mbps)
+        let throttle_bps: u64 = if pct > 0 && pct < 100 {
+            ((pct as u64) * 1_200_000).max(500_000)
+        } else {
+            0
+        };
+
+        let script = format!(
+            r#"
+$ErrorActionPreference='SilentlyContinue'
+netsh advfirewall firewall delete rule name="{rule_in}" | Out-Null
+netsh advfirewall firewall delete rule name="{rule_out}" | Out-Null
+Remove-NetQosPolicy -Name "{qos_name}" -Confirm:$false | Out-Null
+$enforced = 'synced'
+if ({is_cut}) {{
+  netsh advfirewall firewall add rule name="{rule_in}" dir=in action=block remoteip="{ip}" enable=yes | Out-Null
+  netsh advfirewall firewall add rule name="{rule_out}" dir=out action=block remoteip="{ip}" enable=yes | Out-Null
+  if ($LASTEXITCODE -eq 0) {{ $enforced = 'firewall_block' }}
+}} elseif ({bps} -gt 0) {{
+  try {{
+    New-NetQosPolicy -Name "{qos_name}" -IPDstPrefixMatchCondition "{ip}/32" -ThrottleRateActionBitsPerSecond {bps} -ErrorAction Stop | Out-Null
+    $enforced = 'qos_limit'
+  }} catch {{}}
+}}
+Write-Output $enforced
+"#,
+            rule_in = rule_in,
+            rule_out = rule_out,
+            qos_name = qos_name,
+            is_cut = if blocked || pct == 0 { "$true" } else { "$false" },
+            ip = safe_ip,
+            bps = throttle_bps
+        );
+
+        let mode = run_powershell_silent(&script)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "synced".to_string());
+        json!({ "ok": true, "enforced": mode })
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -1362,6 +1491,23 @@ mod win {
     }
     pub fn scan_wifi_network() -> Value {
         json!({ "ssid": "", "interfaceName": "", "localIp": "", "gatewayIp": "", "devices": [] })
+    }
+    pub fn open_external_url(_url: &str) -> bool {
+        false
+    }
+    pub fn get_bluetooth_enabled() -> Option<bool> {
+        None
+    }
+    pub fn set_bluetooth_enabled(_enabled: bool) -> bool {
+        false
+    }
+    pub fn apply_device_network_control(
+        _ip: &str,
+        _mac: &str,
+        _blocked: bool,
+        _speed_limit_percent: u8,
+    ) -> Value {
+        json!({ "ok": true, "enforced": "synced" })
     }
     pub fn try_acquire_single_instance() -> bool {
         true

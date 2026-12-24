@@ -895,10 +895,10 @@ input[type="range"].rusty-audio-slider::-moz-range-thumb {
 
 @keyframes spinnerBreathe {
   0%, 100% {
-    stroke-dasharray: 42.4 56.55;
+    stroke-dasharray: 45.2 56.55;
   }
   50% {
-    stroke-dasharray: 28 56.55;
+    stroke-dasharray: 34 56.55;
   }
 }
 
@@ -967,6 +967,13 @@ input[type="range"].rusty-audio-slider::-moz-range-thumb {
   background-repeat: no-repeat;
   opacity: var(--ad-frost-opacity, 0);
   transition: opacity 280ms ease;
+}
+
+html.theme-light [data-ad-frost="1"]::before {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 0 0 1px rgba(68, 128, 206, 0.34),
+    inset 0 -2px 8px rgba(52, 108, 184, 0.16);
 }
 
 @media (prefers-reduced-motion: reduce) {

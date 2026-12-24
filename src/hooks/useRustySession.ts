@@ -31,10 +31,14 @@ import type {
   DesktopAppItem,
   EncryptedEnvelope,
   GalleryPhoto,
+  HandoffItem,
+  HandoffKind,
   MacroItem,
   MediaKind,
   MediaTransferProgress,
   MirrorControlPayload,
+  NetworkDeviceControl,
+  OtpMirrorItem,
   PeerRole,
   ProximityState,
   RemoteFilesSignal,
@@ -43,6 +47,7 @@ import type {
   WebRtcSignalPayload,
   WorkspaceTabId,
 } from '../types/rusty';
+import { extractOtpCode, parseHandoffInput } from '../lib/smartDetectors';
 
 const SESSION_STORAGE_KEY = 'ad_rusty_host_room_v2';
 const PIN_GRANT_STORAGE_PREFIX = 'ad_rusty_pin_grant_v2_';
@@ -1112,6 +1117,9 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
               case 'audio:updated': {
                 setState((prev) => (prev ? { ...prev, audio: msg.audio } : prev));
+                if (msg.bluetoothChange && msg.bluetoothChange.host === 'phone' && role === 'mobile') {
+                  getAndroidNativeBridge()?.setBluetoothEnabled?.(Boolean(msg.bluetoothChange.enabled));
+                }
                 if (msg.switchedDevice && msg.actor !== role) {
                   pushToast(
                     `${msg.switchedDevice.host === 'pc' ? 'PC' : 'Phone'} ${msg.switchedDevice.kind}`,
@@ -1119,6 +1127,87 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                     'accent'
                   );
                 }
+                break;
+              }
+
+              case 'handoff:received': {
+                const item = msg.item as HandoffItem | undefined;
+                const list = Array.isArray(msg.handoffs) ? (msg.handoffs as HandoffItem[]) : undefined;
+                setState((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        handoffs: list ?? (item ? [item, ...(prev.handoffs || []).filter((h) => h.id !== item.id)].slice(0, 30) : prev.handoffs),
+                      }
+                    : prev
+                );
+                if (item && item.targetRole === (role === 'mobile' ? 'mobile' : 'pc')) {
+                  if (item.autoOpen) {
+                    if (role === 'mobile') {
+                      getAndroidNativeBridge()?.openExternalUrl?.(item.url);
+                    } else if (role === 'pc') {
+                      void fetch(`${apiBase}/api/handoff/open`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ url: item.url }),
+                      }).catch(() => {});
+                    }
+                  }
+                  window.dispatchEvent(new CustomEvent('ad-rusty-handoff-arrived', { detail: item }));
+                  pushToast(
+                    item.autoOpen ? 'Continuing here' : 'Handoff received',
+                    item.title || item.url,
+                    'accent'
+                  );
+                }
+                break;
+              }
+
+              case 'handoff:updated': {
+                const list = Array.isArray(msg.handoffs) ? (msg.handoffs as HandoffItem[]) : [];
+                setState((prev) => (prev ? { ...prev, handoffs: list } : prev));
+                break;
+              }
+
+              case 'otp:received': {
+                const item = msg.item as OtpMirrorItem | undefined;
+                const feed = Array.isArray(msg.otpFeed) ? (msg.otpFeed as OtpMirrorItem[]) : undefined;
+                setState((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        otpFeed: feed ?? (item ? [item, ...(prev.otpFeed || []).filter((o) => o.id !== item.id)].slice(0, 40) : prev.otpFeed),
+                      }
+                    : prev
+                );
+                if (item && role === 'pc' && item.sourceRole === 'mobile') {
+                  if (item.code && item.autoCopied !== false) {
+                    void fetch(`${apiBase}/api/clipboard/write`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ text: item.code }),
+                    }).catch(() => {});
+                    if (document.hasFocus()) {
+                      void navigator.clipboard?.writeText(item.code).catch(() => {});
+                    }
+                    pushToast(`Code ${item.code} copied`, `${item.appName} · ${item.sender}`, 'accent');
+                  } else {
+                    pushToast(item.sender || item.appName, item.body.slice(0, 72), 'neutral');
+                  }
+                  window.dispatchEvent(new CustomEvent('ad-rusty-otp-arrived', { detail: item }));
+                }
+                break;
+              }
+
+              case 'otp:updated': {
+                const feed = Array.isArray(msg.otpFeed) ? (msg.otpFeed as OtpMirrorItem[]) : [];
+                setState((prev) => (prev ? { ...prev, otpFeed: feed } : prev));
+                break;
+              }
+
+              case 'network:controls_updated': {
+                const controls = (msg.controls || {}) as Record<string, NetworkDeviceControl>;
+                setState((prev) => (prev ? { ...prev, networkControls: controls } : prev));
                 break;
               }
 
@@ -1987,6 +2076,247 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [sendRaw]
   );
 
+  const toggleBluetooth = useCallback(
+    (host: 'pc' | 'phone', enabled?: boolean) => {
+      let resolved = enabled;
+      setState((prev) => {
+        if (!prev) return prev;
+        const cur =
+          host === 'phone'
+            ? prev.audio.phoneBluetoothEnabled ?? true
+            : prev.audio.pcBluetoothEnabled ?? true;
+        const nextVal = typeof enabled === 'boolean' ? enabled : !cur;
+        resolved = nextVal;
+        return {
+          ...prev,
+          audio:
+            host === 'phone'
+              ? { ...prev.audio, phoneBluetoothEnabled: nextVal }
+              : { ...prev.audio, pcBluetoothEnabled: nextVal },
+        };
+      });
+      if (host === 'phone' && role === 'mobile' && typeof resolved === 'boolean') {
+        getAndroidNativeBridge()?.setBluetoothEnabled?.(resolved);
+      } else if (host === 'pc' && role === 'pc' && typeof resolved === 'boolean') {
+        void fetch(`${apiBase}/api/bluetooth/set`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: resolved }),
+        }).catch(() => {});
+      }
+      sendRaw({ type: 'audio:bluetooth_toggle', host, enabled: resolved });
+    },
+    [apiBase, role, sendRaw]
+  );
+
+  const sendHandoff = useCallback(
+    (payload: {
+      url: string;
+      title?: string;
+      kind?: HandoffKind;
+      timestampSec?: number;
+      targetRole?: 'pc' | 'mobile';
+      autoOpen?: boolean;
+    }) => {
+      const cleanUrl = payload.url.trim();
+      if (!/^https?:\/\//i.test(cleanUrl)) return;
+      const srcRole: 'pc' | 'mobile' = role === 'mobile' ? 'mobile' : 'pc';
+      const targetRole: 'pc' | 'mobile' =
+        payload.targetRole || (srcRole === 'pc' ? 'mobile' : 'pc');
+      const item: HandoffItem = {
+        id: `ho-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        url: cleanUrl,
+        title: (payload.title || cleanUrl).trim().slice(0, 140),
+        kind: payload.kind || 'link',
+        timestampSec: payload.timestampSec,
+        sourceRole: srcRole,
+        targetRole,
+        deviceName,
+        autoOpen: payload.autoOpen !== false,
+        createdAt: Date.now(),
+      };
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              handoffs: [item, ...(prev.handoffs || []).filter((h) => h.id !== item.id)].slice(0, 30),
+            }
+          : prev
+      );
+      sendRaw({ type: 'handoff:send', ...item });
+      pushToast(
+        targetRole === 'pc' ? 'Sent to PC' : 'Sent to Phone',
+        item.title,
+        'accent'
+      );
+    },
+    [deviceName, pushToast, role, sendRaw]
+  );
+
+  const deleteHandoff = useCallback(
+    (id: string) => {
+      setState((prev) =>
+        prev ? { ...prev, handoffs: (prev.handoffs || []).filter((h) => h.id !== id) } : prev
+      );
+      sendRaw({ type: 'handoff:delete', id });
+    },
+    [sendRaw]
+  );
+
+  const clearHandoffs = useCallback(() => {
+    setState((prev) => (prev ? { ...prev, handoffs: [] } : prev));
+    sendRaw({ type: 'handoff:clear' });
+  }, [sendRaw]);
+
+  const pushOtpNotification = useCallback(
+    (payload: {
+      code?: string;
+      sender: string;
+      appName?: string;
+      body: string;
+      autoCopy?: boolean;
+    }) => {
+      const detectedCode = payload.code || extractOtpCode(payload.body) || undefined;
+      const item: OtpMirrorItem = {
+        id: `otp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        code: detectedCode,
+        sender: (payload.sender || deviceName).trim().slice(0, 64),
+        appName: (payload.appName || 'Messages').trim().slice(0, 48),
+        body: (payload.body || (detectedCode ? `Verification code: ${detectedCode}` : '')).trim().slice(0, 500),
+        sourceRole: role === 'mobile' ? 'mobile' : 'pc',
+        autoCopied: Boolean(detectedCode && payload.autoCopy !== false),
+        createdAt: Date.now(),
+        expiresAt: detectedCode ? Date.now() + 5 * 60 * 1000 : undefined,
+      };
+      if (!item.code && !item.body) return;
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              otpFeed: [item, ...(prev.otpFeed || []).filter((o) => o.id !== item.id)].slice(0, 40),
+            }
+          : prev
+      );
+      sendRaw({
+        type: 'otp:push',
+        id: item.id,
+        code: item.code,
+        sender: item.sender,
+        appName: item.appName,
+        body: item.body,
+        autoCopy: payload.autoCopy !== false,
+      });
+    },
+    [deviceName, role, sendRaw]
+  );
+
+  const deleteOtpItem = useCallback(
+    (id: string) => {
+      setState((prev) =>
+        prev ? { ...prev, otpFeed: (prev.otpFeed || []).filter((o) => o.id !== id) } : prev
+      );
+      sendRaw({ type: 'otp:delete', id });
+    },
+    [sendRaw]
+  );
+
+  const clearOtpFeed = useCallback(() => {
+    setState((prev) => (prev ? { ...prev, otpFeed: [] } : prev));
+    sendRaw({ type: 'otp:clear' });
+  }, [sendRaw]);
+
+  const setNetworkDeviceControl = useCallback(
+    async (payload: { ip: string; mac: string; blocked: boolean; speedLimitPercent: number }) => {
+      const key = (payload.mac || payload.ip || '').trim().toUpperCase();
+      if (!key) return;
+      const pct = payload.blocked ? 0 : Math.max(0, Math.min(100, Math.round(payload.speedLimitPercent)));
+      const entry: NetworkDeviceControl = {
+        ip: payload.ip,
+        mac: payload.mac.toUpperCase(),
+        blocked: payload.blocked || pct === 0,
+        speedLimitPercent: pct,
+        updatedAt: Date.now(),
+      };
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              networkControls: {
+                ...(prev.networkControls || {}),
+                [key]: entry,
+              },
+            }
+          : prev
+      );
+      sendRaw({
+        type: 'network:device_control',
+        ip: entry.ip,
+        mac: entry.mac,
+        blocked: entry.blocked,
+        speedLimitPercent: entry.speedLimitPercent,
+      });
+      try {
+        await fetch(`${apiBase}/api/network/device/control`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(entry),
+        });
+      } catch {
+        // WS sync already dispatched
+      }
+    },
+    [apiBase, sendRaw]
+  );
+
+  // Android native Share sheet -> Instant Handoff to PC, plus Android notification -> OTP mirror
+  useEffect(() => {
+    if (role !== 'mobile' || phase !== 'connected') return;
+
+    const handleShareText = (rawText: string) => {
+      const parsed = parseHandoffInput(rawText);
+      if (parsed) {
+        sendHandoff({
+          url: parsed.url,
+          title: parsed.title,
+          kind: parsed.kind,
+          timestampSec: parsed.timestampSec,
+          targetRole: 'pc',
+          autoOpen: true,
+        });
+      }
+    };
+
+    const pending = getAndroidNativeBridge()?.consumePendingShareText?.();
+    if (pending && pending.trim()) {
+      handleShareText(pending);
+    }
+
+    const onShareEvent = (ev: Event) => {
+      const text = (ev as CustomEvent<{ text?: string }>).detail?.text;
+      if (text) handleShareText(text);
+    };
+
+    const onAndroidNotif = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ appName?: string; sender?: string; body?: string }>).detail;
+      if (!detail?.body) return;
+      const code = extractOtpCode(detail.body);
+      pushOtpNotification({
+        code: code || undefined,
+        sender: detail.sender || detail.appName || 'Phone',
+        appName: detail.appName || 'Notification',
+        body: detail.body,
+        autoCopy: true,
+      });
+    };
+
+    window.addEventListener('ad-rusty-share-handoff', onShareEvent);
+    window.addEventListener('ad-rusty-android-notification', onAndroidNotif);
+    return () => {
+      window.removeEventListener('ad-rusty-share-handoff', onShareEvent);
+      window.removeEventListener('ad-rusty-android-notification', onAndroidNotif);
+    };
+  }, [phase, pushOtpNotification, role, sendHandoff]);
+
   const focusDesktopApp = useCallback(
     (app: DesktopAppItem) => {
       sendRaw({
@@ -2108,6 +2438,14 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     updateMasterAudio,
     togglePcMicMute,
     setPcBrightness,
+    toggleBluetooth,
+    sendHandoff,
+    deleteHandoff,
+    clearHandoffs,
+    pushOtpNotification,
+    deleteOtpItem,
+    clearOtpFeed,
+    setNetworkDeviceControl,
     selectAudioDevice,
     syncBrowserAudioDevices,
     togglePinApp,

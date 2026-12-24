@@ -2,6 +2,8 @@ export type WorkspaceTabId =
   | 'connect'
   | 'drop'
   | 'clipboard'
+  | 'handoff'
+  | 'otp'
   | 'touchpad'
   | 'audio'
   | 'apps'
@@ -135,6 +137,8 @@ export interface AudioState {
   masterMuted: boolean;
   micMuted?: boolean;
   brightness?: number;
+  pcBluetoothEnabled?: boolean;
+  phoneBluetoothEnabled?: boolean;
   channels: AudioChannel[];
   devices: AudioDevice[];
   activePcOutputId: string;
@@ -223,6 +227,41 @@ export interface ProximityState {
   lastChangedAt: number;
 }
 
+export type HandoffKind = 'youtube' | 'maps' | 'article' | 'pdf' | 'file' | 'link';
+
+export interface HandoffItem {
+  id: string;
+  url: string;
+  title: string;
+  kind: HandoffKind;
+  timestampSec?: number;
+  sourceRole: 'pc' | 'mobile';
+  targetRole: 'pc' | 'mobile';
+  deviceName: string;
+  autoOpen: boolean;
+  createdAt: number;
+}
+
+export interface OtpMirrorItem {
+  id: string;
+  code?: string;
+  sender: string;
+  appName: string;
+  body: string;
+  sourceRole: 'pc' | 'mobile';
+  autoCopied?: boolean;
+  createdAt: number;
+  expiresAt?: number;
+}
+
+export interface NetworkDeviceControl {
+  ip: string;
+  mac: string;
+  blocked: boolean;
+  speedLimitPercent: number; // 0 = cut, 1..99 = limited %, 100 = unlimited
+  updatedAt: number;
+}
+
 export interface RoomStateSnapshot {
   roomId: string;
   pairId?: string;
@@ -236,6 +275,9 @@ export interface RoomStateSnapshot {
   macros: MacroItem[];
   gallery: GalleryPhoto[];
   proximity: ProximityState;
+  handoffs?: HandoffItem[];
+  otpFeed?: OtpMirrorItem[];
+  networkControls?: Record<string, NetworkDeviceControl>;
 }
 
 export interface ActivityToast {

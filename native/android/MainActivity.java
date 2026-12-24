@@ -6,6 +6,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -18,6 +20,10 @@ import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioPlaybackCaptureConfiguration;
+import android.media.AudioRecord;
 import android.media.Image;
 import android.media.ImageReader;
 import android.media.projection.MediaProjection;
@@ -30,6 +36,7 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.webkit.JavascriptInterface;
@@ -63,6 +70,7 @@ public class MainActivity extends BridgeActivity {
     private static final int REQ_JS_PERMISSIONS = 4103;
     private static final int REQ_PICK_FOLDER = 4105;
     private static final int REQ_SCREEN_CAST = 4106;
+    private static final int REQ_AUDIO_CAPTURE = 4107;
     private static final String PREFS_NAME = "ad_rusty_perm_prefs";
 
     private PermissionRequest pendingWebViewRequest = null;
@@ -72,6 +80,11 @@ public class MainActivity extends BridgeActivity {
     private ImageReader screenImageReader = null;
     private HandlerThread screenCastThread = null;
     private long lastScreenFrameMs = 0L;
+    private MediaProjection audioProjection = null;
+    private AudioRecord systemAudioRecord = null;
+    private Thread systemAudioThread = null;
+    private volatile boolean systemAudioRunning = false;
+    private String pendingShareText = null;
 
     public static class ScreenCastService extends Service {
         @Override
@@ -129,6 +142,40 @@ public class MainActivity extends BridgeActivity {
 
         // Request core permissions cleanly upon entering the app if not yet granted
         requestMissingStartupPermissions();
+        handleIncomingShareIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingShareIntent(intent);
+    }
+
+    private void handleIncomingShareIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (Intent.ACTION_SEND.equals(action)) {
+            String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
+            String sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+            String combined = "";
+            if (sharedSubject != null && !sharedSubject.trim().isEmpty() && sharedText != null && !sharedText.contains(sharedSubject)) {
+                combined = sharedSubject.trim() + " " + sharedText.trim();
+            } else if (sharedText != null) {
+                combined = sharedText.trim();
+            }
+            if (!combined.isEmpty()) {
+                pendingShareText = combined;
+                final String payload = combined;
+                runOnUiThread(() -> {
+                    if (getBridge() != null && getBridge().getWebView() != null) {
+                        String js = "window.dispatchEvent(new CustomEvent('ad-rusty-share-handoff',{detail:{text:\""
+                            + escapeJsString(payload) + "\"}}));";
+                        getBridge().getWebView().evaluateJavascript(js, null);
+                    }
+                });
+            }
+        }
     }
 
     private String getApkVersionName() {
@@ -368,6 +415,128 @@ public class MainActivity extends BridgeActivity {
             } else {
                 notifyScreenCastState(false);
             }
+        } else if (requestCode == REQ_AUDIO_CAPTURE) {
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                startSystemAudioProjection(resultCode, data);
+            } else {
+                notifySystemAudioState(false, "System audio capture cancelled");
+            }
+        }
+    }
+
+    private void notifySystemAudioState(boolean active, String error) {
+        final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-system-audio-state',{detail:{active:"
+            + active
+            + ",error:" + (error == null ? "null" : "\"" + escapeJsString(error) + "\"")
+            + "}}));";
+        runOnUiThread(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    private void startSystemAudioProjection(int resultCode, Intent data) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            notifySystemAudioState(false, "Requires Android 10 or newer");
+            return;
+        }
+        stopSystemAudioProjection();
+        try {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                notifySystemAudioState(false, "Allow Microphone permission for system audio capture");
+                return;
+            }
+            Intent svc = new Intent(this, ScreenCastService.class);
+            startForegroundService(svc);
+            MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            if (mpm == null) {
+                notifySystemAudioState(false, "MediaProjection unavailable");
+                return;
+            }
+            audioProjection = mpm.getMediaProjection(resultCode, data);
+            if (audioProjection == null) {
+                notifySystemAudioState(false, "Could not start audio projection");
+                return;
+            }
+
+            AudioPlaybackCaptureConfiguration config = new AudioPlaybackCaptureConfiguration.Builder(audioProjection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build();
+
+            int sampleRate = 48000;
+            AudioFormat format = new AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                .build();
+
+            int minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT
+            );
+            int chunkBytes = 3840; // 20ms @ 48kHz stereo 16-bit
+            int bufSize = Math.max(minBuf, chunkBytes * 4);
+
+            systemAudioRecord = new AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufSize)
+                .setAudioPlaybackCaptureConfig(config)
+                .build();
+
+            if (systemAudioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
+                stopSystemAudioProjection();
+                notifySystemAudioState(false, "Failed to initialize system audio recorder");
+                return;
+            }
+
+            systemAudioRunning = true;
+            systemAudioRecord.startRecording();
+            notifySystemAudioState(true, null);
+
+            systemAudioThread = new Thread(() -> {
+                byte[] pcm = new byte[chunkBytes];
+                while (systemAudioRunning && systemAudioRecord != null) {
+                    int read = systemAudioRecord.read(pcm, 0, pcm.length);
+                    if (read > 0) {
+                        String b64 = Base64.encodeToString(pcm, 0, read, Base64.NO_WRAP);
+                        final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-system-audio-pcm',{detail:\"" + b64 + "\"}));";
+                        runOnUiThread(() -> {
+                            if (getBridge() != null && getBridge().getWebView() != null) {
+                                getBridge().getWebView().evaluateJavascript(js, null);
+                            }
+                        });
+                    }
+                }
+            }, "AdRustySystemAudio");
+            systemAudioThread.start();
+        } catch (Exception e) {
+            stopSystemAudioProjection();
+            notifySystemAudioState(false, e.getMessage());
+        }
+    }
+
+    private void stopSystemAudioProjection() {
+        systemAudioRunning = false;
+        try {
+            if (systemAudioRecord != null) {
+                systemAudioRecord.stop();
+                systemAudioRecord.release();
+            }
+        } catch (Exception ignored) {}
+        systemAudioRecord = null;
+        if (systemAudioThread != null) {
+            try { systemAudioThread.interrupt(); } catch (Exception ignored) {}
+            systemAudioThread = null;
+        }
+        try { if (audioProjection != null) audioProjection.stop(); } catch (Exception ignored) {}
+        audioProjection = null;
+        if (mediaProjection == null) {
+            try { stopService(new Intent(this, ScreenCastService.class)); } catch (Exception ignored) {}
         }
     }
 
@@ -1147,6 +1316,119 @@ public class MainActivity extends BridgeActivity {
                 stopMediaProjectionCapture();
                 notifyScreenCastState(false);
             });
+        }
+
+        @JavascriptInterface
+        public boolean supportsSystemAudioCapture() {
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+        }
+
+        @JavascriptInterface
+        public void startSystemAudioCapture() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                notifySystemAudioState(false, "Requires Android 10 or newer");
+                return;
+            }
+            runOnUiThread(() -> {
+                try {
+                    MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                    if (mpm != null) {
+                        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_AUDIO_CAPTURE);
+                    } else {
+                        notifySystemAudioState(false, "MediaProjection unavailable");
+                    }
+                } catch (Exception e) {
+                    notifySystemAudioState(false, e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopSystemAudioCapture() {
+            runOnUiThread(() -> {
+                stopSystemAudioProjection();
+                notifySystemAudioState(false, null);
+            });
+        }
+
+        @JavascriptInterface
+        public boolean openExternalUrl(String url) {
+            if (url == null) return false;
+            String clean = url.trim();
+            if (!clean.startsWith("http://") && !clean.startsWith("https://")) return false;
+            try {
+                Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(clean));
+                viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(viewIntent);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isBluetoothEnabled() {
+            try {
+                BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                BluetoothAdapter adapter = bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
+                return adapter != null && adapter.isEnabled();
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean setBluetoothEnabled(boolean enabled) {
+            try {
+                BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                BluetoothAdapter adapter = bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
+                if (adapter == null) return false;
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    boolean changed = enabled ? adapter.enable() : adapter.disable();
+                    if (changed) return true;
+                }
+                // Android 13+ restricts silent toggle by apps: open Bluetooth quick settings cleanly
+                runOnUiThread(() -> {
+                    try {
+                        Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Exception ignored) {
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean hasNotificationAccess() {
+            try {
+                String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+                return !TextUtils.isEmpty(flat) && flat.contains(getPackageName());
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void openNotificationAccessSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String consumePendingShareText() {
+            String out = pendingShareText != null ? pendingShareText : "";
+            pendingShareText = null;
+            return out;
         }
     }
 }

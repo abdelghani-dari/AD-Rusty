@@ -4,6 +4,7 @@ import {
   Clipboard,
   Fingerprint,
   FolderOpen,
+  KeyRound,
   LayoutGrid,
   PictureInPicture2,
   Pointer,
@@ -11,6 +12,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Wifi,
+  Zap,
 } from 'lucide-react';
 import type { WorkspaceTabId } from '../types/rusty';
 import { MessagesChatIcon, TabCountBadge, TabDotBadge } from './CustomIcons';
@@ -151,12 +153,34 @@ export const TOOL_CARD_SPECS: Record<ToolCardId, ToolCardSpec> = {
     ambientOrb: 'bg-[#FF9442]/22',
     icon: Wifi,
   },
+  handoff: {
+    id: 'handoff',
+    label: 'Handoff',
+    subtitle: 'Instant link continuation',
+    artwork: '/src/assets/images/art_mirror_screen_1797972790767.jpg',
+    artworkPosition: 'object-center',
+    glassGradient: 'from-[#F97316]/24 via-[#2C1810]/74 to-[#101016]/94',
+    ambientOrb: 'bg-[#FB923C]/22',
+    icon: Zap,
+  },
+  otp: {
+    id: 'otp',
+    label: 'OTP & 2FA',
+    subtitle: 'Auto-paste codes & alerts',
+    artwork: '/src/assets/images/art_proximity_lock_1797975146680.jpg',
+    artworkPosition: 'object-center',
+    glassGradient: 'from-[#10B981]/24 via-[#102B24]/74 to-[#0F1316]/94',
+    ambientOrb: 'bg-[#34D399]/22',
+    icon: KeyRound,
+  },
 };
 
 export const ORDERED_TOOL_IDS: ToolCardId[] = [
   'drop',
   'mirror',
   'clipboard',
+  'handoff',
+  'otp',
   'touchpad',
   'audio',
   'gallery',

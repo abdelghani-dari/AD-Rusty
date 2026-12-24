@@ -2067,6 +2067,264 @@ fn handle_ws_message(
             let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
             broadcast_room(room, &json!({ "type": "audio:updated", "audio": audio }), None);
         }
+        "audio:bluetooth_toggle" => {
+            let target_host = match msg.get("host").and_then(|v| v.as_str()) {
+                Some("phone") => "phone",
+                _ => "pc",
+            };
+            let field_key = if target_host == "phone" {
+                "phoneBluetoothEnabled"
+            } else {
+                "pcBluetoothEnabled"
+            };
+            let mut next_enabled = true;
+            if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
+                let cur = audio.get(field_key).and_then(|v| v.as_bool()).unwrap_or(true);
+                next_enabled = msg.get("enabled").and_then(|v| v.as_bool()).unwrap_or(!cur);
+                audio.insert(field_key.to_string(), Value::Bool(next_enabled));
+            }
+            if target_host == "pc" {
+                std::thread::spawn(move || {
+                    windows_host::set_bluetooth_enabled(next_enabled);
+                });
+            }
+            let audio = room.state.get("audio").cloned().unwrap_or_else(default_audio);
+            broadcast_room(
+                room,
+                &json!({
+                    "type": "audio:updated",
+                    "audio": audio,
+                    "bluetoothChange": { "host": target_host, "enabled": next_enabled },
+                    "actor": role
+                }),
+                None,
+            );
+        }
+        "handoff:send" => {
+            let raw_url = msg.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
+                let url = raw_url.chars().take(2048).collect::<String>();
+                let src_role = if role == "mobile" { "mobile" } else { "pc" };
+                let target_role = match msg.get("targetRole").and_then(|v| v.as_str()) {
+                    Some("pc") => "pc",
+                    Some("mobile") => "mobile",
+                    _ => if src_role == "pc" { "mobile" } else { "pc" },
+                };
+                let kind = match msg.get("kind").and_then(|v| v.as_str()) {
+                    Some(k @ ("youtube" | "maps" | "article" | "pdf" | "file" | "link")) => k,
+                    _ => "link",
+                };
+                let title = msg
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(&url)
+                    .trim()
+                    .chars()
+                    .take(140)
+                    .collect::<String>();
+                let auto_open = msg.get("autoOpen").and_then(|v| v.as_bool()).unwrap_or(true);
+                let id = msg
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.chars().take(64).collect::<String>())
+                    .unwrap_or_else(|| format!("ho-{}", now));
+                let ts_sec = msg
+                    .get("timestampSec")
+                    .and_then(|v| v.as_f64())
+                    .filter(|n| n.is_finite() && *n > 0.0)
+                    .map(|n| n.round() as u64);
+
+                let mut item = json!({
+                    "id": id,
+                    "url": url,
+                    "title": title,
+                    "kind": kind,
+                    "sourceRole": src_role,
+                    "targetRole": target_role,
+                    "deviceName": peer_name,
+                    "autoOpen": auto_open,
+                    "createdAt": now
+                });
+                if let Some(sec) = ts_sec {
+                    if let Some(obj) = item.as_object_mut() {
+                        obj.insert("timestampSec".to_string(), json!(sec));
+                    }
+                }
+
+                if target_role == "pc" && auto_open {
+                    let open_target = url.clone();
+                    std::thread::spawn(move || {
+                        windows_host::open_external_url(&open_target);
+                    });
+                }
+
+                if let Some(state_obj) = room.state.as_object_mut() {
+                    let list = state_obj
+                        .entry("handoffs".to_string())
+                        .or_insert_with(|| Value::Array(Vec::new()));
+                    if let Some(arr) = list.as_array_mut() {
+                        arr.retain(|h| h.get("id").and_then(|v| v.as_str()) != Some(&id));
+                        arr.insert(0, item.clone());
+                        if arr.len() > 30 {
+                            arr.truncate(30);
+                        }
+                    }
+                }
+                let handoffs = room.state.get("handoffs").cloned().unwrap_or_else(|| json!([]));
+                broadcast_room(
+                    room,
+                    &json!({ "type": "handoff:received", "item": item, "handoffs": handoffs }),
+                    None,
+                );
+            }
+        }
+        "handoff:delete" => {
+            if let Some(id) = msg.get("id").and_then(|v| v.as_str()) {
+                if let Some(arr) = room.state.get_mut("handoffs").and_then(|v| v.as_array_mut()) {
+                    arr.retain(|h| h.get("id").and_then(|x| x.as_str()) != Some(id));
+                }
+                let handoffs = room.state.get("handoffs").cloned().unwrap_or_else(|| json!([]));
+                broadcast_room(room, &json!({ "type": "handoff:updated", "handoffs": handoffs }), None);
+            }
+        }
+        "handoff:clear" => {
+            if let Some(obj) = room.state.as_object_mut() {
+                obj.insert("handoffs".to_string(), json!([]));
+            }
+            broadcast_room(room, &json!({ "type": "handoff:updated", "handoffs": [] }), None);
+        }
+        "otp:push" => {
+            let raw_code = msg.get("code").and_then(|v| v.as_str()).unwrap_or("");
+            let code: String = raw_code
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .take(16)
+                .collect();
+            let body = msg
+                .get("body")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(500)
+                .collect::<String>();
+            if !code.is_empty() || !body.is_empty() {
+                let id = msg
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.chars().take(64).collect::<String>())
+                    .unwrap_or_else(|| format!("otp-{}", now));
+                let sender = msg
+                    .get("sender")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(peer_name)
+                    .trim()
+                    .chars()
+                    .take(64)
+                    .collect::<String>();
+                let app_name = msg
+                    .get("appName")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Messages")
+                    .trim()
+                    .chars()
+                    .take(48)
+                    .collect::<String>();
+                let src_role = if role == "mobile" { "mobile" } else { "pc" };
+                let auto_copy = msg.get("autoCopy").and_then(|v| v.as_bool()).unwrap_or(true);
+                if src_role == "mobile" && auto_copy && !code.is_empty() {
+                    let clip_code = code.clone();
+                    std::thread::spawn(move || {
+                        windows_host::write_clipboard_text(&clip_code);
+                    });
+                }
+                let item = json!({
+                    "id": id,
+                    "code": if code.is_empty() { Value::Null } else { Value::String(code.clone()) },
+                    "sender": sender,
+                    "appName": app_name,
+                    "body": if body.is_empty() { format!("Verification code: {}", code) } else { body },
+                    "sourceRole": src_role,
+                    "autoCopied": auto_copy && !code.is_empty(),
+                    "createdAt": now,
+                    "expiresAt": if code.is_empty() { Value::Null } else { json!(now + 5 * 60 * 1000) }
+                });
+                if let Some(state_obj) = room.state.as_object_mut() {
+                    let list = state_obj
+                        .entry("otpFeed".to_string())
+                        .or_insert_with(|| Value::Array(Vec::new()));
+                    if let Some(arr) = list.as_array_mut() {
+                        arr.retain(|o| o.get("id").and_then(|v| v.as_str()) != Some(&id));
+                        arr.insert(0, item.clone());
+                        if arr.len() > 40 {
+                            arr.truncate(40);
+                        }
+                    }
+                }
+                let feed = room.state.get("otpFeed").cloned().unwrap_or_else(|| json!([]));
+                broadcast_room(
+                    room,
+                    &json!({ "type": "otp:received", "item": item, "otpFeed": feed }),
+                    None,
+                );
+            }
+        }
+        "otp:delete" => {
+            if let Some(id) = msg.get("id").and_then(|v| v.as_str()) {
+                if let Some(arr) = room.state.get_mut("otpFeed").and_then(|v| v.as_array_mut()) {
+                    arr.retain(|o| o.get("id").and_then(|x| x.as_str()) != Some(id));
+                }
+                let feed = room.state.get("otpFeed").cloned().unwrap_or_else(|| json!([]));
+                broadcast_room(room, &json!({ "type": "otp:updated", "otpFeed": feed }), None);
+            }
+        }
+        "otp:clear" => {
+            if let Some(obj) = room.state.as_object_mut() {
+                obj.insert("otpFeed".to_string(), json!([]));
+            }
+            broadcast_room(room, &json!({ "type": "otp:updated", "otpFeed": [] }), None);
+        }
+        "network:device_control" => {
+            let ip = msg.get("ip").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let mac = msg.get("mac").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_uppercase();
+            let key = if !mac.is_empty() { mac.clone() } else { ip.clone() };
+            if !key.is_empty() {
+                let blocked_in = msg.get("blocked").and_then(|v| v.as_bool()).unwrap_or(false);
+                let pct_raw = msg.get("speedLimitPercent").and_then(|v| v.as_f64()).unwrap_or(100.0);
+                let pct: u8 = if blocked_in {
+                    0
+                } else {
+                    pct_raw.round().clamp(0.0, 100.0) as u8
+                };
+                let blocked = blocked_in || pct == 0;
+                let entry = json!({
+                    "ip": ip,
+                    "mac": mac,
+                    "blocked": blocked,
+                    "speedLimitPercent": pct,
+                    "updatedAt": now
+                });
+                let ip_clone = ip.clone();
+                let mac_clone = mac.clone();
+                std::thread::spawn(move || {
+                    windows_host::apply_device_network_control(&ip_clone, &mac_clone, blocked, pct);
+                });
+                if let Some(state_obj) = room.state.as_object_mut() {
+                    let map = state_obj
+                        .entry("networkControls".to_string())
+                        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                    if let Some(m) = map.as_object_mut() {
+                        m.insert(key, entry.clone());
+                    }
+                }
+                let controls = room.state.get("networkControls").cloned().unwrap_or_else(|| json!({}));
+                broadcast_room(
+                    room,
+                    &json!({ "type": "network:controls_updated", "controls": controls, "changed": entry }),
+                    None,
+                );
+            }
+        }
         "system:brightness" => {
             if let Some(br) = msg.get("brightness").and_then(|v| v.as_f64()) {
                 let clamped = br.round().clamp(0.0, 100.0) as u64;
@@ -2816,6 +3074,48 @@ async fn api_network_speedtest_upload(_body: axum::body::Bytes) -> Response {
     Json(json!({ "ok": true })).into_response()
 }
 
+async fn api_network_device_control(Json(body): Json<Value>) -> Response {
+    let ip = body.get("ip").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let mac = body.get("mac").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_uppercase();
+    if ip.is_empty() && mac.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response();
+    }
+    let blocked_in = body.get("blocked").and_then(|v| v.as_bool()).unwrap_or(false);
+    let pct_raw = body.get("speedLimitPercent").and_then(|v| v.as_f64()).unwrap_or(100.0);
+    let pct: u8 = if blocked_in { 0 } else { pct_raw.round().clamp(0.0, 100.0) as u8 };
+    let blocked = blocked_in || pct == 0;
+    let res = tokio::task::spawn_blocking(move || {
+        windows_host::apply_device_network_control(&ip, &mac, blocked, pct)
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "ok": true, "enforced": "synced" }));
+    Json(res).into_response()
+}
+
+async fn api_handoff_open(Json(body): Json<Value>) -> Response {
+    let url = body.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let ok = tokio::task::spawn_blocking(move || windows_host::open_external_url(&url))
+        .await
+        .unwrap_or(false);
+    Json(json!({ "ok": ok })).into_response()
+}
+
+async fn api_bluetooth_state() -> Response {
+    let enabled = tokio::task::spawn_blocking(windows_host::get_bluetooth_enabled)
+        .await
+        .ok()
+        .flatten();
+    Json(json!({ "ok": enabled.is_some(), "enabled": enabled.unwrap_or(true) })).into_response()
+}
+
+async fn api_bluetooth_set(Json(body): Json<Value>) -> Response {
+    let enabled = body.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+    let ok = tokio::task::spawn_blocking(move || windows_host::set_bluetooth_enabled(enabled))
+        .await
+        .unwrap_or(false);
+    Json(json!({ "ok": ok, "enabled": enabled })).into_response()
+}
+
 async fn api_window_action(
     State(state): State<Arc<AppState>>,
     Path(action): Path<String>,
@@ -2839,7 +3139,11 @@ async fn api_window_action(
         .route("/api/host/info", get(api_host_info))
         .route("/api/window/:action", post(api_window_action))
         .route("/api/clipboard/write", post(api_clipboard_write))
+        .route("/api/handoff/open", post(api_handoff_open))
+        .route("/api/bluetooth/state", get(api_bluetooth_state))
+        .route("/api/bluetooth/set", post(api_bluetooth_set))
         .route("/api/network/scan", get(api_network_scan))
+        .route("/api/network/device/control", post(api_network_device_control))
         .route("/api/system/metrics", get(api_system_metrics))
         .route("/api/network/speedtest/download", get(api_network_speedtest_download))
         .route("/api/network/speedtest/upload", post(api_network_speedtest_upload))

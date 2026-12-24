@@ -43,6 +43,7 @@ import {
 } from '../hooks/useBackStack';
 import { RemoteFilesProvider, useRemoteFiles } from '../hooks/useRemoteFiles';
 import { MirrorStreamProvider, useMirrorStream } from '../hooks/useMirrorStream';
+import { AudioRelayProvider } from '../hooks/useAudioRelay';
 import type { ChatMessage, ClipboardEntry, RoomPeer, WorkspaceTabId } from '../types/rusty';
 
 const EMPTY_MESSAGES: ChatMessage[] = [];
@@ -80,6 +81,9 @@ import { GalleryView } from '../views/GalleryView';
 import { ProximityLockView } from '../views/ProximityLockView';
 import { SettingsView } from '../views/SettingsView';
 import { NetworkMonitorView } from '../views/NetworkMonitorView';
+import { HandoffView } from '../views/HandoffView';
+import { OtpMirrorView } from '../views/OtpMirrorView';
+import { LiveBridgeToasts } from './LiveBridgeToasts';
 
 export type MobileToolId = Exclude<WorkspaceTabId, 'connect'>;
 
@@ -102,6 +106,8 @@ interface MobileCompanionShellProps {
 const TOOL_TITLES: Record<MobileToolId, string> = {
   drop: 'Messages',
   clipboard: 'Clipboard',
+  handoff: 'Handoff',
+  otp: 'OTP & 2FA',
   touchpad: 'Touchpad',
   audio: 'Audio',
   apps: 'Apps',
@@ -402,7 +408,9 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = (props) => {
   return (
     <RemoteFilesProvider session={session} selfRole="mobile">
       <MirrorStreamProvider session={session} selfRole="mobile">
-        <PairedMobileWorkspaceInner {...props} session={session} />
+        <AudioRelayProvider session={session} selfRole="mobile">
+          <PairedMobileWorkspaceInner {...props} session={session} />
+        </AudioRelayProvider>
       </MirrorStreamProvider>
     </RemoteFilesProvider>
   );
@@ -607,6 +615,7 @@ const PairedMobileWorkspaceInner: React.FC<
         {phoneLocked && (
           <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
         )}
+        <LiveBridgeToasts selfRole="mobile" apiBase={session.serverOrigin} />
         <RealisticSnowOverlay enabled={snowMode} />
       </div>
     );
@@ -704,6 +713,7 @@ const PairedMobileWorkspaceInner: React.FC<
         {phoneLocked && (
           <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
         )}
+        <LiveBridgeToasts selfRole="mobile" apiBase={session.serverOrigin} />
         <RealisticSnowOverlay enabled={snowMode} />
       </div>
     );
@@ -744,6 +754,7 @@ const PairedMobileWorkspaceInner: React.FC<
           Press back again to exit
         </div>
       )}
+      <LiveBridgeToasts selfRole="mobile" apiBase={session.serverOrigin} />
       <RealisticSnowOverlay enabled={snowMode} />
     </>
   );
@@ -761,6 +772,10 @@ const ActiveToolBody: React.FC<{
   switch (tool) {
     case 'clipboard':
       return <ClipboardView session={session} selfRole="mobile" />;
+    case 'handoff':
+      return <HandoffView session={session} selfRole="mobile" />;
+    case 'otp':
+      return <OtpMirrorView session={session} selfRole="mobile" />;
     case 'touchpad':
       return <TouchpadView session={session} sheetOpen={menuOpen} onCloseSheet={onCloseMenu} />;
     case 'audio':
@@ -1879,10 +1894,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         <button
           type="button"
           onClick={() => onSelectTool('mirror')}
-          className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
+          className="group h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <Smartphone className="w-5 h-5" strokeWidth={1.85} />
+            <Smartphone className="w-5 h-5 group-active:fill-white/[0.14]" strokeWidth={1.85} />
             <TabDotBadge show={Boolean(badges?.dots.mirror)} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Mirror</span>
@@ -1891,10 +1906,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         <button
           type="button"
           onClick={() => onSelectTool('clipboard')}
-          className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
+          className="group h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <Clipboard className="w-5 h-5" strokeWidth={1.85} />
+            <Clipboard className="w-5 h-5 group-active:fill-white/[0.14]" strokeWidth={1.85} />
             <TabDotBadge show={Boolean(badges?.dots.clipboard)} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Clipboard</span>
@@ -1943,10 +1958,14 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         <button
           type="button"
           onClick={() => onSelectTool('drop')}
-          className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
+          className="group h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <MessagesChatIcon className="w-5 h-5" strokeWidth={1.85} />
+            <MessagesChatIcon
+              className="w-5 h-5 [&>path]:group-active:fill-white/[0.14]"
+              fill={(badges?.messagesCount ?? 0) > 0 ? 'rgba(255, 255, 255, 0.12)' : 'none'}
+              strokeWidth={1.85}
+            />
             <TabCountBadge count={badges?.messagesCount ?? 0} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Messages</span>
@@ -1955,10 +1974,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         <button
           type="button"
           onClick={() => onSelectTool('settings')}
-          className="h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
+          className="group h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <Settings className="w-5 h-5" strokeWidth={1.85} />
+            <Settings className="w-5 h-5 group-active:fill-white/[0.14]" strokeWidth={1.85} />
             <TabDotBadge show={Boolean(badges?.dots.settings)} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Settings</span>

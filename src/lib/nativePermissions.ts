@@ -23,6 +23,15 @@ export interface AndroidNativeBridge {
   writeClipboardText?: (text: string) => boolean;
   startScreenCast?: () => void;
   stopScreenCast?: () => void;
+  supportsSystemAudioCapture?: () => boolean;
+  startSystemAudioCapture?: () => void;
+  stopSystemAudioCapture?: () => void;
+  openExternalUrl?: (url: string) => boolean;
+  isBluetoothEnabled?: () => boolean;
+  setBluetoothEnabled?: (enabled: boolean) => boolean;
+  hasNotificationAccess?: () => boolean;
+  openNotificationAccessSettings?: () => void;
+  consumePendingShareText?: () => string;
 }
 
 const LAST_SERVER_ORIGIN_KEY = 'ad_rusty_last_server_origin_v1';

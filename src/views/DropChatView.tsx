@@ -233,14 +233,7 @@ function getFileExtensionBadge(name: string): { ext: string; color: string } {
 }
 
 const NeutralTopSpinner: React.FC = () => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    className="w-5 h-5 text-[var(--text-primary)] opacity-45 animate-spin"
-  >
-    <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.2" />
-    <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-  </svg>
+  <ArcSpinner size={20} className="text-[var(--text-primary)] opacity-55" />
 );
 
 const CircularProgressRing: React.FC<{ percent: number; size?: number }> = ({
@@ -1528,7 +1521,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         autoComplete="off"
         className="relative z-20 px-2.5 sm:px-4 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] flex items-center gap-2 shrink-0"
       >
-        <div className="flex-1 min-w-0 flex items-center gap-1 rounded-full bg-[var(--bg-elevated)] shadow-[0_2px_12px_rgba(0,0,0,0.22)] pl-4 pr-2 h-[46px]">
+        <div
+          data-snow-frost="input"
+          className={`relative overflow-hidden flex-1 min-w-0 flex items-center gap-1 rounded-full pl-4 pr-2 h-[46px] transition-colors ${activeChatTheme.composerClass}`}
+        >
           <input
             ref={composerInputRef}
             type="text"

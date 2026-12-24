@@ -6,6 +6,7 @@ interface VerticalControlPillProps {
   icon: React.ReactNode;
   onIconClick?: () => void;
   label: string;
+  formatValue?: (pct: number) => string;
   muted?: boolean;
   disabled?: boolean;
   className?: string;
@@ -13,10 +14,10 @@ interface VerticalControlPillProps {
 }
 
 /**
- * Lag-free 60/120fps vertical OS slider control:
- * - Translucent warm orange fill rendered purely via GPU transform: scaleY() (zero layout reflow)
- * - Immediate local visual feedback during drag with throttled outbound host sync + final flush
- * - Crisp semi-rounded corners (12px) and clean percentage + icon overlay
+ * Lag-free 120fps vertical OS slider control:
+ * - Translucent warm orange fill updated directly via GPU transform: scaleY() (zero reflow / zero parent stutter)
+ * - Caches track geometry on pointerDown so pointerMove never forces layout reads
+ * - Normal pointer cursor on desktop, crisp semi-rounded corners (12px), and clean value + icon overlay
  */
 export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   value,
@@ -24,12 +25,16 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   icon,
   onIconClick,
   label,
+  formatValue,
   muted = false,
   disabled = false,
   className = '',
   heightClass = 'h-40',
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const valueTextRef = useRef<HTMLSpanElement | null>(null);
+  const dragRectRef = useRef<DOMRect | null>(null);
   const draggingRef = useRef(false);
   const movedRef = useRef(false);
   const startYRef = useRef(0);
@@ -37,16 +42,23 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   const lastEmittedValRef = useRef<number>(-1);
   const pendingValRef = useRef<number | null>(null);
   const trailingTimerRef = useRef<number | null>(null);
+  const latestValRef = useRef<number>(Math.max(0, Math.min(100, Math.round(muted ? 0 : value))));
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const formatValueRef = useRef(formatValue);
+  formatValueRef.current = formatValue;
 
   const [dragging, setDragging] = useState(false);
   const [localVal, setLocalVal] = useState(() =>
     Math.max(0, Math.min(100, Math.round(muted ? 0 : value)))
   );
 
-  // Sync from remote host only when the user is not actively sliding
+  // Sync from external state only when the user is not actively sliding
   useEffect(() => {
     if (!draggingRef.current) {
-      setLocalVal(Math.max(0, Math.min(100, Math.round(muted ? 0 : value))));
+      const next = Math.max(0, Math.min(100, Math.round(muted ? 0 : value)));
+      latestValRef.current = next;
+      setLocalVal(next);
     }
   }, [value, muted]);
 
@@ -55,6 +67,17 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
       if (trailingTimerRef.current) window.clearTimeout(trailingTimerRef.current);
     };
   }, []);
+
+  const paintDirectVisual = (pct: number) => {
+    if (fillRef.current) {
+      fillRef.current.style.transform = `scaleY(${(pct / 100).toFixed(4)})`;
+    }
+    if (valueTextRef.current) {
+      valueTextRef.current.textContent = formatValueRef.current
+        ? formatValueRef.current(pct)
+        : `${pct}%`;
+    }
+  };
 
   const emitThrottled = (next: number, force = false) => {
     if (force) {
@@ -66,17 +89,17 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
       if (next !== lastEmittedValRef.current) {
         lastEmittedValRef.current = next;
         lastEmitAtRef.current = performance.now();
-        onChange(next);
+        onChangeRef.current(next);
       }
       return;
     }
 
     const now = performance.now();
-    if (now - lastEmitAtRef.current >= 42) {
+    if (now - lastEmitAtRef.current >= 65) {
       lastEmitAtRef.current = now;
       lastEmittedValRef.current = next;
       pendingValRef.current = null;
-      onChange(next);
+      onChangeRef.current(next);
     } else {
       pendingValRef.current = next;
       if (!trailingTimerRef.current) {
@@ -87,9 +110,9 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
             pendingValRef.current = null;
             lastEmitAtRef.current = performance.now();
             lastEmittedValRef.current = val;
-            onChange(val);
+            onChangeRef.current(val);
           }
-        }, 42);
+        }, 65);
       }
     }
   };
@@ -97,15 +120,25 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   const updateFromClientY = (clientY: number, forceEmit = false) => {
     const el = trackRef.current;
     if (!el || disabled) return;
-    const rect = el.getBoundingClientRect();
+    const rect = dragRectRef.current || el.getBoundingClientRect();
     const ratio = 1 - (clientY - rect.top) / Math.max(1, rect.height);
     const next = Math.max(0, Math.min(100, Math.round(ratio * 100)));
-    setLocalVal(next);
+    if (next !== latestValRef.current) {
+      latestValRef.current = next;
+      paintDirectVisual(next);
+      if (forceEmit) {
+        setLocalVal(next);
+      }
+    } else if (forceEmit) {
+      setLocalVal(next);
+    }
     emitThrottled(next, forceEmit);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
+    const el = trackRef.current;
+    dragRectRef.current = el ? el.getBoundingClientRect() : null;
     draggingRef.current = true;
     setDragging(true);
     movedRef.current = false;
@@ -129,14 +162,13 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
-    const el = trackRef.current;
+    const rect = dragRectRef.current || trackRef.current?.getBoundingClientRect() || null;
     const wasTap = !movedRef.current;
     draggingRef.current = false;
+    dragRectRef.current = null;
     setDragging(false);
 
-    if (wasTap && onIconClick && el) {
-      const rect = el.getBoundingClientRect();
-      // Quick stationary tap on the bottom icon area toggles mute without interfering with sliding
+    if (wasTap && onIconClick && rect) {
       if (e.clientY >= rect.bottom - 44) {
         onIconClick();
         return;
@@ -146,6 +178,7 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   };
 
   const clamped = Math.max(0, Math.min(100, localVal));
+  const displayLabel = formatValue ? formatValue(clamped) : `${clamped}%`;
 
   return (
     <div
@@ -165,22 +198,27 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
         if (disabled) return;
         if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
           e.preventDefault();
-          const next = Math.min(100, clamped + 5);
+          const next = Math.min(100, latestValRef.current + 5);
+          latestValRef.current = next;
+          paintDirectVisual(next);
           setLocalVal(next);
           emitThrottled(next, true);
         } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
           e.preventDefault();
-          const next = Math.max(0, clamped - 5);
+          const next = Math.max(0, latestValRef.current - 5);
+          latestValRef.current = next;
+          paintDirectVisual(next);
           setLocalVal(next);
           emitThrottled(next, true);
         }
       }}
-      className={`relative w-[54px] ${heightClass} rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] overflow-hidden select-none touch-none cursor-ns-resize flex flex-col items-center justify-between py-2.5 transition-opacity ${
+      className={`relative w-[54px] ${heightClass} rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] overflow-hidden select-none touch-none cursor-pointer flex flex-col items-center justify-between py-2.5 transition-opacity ${
         disabled ? 'opacity-45 cursor-not-allowed' : ''
       } ${className}`}
     >
-      {/* GPU-composited rising translucent orange fill (scaleY = zero reflow, 120fps smooth) */}
+      {/* GPU-composited rising translucent orange fill (direct DOM scaleY = zero reflow, zero stutter) */}
       <div
+        ref={fillRef}
         aria-hidden="true"
         style={{
           transform: `scaleY(${(clamped / 100).toFixed(4)})`,
@@ -195,18 +233,19 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
         />
       </div>
 
-      {/* Low-opacity numeric percentage inside top (never blocks touch sliding) */}
+      {/* Low-opacity numeric readout inside top (never blocks touch sliding) */}
       <span
+        ref={valueTextRef}
         className={`relative z-10 text-[10px] font-mono font-semibold tabular-nums leading-none pointer-events-none select-none transition-colors ${
           clamped >= 86
             ? 'text-white/90'
             : 'text-[var(--text-primary)] opacity-55'
         }`}
       >
-        {clamped}%
+        {displayLabel}
       </span>
 
-      {/* Visual icon seated cleanly inside bottom (pointer-events-none so dragging over icon always slides smoothly) */}
+      {/* Visual icon seated cleanly inside bottom */}
       <span
         aria-hidden="true"
         className={`relative z-10 w-8 h-8 rounded-lg flex items-center justify-center pointer-events-none select-none transition-colors ${

@@ -4,6 +4,7 @@ import {
   Download,
   Fingerprint,
   FolderOpen,
+  KeyRound,
   LayoutGrid,
   PictureInPicture2,
   QrCode,
@@ -11,6 +12,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Wifi,
+  Zap,
 } from 'lucide-react';
 import type { RoomPeer, WorkspaceTabId } from '../types/rusty';
 import { BrandLogo } from './BrandLogo';
@@ -29,6 +31,8 @@ export const WORKSPACE_TABS: NavTabDefinition[] = [
   { id: 'connect', label: 'Home', icon: QrCode },
   { id: 'drop', label: 'Messages', icon: MessagesChatIcon },
   { id: 'clipboard', label: 'Clipboard', icon: Clipboard },
+  { id: 'handoff', label: 'Handoff', icon: Zap },
+  { id: 'otp', label: 'OTP & 2FA', icon: KeyRound },
   { id: 'audio', label: 'Audio', icon: SlidersHorizontal },
   { id: 'apps', label: 'Apps', icon: LayoutGrid },
   { id: 'pip', label: 'Video PiP', icon: PictureInPicture2 },
@@ -42,6 +46,8 @@ export const ALL_TAB_LABELS: Record<WorkspaceTabId, string> = {
   connect: 'Home',
   drop: 'Messages',
   clipboard: 'Clipboard',
+  handoff: 'Handoff',
+  otp: 'OTP & 2FA',
   touchpad: 'Touchpad',
   audio: 'Audio',
   apps: 'Apps',

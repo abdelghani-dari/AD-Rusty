@@ -64,6 +64,7 @@ export interface ChatThemeMeta {
   replyBorder: string;
   replyName: string;
   canvasTint: string;
+  composerClass: string;
 }
 
 export interface BubbleShapeMeta {
@@ -129,6 +130,8 @@ export const CHAT_THEMES: ChatThemeMeta[] = [
     replyBorder: 'border-[#EA580C]',
     replyName: 'text-[#FDBA74]',
     canvasTint: 'rgba(234, 88, 12, 0.025)',
+    composerClass:
+      'bg-[#1B1614]/95 border border-[#EA580C]/22 shadow-[0_2px_12px_rgba(0,0,0,0.26)] focus-within:border-[#EA580C]/45',
   },
   {
     id: 'forest',
@@ -144,6 +147,8 @@ export const CHAT_THEMES: ChatThemeMeta[] = [
     replyBorder: 'border-[#25D366]',
     replyName: 'text-[#86EFAC]',
     canvasTint: 'rgba(16, 185, 129, 0.02)',
+    composerClass:
+      'bg-[#162228]/95 border border-[#25D366]/18 shadow-[0_2px_12px_rgba(0,0,0,0.26)] focus-within:border-[#25D366]/42',
   },
   {
     id: 'ocean',
@@ -159,6 +164,8 @@ export const CHAT_THEMES: ChatThemeMeta[] = [
     replyBorder: 'border-[#38BDF8]',
     replyName: 'text-[#7DD3FC]',
     canvasTint: 'rgba(14, 165, 233, 0.025)',
+    composerClass:
+      'bg-[#141D28]/95 border border-[#38BDF8]/18 shadow-[0_2px_12px_rgba(0,0,0,0.26)] focus-within:border-[#38BDF8]/42',
   },
   {
     id: 'violet',
@@ -174,6 +181,8 @@ export const CHAT_THEMES: ChatThemeMeta[] = [
     replyBorder: 'border-[#A78BFA]',
     replyName: 'text-[#DDD6FE]',
     canvasTint: 'rgba(139, 92, 246, 0.025)',
+    composerClass:
+      'bg-[#1A1727]/95 border border-[#A78BFA]/20 shadow-[0_2px_12px_rgba(0,0,0,0.26)] focus-within:border-[#A78BFA]/44',
   },
   {
     id: 'graphite',
@@ -189,12 +198,17 @@ export const CHAT_THEMES: ChatThemeMeta[] = [
     replyBorder: 'border-zinc-300',
     replyName: 'text-zinc-200',
     canvasTint: 'rgba(255, 255, 255, 0.01)',
+    composerClass:
+      'bg-[#191920]/95 border border-white/[0.09] shadow-[0_2px_12px_rgba(0,0,0,0.26)] focus-within:border-white/[0.22]',
   },
 ];
 
 export const LIGHT_CHAT_THEMES: Record<
   ChatThemeId,
-  Pick<ChatThemeMeta, 'mineBg' | 'mineTailHex' | 'mineText' | 'otherBg' | 'otherTailHex' | 'otherText'>
+  Pick<
+    ChatThemeMeta,
+    'mineBg' | 'mineTailHex' | 'mineText' | 'otherBg' | 'otherTailHex' | 'otherText' | 'composerClass'
+  >
 > = {
   rust: {
     mineBg: 'bg-[#EA580C]',
@@ -203,6 +217,8 @@ export const LIGHT_CHAT_THEMES: Record<
     otherBg: 'bg-white shadow-sm',
     otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
+    composerClass:
+      'bg-[#FFF9F5]/95 border border-[#EA580C]/22 shadow-[0_2px_10px_rgba(124,45,18,0.08)] focus-within:border-[#EA580C]/48',
   },
   forest: {
     mineBg: 'bg-[#D9FDD3]',
@@ -211,6 +227,8 @@ export const LIGHT_CHAT_THEMES: Record<
     otherBg: 'bg-white shadow-sm',
     otherTailHex: '#FFFFFF',
     otherText: 'text-[#111B21]',
+    composerClass:
+      'bg-[#F4FBF6]/95 border border-[#16A34A]/22 shadow-[0_2px_10px_rgba(15,61,38,0.08)] focus-within:border-[#16A34A]/46',
   },
   ocean: {
     mineBg: 'bg-[#0284C7]',
@@ -219,6 +237,8 @@ export const LIGHT_CHAT_THEMES: Record<
     otherBg: 'bg-white shadow-sm',
     otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
+    composerClass:
+      'bg-[#F3F9FE]/95 border border-[#0284C7]/22 shadow-[0_2px_10px_rgba(12,74,110,0.08)] focus-within:border-[#0284C7]/46',
   },
   violet: {
     mineBg: 'bg-[#7C3AED]',
@@ -227,6 +247,8 @@ export const LIGHT_CHAT_THEMES: Record<
     otherBg: 'bg-white shadow-sm',
     otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
+    composerClass:
+      'bg-[#F8F5FF]/95 border border-[#7C3AED]/22 shadow-[0_2px_10px_rgba(76,29,149,0.08)] focus-within:border-[#7C3AED]/46',
   },
   graphite: {
     mineBg: 'bg-[#27272A]',
@@ -235,6 +257,8 @@ export const LIGHT_CHAT_THEMES: Record<
     otherBg: 'bg-white shadow-sm',
     otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
+    composerClass:
+      'bg-white/95 border border-black/[0.11] shadow-[0_2px_10px_rgba(15,23,42,0.07)] focus-within:border-black/[0.25]',
   },
 };
 
@@ -281,15 +305,17 @@ export const DEFAULT_BENTO_LAYOUT: BentoTileConfig[] = [
   { id: 'drop', col: 0, row: 0, colSpan: 6, rowSpan: 6 },
   { id: 'mirror', col: 6, row: 0, colSpan: 6, rowSpan: 3 },
   { id: 'clipboard', col: 6, row: 3, colSpan: 6, rowSpan: 3 },
-  { id: 'touchpad', col: 0, row: 6, colSpan: 12, rowSpan: 3 },
-  { id: 'audio', col: 0, row: 9, colSpan: 6, rowSpan: 3 },
-  { id: 'gallery', col: 6, row: 9, colSpan: 6, rowSpan: 6 },
-  { id: 'apps', col: 0, row: 12, colSpan: 6, rowSpan: 3 },
-  { id: 'processes', col: 0, row: 15, colSpan: 6, rowSpan: 3 },
-  { id: 'pip', col: 6, row: 15, colSpan: 6, rowSpan: 3 },
-  { id: 'network', col: 0, row: 18, colSpan: 12, rowSpan: 3 },
-  { id: 'lock', col: 0, row: 21, colSpan: 6, rowSpan: 3 },
-  { id: 'settings', col: 6, row: 21, colSpan: 6, rowSpan: 3 },
+  { id: 'handoff', col: 0, row: 6, colSpan: 6, rowSpan: 3 },
+  { id: 'otp', col: 6, row: 6, colSpan: 6, rowSpan: 3 },
+  { id: 'touchpad', col: 0, row: 9, colSpan: 12, rowSpan: 3 },
+  { id: 'audio', col: 0, row: 12, colSpan: 6, rowSpan: 3 },
+  { id: 'gallery', col: 6, row: 12, colSpan: 6, rowSpan: 6 },
+  { id: 'apps', col: 0, row: 15, colSpan: 6, rowSpan: 3 },
+  { id: 'processes', col: 0, row: 18, colSpan: 6, rowSpan: 3 },
+  { id: 'pip', col: 6, row: 18, colSpan: 6, rowSpan: 3 },
+  { id: 'network', col: 0, row: 21, colSpan: 12, rowSpan: 3 },
+  { id: 'lock', col: 0, row: 24, colSpan: 6, rowSpan: 3 },
+  { id: 'settings', col: 6, row: 24, colSpan: 6, rowSpan: 3 },
 ];
 
 const PREFS_STORAGE_KEY = 'ad_rusty_app_prefs_v3';

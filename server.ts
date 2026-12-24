@@ -14,7 +14,10 @@ import type {
   DesktopAppItem,
   EncryptedEnvelope,
   GalleryPhoto,
+  HandoffItem,
   MacroItem,
+  NetworkDeviceControl,
+  OtpMirrorItem,
   PcProcess,
   PeerRole,
   RoomPeer,
@@ -253,6 +256,8 @@ function loadPersistedRooms() {
             masterMuted: false,
             micMuted: false,
             brightness: 75,
+            pcBluetoothEnabled: true,
+            phoneBluetoothEnabled: true,
             channels: [],
             devices: [],
             activePcOutputId: '',
@@ -813,6 +818,42 @@ async function startServer() {
     res.send(cmdLauncher);
   });
 
+  const networkDeviceControls = new Map<string, NetworkDeviceControl>();
+
+  app.get('/api/network/controls', (_req, res) => {
+    const controls: Record<string, NetworkDeviceControl> = {};
+    for (const [k, v] of networkDeviceControls.entries()) {
+      controls[k] = v;
+    }
+    res.json({ ok: true, controls });
+  });
+
+  app.post('/api/network/device/control', (req, res) => {
+    const ip = String(req.body?.ip || '').trim().slice(0, 64);
+    const mac = String(req.body?.mac || '').trim().toUpperCase().slice(0, 32);
+    const key = mac || ip;
+    if (!key) {
+      res.status(400).json({ ok: false, error: 'Missing device MAC or IP' });
+      return;
+    }
+    const blocked = Boolean(req.body?.blocked);
+    const rawPct = Number(req.body?.speedLimitPercent);
+    const speedLimitPercent = blocked
+      ? 0
+      : Number.isFinite(rawPct)
+        ? Math.max(0, Math.min(100, Math.round(rawPct)))
+        : 100;
+    const entry: NetworkDeviceControl = {
+      ip,
+      mac,
+      blocked: blocked || speedLimitPercent === 0,
+      speedLimitPercent,
+      updatedAt: Date.now(),
+    };
+    networkDeviceControls.set(key, entry);
+    res.json({ ok: true, control: entry, enforced: 'synced' });
+  });
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({
     noServer: true,
@@ -1309,6 +1350,147 @@ async function startServer() {
               audio: room.state.audio,
               switchedDevice: validDevice,
               actor: role,
+            });
+            break;
+          }
+
+          case 'audio:bluetooth_toggle': {
+            const targetHost: 'pc' | 'phone' = msg.host === 'phone' ? 'phone' : 'pc';
+            const cur =
+              targetHost === 'phone'
+                ? room.state.audio.phoneBluetoothEnabled ?? true
+                : room.state.audio.pcBluetoothEnabled ?? true;
+            const nextEnabled = typeof msg.enabled === 'boolean' ? msg.enabled : !cur;
+            if (targetHost === 'phone') {
+              room.state.audio.phoneBluetoothEnabled = nextEnabled;
+            } else {
+              room.state.audio.pcBluetoothEnabled = nextEnabled;
+            }
+            broadcast(room, {
+              type: 'audio:updated',
+              audio: room.state.audio,
+              bluetoothChange: { host: targetHost, enabled: nextEnabled },
+              actor: role,
+            });
+            break;
+          }
+
+          case 'handoff:send': {
+            const rawUrl = String(msg.url || '').trim().slice(0, 2048);
+            if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return;
+            const srcRole: 'pc' | 'mobile' = role === 'mobile' ? 'mobile' : 'pc';
+            const targetRole: 'pc' | 'mobile' =
+              msg.targetRole === 'pc' || msg.targetRole === 'mobile'
+                ? msg.targetRole
+                : srcRole === 'pc'
+                  ? 'mobile'
+                  : 'pc';
+            const allowedKinds = ['youtube', 'maps', 'article', 'pdf', 'file', 'link'] as const;
+            const kind = allowedKinds.includes(msg.kind) ? msg.kind : 'link';
+            const item: HandoffItem = {
+              id: String(msg.id || `ho-${crypto.randomBytes(4).toString('hex')}`).slice(0, 64),
+              url: rawUrl,
+              title: String(msg.title || rawUrl).trim().slice(0, 140),
+              kind,
+              timestampSec:
+                typeof msg.timestampSec === 'number' && Number.isFinite(msg.timestampSec) && msg.timestampSec > 0
+                  ? Math.round(msg.timestampSec)
+                  : undefined,
+              sourceRole: srcRole,
+              targetRole,
+              deviceName: peer.name,
+              autoOpen: msg.autoOpen !== false,
+              createdAt: Date.now(),
+            };
+            if (!Array.isArray(room.state.handoffs)) room.state.handoffs = [];
+            room.state.handoffs = [item, ...room.state.handoffs.filter((h) => h.id !== item.id)].slice(0, 30);
+            broadcast(room, {
+              type: 'handoff:received',
+              item,
+              handoffs: room.state.handoffs,
+            });
+            break;
+          }
+
+          case 'handoff:delete': {
+            const id = String(msg.id || '');
+            if (!id || !Array.isArray(room.state.handoffs)) return;
+            room.state.handoffs = room.state.handoffs.filter((h) => h.id !== id);
+            broadcast(room, { type: 'handoff:updated', handoffs: room.state.handoffs });
+            break;
+          }
+
+          case 'handoff:clear': {
+            room.state.handoffs = [];
+            broadcast(room, { type: 'handoff:updated', handoffs: [] });
+            break;
+          }
+
+          case 'otp:push': {
+            const code = typeof msg.code === 'string' ? msg.code.replace(/[^A-Za-z0-9-]/g, '').slice(0, 16) : '';
+            const body = String(msg.body || '').trim().slice(0, 500);
+            if (!code && !body) return;
+            const item: OtpMirrorItem = {
+              id: String(msg.id || `otp-${crypto.randomBytes(4).toString('hex')}`).slice(0, 64),
+              code: code || undefined,
+              sender: String(msg.sender || peer.name).trim().slice(0, 64),
+              appName: String(msg.appName || 'Messages').trim().slice(0, 48),
+              body: body || `Verification code: ${code}`,
+              sourceRole: role === 'mobile' ? 'mobile' : 'pc',
+              autoCopied: Boolean(code),
+              createdAt: Date.now(),
+              expiresAt: code ? Date.now() + 5 * 60 * 1000 : undefined,
+            };
+            if (!Array.isArray(room.state.otpFeed)) room.state.otpFeed = [];
+            room.state.otpFeed = [item, ...room.state.otpFeed.filter((o) => o.id !== item.id)].slice(0, 40);
+            broadcast(room, {
+              type: 'otp:received',
+              item,
+              otpFeed: room.state.otpFeed,
+            });
+            break;
+          }
+
+          case 'otp:delete': {
+            const id = String(msg.id || '');
+            if (!id || !Array.isArray(room.state.otpFeed)) return;
+            room.state.otpFeed = room.state.otpFeed.filter((o) => o.id !== id);
+            broadcast(room, { type: 'otp:updated', otpFeed: room.state.otpFeed });
+            break;
+          }
+
+          case 'otp:clear': {
+            room.state.otpFeed = [];
+            broadcast(room, { type: 'otp:updated', otpFeed: [] });
+            break;
+          }
+
+          case 'network:device_control': {
+            const ip = String(msg.ip || '').trim().slice(0, 64);
+            const mac = String(msg.mac || '').trim().toUpperCase().slice(0, 32);
+            const key = mac || ip;
+            if (!key) return;
+            const blocked = Boolean(msg.blocked);
+            const rawPct = Number(msg.speedLimitPercent);
+            const speedLimitPercent = blocked
+              ? 0
+              : Number.isFinite(rawPct)
+                ? Math.max(0, Math.min(100, Math.round(rawPct)))
+                : 100;
+            const entry: NetworkDeviceControl = {
+              ip,
+              mac,
+              blocked: blocked || speedLimitPercent === 0,
+              speedLimitPercent,
+              updatedAt: Date.now(),
+            };
+            networkDeviceControls.set(key, entry);
+            if (!room.state.networkControls) room.state.networkControls = {};
+            room.state.networkControls[key] = entry;
+            broadcast(room, {
+              type: 'network:controls_updated',
+              controls: room.state.networkControls,
+              changed: entry,
             });
             break;
           }

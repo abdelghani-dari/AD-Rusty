@@ -5,6 +5,7 @@ import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider, useAppPreferences } from './hooks/useAppPreferences';
 import { RemoteFilesProvider, useRemoteFiles } from './hooks/useRemoteFiles';
 import { MirrorStreamProvider, useMirrorStream } from './hooks/useMirrorStream';
+import { AudioRelayProvider } from './hooks/useAudioRelay';
 import { useBackHandler, isNativeCapacitorApp } from './hooks/useBackStack';
 import { primeStartupPermissions, sanitizeServerOrigin } from './lib/nativePermissions';
 import { AppUpdaterProvider, useSharedUpdater } from './lib/appVersion';
@@ -34,6 +35,9 @@ import { GalleryView } from './views/GalleryView';
 import { ProximityLockView } from './views/ProximityLockView';
 import { SettingsView } from './views/SettingsView';
 import { NetworkMonitorView } from './views/NetworkMonitorView';
+import { HandoffView } from './views/HandoffView';
+import { OtpMirrorView } from './views/OtpMirrorView';
+import { LiveBridgeToasts } from './components/LiveBridgeToasts';
 
 const MOBILE_PAIR_STORAGE_KEY = 'ad_rusty_mobile_pair_v1';
 const DESKTOP_TAB_STORAGE_KEY = 'ad_rusty_desktop_active_tab_v1';
@@ -42,6 +46,8 @@ const VALID_TABS: WorkspaceTabId[] = [
   'connect',
   'drop',
   'clipboard',
+  'handoff',
+  'otp',
   'touchpad',
   'audio',
   'apps',
@@ -425,14 +431,16 @@ const DesktopWorkspace: React.FC<{
   return (
     <RemoteFilesProvider session={session} selfRole="pc">
       <MirrorStreamProvider session={session} selfRole="pc">
-        <DesktopWorkspaceInner
-          initialTab={initialTab}
-          isOnline={isOnline}
-          isNativeDesktop={isNativeDesktop}
-          onReplayWalkthrough={onReplayWalkthrough}
-          session={session}
-          pwa={pwa}
-        />
+        <AudioRelayProvider session={session} selfRole="pc">
+          <DesktopWorkspaceInner
+            initialTab={initialTab}
+            isOnline={isOnline}
+            isNativeDesktop={isNativeDesktop}
+            onReplayWalkthrough={onReplayWalkthrough}
+            session={session}
+            pwa={pwa}
+          />
+        </AudioRelayProvider>
       </MirrorStreamProvider>
     </RemoteFilesProvider>
   );
@@ -706,6 +714,8 @@ const DesktopWorkspaceInner: React.FC<{
               />
             )}
             {activeTab === 'clipboard' && <ClipboardView session={session} selfRole="pc" />}
+            {activeTab === 'handoff' && <HandoffView session={session} selfRole="pc" />}
+            {activeTab === 'otp' && <OtpMirrorView session={session} selfRole="pc" />}
             {activeTab === 'audio' && <AudioMixerView session={session} selfRole="pc" />}
             {activeTab === 'apps' && (
               <AppsLauncherView
@@ -832,6 +842,9 @@ const DesktopWorkspaceInner: React.FC<{
 
       {/* Proximity Lock Overlay */}
       <PcLockOverlay session={session} />
+
+      {/* Subtle 1-Click OTP Auto-Paste & Instant Handoff Toasts */}
+      <LiveBridgeToasts selfRole="pc" apiBase={session.serverOrigin} />
 
       {/* Quiet Toast Stack */}
       {session.toasts.length > 0 && (

@@ -5,18 +5,22 @@ import {
   ArrowUp,
   Check,
   ChevronRight,
+  Gauge,
   Globe,
   Laptop,
   Router,
   ShieldCheck,
   Smartphone,
   Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
+import type { NetworkDeviceControl } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner } from '../components/CustomIcons';
 import { ActionSheet } from '../components/ActionSheet';
+import { VerticalControlPill } from '../components/VerticalControlPill';
 import { useBackHandler } from '../hooks/useBackStack';
 
 interface NetworkDevice {
@@ -49,6 +53,7 @@ type SpeedPhase = 'idle' | 'ping' | 'download' | 'upload' | 'done';
 const TRUSTED_MACS_KEY = 'ad_rusty_trusted_macs_v1';
 const DEVICE_NAMES_KEY = 'ad_rusty_device_names_v1';
 const OUI_CACHE_KEY = 'ad_rusty_oui_cache_v1';
+const NET_CONTROLS_KEY = 'ad_rusty_net_controls_v1';
 const GAUGE_TICKS = [0, 5, 10, 50, 100, 250, 500, 750, 1000];
 
 const OUI_VENDORS: Record<string, string> = {
@@ -167,6 +172,16 @@ function loadDeviceNames(): Record<string, string> {
   }
 }
 
+function loadLocalControls(): Record<string, NetworkDeviceControl> {
+  try {
+    const raw = localStorage.getItem(NET_CONTROLS_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, NetworkDeviceControl>;
+  } catch {
+    return {};
+  }
+}
+
 export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ session }) => {
   const apiBase = session.serverOrigin || '';
 
@@ -180,12 +195,70 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   const [scanning, setScanning] = useState(false);
   const [trustedMacs, setTrustedMacs] = useState<Set<string>>(() => loadTrustedMacs());
   const [deviceNames, setDeviceNames] = useState<Record<string, string>>(() => loadDeviceNames());
+  const [localControls, setLocalControls] = useState<Record<string, NetworkDeviceControl>>(() =>
+    loadLocalControls()
+  );
   const [ouiCache, setOuiCache] = useState<Record<string, string>>(() => loadOuiCache());
   const [isp, setIsp] = useState<IspInfo | null>(null);
 
   const [selectedDevice, setSelectedDevice] = useState<NetworkDevice | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [networkInfoOpen, setNetworkInfoOpen] = useState(false);
+
+  const deviceControls = useMemo<Record<string, NetworkDeviceControl>>(() => {
+    return { ...localControls, ...(session.state?.networkControls || {}) };
+  }, [localControls, session.state?.networkControls]);
+
+  const getControlForDevice = useCallback(
+    (dev: NetworkDevice): { blocked: boolean; speedLimitPercent: number } => {
+      const key = (dev.mac || dev.ip || '').toUpperCase();
+      const found = deviceControls[key] || deviceControls[dev.ip];
+      if (!found) return { blocked: false, speedLimitPercent: 100 };
+      return {
+        blocked: Boolean(found.blocked) || found.speedLimitPercent <= 0,
+        speedLimitPercent: found.blocked ? 0 : Math.max(0, Math.min(100, found.speedLimitPercent)),
+      };
+    },
+    [deviceControls]
+  );
+
+  const applyDeviceControl = useCallback(
+    (dev: NetworkDevice, nextBlocked: boolean, nextPct: number) => {
+      const key = (dev.mac || dev.ip || '').toUpperCase();
+      if (!key) return;
+      const clampedPct = nextBlocked ? 0 : Math.max(0, Math.min(100, Math.round(nextPct)));
+      const blocked = nextBlocked || clampedPct === 0;
+      const entry: NetworkDeviceControl = {
+        ip: dev.ip,
+        mac: (dev.mac || '').toUpperCase(),
+        blocked,
+        speedLimitPercent: clampedPct,
+        updatedAt: Date.now(),
+      };
+      setLocalControls((prev) => {
+        const next = { ...prev, [key]: entry };
+        try {
+          localStorage.setItem(NET_CONTROLS_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore
+        }
+        return next;
+      });
+      void session.setNetworkDeviceControl({
+        ip: entry.ip,
+        mac: entry.mac,
+        blocked: entry.blocked,
+        speedLimitPercent: entry.speedLimitPercent,
+      });
+    },
+    [session]
+  );
+
+  const formatSpeedPill = useCallback((pct: number) => {
+    if (pct <= 0) return 'OFF';
+    if (pct >= 100) return 'MAX';
+    return `${pct}%`;
+  }, []);
 
   const [speedPhase, setSpeedPhase] = useState<SpeedPhase>('idle');
   const [liveMbps, setLiveMbps] = useState(0);
@@ -483,68 +556,189 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   // Build subtle tick lines: major ticks at labeled numbers + minor ticks between them
   const subDivisions = (GAUGE_TICKS.length - 1) * 4;
 
-  const deviceModalContent = selectedDevice ? (
-    <div className="space-y-4">
-      <div className="space-y-1.5">
-        <label className="text-[11px] font-medium text-[var(--text-muted)]">Device Name</label>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={renameDraft}
-            onChange={(e) => setRenameDraft(e.target.value)}
-            placeholder={getDeviceDisplayName(selectedDevice)}
-            className="flex-1 h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[#EA580C]/60 focus:bg-[#EA580C]/10 transition-colors"
-          />
-          <RustButton
-            variant="primary"
-            size="sm"
-            onClick={() => {
-              saveDeviceName(selectedDevice.mac, renameDraft);
-              setSelectedDevice(null);
-            }}
+  const deviceModalContent = selectedDevice ? (() => {
+    const ctrl = getControlForDevice(selectedDevice);
+    const internetOn = !ctrl.blocked && ctrl.speedLimitPercent > 0;
+    const estBaseMbps = downloadMbps && downloadMbps > 5 ? downloadMbps : 100;
+    const estLimitMbps = Math.max(0.5, (estBaseMbps * ctrl.speedLimitPercent) / 100);
+    const canControlInternet = !selectedDevice.isGateway;
+
+    return (
+      <div className="space-y-4">
+        {/* Wi-Fi Internet ON/OFF & Vertical Speed Slider Control */}
+        {canControlInternet && (
+          <div className="rounded-2xl bg-[var(--bg-subtle)] p-4 flex items-stretch gap-3.5">
+            <div className="flex-1 min-w-0 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  {internetOn ? (
+                    <Wifi className="w-4 h-4 text-[#FF9442] shrink-0" />
+                  ) : (
+                    <WifiOff className="w-4 h-4 text-red-400 shrink-0" />
+                  )}
+                  <span className="text-xs font-semibold truncate">Internet Access</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={internetOn}
+                  aria-label="Toggle internet access for device"
+                  onClick={() =>
+                    applyDeviceControl(
+                      selectedDevice,
+                      internetOn,
+                      internetOn ? 0 : ctrl.speedLimitPercent > 0 ? ctrl.speedLimitPercent : 100
+                    )
+                  }
+                  className={`relative inline-flex h-[24px] w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
+                    internetOn ? 'bg-[#EA580C]' : 'bg-zinc-500/35'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform mt-0.5 ${
+                      internetOn ? 'translate-x-[22px]' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="space-y-0.5">
+                <p
+                  className={`font-display text-lg font-bold tabular-nums leading-tight ${
+                    !internetOn
+                      ? 'text-red-400'
+                      : ctrl.speedLimitPercent >= 100
+                        ? 'text-[var(--text-primary)]'
+                        : 'text-[#FF9442]'
+                  }`}
+                >
+                  {!internetOn
+                    ? 'Internet Cut'
+                    : ctrl.speedLimitPercent >= 100
+                      ? 'Unlimited'
+                      : `${ctrl.speedLimitPercent}% Speed`}
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {!internetOn
+                    ? 'Wi-Fi traffic paused for this device'
+                    : ctrl.speedLimitPercent >= 100
+                      ? 'Full Wi-Fi bandwidth allowed'
+                      : `Capped around ~${estLimitMbps.toFixed(estLimitMbps < 10 ? 1 : 0)} Mbps`}
+                </p>
+              </div>
+
+              {/* Clean Quick Presets */}
+              <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--bg-input)]">
+                {[
+                  { label: 'Cut', pct: 0 },
+                  { label: '25%', pct: 25 },
+                  { label: '50%', pct: 50 },
+                  { label: 'Max', pct: 100 },
+                ].map((preset) => {
+                  const active =
+                    (preset.pct === 0 && !internetOn) ||
+                    (preset.pct > 0 && internetOn && ctrl.speedLimitPercent === preset.pct);
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() =>
+                        applyDeviceControl(selectedDevice, preset.pct === 0, preset.pct)
+                      }
+                      className={`h-7 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? preset.pct === 0
+                            ? 'bg-red-500/20 text-red-400'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Vertical Speed Control Pill (matches Latency / Volume / Brightness) */}
+            <VerticalControlPill
+              value={internetOn ? ctrl.speedLimitPercent : 0}
+              onChange={(pct) => applyDeviceControl(selectedDevice, pct <= 0, pct)}
+              formatValue={formatSpeedPill}
+              icon={
+                internetOn ? (
+                  <Gauge className="w-[17px] h-[17px]" strokeWidth={2} />
+                ) : (
+                  <WifiOff className="w-[16px] h-[16px]" strokeWidth={2} />
+                )
+              }
+              label={`Wi-Fi speed ${internetOn ? `${ctrl.speedLimitPercent}%` : 'Cut'}`}
+              heightClass="h-[146px] shrink-0"
+            />
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-medium text-[var(--text-muted)]">Device Name</label>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              placeholder={getDeviceDisplayName(selectedDevice)}
+              className="flex-1 h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[#EA580C]/60 focus:bg-[#EA580C]/10 transition-colors"
+            />
+            <RustButton
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                saveDeviceName(selectedDevice.mac, renameDraft);
+                setSelectedDevice(null);
+              }}
+            >
+              Save
+            </RustButton>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 text-xs">
+          <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+            <span className="text-[10.5px] text-[var(--text-muted)]">IP Address</span>
+            <p className="font-mono font-semibold truncate">{selectedDevice.ip}</p>
+          </div>
+          <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+            <span className="text-[10.5px] text-[var(--text-muted)]">MAC Address</span>
+            <p className="font-mono font-semibold truncate">{selectedDevice.mac || '—'}</p>
+          </div>
+          <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+            <span className="text-[10.5px] text-[var(--text-muted)]">Brand / Vendor</span>
+            <p className="font-semibold truncate">
+              {lookupVendor(selectedDevice.mac, selectedDevice.isGateway, ouiCache)}
+            </p>
+          </div>
+          <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
+            <span className="text-[10.5px] text-[var(--text-muted)]">Hostname</span>
+            <p className="font-semibold truncate">{selectedDevice.hostname || 'Unknown'}</p>
+          </div>
+        </div>
+
+        {!selectedDevice.isSelf && !selectedDevice.isGateway && selectedDevice.mac && (
+          <button
+            type="button"
+            onClick={() => toggleTrust(selectedDevice.mac)}
+            className="w-full h-10 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer"
           >
-            Save
-          </RustButton>
-        </div>
+            <ShieldCheck
+              className={`w-4 h-4 ${
+                trustedMacs.has(selectedDevice.mac) ? 'text-emerald-400' : 'text-[#FF9442]'
+              }`}
+            />
+            {trustedMacs.has(selectedDevice.mac) ? 'Trusted Device (Tap to Untrust)' : 'Mark as Trusted'}
+          </button>
+        )}
       </div>
-
-      <div className="grid grid-cols-2 gap-2.5 text-xs">
-        <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
-          <span className="text-[10.5px] text-[var(--text-muted)]">IP Address</span>
-          <p className="font-mono font-semibold truncate">{selectedDevice.ip}</p>
-        </div>
-        <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
-          <span className="text-[10.5px] text-[var(--text-muted)]">MAC Address</span>
-          <p className="font-mono font-semibold truncate">{selectedDevice.mac || '—'}</p>
-        </div>
-        <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
-          <span className="text-[10.5px] text-[var(--text-muted)]">Brand / Vendor</span>
-          <p className="font-semibold truncate">
-            {lookupVendor(selectedDevice.mac, selectedDevice.isGateway, ouiCache)}
-          </p>
-        </div>
-        <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-0.5">
-          <span className="text-[10.5px] text-[var(--text-muted)]">Hostname</span>
-          <p className="font-semibold truncate">{selectedDevice.hostname || 'Unknown'}</p>
-        </div>
-      </div>
-
-      {!selectedDevice.isSelf && !selectedDevice.isGateway && selectedDevice.mac && (
-        <button
-          type="button"
-          onClick={() => toggleTrust(selectedDevice.mac)}
-          className="w-full h-10 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold flex items-center justify-center gap-2 transition-all"
-        >
-          <ShieldCheck
-            className={`w-4 h-4 ${
-              trustedMacs.has(selectedDevice.mac) ? 'text-emerald-400' : 'text-[#FF9442]'
-            }`}
-          />
-          {trustedMacs.has(selectedDevice.mac) ? 'Trusted Device (Tap to Untrust)' : 'Mark as Trusted'}
-        </button>
-      )}
-    </div>
-  ) : null;
+    );
+  })() : null;
 
   const networkInfoContent = (
     <div className="grid grid-cols-2 gap-2.5 text-xs">
@@ -820,8 +1014,11 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
           <div className="space-y-2">
             {scan.devices.map((dev) => {
               const trusted = dev.isSelf || dev.isGateway || trustedMacs.has(dev.mac);
+              const ctrl = getControlForDevice(dev);
+              const isCut = !dev.isGateway && (ctrl.blocked || ctrl.speedLimitPercent === 0);
+              const isLimited = !dev.isGateway && !isCut && ctrl.speedLimitPercent < 100;
               const displayName = getDeviceDisplayName(dev);
-              const Icon = dev.isGateway ? Router : dev.isSelf ? Laptop : Smartphone;
+              const Icon = isCut ? WifiOff : dev.isGateway ? Router : dev.isSelf ? Laptop : Smartphone;
               return (
                 <div
                   key={`${dev.ip}-${dev.mac}`}
@@ -834,14 +1031,27 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        trusted
-                          ? 'bg-emerald-500/12 text-emerald-400'
-                          : 'bg-[#EA580C]/14 text-[#FF9442]'
+                        isCut
+                          ? 'bg-red-500/14 text-red-400'
+                          : trusted
+                            ? 'bg-emerald-500/12 text-emerald-400'
+                            : 'bg-[#EA580C]/14 text-[#FF9442]'
                       }`}
                     >
                       <Icon className="w-4 h-4" />
                     </div>
-                    <p className="text-[13.5px] font-semibold truncate">{displayName}</p>
+                    <div className="min-w-0">
+                      <p className="text-[13.5px] font-semibold truncate">{displayName}</p>
+                      {(isCut || isLimited) && (
+                        <p
+                          className={`text-[10.5px] font-medium ${
+                            isCut ? 'text-red-400' : 'text-[#FF9442]'
+                          }`}
+                        >
+                          {isCut ? 'Internet Cut' : `Limited · ${ctrl.speedLimitPercent}%`}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
