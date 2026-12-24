@@ -314,17 +314,21 @@ export const AudioRelayProvider: React.FC<{
       setRelayHint(null);
 
       try {
-        // 1. Phone System Audio via Android 10+ native AudioPlaybackCapture
+        // 1. Phone System Audio via Android 10+ native AudioPlaybackCapture (never silently fall back to Mic!)
         if (resolvedRole === 'phone' && captureMode === 'system') {
           const bridge = getAndroidNativeBridge();
           if (bridge?.supportsSystemAudioCapture?.() && bridge.startSystemAudioCapture) {
             const started = await startAndroidNativeSystemCapture(rawStudio);
             if (started) return;
-            // User declined system capture or unavailable — fall back cleanly to Mic if possible
-            setRelayHint('System audio unavailable — using Phone Mic');
-          } else {
-            setRelayHint('Using Phone Mic (System audio uses AD Rusty Android app)');
+            setRelayStatus('Error');
+            setRelayOn(false);
+            setRelayHint('Approve Phone System Audio capture prompt to stream Phone output');
+            return;
           }
+          setRelayStatus('Error');
+          setRelayOn(false);
+          setRelayHint('Phone System Audio requires Android 10+ in the AD Rusty app');
+          return;
         }
 
         let stream: MediaStream | null = null;

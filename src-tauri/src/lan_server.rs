@@ -556,7 +556,7 @@ fn default_clipboard(now: u64) -> Value {
         "text": "",
         "updatedBy": null,
         "updatedAt": now,
-        "liveSyncEnabled": true,
+        "liveSyncEnabled": false,
         "entries": []
     })
 }

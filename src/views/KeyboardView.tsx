@@ -309,10 +309,11 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           onKeyDown={handleKeyDown}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          autoCapitalize="sentences"
-          autoCorrect="on"
+          autoCapitalize="none"
+          autoComplete="off"
+          autoCorrect="off"
           spellCheck={false}
-          enterKeyHint="send"
+          enterKeyHint="done"
           rows={4}
           aria-label={`Type on ${targetLabel}`}
           placeholder={

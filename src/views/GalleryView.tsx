@@ -110,14 +110,14 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
 
   useEffect(() => {
     if (remoteAccessStatus !== 'granted' || scopeTab !== 'remote') return;
-    const imageCandidates = visibleRemoteEntries
-      .filter((e) => e.kind === 'file' && e.mediaKind === 'image')
-      .slice(0, 18);
-    imageCandidates.forEach((entry, idx) => {
+    const mediaCandidates = visibleRemoteEntries
+      .filter((e) => e.kind === 'file' && (e.mediaKind === 'image' || e.mediaKind === 'video'))
+      .slice(0, 60);
+    mediaCandidates.forEach((entry, idx) => {
       if (thumbCache[entry.path]) return;
       window.setTimeout(() => {
         requestRemoteFile(entry, true, false);
-      }, idx * 45);
+      }, idx * 24);
     });
   }, [remoteAccessStatus, requestRemoteFile, scopeTab, thumbCache, visibleRemoteEntries]);
 
@@ -158,6 +158,32 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
 
   const stepLightbox = (delta: number) => {
     if (mediaEntries.length === 0 || lightboxIndex === -1) return;
+    const nextIdx = (lightboxIndex + delta + mediaEntries.length) % mediaEntries.length;
+    const next = mediaEntries[nextIdx];
+    if (!next) return;
+    setLightboxEntry(next);
+    if (!fullCache[next.path]) {
+      requestRemoteFile(next, false, false);
+    }
+  };
+
+  useEffect(() => {
+    if (!lightboxEntry) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepLightbox(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepLightbox(1);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        setLightboxEntry(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
     const next = mediaEntries[(lightboxIndex + delta + mediaEntries.length) % mediaEntries.length];
     setLightboxEntry(next);
     if (!fullCache[next.path]) {
@@ -410,13 +436,13 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                         />
                       ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[var(--text-muted)]">
+                        <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[var(--text-muted)] bg-white/[0.04] animate-pulse">
                           {entry.mediaKind === 'video' ? (
-                            <Film className="w-7 h-7" />
+                            <Film className="w-7 h-7 opacity-60" />
                           ) : (
-                            <ImageIcon className="w-7 h-7" />
+                            <ImageIcon className="w-7 h-7 opacity-60" />
                           )}
-                          <span className="text-[10.5px] px-2 truncate max-w-full">
+                          <span className="text-[10.5px] px-2 truncate max-w-full opacity-70">
                             {entry.name}
                           </span>
                         </div>

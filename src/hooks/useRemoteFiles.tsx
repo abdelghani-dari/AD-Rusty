@@ -710,6 +710,34 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
           if (!targetPath) return;
           void (async () => {
             try {
+              // Fast native Android thumbnail path (avoids reading 12MB photos across WebView bridge)
+              if (payload.thumbnail && nativeAndroidSharedRef.current) {
+                const bridge = getAndroidNativeBridge();
+                if (bridge?.readSharedThumbnailBase64) {
+                  try {
+                    const thumbRes = JSON.parse(bridge.readSharedThumbnailBase64(targetPath, 260)) as {
+                      ok?: boolean;
+                      dataUrl?: string;
+                    };
+                    if (thumbRes.ok && thumbRes.dataUrl) {
+                      session.sendFilesSignal({
+                        action: 'file_res',
+                        fromRole: selfRole,
+                        targetRole: peerRole,
+                        filePath: targetPath,
+                        fileName: targetPath.split('/').pop() || 'thumb.jpg',
+                        mimeType: 'image/jpeg',
+                        thumbnail: true,
+                        dataUrl: thumbRes.dataUrl,
+                      });
+                      return;
+                    }
+                  } catch {
+                    // Fall through to standard file read
+                  }
+                }
+              }
+
               const file = await readLocalFile(targetPath);
               if (!file) {
                 session.sendFilesSignal({

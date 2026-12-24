@@ -244,7 +244,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
             <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-hairline)]">
               <div className="flex items-center gap-2">
                 <RustButton
-                  variant="primary"
+                  variant="secondary"
                   size="sm"
                   onClick={() => void handleCopy(currentEntry.text, currentEntry.id)}
                 >

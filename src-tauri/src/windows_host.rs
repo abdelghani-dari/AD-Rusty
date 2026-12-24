@@ -610,7 +610,7 @@ mod win {
             cb_data: 0,
             pb_data: std::ptr::null_mut(),
         };
-        let ok = unsafe {
+        let mut ok = unsafe {
             CryptProtectData(
                 &in_blob,
                 std::ptr::null(),
@@ -621,6 +621,19 @@ mod win {
                 &mut out_blob,
             )
         };
+        if ok == 0 || out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
+            ok = unsafe {
+                CryptProtectData(
+                    &in_blob,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut out_blob,
+                )
+            };
+        }
         if ok == 0 || out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
             return None;
         }

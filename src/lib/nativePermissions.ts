@@ -20,6 +20,7 @@ export interface AndroidNativeBridge {
   pickSharedFolder?: () => void;
   listSharedFolder?: (relPath: string) => string;
   readSharedFileBase64?: (relPath: string) => string;
+  readSharedThumbnailBase64?: (relPath: string, maxPx?: number) => string;
   readClipboardText?: () => string;
   writeClipboardText?: (text: string) => boolean;
   startScreenCast?: () => void;

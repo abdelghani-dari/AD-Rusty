@@ -1023,8 +1023,8 @@ html[data-snow-frost-mode="on"] :is(
 }
 
 html[data-snow-frost-mode="on"] .glass-bento-card::before {
-  --ad-frost-sz: 72px;
-  --ad-frost-op: 0.7;
+  --ad-frost-sz: 70px;
+  --ad-frost-op: 0.62;
 }
 
 html[data-snow-frost-mode="on"] .surface-card::before,
@@ -1033,11 +1033,11 @@ html[data-snow-frost-mode="on"] [data-snow-frost="card"]::before {
   --ad-frost-op: 0.48;
 }
 
-/* Large boxes & modals: lower intensity, wider glacial spread across corners */
+/* Large boxes & modals: slightly softer glacial spread */
 html[data-snow-frost-mode="on"] [data-snow-size="lg"]::before,
 html[data-snow-frost-mode="on"] [data-snow-modal]::before {
-  --ad-frost-sz: 122px;
-  --ad-frost-op: 0.34;
+  --ad-frost-sz: 118px;
+  --ad-frost-op: 0.29;
 }
 
 /* Desktop floating sidebar frost: subtle unified top & bottom band, very low side intensity */
@@ -1090,7 +1090,7 @@ html[data-snow-frost-mode="on"] [data-snow-surface="circle"]::before {
   background-image: var(--ad-frost-circle);
   background-position: center;
   background-size: 100% 100%;
-  --ad-frost-op: 0.66;
+  --ad-frost-op: 0.56;
 }
 
 /* Light theme glacial blue edge contrast */
@@ -1110,8 +1110,8 @@ html[data-theme="light"][data-snow-frost-mode="on"] :is(
 
 html[data-theme="light"][data-snow-frost-mode="on"] [data-snow-size="lg"]::before,
 html[data-theme="light"][data-snow-frost-mode="on"] [data-snow-modal]::before {
-  --ad-frost-sz: 122px;
-  --ad-frost-op: 0.54;
+  --ad-frost-sz: 118px;
+  --ad-frost-op: 0.48;
 }
 
 html[data-theme="light"][data-snow-frost-mode="on"] :is(

@@ -1321,6 +1321,12 @@ public class MainActivity extends BridgeActivity {
                             | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                             | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
                     );
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        intent.putExtra(
+                            DocumentsContract.EXTRA_INITIAL_URI,
+                            Uri.parse("content://com.android.externalstorage.documents/document/primary%3A")
+                        );
+                    }
                     startActivityForResult(intent, REQ_PICK_FOLDER);
                 } catch (Exception e) {
                     notifyWebFolderPicked(false, "");
@@ -1428,6 +1434,73 @@ public class MainActivity extends BridgeActivity {
                     + "\",\"base64\":\"" + b64 + "\"}";
             } catch (Exception e) {
                 return "{\"ok\":false,\"error\":\"" + escapeJsString(e.getMessage()) + "\"}";
+            }
+        }
+
+        @JavascriptInterface
+        public String readSharedThumbnailBase64(String relPath, int maxPx) {
+            if (sharedTreeUri == null || relPath == null || relPath.isEmpty()) {
+                return "{\"ok\":false}";
+            }
+            int targetPx = maxPx > 40 && maxPx <= 640 ? maxPx : 260;
+            try {
+                String docId = resolveDocIdForRelPath(sharedTreeUri, relPath);
+                if (docId == null) return "{\"ok\":false}";
+                Uri docUri = DocumentsContract.buildDocumentUriUsingTree(sharedTreeUri, docId);
+                String mime = getContentResolver().getType(docUri);
+                String lower = relPath.toLowerCase();
+                boolean isVideo = (mime != null && mime.startsWith("video/"))
+                    || lower.endsWith(".mp4") || lower.endsWith(".mov")
+                    || lower.endsWith(".mkv") || lower.endsWith(".webm");
+
+                android.graphics.Bitmap bmp = null;
+                if (isVideo) {
+                    android.media.MediaMetadataRetriever mmr = new android.media.MediaMetadataRetriever();
+                    try {
+                        mmr.setDataSource(MainActivity.this, docUri);
+                        bmp = mmr.getFrameAtTime(500_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        if (bmp == null) bmp = mmr.getFrameAtTime(0L);
+                    } catch (Exception ignored) {
+                    } finally {
+                        try { mmr.release(); } catch (Exception ignored) {}
+                    }
+                } else {
+                    android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    try (InputStream in1 = getContentResolver().openInputStream(docUri)) {
+                        if (in1 != null) android.graphics.BitmapFactory.decodeStream(in1, null, bounds);
+                    }
+                    int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+                    int sample = 1;
+                    while (maxDim / sample > targetPx * 2) {
+                        sample *= 2;
+                    }
+                    android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+                    opts.inSampleSize = sample;
+                    opts.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
+                    try (InputStream in2 = getContentResolver().openInputStream(docUri)) {
+                        if (in2 != null) bmp = android.graphics.BitmapFactory.decodeStream(in2, null, opts);
+                    }
+                }
+
+                if (bmp == null) return "{\"ok\":false}";
+                int w = bmp.getWidth();
+                int h = bmp.getHeight();
+                if (w > targetPx || h > targetPx) {
+                    float scale = (float) targetPx / (float) Math.max(w, h);
+                    int nw = Math.max(1, Math.round(w * scale));
+                    int nh = Math.max(1, Math.round(h * scale));
+                    android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(bmp, nw, nh, true);
+                    if (scaled != bmp) bmp.recycle();
+                    bmp = scaled;
+                }
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 74, out);
+                bmp.recycle();
+                String b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                return "{\"ok\":true,\"dataUrl\":\"data:image/jpeg;base64," + b64 + "\"}";
+            } catch (Exception e) {
+                return "{\"ok\":false}";
             }
         }
 
