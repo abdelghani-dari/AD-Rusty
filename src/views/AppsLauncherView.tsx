@@ -252,6 +252,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                     ) : (
                       <DesktopAppIcon
                         executable={app.executable}
+                        name={app.name}
                         size={26}
                         isRunning={app.isRunning}
                       />
@@ -308,6 +309,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                     ) : (
                       <DesktopAppIcon
                         executable={app.executable}
+                        name={app.name}
                         size={28}
                         isRunning={app.isRunning}
                       />

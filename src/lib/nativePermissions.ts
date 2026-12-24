@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { KeyboardEventPayload } from '../types/rusty';
 
 export type PermissionKey = 'camera' | 'microphone' | 'media' | 'notifications';
 export type PermissionStatus = 'granted' | 'prompt' | 'denied' | 'permanently_denied';
@@ -32,6 +33,20 @@ export interface AndroidNativeBridge {
   hasNotificationAccess?: () => boolean;
   openNotificationAccessSettings?: () => void;
   consumePendingShareText?: () => string;
+  isBiometricAvailable?: () => boolean;
+  authenticateBiometric?: (requestId: string, title: string, subtitle: string) => void;
+  isAppLockEnabled?: () => boolean;
+  setAppLockEnabled?: (enabled: boolean) => boolean;
+  isRemoteKeyboardEnabled?: () => boolean;
+  isRemoteKeyboardSelected?: () => boolean;
+  openKeyboardSettings?: () => void;
+  showKeyboardPicker?: () => void;
+  sendRemoteKeyInput?: (
+    action: string,
+    text: string,
+    keyName: string,
+    deleteCount: number
+  ) => boolean;
 }
 
 const LAST_SERVER_ORIGIN_KEY = 'ad_rusty_last_server_origin_v1';
@@ -325,3 +340,144 @@ export function useAppPermissions() {
     isNativeAndroid: hasAndroidPermissionBridge(),
   };
 }
+
+const BIOMETRIC_LOCK_STORAGE_KEY = 'ad_rusty_biometric_app_lock_v1';
+
+export function checkBiometricAvailable(): boolean {
+  const bridge = getAndroidNativeBridge();
+  if (bridge?.isBiometricAvailable) {
+    try {
+      return Boolean(bridge.isBiometricAvailable());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function getBiometricAppLockEnabled(): boolean {
+  const bridge = getAndroidNativeBridge();
+  if (bridge?.isAppLockEnabled) {
+    try {
+      return Boolean(bridge.isAppLockEnabled());
+    } catch {
+      // Fall through to localStorage
+    }
+  }
+  try {
+    return localStorage.getItem(BIOMETRIC_LOCK_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setBiometricAppLockEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(BIOMETRIC_LOCK_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage error
+  }
+  const bridge = getAndroidNativeBridge();
+  try {
+    bridge?.setAppLockEnabled?.(enabled);
+  } catch {
+    // Ignore
+  }
+}
+
+export function promptNativeBiometric(
+  title: string,
+  subtitle = 'Verify with your fingerprint or screen lock'
+): Promise<{ ok: boolean; error?: string; unavailable?: boolean }> {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge?.authenticateBiometric) {
+    return Promise.resolve({ ok: false, unavailable: true, error: 'Biometric prompt unavailable' });
+  }
+  const requestId = `bio-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return new Promise((resolve) => {
+    let settled = false;
+    const cleanup = () => {
+      window.removeEventListener('ad-rusty-biometric-result', onResult as EventListener);
+      window.clearTimeout(timer);
+    };
+    const onResult = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ requestId?: string; ok?: boolean; error?: string }>)
+        .detail;
+      if (!detail || (detail.requestId && detail.requestId !== requestId)) return;
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ ok: Boolean(detail.ok), error: detail.error });
+    };
+    window.addEventListener('ad-rusty-biometric-result', onResult as EventListener);
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ ok: false, error: 'Verification timed out' });
+    }, 45000);
+    try {
+      bridge.authenticateBiometric?.(requestId, title, subtitle);
+    } catch {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        resolve({ ok: false, unavailable: true, error: 'Biometric prompt failed' });
+      }
+    }
+  });
+}
+
+export function getAndroidRemoteKeyboardStatus(): {
+  available: boolean;
+  enabled: boolean;
+  selected: boolean;
+} {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge?.isRemoteKeyboardEnabled) {
+    return { available: false, enabled: false, selected: false };
+  }
+  try {
+    return {
+      available: true,
+      enabled: Boolean(bridge.isRemoteKeyboardEnabled()),
+      selected: Boolean(bridge.isRemoteKeyboardSelected?.()),
+    };
+  } catch {
+    return { available: true, enabled: false, selected: false };
+  }
+}
+
+export function openAndroidKeyboardSettings(): void {
+  try {
+    getAndroidNativeBridge()?.openKeyboardSettings?.();
+  } catch {
+    // Ignore
+  }
+}
+
+export function showAndroidKeyboardPicker(): void {
+  try {
+    getAndroidNativeBridge()?.showKeyboardPicker?.();
+  } catch {
+    // Ignore
+  }
+}
+
+export function commitRemoteKeyboardToAndroid(ev: KeyboardEventPayload): boolean {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge?.sendRemoteKeyInput) return false;
+  try {
+    return Boolean(
+      bridge.sendRemoteKeyInput(
+        ev.action || 'text',
+        ev.text || '',
+        ev.key || '',
+        ev.deleteCount ?? 0
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+

@@ -37,6 +37,7 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   const dragRectRef = useRef<DOMRect | null>(null);
   const draggingRef = useRef(false);
   const movedRef = useRef(false);
+  const iconTapCandidateRef = useRef(false);
   const startYRef = useRef(0);
   const lastEmitAtRef = useRef(0);
   const lastEmittedValRef = useRef<number>(-1);
@@ -138,41 +139,50 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
     const el = trackRef.current;
-    dragRectRef.current = el ? el.getBoundingClientRect() : null;
+    const rect = el ? el.getBoundingClientRect() : null;
+    dragRectRef.current = rect;
     draggingRef.current = true;
     setDragging(true);
     movedRef.current = false;
     startYRef.current = e.clientY;
     lastEmittedValRef.current = -1;
+    const inIconZone = Boolean(onIconClick && rect && e.clientY >= rect.bottom - 44);
+    iconTapCandidateRef.current = inIconZone;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // Ignore
     }
-    updateFromClientY(e.clientY, true);
+    // If tapping the bottom mute/icon zone, wait to see if user drags or completes a clean tap
+    if (!inIconZone) {
+      updateFromClientY(e.clientY, true);
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current || disabled) return;
     if (Math.abs(e.clientY - startYRef.current) > 4) {
       movedRef.current = true;
+      iconTapCandidateRef.current = false;
     }
-    updateFromClientY(e.clientY, false);
+    if (!iconTapCandidateRef.current) {
+      updateFromClientY(e.clientY, false);
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
     const rect = dragRectRef.current || trackRef.current?.getBoundingClientRect() || null;
     const wasTap = !movedRef.current;
+    const wasIconTap = iconTapCandidateRef.current;
     draggingRef.current = false;
     dragRectRef.current = null;
+    iconTapCandidateRef.current = false;
     setDragging(false);
 
-    if (wasTap && onIconClick && rect) {
-      if (e.clientY >= rect.bottom - 44) {
-        onIconClick();
-        return;
-      }
+    if (wasTap && onIconClick && (wasIconTap || (rect && e.clientY >= rect.bottom - 44))) {
+      onIconClick();
+      return;
     }
     updateFromClientY(e.clientY, true);
   };

@@ -6,6 +6,8 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Copy,
   Download,
@@ -412,6 +414,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const [deleteTargetIds, setDeleteTargetIds] = useState<string[] | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [lightboxMedia, setLightboxMedia] = useState<{
+    id?: string;
     url: string;
     name: string;
     isVideo: boolean;
@@ -454,13 +457,63 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     [messages]
   );
 
+  // All visual media items in this chat for smooth prev/next sliding in the fullscreen lightbox
+  const chatMediaItems = useMemo(
+    () =>
+      messages
+        .filter((m) => Boolean(m.attachment && (m.attachment.isImage || m.attachment.isVideo) && m.attachment.dataUrl))
+        .map((m) => ({
+          id: m.id,
+          url: m.attachment!.dataUrl,
+          name: m.attachment!.name,
+          isVideo: Boolean(m.attachment!.isVideo),
+        })),
+    [messages]
+  );
+
+  const lightboxIndex = useMemo(() => {
+    if (!lightboxMedia) return -1;
+    if (lightboxMedia.id) {
+      const byId = chatMediaItems.findIndex((item) => item.id === lightboxMedia.id);
+      if (byId >= 0) return byId;
+    }
+    return chatMediaItems.findIndex((item) => item.url === lightboxMedia.url);
+  }, [lightboxMedia, chatMediaItems]);
+
+  const navigateLightbox = useCallback(
+    (delta: number) => {
+      if (lightboxIndex < 0 || chatMediaItems.length <= 1) return;
+      const nextIdx = lightboxIndex + delta;
+      if (nextIdx < 0 || nextIdx >= chatMediaItems.length) return;
+      const next = chatMediaItems[nextIdx];
+      setLightboxMedia(next);
+    },
+    [lightboxIndex, chatMediaItems]
+  );
+
   // Hardware Back dismisses overlays inside Messages in LIFO order before leaving Messages
   useBackHandler(Boolean(desktopPopover), () => setDesktopPopover(null));
   useBackHandler(Boolean(lightboxMedia), () => setLightboxMedia(null));
   useEffect(() => {
     if (!lightboxMedia) return;
-    return acquireModalScrollLock();
-  }, [lightboxMedia]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        navigateLightbox(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        navigateLightbox(1);
+      } else if (e.key === 'Escape') {
+        setLightboxMedia(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    const unlock = acquireModalScrollLock();
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      unlock();
+    };
+  }, [lightboxMedia, navigateLightbox]);
   useBackHandler(searchOpen, () => {
     setSearchOpen(false);
     setSearchQuery('');
@@ -1210,6 +1263,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                                 if (selectMode) return;
                                 e.stopPropagation();
                                 setLightboxMedia({
+                                  id: m.id,
                                   url: m.attachment!.dataUrl,
                                   name: m.attachment!.name,
                                   isVideo: false,
@@ -1232,6 +1286,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                                 if (selectMode) return;
                                 e.stopPropagation();
                                 setLightboxMedia({
+                                  id: m.id,
                                   url: m.attachment!.dataUrl,
                                   name: m.attachment!.name,
                                   isVideo: true,
@@ -1306,6 +1361,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               if (selectMode) return;
                               e.stopPropagation();
                               setLightboxMedia({
+                                id: m.id,
                                 url: m.attachment!.dataUrl,
                                 name: m.attachment!.name,
                                 isVideo: false,
@@ -1331,6 +1387,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               if (selectMode) return;
                               e.stopPropagation();
                               setLightboxMedia({
+                                id: m.id,
                                 url: m.attachment!.dataUrl,
                                 name: m.attachment!.name,
                                 isVideo: true,
@@ -2073,22 +2130,46 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* Fullscreen Media Lightbox — portaled cleanly to viewport */}
+      {/* Fullscreen Media Lightbox — true edge-to-edge full-viewport zoom & swipe gallery */}
       {lightboxMedia && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-[100] bg-black/96 flex flex-col justify-between p-4 sm:p-6 animate-backdrop"
+          className="fixed inset-0 z-[100] bg-black animate-backdrop overflow-hidden select-none"
           onClick={() => setLightboxMedia(null)}
         >
+          {/* Edge-to-Edge 100vw × 100dvh Zoom & Swipe Stage */}
+          <div className="absolute inset-0 w-full h-full">
+            <ZoomableMediaStage
+              src={lightboxMedia.url}
+              alt={lightboxMedia.name}
+              isVideo={lightboxMedia.isVideo}
+              canSwipePrev={lightboxIndex > 0}
+              canSwipeNext={lightboxIndex >= 0 && lightboxIndex < chatMediaItems.length - 1}
+              onSwipePrev={() => navigateLightbox(-1)}
+              onSwipeNext={() => navigateLightbox(1)}
+              className="max-w-full max-h-full w-auto h-auto object-contain"
+            />
+          </div>
+
+          {/* Floating Translucent Top Bar */}
           <div
-            className="flex items-center justify-between gap-3 z-20 mobile-status-safe-top"
+            className="fixed top-0 inset-x-0 z-30 flex items-center justify-between gap-3 px-4 sm:px-6 pb-4 pt-4 bg-gradient-to-b from-black/80 via-black/45 to-transparent mobile-status-safe-top"
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="text-xs font-medium text-zinc-200 truncate">{lightboxMedia.name}</span>
+            <div className="min-w-0 flex items-center gap-2.5">
+              {lightboxIndex >= 0 && chatMediaItems.length > 1 && (
+                <span className="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-mono font-semibold text-white tabular-nums shrink-0">
+                  {lightboxIndex + 1} / {chatMediaItems.length}
+                </span>
+              )}
+              <span className="text-xs font-medium text-zinc-200 truncate">
+                {lightboxMedia.name}
+              </span>
+            </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={handleLightboxDownload}
-                className="h-9 px-3.5 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
+                className="h-9 px-3.5 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 {lightboxDownloadState === 'saving' ? (
                   <ArcSpinner size={14} />
@@ -2103,33 +2184,40 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 type="button"
                 onClick={() => setLightboxMedia(null)}
                 aria-label="Close"
-                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
+                className="w-9 h-9 rounded-xl bg-white/12 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          <div className="flex-1 flex items-center justify-center my-4 min-h-0">
-            {lightboxMedia.isVideo ? (
-              <video
-                src={lightboxMedia.url}
-                controls
-                autoPlay
-                playsInline
-                onClick={(e) => e.stopPropagation()}
-                className="max-h-[82vh] max-w-[92vw] rounded-xl"
-              />
-            ) : (
-              <div onClick={(e) => e.stopPropagation()} className="inline-flex items-center justify-center">
-                <ZoomableMediaStage
-                  src={lightboxMedia.url}
-                  alt={lightboxMedia.name}
-                  className="max-h-[82vh] max-w-[92vw] rounded-xl object-contain"
-                />
-              </div>
-            )}
-          </div>
+          {/* Prev / Next Gallery Arrows */}
+          {lightboxIndex > 0 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                navigateLightbox(-1);
+              }}
+              aria-label="Previous media"
+              className="fixed left-3 sm:left-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/12 text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+          )}
+          {lightboxIndex >= 0 && lightboxIndex < chatMediaItems.length - 1 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                navigateLightbox(1);
+              }}
+              aria-label="Next media"
+              className="fixed right-3 sm:right-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/12 text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
+          )}
         </div>,
         document.body
       )}

@@ -63,6 +63,145 @@ const persistedPiles = new Map<
   }
 >();
 
+interface FrostSpriteSet {
+  tl: string;
+  tr: string;
+  br: string;
+  bl: string;
+  circle: string;
+}
+
+const cornerFrostCache = new Map<'dark' | 'light', FrostSpriteSet>();
+
+function buildCornerFrostSprite(
+  cornerIdx: 0 | 1 | 2 | 3,
+  isLight: boolean
+): string {
+  const sz = 64;
+  const off = document.createElement('canvas');
+  off.width = sz;
+  off.height = sz;
+  const octx = off.getContext('2d');
+  if (!octx) return '';
+
+  const iceRgb = isLight ? '52, 104, 174' : '225, 240, 255';
+  const glintRgb = isLight ? '196, 226, 255' : '255, 255, 255';
+  const rand = seededRand(4129 + cornerIdx * 977 + (isLight ? 31 : 0));
+
+  const cx = cornerIdx === 0 || cornerIdx === 3 ? 0 : sz;
+  const cy = cornerIdx === 0 || cornerIdx === 1 ? 0 : sz;
+  const dirX = cx === 0 ? 1 : -1;
+  const dirY = cy === 0 ? 1 : -1;
+
+  const spread = sz * (0.86 + rand() * 0.12);
+  const grad = octx.createRadialGradient(cx, cy, 1, cx, cy, spread);
+  grad.addColorStop(0, `rgba(${iceRgb}, ${isLight ? 0.78 : 0.62})`);
+  grad.addColorStop(0.45, `rgba(${iceRgb}, ${isLight ? 0.3 : 0.2})`);
+  grad.addColorStop(1, `rgba(${iceRgb}, 0)`);
+  octx.fillStyle = grad;
+  octx.fillRect(0, 0, sz, sz);
+
+  // Subtle crystalline frost granules clustered near the corner
+  const dotCount = 26;
+  for (let i = 0; i < dotCount; i++) {
+    const dist = Math.pow(rand(), 1.65) * spread * 0.92;
+    const ang = rand() * (Math.PI * 0.5);
+    const px = cx + dirX * Math.cos(ang) * dist;
+    const py = cy + dirY * Math.sin(ang) * dist;
+    const dotSize = (isLight ? 0.7 : 0.5) + rand() * 0.95;
+    const dotAlpha = Math.min(
+      0.92,
+      (isLight ? 0.54 + rand() * 0.42 : 0.36 + rand() * 0.54) * (1 - dist / spread)
+    );
+    octx.fillStyle = `rgba(${i % 4 === 0 ? glintRgb : iceRgb}, ${dotAlpha.toFixed(3)})`;
+    octx.fillRect(px, py, dotSize, dotSize);
+  }
+
+  // Delicate frost hairline needles radiating inward from the corner
+  octx.strokeStyle = `rgba(${iceRgb}, ${isLight ? 0.58 : 0.4})`;
+  octx.lineWidth = isLight ? 0.65 : 0.42;
+  octx.beginPath();
+  const hairCount = 4;
+  for (let hIdx = 0; hIdx < hairCount; hIdx++) {
+    const ang = 0.14 + (hIdx / hairCount) * 1.15 + rand() * 0.14;
+    const len = 9 + rand() * 20;
+    const sx = cx + dirX * rand() * 4;
+    const sy = cy + dirY * rand() * 4;
+    octx.moveTo(sx, sy);
+    octx.lineTo(sx + dirX * Math.cos(ang) * len, sy + dirY * Math.sin(ang) * len);
+  }
+  octx.stroke();
+
+  return off.toDataURL('image/png');
+}
+
+function buildCircleFrostSprite(isLight: boolean): string {
+  const sz = 64;
+  const off = document.createElement('canvas');
+  off.width = sz;
+  off.height = sz;
+  const octx = off.getContext('2d');
+  if (!octx) return '';
+
+  const iceRgb = isLight ? '52, 104, 174' : '225, 240, 255';
+  const rand = seededRand(8821 + (isLight ? 17 : 0));
+  const cx = sz / 2;
+  const cy = sz / 2;
+  const rad = sz / 2;
+
+  octx.beginPath();
+  octx.arc(cx, cy, rad, 0, Math.PI * 2);
+  octx.clip();
+
+  const rimGrad = octx.createRadialGradient(cx, cy, rad * 0.48, cx, cy, rad);
+  rimGrad.addColorStop(0, `rgba(${iceRgb}, 0)`);
+  rimGrad.addColorStop(0.62, `rgba(${iceRgb}, ${isLight ? 0.28 : 0.18})`);
+  rimGrad.addColorStop(1, `rgba(${iceRgb}, ${isLight ? 0.78 : 0.58})`);
+  octx.fillStyle = rimGrad;
+  octx.fillRect(0, 0, sz, sz);
+
+  for (let i = 0; i < 24; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = rad * (0.64 + rand() * 0.34);
+    const px = cx + Math.cos(ang) * dist;
+    const py = cy + Math.sin(ang) * dist;
+    const dotSize = 0.65 + rand() * 0.9;
+    octx.fillStyle = `rgba(${iceRgb}, ${(isLight ? 0.5 + rand() * 0.42 : 0.35 + rand() * 0.5).toFixed(3)})`;
+    octx.fillRect(px, py, dotSize, dotSize);
+  }
+  return off.toDataURL('image/png');
+}
+
+function getOrCreateCornerFrostSprites(isLight: boolean): FrostSpriteSet {
+  const key = isLight ? 'light' : 'dark';
+  const cached = cornerFrostCache.get(key);
+  if (cached) return cached;
+  const set: FrostSpriteSet = {
+    tl: buildCornerFrostSprite(0, isLight),
+    tr: buildCornerFrostSprite(1, isLight),
+    br: buildCornerFrostSprite(2, isLight),
+    bl: buildCornerFrostSprite(3, isLight),
+    circle: buildCircleFrostSprite(isLight),
+  };
+  cornerFrostCache.set(key, set);
+  return set;
+}
+
+function syncDocumentFrostVars(active: boolean, isLight: boolean) {
+  const root = document.documentElement;
+  if (!active) {
+    delete root.dataset.snowFrostMode;
+    return;
+  }
+  const sprites = getOrCreateCornerFrostSprites(isLight);
+  root.style.setProperty('--ad-frost-tl', `url("${sprites.tl}")`);
+  root.style.setProperty('--ad-frost-tr', `url("${sprites.tr}")`);
+  root.style.setProperty('--ad-frost-br', `url("${sprites.br}")`);
+  root.style.setProperty('--ad-frost-bl', `url("${sprites.bl}")`);
+  root.style.setProperty('--ad-frost-circle', `url("${sprites.circle}")`);
+  root.dataset.snowFrostMode = 'on';
+}
+
 const lastTouchedMap = new Map<string, number>();
 
 function hashKey(str: string): number {
@@ -117,13 +256,15 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     const TARGET_FRAME_MS = 33; // ~30fps smooth lightweight drift
 
     let lastSyncAt = 0;
-    let lastFrostApplyAt = 0;
     let lastSnowCapApplyAt = 0;
     let lastDrawAt = 0;
     let rectsDirty = true;
     let cachedIsLight = document.documentElement.dataset.theme === 'light';
     let contentTop = 0;
     let contentBottom = height;
+
+    // Apply instant frame-0 CSS corner frost synchronously before any paint
+    syncDocumentFrostVars(snowFrostEnabled, cachedIsLight);
 
     const resize = () => {
       width = window.innerWidth;
@@ -603,16 +744,6 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       return s.top;
     };
 
-    const getCornerTaper = (s: SurfaceTracker, x: number): number => {
-      const topR = Math.max(s.radii[0], s.radii[1]);
-      const margin = Math.max(18, topR * 1.45);
-      const d = Math.min(x - s.left, s.left + s.width - x);
-      if (d <= 0) return 0;
-      if (d >= margin) return 1;
-      const t = d / margin;
-      return t * t * (3 - 2 * t);
-    };
-
     const getSnowOpacity = (s: SurfaceTracker): number => {
       if (s.isBar) return 0.82 * s.opacity;
       if (s.isInput) return 0.86 * s.opacity;
@@ -622,47 +753,11 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       return base * factor * s.opacity;
     };
 
-    const getFrostTargetLevel = (s: SurfaceTracker, totalSnow: number, nowMs: number): number => {
-      const touchedAt = lastTouchedMap.get(s.key);
-      let touchFactor = 1.0;
-      if (touchedAt !== undefined) {
-        const ageSec = Math.max(0, (nowMs - touchedAt) / 1000);
-        if (ageSec < 16) {
-          touchFactor = 0.65 + 0.35 * (ageSec / 16);
-        } else {
-          touchFactor = Math.min(1.16, 1.0 + (ageSec - 16) * 0.005);
-        }
-      }
-      if (s.isHomeTile) {
-        const snowBoost = Math.min(0.28, totalSnow / 65);
-        return Math.min(1.2, (0.86 + snowBoost) * touchFactor);
-      }
-      if (s.isHeader) {
-        return 0.82 * touchFactor;
-      }
-      if (s.isOrangeBtn) {
-        return 0.92 * touchFactor;
-      }
-      if (s.isButton || s.isSwitch) {
-        return 0.82 * touchFactor;
-      }
-      return 0.94 * touchFactor;
-    };
-
-    // Cached PNG data-URLs for native CSS ::before frost & ::after 3D snow caps (0ms scroll lag, native z-index!)
-    const frostUrlCache = new Map<string, string>();
-    const frostedEls = new Set<HTMLElement>();
+    // Cached PNG snow caps stuck to each card's own stacking context (never above headers or modals!)
     const snowCappedEls = new Set<HTMLElement>();
 
     const clearAllElementFrost = () => {
-      for (const el of frostedEls) {
-        if (el.isConnected) {
-          delete el.dataset.adFrost;
-          el.style.removeProperty('--ad-frost-img');
-          el.style.removeProperty('--ad-frost-opacity');
-        }
-      }
-      frostedEls.clear();
+      syncDocumentFrostVars(false, false);
       for (const el of snowCappedEls) {
         if (el.isConnected) {
           delete el.dataset.adSnowCap;
@@ -706,25 +801,42 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         return;
       }
 
+      const w = Math.max(24, Math.round(s.width));
+      const topRLeft = Math.min(s.radii[0], w * 0.34, 32);
+      const topRRight = Math.min(s.radii[1], w * 0.34, 32);
+      const maxTopR = Math.max(topRLeft, topRRight);
+
       // Quantized signature avoids redrawing unchanged snow caps (keeps CPU/RAM near zero!)
       const sig =
         Math.round(sum * 14) +
         Math.round(snowAlpha * 32) * 100000 +
+        Math.round(maxTopR) * 1000000 +
         (isLight ? 1 : 0) * 10000000;
       if (sig === s.lastCapSig) return;
       s.lastCapSig = sig;
 
-      const w = Math.max(24, Math.round(s.width));
-      const capH = 18;
+      // Taller cap height so snow smoothly wraps ~28% down the rounded card corners
+      const cornerDropMax = Math.ceil(maxTopR * 0.34);
+      const capH = Math.max(20, cornerDropMax + 16);
       const off = document.createElement('canvas');
       off.width = w;
       off.height = capH;
       const octx = off.getContext('2d');
       if (!octx) return;
 
-      // 3-pass Gaussian smoothing over displayBins for soft, organic snow pillows (never stepped or flat)
+      // Clip cleanly to the exact rounded top corners of the card so snow hugs the arc
+      octx.save();
+      octx.beginPath();
+      if (typeof octx.roundRect === 'function') {
+        octx.roundRect(0, 0, w, Math.max(capH + 40, 80), [topRLeft, topRRight, 0, 0]);
+      } else {
+        octx.rect(0, 0, w, capH);
+      }
+      octx.clip();
+
+      // 3-pass Gaussian smoothing over displayBins for soft, organic snow pillows
       const n = displayBins.length;
-      let smooth = new Float32Array(displayBins);
+      const smooth = new Float32Array(displayBins);
       const scratch = new Float32Array(n);
       for (let pass = 0; pass < 3; pass++) {
         for (let j = 0; j < n; j++) {
@@ -737,97 +849,140 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       }
 
       const depthRatio = Math.min(1, peak / MAX_PILE_PX);
-      const topRLeft = Math.min(s.radii[0], w * 0.28, 28);
-      const topRRight = Math.min(s.radii[1], w * 0.28, 28);
-      const margin = Math.max(18, Math.max(topRLeft, topRRight) * 1.35);
 
-      const pts: Array<[number, number]> = [];
+      // Snow extends ~28% around the rounded corner curve (xStart ~ 26% of radius from outer edge)
+      const leftStart = topRLeft > 2 ? topRLeft * 0.24 : 3;
+      const rightEnd = w - (topRRight > 2 ? topRRight * 0.24 : 3);
+      const leftFeather = Math.max(10, topRLeft * 0.72);
+      const rightFeather = Math.max(10, topRRight * 0.72);
+
+      // Exact top edge Y following the circular rounded corner arc on left and right shoulders
+      const topArcY = (px: number): number => {
+        if (topRLeft > 1 && px < topRLeft) {
+          const dx = topRLeft - px;
+          return topRLeft - Math.sqrt(Math.max(0, topRLeft * topRLeft - dx * dx));
+        }
+        if (topRRight > 1 && px > w - topRRight) {
+          const dx = px - (w - topRRight);
+          return topRRight - Math.sqrt(Math.max(0, topRRight * topRRight - dx * dx));
+        }
+        return 0;
+      };
+
+      const pts: Array<[number, number, number]> = []; // [px, topY, thickness]
       for (let j = 0; j < n; j++) {
         const px = Math.min(w - 1, Math.max(1, j * BIN_PX + BIN_PX * 0.5));
-        const edgeDist = Math.min(px, w - px);
-        const rawT = Math.min(1, edgeDist / margin);
-        // Smooth cosine-squared edge taper so snow ends always feather organically into the card
-        const taper = rawT >= 1 ? 1 : Math.pow(Math.sin(rawT * Math.PI * 0.5), 1.65);
-        // Gentle organic pillow modulation so low snow still reads as natural puffs rather than a straight bar
-        const ripple = 0.88 + 0.12 * Math.sin(j * 0.65 + (s.seed % 17));
-        const thickness = Math.min(capH - 5.5, smooth[j] * 1.05 * taper * ripple);
-        pts.push([px, thickness]);
-      }
-      if (pts.length < 3) return;
+        if (px < leftStart || px > rightEnd) continue;
 
-      const traceDriftPath = (yOffset: number, scaleH: number) => {
+        const distL = px - leftStart;
+        const distR = rightEnd - px;
+        const tL = Math.min(1, distL / leftFeather);
+        const tR = Math.min(1, distR / rightFeather);
+        const rawT = Math.min(tL, tR);
+        // Smooth organic taper along the curved corner shoulders
+        const taper = rawT >= 1 ? 1 : Math.pow(Math.sin(rawT * Math.PI * 0.5), 1.45);
+        const ripple = 0.88 + 0.12 * Math.sin(j * 0.65 + (s.seed % 17));
+        const ty = topArcY(px);
+        // Borrow gentle shoulder depth from nearby interior bins so snow naturally hugs the corner curve
+        const interiorIdx =
+          px < topRLeft
+            ? Math.min(n - 1, Math.ceil((topRLeft + 4) / BIN_PX))
+            : px > w - topRRight
+              ? Math.max(0, Math.floor((w - topRRight - 4) / BIN_PX))
+              : j;
+        const baseVal = Math.max(smooth[j], smooth[interiorIdx] * 0.78);
+        const thickness = Math.min(capH - ty - 4, baseVal * 1.04 * taper * ripple);
+        pts.push([px, ty, thickness]);
+      }
+      if (pts.length < 3) {
+        octx.restore();
+        return;
+      }
+
+      const traceCurvedDriftPath = (yOffset: number, scaleH: number) => {
         octx.beginPath();
-        octx.moveTo(pts[0][0], 0);
-        octx.lineTo(pts[0][0], Math.max(0, pts[0][1] * scaleH + yOffset));
-        for (let k = 1; k < pts.length - 1; k++) {
+        // Top contour hugging the rounded card edge & upper corner arcs
+        octx.moveTo(pts[0][0], pts[0][1]);
+        for (let k = 1; k < pts.length; k++) {
+          octx.lineTo(pts[k][0], pts[k][1]);
+        }
+        // Bottom sculpted pillow contour flowing back from right shoulder to left shoulder
+        const last = pts[pts.length - 1];
+        octx.lineTo(last[0], Math.max(last[1], last[1] + last[2] * scaleH + yOffset));
+        for (let k = pts.length - 1; k > 1; k--) {
           const x1 = pts[k][0];
-          const y1 = Math.max(0, pts[k][1] * scaleH + yOffset);
-          const x2 = pts[k + 1][0];
-          const y2 = Math.max(0, pts[k + 1][1] * scaleH + yOffset);
+          const y1 = Math.max(pts[k][1], pts[k][1] + pts[k][2] * scaleH + yOffset);
+          const x2 = pts[k - 1][0];
+          const y2 = Math.max(pts[k - 1][1], pts[k - 1][1] + pts[k - 1][2] * scaleH + yOffset);
           octx.quadraticCurveTo(x1, y1, (x1 + x2) * 0.5, (y1 + y2) * 0.5);
         }
-        const last = pts[pts.length - 1];
-        octx.lineTo(last[0], Math.max(0, last[1] * scaleH + yOffset));
-        octx.lineTo(last[0], 0);
+        const first = pts[0];
+        octx.lineTo(first[0], Math.max(first[1], first[1] + first[2] * scaleH + yOffset));
         octx.closePath();
       };
 
       // 1. Multi-layer soft 3D contact shadow cast gently beneath the snow cushion
       const shadowSteps: Array<[number, number]> = [
-        [3.8 + depthRatio * 1.6, isLight ? 0.1 : 0.18],
-        [2.1 + depthRatio * 0.9, isLight ? 0.16 : 0.28],
+        [3.6 + depthRatio * 1.5, isLight ? 0.1 : 0.18],
+        [2.0 + depthRatio * 0.85, isLight ? 0.16 : 0.28],
       ];
       for (const [offY, alpha] of shadowSteps) {
-        traceDriftPath(offY, 1.02);
+        traceCurvedDriftPath(offY, 1.02);
         octx.fillStyle = isLight
           ? `rgba(38, 78, 136, ${alpha.toFixed(2)})`
           : `rgba(4, 10, 22, ${alpha.toFixed(2)})`;
         octx.fill();
       }
 
-      // 2. Soft outer frosty halo around snow mound so edges feel velvety, never razor sharp
-      traceDriftPath(0.85, 1.04);
+      // 2. Soft outer frosty halo around snow mound so edges feel velvety
+      traceCurvedDriftPath(0.85, 1.04);
       octx.fillStyle = isLight ? 'rgba(186, 214, 246, 0.42)' : 'rgba(216, 234, 255, 0.24)';
       octx.fill();
 
-      // 3. Sculpted 3D organic snow pillow body
-      traceDriftPath(0, 1.0);
-      const bodyGrad = octx.createLinearGradient(0, 0, 0, Math.max(5.5, peak + 2.5));
+      // 3. Sculpted 3D organic snow pillow body following the curved top corners
+      traceCurvedDriftPath(0, 1.0);
+      const bodyGrad = octx.createLinearGradient(0, 0, 0, Math.max(7, peak + cornerDropMax * 0.75 + 2.5));
       if (isLight) {
         bodyGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-        bodyGrad.addColorStop(0.42, 'rgba(232, 243, 255, 0.95)');
-        bodyGrad.addColorStop(0.78, 'rgba(154, 190, 232, 0.88)');
+        bodyGrad.addColorStop(0.45, 'rgba(232, 243, 255, 0.95)');
+        bodyGrad.addColorStop(0.8, 'rgba(154, 190, 232, 0.88)');
         bodyGrad.addColorStop(1, 'rgba(96, 140, 194, 0.72)');
       } else {
         bodyGrad.addColorStop(0, 'rgba(255, 255, 255, 0.94)');
-        bodyGrad.addColorStop(0.42, 'rgba(234, 244, 255, 0.9)');
-        bodyGrad.addColorStop(0.78, 'rgba(164, 196, 230, 0.78)');
+        bodyGrad.addColorStop(0.45, 'rgba(234, 244, 255, 0.9)');
+        bodyGrad.addColorStop(0.8, 'rgba(164, 196, 230, 0.78)');
         bodyGrad.addColorStop(1, 'rgba(104, 140, 184, 0.56)');
       }
       octx.fillStyle = bodyGrad;
       octx.fill();
 
-      // 4. Soft sunlit inner snow ridge following the organic mound contour (no flat straight line!)
-      traceDriftPath(0, 0.52);
-      const sheenGrad = octx.createLinearGradient(0, 0, 0, Math.max(3, peak * 0.55));
+      // 4. Soft sunlit inner snow ridge following the organic curved contour
+      traceCurvedDriftPath(0, 0.52);
+      const sheenGrad = octx.createLinearGradient(0, 0, 0, Math.max(4, peak * 0.6 + cornerDropMax * 0.45));
       sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.58)');
       sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
       octx.fillStyle = sheenGrad;
       octx.fill();
 
-      // 5. Horizontal feathered alpha mask so left & right ends dissolve softly into card corners
+      // 5. Horizontal feathered alpha mask so left & right curved tips dissolve gently along the corners
       octx.globalCompositeOperation = 'destination-in';
       const edgeMask = octx.createLinearGradient(0, 0, w, 0);
-      const edgeStop = Math.min(0.18, Math.max(0.05, margin / w));
+      const sL0 = Math.max(0, Math.min(0.15, leftStart / w));
+      const sL1 = Math.max(sL0 + 0.01, Math.min(0.22, (leftStart + leftFeather) / w));
+      const sR0 = Math.max(0.85, Math.min(1, rightEnd / w));
+      const sR1 = Math.min(sR0 - 0.01, Math.max(0.78, (rightEnd - rightFeather) / w));
       edgeMask.addColorStop(0, 'rgba(255,255,255,0)');
-      edgeMask.addColorStop(edgeStop * 0.55, 'rgba(255,255,255,0.55)');
-      edgeMask.addColorStop(edgeStop, 'rgba(255,255,255,1)');
-      edgeMask.addColorStop(1 - edgeStop, 'rgba(255,255,255,1)');
-      edgeMask.addColorStop(1 - edgeStop * 0.55, 'rgba(255,255,255,0.55)');
+      edgeMask.addColorStop(sL0, 'rgba(255,255,255,0.08)');
+      edgeMask.addColorStop((sL0 + sL1) * 0.5, 'rgba(255,255,255,0.68)');
+      edgeMask.addColorStop(sL1, 'rgba(255,255,255,1)');
+      edgeMask.addColorStop(sR1, 'rgba(255,255,255,1)');
+      edgeMask.addColorStop((sR1 + sR0) * 0.5, 'rgba(255,255,255,0.68)');
+      edgeMask.addColorStop(sR0, 'rgba(255,255,255,0.08)');
       edgeMask.addColorStop(1, 'rgba(255,255,255,0)');
       octx.fillStyle = edgeMask;
       octx.fillRect(0, 0, w, capH);
       octx.globalCompositeOperation = 'source-over';
+      octx.restore();
 
       const dataUrl = off.toDataURL('image/png');
       if (el.dataset.adSnowCap !== '1') {
@@ -844,228 +999,28 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       el.style.setProperty('--ad-snow-cap-opacity', Math.min(0.95, snowAlpha).toFixed(2));
     };
 
-    const getFrostDataUrl = (s: SurfaceTracker, isLight: boolean): string | null => {
-      const w = Math.max(1, Math.round(s.width));
-      const h = Math.max(1, Math.round(s.height));
-      const maxR = Math.min(w * 0.48, h * 0.48);
-      const rArr: [number, number, number, number] = [
-        Math.round(Math.min(s.radii[0], maxR)),
-        Math.round(Math.min(s.radii[1], maxR)),
-        Math.round(Math.min(s.radii[2], maxR)),
-        Math.round(Math.min(s.radii[3], maxR)),
-      ];
-      const isInput = s.el.dataset.snowFrost === 'input';
-      const spriteKey = `${s.seed}|${w}|${h}|${rArr.join(',')}|${isLight ? 1 : 0}|${s.isHomeTile ? 1 : 0}|${s.isButton ? 1 : 0}|${s.isCircle ? 1 : 0}|${isInput ? 1 : 0}`;
-      const existing = frostUrlCache.get(spriteKey);
-      if (existing) return existing;
-
-      const off = document.createElement('canvas');
-      off.width = w;
-      off.height = h;
-      const octx = off.getContext('2d');
-      if (!octx) return null;
-
-      // Stronger glacial steel-blue frost pigment in Light mode so ice clearly reads on bright surfaces
-      const iceRgb = isLight ? '52, 104, 174' : '225, 240, 255';
-      const glintRgb = isLight ? '196, 226, 255' : '255, 255, 255';
-      const rand = seededRand(s.seed);
-
-      if (s.isCircle) {
-        const cx = w / 2;
-        const cy = h / 2;
-        const rad = Math.min(cx, cy);
-        octx.beginPath();
-        octx.arc(cx, cy, rad, 0, Math.PI * 2);
-        octx.clip();
-
-        const rimGrad = octx.createRadialGradient(cx, cy, rad * 0.48, cx, cy, rad);
-        rimGrad.addColorStop(0, `rgba(${iceRgb}, 0)`);
-        rimGrad.addColorStop(0.62, `rgba(${iceRgb}, ${isLight ? 0.28 : 0.18})`);
-        rimGrad.addColorStop(1, `rgba(${iceRgb}, ${isLight ? 0.78 : 0.58})`);
-        octx.fillStyle = rimGrad;
-        octx.fillRect(0, 0, w, h);
-
-        for (let i = 0; i < 22; i++) {
-          const ang = rand() * Math.PI * 2;
-          const dist = rad * (0.64 + rand() * 0.34);
-          const px = cx + Math.cos(ang) * dist;
-          const py = cy + Math.sin(ang) * dist;
-          const dotSize = 0.6 + rand() * 0.9;
-          octx.fillStyle = `rgba(${iceRgb}, ${(isLight ? 0.48 + rand() * 0.48 : 0.35 + rand() * 0.55).toFixed(3)})`;
-          octx.fillRect(px, py, dotSize, dotSize);
-        }
-      } else {
-        octx.beginPath();
-        if (typeof octx.roundRect === 'function') {
-          octx.roundRect(0, 0, w, h, rArr);
-        } else {
-          octx.rect(0, 0, w, h);
-        }
-        octx.clip();
-
-        // Crisp glacial frosted inner rim in Light mode (gives unmistakable ice edge on bright surfaces)
-        if (isLight) {
-          octx.strokeStyle = `rgba(${iceRgb}, ${isInput ? 0.42 : 0.46})`;
-          octx.lineWidth = 1.6;
-          octx.stroke();
-        }
-
-        const corners: Array<[number, number, number, number]> = [
-          [0, 0, 1, 1],
-          [w, 0, -1, 1],
-          [w, h, -1, -1],
-          [0, h, 1, -1],
-        ];
-
-        for (let c = 0; c < corners.length; c++) {
-          const [cx, cy, dirX, dirY] = corners[c];
-          const cornerWeight = (isLight ? 0.42 : 0.28) + rand() * (isLight ? 0.85 : 0.92);
-          const spreadBase = isInput
-            ? 18 + rand() * 16
-            : s.isHomeTile
-              ? 30 + rand() * 40
-              : 22 + rand() * 30;
-          const maxSpread = Math.min(w * 0.48, h * 0.82, spreadBase);
-
-          const grad = octx.createRadialGradient(cx, cy, 1, cx, cy, maxSpread);
-          grad.addColorStop(0, `rgba(${iceRgb}, ${Math.min(0.92, (isLight ? 0.82 : 0.66) * cornerWeight).toFixed(3)})`);
-          grad.addColorStop(0.48, `rgba(${iceRgb}, ${Math.min(0.45, (isLight ? 0.34 : 0.22) * cornerWeight).toFixed(3)})`);
-          grad.addColorStop(1, `rgba(${iceRgb}, 0)`);
-          octx.fillStyle = grad;
-          octx.fillRect(
-            dirX > 0 ? cx : cx - maxSpread,
-            dirY > 0 ? cy : cy - maxSpread,
-            maxSpread,
-            maxSpread
-          );
-
-          const dotCount = Math.round((s.isButton || isInput ? 12 : s.isHomeTile ? 28 : 18) * cornerWeight);
-          for (let i = 0; i < dotCount; i++) {
-            const dist = Math.pow(rand(), 1.6) * maxSpread;
-            const ang = rand() * (Math.PI * 0.5);
-            const px = cx + dirX * Math.cos(ang) * dist;
-            const py = cy + dirY * Math.sin(ang) * dist;
-            const dotSize = (isLight ? 0.65 : 0.45) + rand() * 0.85;
-            const dotAlpha = Math.min(0.95, cornerWeight * (isLight ? 0.56 + rand() * 0.55 : 0.4 + rand() * 0.75) * (1 - dist / maxSpread));
-            octx.fillStyle = `rgba(${i % 4 === 0 ? glintRgb : iceRgb}, ${dotAlpha.toFixed(3)})`;
-            octx.fillRect(px, py, dotSize, dotSize);
-          }
-
-          if (!s.isButton && cornerWeight > 0.48) {
-            octx.strokeStyle = `rgba(${iceRgb}, ${Math.min(0.84, (isLight ? 0.68 : 0.48) * cornerWeight).toFixed(3)})`;
-            octx.lineWidth = isLight ? 0.62 : 0.38;
-            octx.beginPath();
-            const hairCount = (s.isHomeTile ? 3 : 2) + Math.floor(rand() * 3);
-            for (let hIdx = 0; hIdx < hairCount; hIdx++) {
-              const ang = 0.12 + rand() * 1.25;
-              const len = 6 + rand() * (maxSpread * 0.48);
-              const sx = cx + dirX * rand() * 6;
-              const sy = cy + dirY * rand() * 6;
-              octx.moveTo(sx, sy);
-              octx.lineTo(sx + dirX * Math.cos(ang) * len, sy + dirY * Math.sin(ang) * len);
-            }
-            octx.stroke();
-          }
-        }
-      }
-
-      const dataUrl = off.toDataURL('image/png');
-      if (frostUrlCache.size >= 64) {
-        const oldestKey = frostUrlCache.keys().next().value;
-        if (oldestKey) frostUrlCache.delete(oldestKey);
-      }
-      frostUrlCache.set(spriteKey, dataUrl);
-      return dataUrl;
-    };
-
-    const applyFrostToElement = (s: SurfaceTracker, isLight: boolean) => {
-      if (!snowFrostEnabled || !s.visualEl.isConnected) return;
-
-      const isInput = s.isInput;
-      const isFrostCard = s.el.dataset.snowFrost === 'card';
-      const isFrostRow = s.el.dataset.snowFrost === 'row';
-      const lightBoost = isLight ? 2.05 : 1.0;
-      let masterAlpha: number;
-      if (s.isHomeTile) {
-        const rowFactor = maxRowRank > 0 ? Math.max(0.56, 1 - (s.rowRank / maxRowRank) * 0.44) : 1;
-        masterAlpha = Math.min(isLight ? 0.96 : 0.78, 0.6 * rowFactor * s.frostLevel * lightBoost);
-      } else if (isFrostCard) {
-        masterAlpha = Math.min(isLight ? 0.92 : 0.66, 0.52 * s.frostLevel * lightBoost);
-      } else if (isFrostRow) {
-        masterAlpha = Math.min(isLight ? 0.76 : 0.46, 0.34 * s.frostLevel * lightBoost);
-      } else if (isInput) {
-        masterAlpha = Math.min(isLight ? 0.84 : 0.64, 0.46 * s.frostLevel * lightBoost);
-      } else if (s.isCircle) {
-        masterAlpha = Math.min(isLight ? 0.78 : 0.54, 0.42 * s.frostLevel * lightBoost);
-      } else if (s.isModal) {
-        masterAlpha = Math.min(isLight ? 0.78 : 0.52, 0.42 * s.frostLevel * lightBoost);
-      } else if (s.isBar) {
-        masterAlpha = Math.min(isLight ? 0.76 : 0.48, 0.36 * s.frostLevel * lightBoost);
-      } else if (s.isHeader) {
-        masterAlpha = Math.min(isLight ? 0.66 : 0.38, 0.28 * s.frostLevel * lightBoost);
-      } else if (s.isOrangeBtn) {
-        masterAlpha = Math.min(isLight ? 0.84 : 0.66, 0.52 * s.frostLevel * lightBoost);
-      } else if (s.isSwitch) {
-        masterAlpha = Math.min(isLight ? 0.56 : 0.32, 0.24 * s.frostLevel * lightBoost);
-      } else if (s.isButton) {
-        masterAlpha = Math.min(isLight ? 0.68 : 0.44, 0.34 * s.frostLevel * lightBoost);
-      } else {
-        masterAlpha = Math.min(isLight ? 0.88 : 0.58, 0.44 * s.frostLevel * lightBoost);
-      }
-
-      const el = s.visualEl;
-      if (masterAlpha <= 0.015) {
-        if (el.dataset.adFrost) {
-          el.style.setProperty('--ad-frost-opacity', '0');
-        }
-        return;
-      }
-
-      const url = getFrostDataUrl(s, isLight);
-      if (!url) return;
-
-      if (el.dataset.adFrost !== '1') {
-        if (window.getComputedStyle(el).position === 'static') {
-          el.style.position = 'relative';
-        }
-        el.dataset.adFrost = '1';
-        frostedEls.add(el);
-      }
-      const cssImg = `url("${url}")`;
-      if (el.style.getPropertyValue('--ad-frost-img') !== cssImg) {
-        el.style.setProperty('--ad-frost-img', cssImg);
-      }
-      const opStr = masterAlpha.toFixed(2);
-      if (el.style.getPropertyValue('--ad-frost-opacity') !== opStr) {
-        el.style.setProperty('--ad-frost-opacity', opStr);
-      }
-    };
-
-    const refreshStaticFrost = () => {
+    const refreshSurfacesQuick = () => {
       syncSurfaces();
-      cachedIsLight = document.documentElement.dataset.theme === 'light';
-      lastFrostApplyAt = performance.now();
-      for (const s of sortedSurfaces) {
-        applyFrostToElement(s, cachedIsLight);
-      }
     };
-    refreshStaticFrost();
+    refreshSurfacesQuick();
 
     let mutTimer: number | null = null;
     const observer = new MutationObserver(() => {
       if (mutTimer !== null) return;
       mutTimer = window.setTimeout(() => {
         mutTimer = null;
-        refreshStaticFrost();
-      }, 180);
+        if (allowStacking) syncSurfaces();
+      }, 120);
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    if (allowStacking) {
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
 
     const themeObserver = new MutationObserver(() => {
       const nextLight = document.documentElement.dataset.theme === 'light';
       if (nextLight !== cachedIsLight) {
         cachedIsLight = nextLight;
-        refreshStaticFrost();
+        syncDocumentFrostVars(snowFrostEnabled, cachedIsLight);
       }
     });
     themeObserver.observe(document.documentElement, {
@@ -1095,11 +1050,6 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         updateSurfacePositionsOnly();
       }
 
-      const shouldRefreshFrostDom = now - lastFrostApplyAt >= 1200;
-      if (shouldRefreshFrostDom) {
-        lastFrostApplyAt = now;
-        cachedIsLight = document.documentElement.dataset.theme === 'light';
-      }
       const shouldRefreshSnowCapDom = now - lastSnowCapApplyAt >= 180;
       if (shouldRefreshSnowCapDom) {
         lastSnowCapApplyAt = now;
@@ -1110,17 +1060,12 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       const isLight = cachedIsLight;
       const flakeRgb = isLight ? '78, 126, 186' : '255, 255, 255';
       const binSmoothRate = 1 - Math.exp(-2.8 * dt);
-      const frostSmoothRate = 1 - Math.exp(-1.8 * dt);
       const stepScale = dt * 60;
 
       const updateSurface = (s: SurfaceTracker) => {
-        if (s.isCircle) {
-          if (shouldRefreshFrostDom) applyFrostToElement(s, isLight);
-          return;
-        }
+        if (s.isCircle) return;
         const bins = s.bins;
         const displayBins = s.displayBins;
-        let totalSnow = 0;
 
         if (!s.locked && bins.length > 2) {
           const spread = 0.2 * dt;
@@ -1140,7 +1085,6 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           }
           displayBins[i] += (bins[i] - displayBins[i]) * binSmoothRate;
           if (displayBins[i] < 0.004 && bins[i] === 0) displayBins[i] = 0;
-          totalSnow += displayBins[i];
         }
 
         if (s.locked) {
@@ -1155,20 +1099,12 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           s.opacity = Math.min(1, s.opacity + 0.12 * dt);
         }
 
-        if (shouldRefreshFrostDom) {
-          const frostTarget = getFrostTargetLevel(s, totalSnow, now);
-          s.frostLevel += (frostTarget - s.frostLevel) * Math.min(1, frostSmoothRate * 4);
+        if (shouldRefreshSnowCapDom) {
           const saved = persistedPiles.get(s.key);
           if (saved) {
             saved.locked = s.locked;
             saved.opacity = s.opacity;
-            saved.frostLevel = s.frostLevel;
           }
-          applyFrostToElement(s, isLight);
-        }
-
-        // Render card 3D snow cap natively into the card's own DOM stacking context (0ms scroll lag, never above headers or modals!)
-        if (shouldRefreshSnowCapDom) {
           applySnowCapToElement(s, isLight);
         }
       };
@@ -1235,7 +1171,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
               if (prevY <= pileY + 2.5 && f.y >= pileY) {
                 const relX = f.x - s.left;
-                const cornerMargin = Math.max(16, s.radius * 1.15);
+                const cornerMargin = Math.max(6, s.radius * 0.34);
                 const onCorner = relX < cornerMargin || relX > s.width - cornerMargin;
                 if (onCorner || s.locked || s.bins[binIdx] >= MAX_PILE_PX) {
                   const dir = relX < s.width / 2 ? -1 : 1;

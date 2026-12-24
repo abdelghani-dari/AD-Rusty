@@ -37,6 +37,7 @@ import { SettingsView } from './views/SettingsView';
 import { NetworkMonitorView } from './views/NetworkMonitorView';
 import { HandoffView } from './views/HandoffView';
 import { OtpMirrorView } from './views/OtpMirrorView';
+import { KeyboardView } from './views/KeyboardView';
 import { LiveBridgeToasts } from './components/LiveBridgeToasts';
 
 const MOBILE_PAIR_STORAGE_KEY = 'ad_rusty_mobile_pair_v1';
@@ -49,6 +50,7 @@ const VALID_TABS: WorkspaceTabId[] = [
   'handoff',
   'otp',
   'touchpad',
+  'keyboard',
   'audio',
   'apps',
   'processes',
@@ -531,9 +533,12 @@ const DesktopWorkspaceInner: React.FC<{
     }
   };
 
+  const subscribeWebRtc = session.subscribeWebRtc;
+  const triggerNativeScrcpy = session.triggerNativeScrcpy;
+
   // Global listener so phone can summon PC Video PiP or live App Window Stream from ANY desktop tab
   useEffect(() => {
-    return session.subscribeWebRtc((signal) => {
+    return subscribeWebRtc((signal) => {
       if (signal.channel === 'pip' && signal.signalType === 'request') {
         if (activeTab !== 'pip') {
           setPipRequestBanner(true);
@@ -542,12 +547,12 @@ const DesktopWorkspaceInner: React.FC<{
         setPipRequestBanner(false);
       } else if (signal.channel === 'mirror' && signal.signalType === 'request-phone-mirror' && signal.senderRole === 'mobile') {
         setActiveTab('mirror');
-        session.triggerNativeScrcpy();
+        triggerNativeScrcpy();
       } else if (signal.channel === 'mirror' && signal.signalType === 'request' && signal.senderRole === 'mobile') {
         setWindowStreamReq(signal.appName || signal.windowTitle || 'Desktop Window');
       }
     });
-  }, [activeTab, session]);
+  }, [activeTab, subscribeWebRtc, triggerNativeScrcpy]);
 
   const peers = session.state?.peers ?? [];
   const remotePeer = peers.find((p) => p.role === 'mobile');
@@ -698,6 +703,7 @@ const DesktopWorkspaceInner: React.FC<{
             {activeTab === 'clipboard' && <ClipboardView session={session} selfRole="pc" />}
             {activeTab === 'handoff' && <HandoffView session={session} selfRole="pc" />}
             {activeTab === 'otp' && <OtpMirrorView session={session} selfRole="pc" />}
+            {activeTab === 'keyboard' && <KeyboardView session={session} selfRole="pc" />}
             {activeTab === 'audio' && <AudioMixerView session={session} selfRole="pc" />}
             {activeTab === 'apps' && (
               <AppsLauncherView
@@ -743,8 +749,42 @@ const DesktopWorkspaceInner: React.FC<{
       {/* Quiet Floating In-App Update Button when a newer GitHub Release exists */}
       <FloatingUpdateBadge updater={updater} positionClass="fixed bottom-6 right-6 z-40" />
 
+      {/* Floating Desktop Prompt when Phone starts Screen Sharing (Accept / Decline from ANY tab) */}
+      {mirror.incomingShareRequest && (
+        <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated border border-[var(--border-hairline)] px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
+          <span className="w-9 h-9 rounded-xl bg-[#EA580C]/16 text-[#FF9442] flex items-center justify-center shrink-0">
+            <Radio className="w-4 h-4 animate-pulse" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold truncate">Phone is sharing screen</p>
+            <p className="text-[11px] text-[var(--text-muted)] truncate">
+              Accept to view live mirror on PC
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              mirror.acceptIncomingShare();
+              setActiveTab('mirror');
+            }}
+            className="btn-primary-rust h-8 px-3 rounded-lg text-xs font-semibold text-white flex items-center gap-1 shrink-0 cursor-pointer"
+          >
+            <Play className="w-3 h-3" />
+            Accept
+          </button>
+          <button
+            type="button"
+            onClick={() => mirror.declineIncomingShare()}
+            aria-label="Decline screen share"
+            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Floating Desktop Prompt when Phone requests Live App Window Control */}
-      {windowStreamReq && (
+      {windowStreamReq && !mirror.incomingShareRequest && (
         <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated border border-[var(--border-hairline)] px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
           <span className="w-9 h-9 rounded-xl bg-emerald-500/14 text-emerald-500 flex items-center justify-center shrink-0">
             <AppWindow className="w-4 h-4" />

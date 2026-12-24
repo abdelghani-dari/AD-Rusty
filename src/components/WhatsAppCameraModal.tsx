@@ -1,5 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Snowflake, SwitchCamera, Video, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  Crop,
+  RotateCcw,
+  Send,
+  Snowflake,
+  SwitchCamera,
+  Video,
+  X,
+} from 'lucide-react';
 import { useBackHandler } from '../hooks/useBackStack';
 import { ArcSpinner } from './CustomIcons';
 
@@ -19,11 +29,37 @@ interface CamFlake {
   phase: number;
 }
 
+interface CapturedPhoto {
+  originalUrl: string;
+  previewUrl: string;
+  width: number;
+  height: number;
+  isCropped: boolean;
+}
+
+interface CapturedVideo {
+  blob: Blob;
+  url: string;
+}
+
+interface NormRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+type CropPreset = 'free' | '1:1' | '4:3' | '3:4' | '16:9';
+type DragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se';
+
+const MIN_CROP_FRAC = 0.14;
+
 /**
- * WhatsApp-style in-app Camera viewfinder:
- * - Rounded 3:4 aspect ratio viewfinder
- * - Live Snow & Frozen Ice corner filter toggle (baked into captured photos)
- * - Photo & Video recording modes + Front/Rear camera flip
+ * In-app Camera modal:
+ * - Ref-stabilized callbacks so parent re-renders NEVER reload/restart the live camera stream.
+ * - Matches the camera's true natural aspect ratio (no hidden distortion or stretched captures).
+ * - Photo Review + Interactive Crop (Free / 1:1 / 4:3 / 3:4 / 16:9 + corner handles) + Send Confirmation.
+ * - Video Review + Send Confirmation.
  */
 export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
   open,
@@ -36,6 +72,23 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
+  const cropBoxContainerRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    handle: DragHandle;
+    startX: number;
+    startY: number;
+    orig: NormRect;
+    boxW: number;
+    boxH: number;
+  } | null>(null);
+
+  // Stabilize parent callbacks in refs so live camera stream NEVER restarts on parent polling re-renders!
+  const onCloseRef = useRef(onClose);
+  const onCaptureFileRef = useRef(onCaptureFile);
+  const onFallbackRef = useRef(onFallbackNativeCamera);
+  onCloseRef.current = onClose;
+  onCaptureFileRef.current = onCaptureFile;
+  onFallbackRef.current = onFallbackNativeCamera;
 
   const [facing, setFacing] = useState<'environment' | 'user'>('environment');
   const [mode, setMode] = useState<'photo' | 'video'>('photo');
@@ -43,9 +96,57 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [videoReady, setVideoReady] = useState(false);
+  const [naturalAspect, setNaturalAspect] = useState<number>(3 / 4);
 
-  useBackHandler(open, onClose);
+  const [capturedPhoto, setCapturedPhoto] = useState<CapturedPhoto | null>(null);
+  const [capturedVideo, setCapturedVideo] = useState<CapturedVideo | null>(null);
+  const [cropMode, setCropMode] = useState(false);
+  const [cropPreset, setCropPreset] = useState<CropPreset>('free');
+  const [cropRect, setCropRect] = useState<NormRect>({ x: 0.08, y: 0.08, w: 0.84, h: 0.84 });
+  const [sending, setSending] = useState(false);
 
+  const reviewing = Boolean(capturedPhoto || capturedVideo);
+
+  const handleClose = useCallback(() => {
+    if (capturedVideo?.url) {
+      URL.revokeObjectURL(capturedVideo.url);
+    }
+    setCapturedPhoto(null);
+    setCapturedVideo(null);
+    setCropMode(false);
+    setSending(false);
+    onCloseRef.current();
+  }, [capturedVideo]);
+
+  useBackHandler(open, () => {
+    if (cropMode) {
+      setCropMode(false);
+      return;
+    }
+    if (reviewing) {
+      if (capturedVideo?.url) URL.revokeObjectURL(capturedVideo.url);
+      setCapturedPhoto(null);
+      setCapturedVideo(null);
+      return;
+    }
+    handleClose();
+  });
+
+  // Reset review state whenever modal closes
+  useEffect(() => {
+    if (!open) {
+      setCapturedPhoto(null);
+      setCapturedVideo((prev) => {
+        if (prev?.url) URL.revokeObjectURL(prev.url);
+        return null;
+      });
+      setCropMode(false);
+      setSending(false);
+      setVideoReady(false);
+    }
+  }, [open]);
+
+  // Camera stream lifecycle — strictly depends ONLY on [open, facing, mode]
   useEffect(() => {
     if (!open) {
       setVideoReady(false);
@@ -58,13 +159,17 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
       if (!navigator.mediaDevices?.getUserMedia) {
-        onClose();
-        onFallbackNativeCamera();
+        onCloseRef.current();
+        onFallbackRef.current();
         return;
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 1706 } },
+          video: {
+            facingMode: facing,
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
           audio: mode === 'video',
         });
         if (!active) {
@@ -78,8 +183,8 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
         }
       } catch {
         if (active) {
-          onClose();
-          onFallbackNativeCamera();
+          onCloseRef.current();
+          onFallbackRef.current();
         }
       }
     }
@@ -88,12 +193,34 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
 
     return () => {
       active = false;
-      recorderRef.current?.stop();
+      try {
+        if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+          recorderRef.current.stop();
+        }
+      } catch {
+        // Ignore
+      }
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
       setRecording(false);
     };
-  }, [open, facing, mode, onClose, onFallbackNativeCamera]);
+  }, [open, facing, mode]);
+
+  // Re-attach live stream when returning from Photo/Video review back to camera viewfinder
+  useEffect(() => {
+    if (!open || reviewing) return;
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (video && stream) {
+      if (video.srcObject !== stream) {
+        video.srcObject = stream;
+      }
+      void video.play().catch(() => {});
+      if (video.readyState >= 2) {
+        setVideoReady(true);
+      }
+    }
+  }, [open, reviewing]);
 
   useEffect(() => {
     if (!recording) {
@@ -104,16 +231,17 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     return () => window.clearInterval(timer);
   }, [recording]);
 
-  // Live Snow & Frozen Ice preview overlay canvas
+  // Live Snow & Frozen Ice preview overlay canvas — matched to natural camera aspect ratio!
   useEffect(() => {
-    if (!open || !snowFilter) return;
+    if (!open || !snowFilter || reviewing) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = 360;
-    const h = 480;
+    const aspect = Math.max(0.4, Math.min(2.4, naturalAspect || 3 / 4));
+    const w = aspect >= 1 ? 480 : Math.round(480 * aspect);
+    const h = aspect >= 1 ? Math.round(480 / aspect) : 480;
     canvas.width = w;
     canvas.height = h;
 
@@ -126,7 +254,6 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
       phase: Math.random() * Math.PI * 2,
     }));
 
-    // Deterministic per-corner micro-speckles for realistic frozen lens filter
     const cornerSeeds = [101, 203, 307, 409];
     const randFor = (s: number) => {
       let v = s;
@@ -140,7 +267,6 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     const draw = () => {
       ctx.clearRect(0, 0, w, h);
 
-      // Realistic organic micro-speckle & hairline rim frost on camera corners
       const corners: Array<[number, number, number, number]> = [
         [0, 0, 1, 1],
         [w, 0, -1, 1],
@@ -201,42 +327,243 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     };
     raf = window.requestAnimationFrame(draw);
     return () => window.cancelAnimationFrame(raf);
-  }, [open, snowFilter]);
+  }, [open, snowFilter, reviewing, naturalAspect]);
+
+  const applyPresetRect = useCallback(
+    (preset: CropPreset, imgW: number, imgH: number) => {
+      setCropPreset(preset);
+      if (preset === 'free') {
+        setCropRect({ x: 0.06, y: 0.06, w: 0.88, h: 0.88 });
+        return;
+      }
+      const targetRatio =
+        preset === '1:1'
+          ? 1
+          : preset === '4:3'
+            ? 4 / 3
+            : preset === '3:4'
+              ? 3 / 4
+              : 16 / 9;
+      const imgRatio = imgW / Math.max(1, imgH);
+      let w = 0.88;
+      let h = (w * imgRatio) / targetRatio;
+      if (h > 0.88) {
+        h = 0.88;
+        w = (h * targetRatio) / imgRatio;
+      }
+      setCropRect({
+        x: (1 - w) / 2,
+        y: (1 - h) / 2,
+        w,
+        h,
+      });
+    },
+    []
+  );
+
+  const handleCropPointerDown = (handle: DragHandle, e: React.PointerEvent) => {
+    e.stopPropagation();
+    const box = cropBoxContainerRef.current;
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      orig: { ...cropRect },
+      boxW: Math.max(1, rect.width),
+      boxH: Math.max(1, rect.height),
+    };
+  };
+
+  const handleCropPointerMove = (e: React.PointerEvent) => {
+    const d = dragStateRef.current;
+    if (!d) return;
+    e.stopPropagation();
+    const dx = (e.clientX - d.startX) / d.boxW;
+    const dy = (e.clientY - d.startY) / d.boxH;
+    const { orig, handle } = d;
+
+    if (handle === 'move') {
+      const nx = Math.max(0, Math.min(1 - orig.w, orig.x + dx));
+      const ny = Math.max(0, Math.min(1 - orig.h, orig.y + dy));
+      setCropRect({ x: nx, y: ny, w: orig.w, h: orig.h });
+      return;
+    }
+
+    let left = orig.x;
+    let top = orig.y;
+    let right = orig.x + orig.w;
+    let bottom = orig.y + orig.h;
+
+    if (handle === 'nw' || handle === 'sw') {
+      left = Math.max(0, Math.min(right - MIN_CROP_FRAC, orig.x + dx));
+    }
+    if (handle === 'ne' || handle === 'se') {
+      right = Math.min(1, Math.max(left + MIN_CROP_FRAC, orig.x + orig.w + dx));
+    }
+    if (handle === 'nw' || handle === 'ne') {
+      top = Math.max(0, Math.min(bottom - MIN_CROP_FRAC, orig.y + dy));
+    }
+    if (handle === 'sw' || handle === 'se') {
+      bottom = Math.min(1, Math.max(top + MIN_CROP_FRAC, orig.y + orig.h + dy));
+    }
+
+    // Enforce locked aspect ratio if a preset is active
+    if (cropPreset !== 'free' && capturedPhoto) {
+      const targetRatio =
+        cropPreset === '1:1'
+          ? 1
+          : cropPreset === '4:3'
+            ? 4 / 3
+            : cropPreset === '3:4'
+              ? 3 / 4
+              : 16 / 9;
+      const imgRatio = capturedPhoto.width / Math.max(1, capturedPhoto.height);
+      const w = right - left;
+      let desiredH = (w * imgRatio) / targetRatio;
+      if (handle === 'nw' || handle === 'ne') {
+        top = Math.max(0, bottom - desiredH);
+        desiredH = bottom - top;
+        const adjW = (desiredH * targetRatio) / imgRatio;
+        if (handle === 'nw') left = Math.max(0, right - adjW);
+        else right = Math.min(1, left + adjW);
+      } else {
+        bottom = Math.min(1, top + desiredH);
+        desiredH = bottom - top;
+        const adjW = (desiredH * targetRatio) / imgRatio;
+        if (handle === 'sw') left = Math.max(0, right - adjW);
+        else right = Math.min(1, left + adjW);
+      }
+    }
+
+    setCropRect({
+      x: left,
+      y: top,
+      w: Math.max(MIN_CROP_FRAC, right - left),
+      h: Math.max(MIN_CROP_FRAC, bottom - top),
+    });
+  };
+
+  const handleCropPointerUp = () => {
+    dragStateRef.current = null;
+  };
+
+  const commitCrop = () => {
+    if (!capturedPhoto) return;
+    const img = new Image();
+    img.onload = () => {
+      const sx = Math.round(cropRect.x * img.naturalWidth);
+      const sy = Math.round(cropRect.y * img.naturalHeight);
+      const sw = Math.max(24, Math.round(cropRect.w * img.naturalWidth));
+      const sh = Math.max(24, Math.round(cropRect.h * img.naturalHeight));
+      const out = document.createElement('canvas');
+      out.width = sw;
+      out.height = sh;
+      const ctx = out.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      const croppedUrl = out.toDataURL('image/jpeg', 0.92);
+      setCapturedPhoto({
+        ...capturedPhoto,
+        previewUrl: croppedUrl,
+        width: sw,
+        height: sh,
+        isCropped: true,
+      });
+      setCropMode(false);
+    };
+    img.src = capturedPhoto.originalUrl;
+  };
+
+  const resetCropToOriginal = () => {
+    if (!capturedPhoto) return;
+    const img = new Image();
+    img.onload = () => {
+      setCapturedPhoto({
+        originalUrl: capturedPhoto.originalUrl,
+        previewUrl: capturedPhoto.originalUrl,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        isCropped: false,
+      });
+      setCropPreset('free');
+      setCropRect({ x: 0.06, y: 0.06, w: 0.88, h: 0.88 });
+      setCropMode(false);
+    };
+    img.src = capturedPhoto.originalUrl;
+  };
 
   if (!open) return null;
 
+  const syncNaturalAspect = () => {
+    const v = videoRef.current;
+    if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+      setNaturalAspect(v.videoWidth / v.videoHeight);
+    }
+    setVideoReady(true);
+  };
+
   const capturePhoto = () => {
     const video = videoRef.current;
-    if (!video || !video.videoWidth) return;
-    const maxDim = 1440;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const maxDim = 1600;
     const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
+    const outW = Math.round(video.videoWidth * scale);
+    const outH = Math.round(video.videoHeight * scale);
     const out = document.createElement('canvas');
-    out.width = Math.round(video.videoWidth * scale);
-    out.height = Math.round(video.videoHeight * scale);
+    out.width = outW;
+    out.height = outH;
     const ctx = out.getContext('2d');
     if (!ctx) return;
 
     if (facing === 'user') {
-      ctx.translate(out.width, 0);
+      ctx.translate(outW, 0);
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(video, 0, 0, out.width, out.height);
+    ctx.drawImage(video, 0, 0, outW, outH);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 
     if (snowFilter && canvasRef.current) {
-      ctx.drawImage(canvasRef.current, 0, 0, out.width, out.height);
+      ctx.drawImage(canvasRef.current, 0, 0, outW, outH);
     }
 
-    out.toBlob(
-      (blob) => {
-        if (!blob) return;
-        const file = new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' });
-        onCaptureFile(file);
-        onClose();
-      },
-      'image/jpeg',
-      0.85
-    );
+    const dataUrl = out.toDataURL('image/jpeg', 0.92);
+    setCapturedPhoto({
+      originalUrl: dataUrl,
+      previewUrl: dataUrl,
+      width: outW,
+      height: outH,
+      isCropped: false,
+    });
+    setCropMode(false);
+    setCropPreset('free');
+    setCropRect({ x: 0.06, y: 0.06, w: 0.88, h: 0.88 });
+  };
+
+  const confirmSendPhoto = async () => {
+    if (!capturedPhoto || sending) return;
+    setSending(true);
+    try {
+      const res = await fetch(capturedPhoto.previewUrl);
+      const blob = await res.blob();
+      const file = new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' });
+      onCaptureFileRef.current(file);
+      handleClose();
+    } catch {
+      setSending(false);
+    }
+  };
+
+  const confirmSendVideo = () => {
+    if (!capturedVideo || sending) return;
+    setSending(true);
+    const file = new File([capturedVideo.blob], `video-${Date.now()}.webm`, {
+      type: capturedVideo.blob.type || 'video/webm',
+    });
+    onCaptureFileRef.current(file);
+    handleClose();
   };
 
   const toggleVideoRecord = () => {
@@ -256,24 +583,254 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     mr.onstop = () => {
       const blob = new Blob(chunksRef.current, { type: 'video/webm' });
       if (blob.size > 0) {
-        const file = new File([blob], `video-${Date.now()}.webm`, { type: 'video/webm' });
-        onCaptureFile(file);
-        onClose();
+        const url = URL.createObjectURL(blob);
+        setCapturedVideo({ blob, url });
       }
     };
     mr.start();
     setRecording(true);
   };
 
+  const retakeCapture = () => {
+    if (capturedVideo?.url) URL.revokeObjectURL(capturedVideo.url);
+    setCapturedPhoto(null);
+    setCapturedVideo(null);
+    setCropMode(false);
+  };
+
+  // --- PHOTO REVIEW & INTERACTIVE CROP STAGE ---
+  if (capturedPhoto) {
+    const activeSrc = cropMode ? capturedPhoto.originalUrl : capturedPhoto.previewUrl;
+    return (
+      <div className="fixed inset-0 z-[90] bg-black flex flex-col justify-between p-4 select-none mobile-status-safe-top">
+        {/* Top Bar */}
+        <div className="w-full max-w-2xl mx-auto flex items-center justify-between gap-2 z-20">
+          <button
+            type="button"
+            onClick={() => (cropMode ? setCropMode(false) : retakeCapture())}
+            aria-label={cropMode ? 'Cancel crop' : 'Retake photo'}
+            className="h-10 px-3.5 rounded-full bg-white/12 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+            {cropMode ? 'Cancel' : 'Retake'}
+          </button>
+
+          <div className="flex items-center gap-2">
+            {capturedPhoto.isCropped && !cropMode && (
+              <button
+                type="button"
+                onClick={resetCropToOriginal}
+                className="h-10 px-3 rounded-full bg-white/12 hover:bg-white/20 text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset
+              </button>
+            )}
+            {!cropMode ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setCropMode(true);
+                  setCropPreset('free');
+                  setCropRect({ x: 0.06, y: 0.06, w: 0.88, h: 0.88 });
+                }}
+                className="h-10 px-3.5 rounded-full bg-white/12 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Crop className="w-4 h-4 text-[#FF9442]" />
+                Crop
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={commitCrop}
+                className="h-10 px-4 rounded-full bg-[#EA580C] hover:bg-[#F97316] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                Apply
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Center Natural-Aspect Photo Preview + Interactive Cropper */}
+        <div className="flex-1 min-h-0 flex items-center justify-center my-4 overflow-hidden">
+          <div
+            ref={cropBoxContainerRef}
+            className="relative inline-flex items-center justify-center max-w-full max-h-full touch-none"
+          >
+            <img
+              src={activeSrc}
+              alt="Captured preview"
+              draggable={false}
+              className="block max-w-[92vw] max-h-[68dvh] w-auto h-auto rounded-2xl object-contain"
+            />
+
+            {cropMode && (
+              <div
+                onPointerMove={handleCropPointerMove}
+                onPointerUp={handleCropPointerUp}
+                onPointerCancel={handleCropPointerUp}
+                className="absolute inset-0 rounded-2xl overflow-hidden"
+              >
+                {/* Dimmed outside mask via box-shadow trick */}
+                <div
+                  onPointerDown={(e) => handleCropPointerDown('move', e)}
+                  style={{
+                    left: `${cropRect.x * 100}%`,
+                    top: `${cropRect.y * 100}%`,
+                    width: `${cropRect.w * 100}%`,
+                    height: `${cropRect.h * 100}%`,
+                    boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.62)',
+                  }}
+                  className="absolute border-2 border-white cursor-move"
+                >
+                  {/* Subtle rule-of-thirds guides */}
+                  <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
+                    {Array.from({ length: 9 }).map((_, idx) => (
+                      <div key={idx} className="border border-white/20" />
+                    ))}
+                  </div>
+
+                  {/* 4 Corner Drag Handles */}
+                  {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => {
+                    const pos =
+                      corner === 'nw'
+                        ? '-top-2.5 -left-2.5 cursor-nwse-resize'
+                        : corner === 'ne'
+                          ? '-top-2.5 -right-2.5 cursor-nesw-resize'
+                          : corner === 'sw'
+                            ? '-bottom-2.5 -left-2.5 cursor-nesw-resize'
+                            : '-bottom-2.5 -right-2.5 cursor-nwse-resize';
+                    return (
+                      <button
+                        key={corner}
+                        type="button"
+                        aria-label={`Resize ${corner}`}
+                        onPointerDown={(e) => handleCropPointerDown(corner, e)}
+                        className={`absolute ${pos} w-6 h-6 flex items-center justify-center touch-none`}
+                      >
+                        <span className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#EA580C] shadow-md" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Bottom Action Bar */}
+        <div className="w-full max-w-md mx-auto pb-2 z-20">
+          {cropMode ? (
+            <div className="flex items-center justify-center gap-1.5 flex-wrap">
+              {(['free', '1:1', '4:3', '3:4', '16:9'] as CropPreset[]).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => applyPresetRect(preset, capturedPhoto.width, capturedPhoto.height)}
+                  className={`h-8 px-3 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    cropPreset === preset
+                      ? 'bg-[#EA580C] text-white'
+                      : 'bg-white/12 text-zinc-200 hover:bg-white/20'
+                  }`}
+                >
+                  {preset === 'free' ? 'Free' : preset}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="h-12 px-5 rounded-full bg-white/12 hover:bg-white/20 text-white text-sm font-semibold transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                {capturedPhoto.width} × {capturedPhoto.height}
+              </span>
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => void confirmSendPhoto()}
+                className="h-12 px-6 rounded-full bg-gradient-to-br from-[#FF7A33] to-[#EA580C] hover:brightness-110 text-white text-sm font-semibold flex items-center gap-2 shadow-[0_0_24px_rgba(234,88,12,0.45)] active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+              >
+                {sending ? <ArcSpinner size={16} /> : <Send className="w-4 h-4" />}
+                Send
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // --- VIDEO REVIEW & CONFIRMATION STAGE ---
+  if (capturedVideo) {
+    return (
+      <div className="fixed inset-0 z-[90] bg-black flex flex-col justify-between p-4 select-none mobile-status-safe-top">
+        <div className="w-full max-w-2xl mx-auto flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={retakeCapture}
+            className="h-10 px-3.5 rounded-full bg-white/12 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4" />
+            Retake
+          </button>
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Close"
+            className="w-10 h-10 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 min-h-0 flex items-center justify-center my-4">
+          <video
+            src={capturedVideo.url}
+            controls
+            autoPlay
+            playsInline
+            className="max-w-[92vw] max-h-[68dvh] rounded-2xl bg-black"
+          />
+        </div>
+
+        <div className="w-full max-w-md mx-auto pb-2 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={handleClose}
+            className="h-12 px-5 rounded-full bg-white/12 hover:bg-white/20 text-white text-sm font-semibold cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={sending}
+            onClick={confirmSendVideo}
+            className="h-12 px-6 rounded-full bg-gradient-to-br from-[#FF7A33] to-[#EA580C] hover:brightness-110 text-white text-sm font-semibold flex items-center gap-2 shadow-[0_0_24px_rgba(234,88,12,0.45)] active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+          >
+            <Send className="w-4 h-4" />
+            Send Video
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // --- LIVE CAMERA VIEWFINDER ---
   return (
-    <div className="fixed inset-0 z-[80] bg-black/95 flex flex-col items-center justify-center p-4 select-none">
+    <div className="fixed inset-0 z-[90] bg-black flex flex-col items-center justify-between p-4 select-none mobile-status-safe-top">
       {/* Compact Top Bar */}
-      <div className="w-full max-w-[400px] flex items-center justify-between mb-3">
+      <div className="w-full max-w-[460px] flex items-center justify-between mb-2">
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleClose}
           aria-label="Close camera"
-          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+          className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -289,7 +846,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
           type="button"
           onClick={() => setSnowFilter((s) => !s)}
           aria-label="Toggle Snow & Ice Filter"
-          className={`h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+          className={`h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
             snowFilter
               ? 'bg-[#38BDF8]/25 text-[#BAE6FD] ring-1 ring-[#38BDF8]/60'
               : 'bg-white/10 text-zinc-200 hover:bg-white/20'
@@ -300,49 +857,55 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
         </button>
       </div>
 
-      {/* WhatsApp-aspect 3:4 Viewfinder */}
-      <div className="relative w-full max-w-[400px] aspect-[3/4] rounded-[24px] overflow-hidden bg-black shadow-2xl">
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          onLoadedData={() => setVideoReady(true)}
-          onPlaying={() => setVideoReady(true)}
-          className={`w-full h-full object-cover transition-opacity duration-200 ${
-            videoReady ? 'opacity-100' : 'opacity-0'
-          } ${facing === 'user' ? '-scale-x-100' : ''}`}
-        />
-        {!videoReady && (
-          <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-white/[0.06] flex items-center justify-center">
-              <Camera className="w-6 h-6 text-white/55" />
-            </div>
-            <ArcSpinner size={20} className="text-[#EA580C]" />
-          </div>
-        )}
-        {snowFilter && (
-          <canvas
-            ref={canvasRef}
-            className="pointer-events-none absolute inset-0 w-full h-full"
+      {/* True Natural-Aspect Viewfinder (matches captured photo 1:1 with zero stretch!) */}
+      <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+        <div
+          style={{ aspectRatio: String(naturalAspect) }}
+          className="relative max-w-full max-h-full w-auto h-full rounded-[22px] overflow-hidden bg-black shadow-2xl flex items-center justify-center"
+        >
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            onLoadedMetadata={syncNaturalAspect}
+            onLoadedData={syncNaturalAspect}
+            onPlaying={syncNaturalAspect}
+            className={`w-full h-full object-contain transition-opacity duration-200 ${
+              videoReady ? 'opacity-100' : 'opacity-0'
+            } ${facing === 'user' ? '-scale-x-100' : ''}`}
           />
-        )}
+          {!videoReady && (
+            <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-white/[0.06] flex items-center justify-center">
+                <Camera className="w-6 h-6 text-white/55" />
+              </div>
+              <ArcSpinner size={20} className="text-[#EA580C]" />
+            </div>
+          )}
+          {snowFilter && videoReady && (
+            <canvas
+              ref={canvasRef}
+              className="pointer-events-none absolute inset-0 w-full h-full"
+            />
+          )}
+        </div>
       </div>
 
-      {/* Bottom WhatsApp-style Shutter & Mode Strip */}
-      <div className="w-full max-w-[400px] mt-4 space-y-3">
+      {/* Bottom Shutter & Mode Strip */}
+      <div className="w-full max-w-[420px] mt-3 pb-1 space-y-3">
         <div className="flex items-center justify-center gap-5 text-xs font-semibold">
           <button
             type="button"
             onClick={() => !recording && setMode('photo')}
-            className={mode === 'photo' ? 'text-[#FF9442]' : 'text-zinc-400'}
+            className={`cursor-pointer ${mode === 'photo' ? 'text-[#FF9442]' : 'text-zinc-400'}`}
           >
             PHOTO
           </button>
           <button
             type="button"
             onClick={() => !recording && setMode('video')}
-            className={mode === 'video' ? 'text-[#FF9442]' : 'text-zinc-400'}
+            className={`cursor-pointer ${mode === 'video' ? 'text-[#FF9442]' : 'text-zinc-400'}`}
           >
             VIDEO
           </button>
@@ -352,9 +915,10 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
           <div className="w-11 h-11" />
           <button
             type="button"
+            disabled={!videoReady}
             aria-label={mode === 'photo' ? 'Take photo' : 'Record video'}
             onClick={() => (mode === 'photo' ? capturePhoto() : toggleVideoRecord())}
-            className={`w-[68px] h-[68px] rounded-full border-4 flex items-center justify-center active:scale-95 transition-transform ${
+            className={`w-[68px] h-[68px] rounded-full border-4 flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-50 ${
               mode === 'photo' ? 'border-[#EA580C]/85' : 'border-white'
             }`}
           >
@@ -378,7 +942,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             type="button"
             aria-label="Flip camera"
             onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
-            className="w-11 h-11 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center"
+            className="w-11 h-11 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
           >
             <SwitchCamera className="w-5 h-5" />
           </button>

@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Fingerprint,
   FolderOpen,
   Github,
   KeyRound,
@@ -22,10 +23,12 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Trash2,
+  Unlock,
   X,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
-import type { PeerRole } from '../types/rusty';
+import type { PcUnlockStatus, PeerRole } from '../types/rusty';
 import {
   APP_THEMES,
   BUBBLE_SHAPES,
@@ -33,7 +36,14 @@ import {
   CHAT_THEMES,
   useAppPreferences,
 } from '../hooks/useAppPreferences';
-import { useAppPermissions, type PermissionKey } from '../lib/nativePermissions';
+import {
+  checkBiometricAvailable,
+  getBiometricAppLockEnabled,
+  promptNativeBiometric,
+  setBiometricAppLockEnabled,
+  useAppPermissions,
+  type PermissionKey,
+} from '../lib/nativePermissions';
 import { useSharedUpdater } from '../lib/appVersion';
 import { BrandLogo } from '../components/BrandLogo';
 import { RustButton } from '../components/RustButton';
@@ -194,9 +204,153 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [nameDraft, setNameDraft] = useState(session?.deviceName || '');
   const [layoutResetDone, setLayoutResetDone] = useState(false);
 
+  // Mobile Fingerprint App Lock
+  const [bioLockEnabled, setBioLockEnabled] = useState<boolean>(() => getBiometricAppLockEnabled());
+  const [bioStatusMsg, setBioStatusMsg] = useState<string | null>(null);
+  const bioAvail = checkBiometricAvailable();
+
+  // Windows Full Lock-Screen Unlock (DPAPI Vault + SYSTEM Helper)
+  const [unlockStatus, setUnlockStatus] = useState<PcUnlockStatus | null>(null);
+  const [pcPasswordDraft, setPcPasswordDraft] = useState('');
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const [unlockFeedback, setUnlockFeedback] = useState<string | null>(null);
+
+  const apiOrigin = session?.serverOrigin || '';
+
   useEffect(() => {
     if (session?.deviceName) setNameDraft(session.deviceName);
   }, [session?.deviceName]);
+
+  const refreshUnlockStatus = async () => {
+    if (!session) return;
+    try {
+      const res = await fetch(`${apiOrigin}/api/unlock/status`);
+      if (res.ok) {
+        const data = (await res.json()) as PcUnlockStatus;
+        setUnlockStatus(data);
+      }
+    } catch {
+      // Ignore offline/preview
+    }
+  };
+
+  useEffect(() => {
+    if (openCategory === 'security' && session) {
+      void refreshUnlockStatus();
+    }
+  }, [openCategory, session, apiOrigin]);
+
+  const handleToggleBioLock = async (next: boolean) => {
+    setBioStatusMsg(null);
+    if (next) {
+      if (!bioAvail) {
+        setBioStatusMsg(
+          'Fingerprint or screen lock is unavailable here. Set up biometrics in Android Settings.'
+        );
+        return;
+      }
+      const res = await promptNativeBiometric(
+        'Enable Fingerprint Lock',
+        'Verify your fingerprint to protect AD Rusty'
+      );
+      if (!res.ok) {
+        setBioStatusMsg(res.error || 'Verification cancelled.');
+        return;
+      }
+      setBiometricAppLockEnabled(true);
+      setBioLockEnabled(true);
+      session?.pushToast('Fingerprint Lock enabled', 'App & PC unlock protected', 'accent');
+    } else {
+      if (bioAvail) {
+        const res = await promptNativeBiometric(
+          'Disable Fingerprint Lock',
+          'Verify your fingerprint to turn off app lock'
+        );
+        if (!res.ok) {
+          setBioStatusMsg(res.error || 'Verification cancelled.');
+          return;
+        }
+      }
+      setBiometricAppLockEnabled(false);
+      setBioLockEnabled(false);
+      session?.pushToast('Fingerprint Lock disabled', undefined, 'neutral');
+    }
+  };
+
+  const handleSetupUnlockHelper = async () => {
+    if (!session || unlockBusy) return;
+    setUnlockBusy(true);
+    setUnlockFeedback(null);
+    try {
+      const res = await fetch(`${apiOrigin}/api/unlock/setup-helper`, { method: 'POST' });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+        detail?: string;
+        error?: string;
+      };
+      if (res.ok && data.ok) {
+        setUnlockFeedback(data.message || 'Windows Unlock Helper is installed and ready.');
+        session.pushToast('PC Unlock Helper ready', undefined, 'accent');
+        await refreshUnlockStatus();
+      } else {
+        setUnlockFeedback(
+          data.message || data.detail || data.error || 'Approve the Windows UAC prompt to enable full unlock.'
+        );
+      }
+    } catch {
+      setUnlockFeedback('Could not reach Windows PC host.');
+    } finally {
+      setUnlockBusy(false);
+    }
+  };
+
+  const handleSavePcPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session || unlockBusy || !pcPasswordDraft.trim()) return;
+    setUnlockBusy(true);
+    setUnlockFeedback(null);
+    try {
+      const res = await fetch(`${apiOrigin}/api/unlock/password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pcPasswordDraft }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+        detail?: string;
+        error?: string;
+      };
+      if (res.ok && data.ok) {
+        setPcPasswordDraft('');
+        setUnlockFeedback('Password encrypted & saved locally on PC.');
+        session.pushToast('Windows unlock password saved', undefined, 'accent');
+        await refreshUnlockStatus();
+      } else {
+        setUnlockFeedback(data.message || data.detail || data.error || 'Could not save password.');
+      }
+    } catch {
+      setUnlockFeedback('Could not reach Windows PC host.');
+    } finally {
+      setUnlockBusy(false);
+    }
+  };
+
+  const handleClearPcPassword = async () => {
+    if (!session || unlockBusy) return;
+    setUnlockBusy(true);
+    setUnlockFeedback(null);
+    try {
+      await fetch(`${apiOrigin}/api/unlock/password`, { method: 'DELETE' });
+      setUnlockFeedback('Saved password cleared.');
+      await refreshUnlockStatus();
+    } catch {
+      setUnlockFeedback('Could not reach Windows PC host.');
+    } finally {
+      setUnlockBusy(false);
+    }
+  };
 
   const handleToggleCategory = (id: SettingsCategoryId) => {
     setOpenCategory((prev) => (prev === id ? null : id));
@@ -265,6 +419,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 key={theme.id}
                 type="button"
+                data-snow-frost="card"
                 onClick={() => setAppTheme(theme.id)}
                 className={`relative h-[78px] rounded-[14px] overflow-hidden text-left transition-all active:scale-[0.98] ${
                   selected ? 'brightness-105' : 'opacity-85 hover:opacity-100'
@@ -308,6 +463,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   key={ct.id}
                   type="button"
+                  data-snow-frost="card"
                   onClick={() => setChatTheme(ct.id)}
                   className={`relative h-[62px] rounded-[13px] overflow-hidden text-left transition-all active:scale-[0.98] ${
                     selected ? 'brightness-105' : 'opacity-85 hover:opacity-100'
@@ -607,23 +763,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </AccordionSection>
 
-      {/* 4. Security & Device (only shown when session exists — PC or paired phone) */}
-      {session && (
+      {/* 4. Security & Device (always shown on mobile for Fingerprint Lock, and on PC/paired phone) */}
+      {(session || isMobile) && (
         <AccordionSection
           id="security"
           open={openCategory === 'security'}
           onToggle={handleToggleCategory}
           icon={<KeyRound className="w-4 h-4" />}
           title="Security & Device"
-          summary={`${session.deviceName} · ${security.requirePin ? 'PIN on' : 'Open QR'}`}
+          summary={
+            session
+              ? `${session.deviceName} · ${
+                  isMobile && bioLockEnabled
+                    ? 'Fingerprint on'
+                    : security.requirePin
+                      ? 'PIN on'
+                      : 'Open QR'
+                }`
+              : bioLockEnabled
+                ? 'Fingerprint lock on'
+                : 'Fingerprint & Lock'
+          }
         >
           <div className="space-y-3.5">
+            {isMobile && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Fingerprint className="w-4 h-4 text-[#EA580C] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-medium text-[var(--text-primary)] leading-tight">
+                        Fingerprint App Lock
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                        Ask on launch, resume &amp; PC unlock
+                      </p>
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={bioLockEnabled}
+                    onChange={(next) => void handleToggleBioLock(next)}
+                    label="Toggle fingerprint app lock"
+                  />
+                </div>
+                {bioStatusMsg && (
+                  <p className="text-[11px] text-amber-400 pl-6.5">{bioStatusMsg}</p>
+                )}
+              </div>
+            )}
+
+            {session && (
+              <>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 session.renameDevice(nameDraft);
               }}
-              className="flex items-center gap-2"
+              className={`flex items-center gap-2 ${isMobile ? 'border-t border-[var(--border-hairline)] pt-3' : ''}`}
             >
               <input
                 type="text"
@@ -731,6 +927,76 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
 
+            {/* Windows Full Lock-Screen Unlock Vault */}
+            <div className="border-t border-[var(--border-hairline)] pt-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Unlock className="w-4 h-4 text-[#EA580C] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-medium text-[var(--text-primary)] leading-tight">
+                      Windows PC Unlock
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)] truncate">
+                      {unlockStatus?.helperInstalled && unlockStatus?.passwordConfigured
+                        ? 'Ready · Full Lock Screen unlock enabled'
+                        : unlockStatus?.helperInstalled
+                          ? 'Helper ready · Save password or enter on unlock'
+                          : '1-time admin setup for Windows Lock Screen'}
+                    </p>
+                  </div>
+                </div>
+
+                {!unlockStatus?.helperInstalled && (
+                  <RustButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={unlockBusy}
+                    onClick={() => void handleSetupUnlockHelper()}
+                  >
+                    Enable Helper
+                  </RustButton>
+                )}
+              </div>
+
+              <form onSubmit={(e) => void handleSavePcPassword(e)} className="flex items-center gap-2">
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={pcPasswordDraft}
+                  onChange={(e) => setPcPasswordDraft(e.target.value)}
+                  placeholder={
+                    unlockStatus?.passwordConfigured
+                      ? 'Update saved Windows password / PIN'
+                      : 'Windows password or PIN (encrypted on PC)'
+                  }
+                  className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#EA580C]"
+                />
+                <RustButton
+                  type="submit"
+                  variant="secondary"
+                  size="sm"
+                  disabled={unlockBusy || !pcPasswordDraft.trim()}
+                >
+                  Save
+                </RustButton>
+                {unlockStatus?.passwordConfigured && (
+                  <button
+                    type="button"
+                    aria-label="Clear saved password"
+                    disabled={unlockBusy}
+                    onClick={() => void handleClearPcPassword()}
+                    className="w-9 h-9 rounded-[11px] bg-[var(--bg-subtle)] hover:text-red-400 text-[var(--text-muted)] flex items-center justify-center shrink-0 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </form>
+
+              {unlockFeedback && (
+                <p className="text-[11px] text-[var(--text-muted)]">{unlockFeedback}</p>
+              )}
+            </div>
+
             <div className="pt-1">
               {session.phase === 'disconnected' ? (
                 <RustButton variant="primary" size="md" fullWidth onClick={session.reconnectSession}>
@@ -744,6 +1010,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </RustButton>
               )}
             </div>
+              </>
+            )}
           </div>
         </AccordionSection>
       )}

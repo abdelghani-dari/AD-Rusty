@@ -571,7 +571,6 @@ fn default_apps() -> Value {
 fn default_macros() -> Value {
     json!([
         { "id": "mac-shot", "label": "Screenshot", "shortcut": "Win + Shift + S", "category": "System", "actionType": "hotkey" },
-        { "id": "mac-mute", "label": "Mute Mic", "shortcut": "Ctrl + Shift + M", "category": "Media", "actionType": "hotkey" },
         { "id": "mac-switch", "label": "Switch App", "shortcut": "Alt + Tab", "category": "Window", "actionType": "hotkey" },
         { "id": "mac-desk", "label": "Show Desktop", "shortcut": "Win + D", "category": "Window", "actionType": "hotkey" },
         { "id": "mac-rec", "label": "Toggle Record", "shortcut": "Ctrl + Alt + R", "category": "Media", "actionType": "hotkey" },
@@ -2734,6 +2733,16 @@ fn handle_ws_message(
                 Some(client_id),
             );
         }
+        "keyboard:event" => {
+            if let Some(payload) = msg.get("payload") {
+                windows_host::handle_keyboard_payload(payload);
+            }
+            broadcast_room(
+                room,
+                &json!({ "type": msg_type, "payload": msg.get("payload").cloned().unwrap_or(Value::Null), "actor": role }),
+                Some(client_id),
+            );
+        }
         "mirror:control" => {
             if let Some(payload) = msg.get("payload") {
                 windows_host::handle_mirror_control_payload(payload);
@@ -2843,6 +2852,14 @@ fn handle_ws_message(
             broadcast_room(room, &json!({ "type": "proximity:updated", "proximity": prox }), None);
         }
         "proximity:approve_unlock" => {
+            let one_time_pw = msg
+                .get("password")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let skip_host_trigger = msg
+                .get("skipHostTrigger")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             if let Some(p) = room.state.get_mut("proximity").and_then(|v| v.as_object_mut()) {
                 p.insert("locked".to_string(), Value::Bool(false));
                 p.insert("unlockRequestPending".to_string(), Value::Bool(false));
@@ -2858,6 +2875,11 @@ fn handle_ws_message(
             }
             let prox = room.state.get("proximity").cloned().unwrap_or_else(|| default_proximity(now));
             broadcast_room(room, &json!({ "type": "proximity:unlocked", "proximity": prox, "actor": role }), None);
+            if !skip_host_trigger {
+                std::thread::spawn(move || {
+                    let _ = windows_host::trigger_pc_unlock(one_time_pw.as_deref());
+                });
+            }
             persist = true;
         }
         "proximity:lock_phone" => {
@@ -3170,7 +3192,7 @@ pub async fn run_lan_server(
             let s = origin.to_str().unwrap_or("");
             is_allowed_local_origin(s)
         }))
-        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
         .allow_headers([header::CONTENT_TYPE, header::ACCEPT]);
 
 async fn api_clipboard_write(Json(body): Json<Value>) -> Response {
@@ -3321,6 +3343,49 @@ async fn api_bluetooth_set(Json(body): Json<Value>) -> Response {
     Json(json!({ "ok": ok, "enabled": enabled })).into_response()
 }
 
+async fn api_unlock_status() -> Response {
+    let res = tokio::task::spawn_blocking(windows_host::get_pc_unlock_status)
+        .await
+        .unwrap_or_else(|_| json!({ "supported": false, "helperInstalled": false, "passwordConfigured": false }));
+    Json(res).into_response()
+}
+
+async fn api_unlock_setup_helper() -> Response {
+    let res = tokio::task::spawn_blocking(windows_host::setup_pc_unlock_helper)
+        .await
+        .unwrap_or_else(|_| json!({ "ok": false, "helperInstalled": false }));
+    Json(res).into_response()
+}
+
+async fn api_unlock_save_password(Json(body): Json<Value>) -> Response {
+    let pw = body.get("password").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if pw.is_empty() || pw.len() > 256 {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response();
+    }
+    let ok = tokio::task::spawn_blocking(move || windows_host::save_pc_unlock_password(&pw))
+        .await
+        .unwrap_or(false);
+    Json(json!({ "ok": ok })).into_response()
+}
+
+async fn api_unlock_clear_password() -> Response {
+    let ok = tokio::task::spawn_blocking(windows_host::clear_pc_unlock_password)
+        .await
+        .unwrap_or(false);
+    Json(json!({ "ok": ok })).into_response()
+}
+
+async fn api_unlock_trigger(Json(body): Json<Value>) -> Response {
+    let pw = body
+        .get("password")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let res = tokio::task::spawn_blocking(move || windows_host::trigger_pc_unlock(pw.as_deref()))
+        .await
+        .unwrap_or_else(|_| json!({ "ok": false }));
+    Json(res).into_response()
+}
+
 async fn api_window_action(
     State(state): State<Arc<AppState>>,
     Path(action): Path<String>,
@@ -3347,6 +3412,13 @@ async fn api_window_action(
         .route("/api/handoff/open", post(api_handoff_open))
         .route("/api/bluetooth/state", get(api_bluetooth_state))
         .route("/api/bluetooth/set", post(api_bluetooth_set))
+        .route("/api/unlock/status", get(api_unlock_status))
+        .route("/api/unlock/setup-helper", post(api_unlock_setup_helper))
+        .route(
+            "/api/unlock/password",
+            post(api_unlock_save_password).delete(api_unlock_clear_password),
+        )
+        .route("/api/unlock/trigger", post(api_unlock_trigger))
         .route("/api/network/scan", get(api_network_scan))
         .route("/api/network/device/control", post(api_network_device_control))
         .route("/api/network/install-engine", post(api_network_install_engine))

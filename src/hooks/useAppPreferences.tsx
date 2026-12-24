@@ -8,6 +8,7 @@ export type HomeViewMode = 'bento' | 'grid' | 'list';
 export type CenterNavAction =
   | 'home'
   | 'touchpad'
+  | 'keyboard'
   | 'gallery'
   | 'pip'
   | 'audio'
@@ -18,6 +19,7 @@ export type CenterNavAction =
 export const CENTER_NAV_OPTIONS: { id: CenterNavAction; label: string }[] = [
   { id: 'home', label: 'Home Hub' },
   { id: 'touchpad', label: 'Touchpad' },
+  { id: 'keyboard', label: 'Keyboard' },
   { id: 'gallery', label: 'Files & Gallery' },
   { id: 'pip', label: 'Video PiP' },
   { id: 'audio', label: 'Audio' },
@@ -307,7 +309,8 @@ export const DEFAULT_BENTO_LAYOUT: BentoTileConfig[] = [
   { id: 'clipboard', col: 6, row: 3, colSpan: 6, rowSpan: 3 },
   { id: 'handoff', col: 0, row: 6, colSpan: 6, rowSpan: 3 },
   { id: 'otp', col: 6, row: 6, colSpan: 6, rowSpan: 3 },
-  { id: 'touchpad', col: 0, row: 9, colSpan: 12, rowSpan: 3 },
+  { id: 'touchpad', col: 0, row: 9, colSpan: 6, rowSpan: 3 },
+  { id: 'keyboard', col: 6, row: 9, colSpan: 6, rowSpan: 3 },
   { id: 'audio', col: 0, row: 12, colSpan: 6, rowSpan: 3 },
   { id: 'gallery', col: 6, row: 12, colSpan: 6, rowSpan: 6 },
   { id: 'apps', col: 0, row: 15, colSpan: 6, rowSpan: 3 },

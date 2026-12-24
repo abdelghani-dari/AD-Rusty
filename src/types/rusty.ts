@@ -5,6 +5,7 @@ export type WorkspaceTabId =
   | 'handoff'
   | 'otp'
   | 'touchpad'
+  | 'keyboard'
   | 'audio'
   | 'apps'
   | 'processes'
@@ -190,6 +191,28 @@ export interface TouchpadEventPayload {
   timestamp: number;
 }
 
+export interface KeyboardEventPayload {
+  direction: 'to-pc' | 'to-phone';
+  action: 'text' | 'key' | 'combo' | 'backspace';
+  text?: string;
+  key?: string;
+  modifiers?: {
+    ctrl?: boolean;
+    alt?: boolean;
+    shift?: boolean;
+    meta?: boolean;
+  };
+  deleteCount?: number;
+  timestamp: number;
+}
+
+export interface PcUnlockStatus {
+  helperInstalled: boolean;
+  passwordConfigured: boolean;
+  supported: boolean;
+  lastMessage?: string;
+}
+
 export interface MirrorControlPayload {
   kind: 'tap' | 'move' | 'click' | 'scroll' | 'nav';
   xRatio?: number;
@@ -291,7 +314,7 @@ export type WebRtcChannel = 'pip' | 'mirror' | 'audio_relay';
 
 export interface WebRtcSignalPayload {
   channel: WebRtcChannel;
-  signalType: 'offer' | 'answer' | 'ice' | 'stop' | 'request' | 'frame' | 'request-phone-mirror';
+  signalType: 'offer' | 'answer' | 'ice' | 'stop' | 'request' | 'frame' | 'cast-start' | 'request-phone-mirror';
   sdp?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
   frame?: string;

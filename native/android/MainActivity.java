@@ -39,12 +39,16 @@ import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.DisplayMetrics;
+import android.view.inputmethod.InputMethodInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 
 import androidx.annotation.NonNull;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
@@ -85,30 +89,85 @@ public class MainActivity extends BridgeActivity {
     private Thread systemAudioThread = null;
     private volatile boolean systemAudioRunning = false;
     private String pendingShareText = null;
+    private boolean wentToBackground = false;
+    private boolean biometricPromptActive = false;
+    private static final String KEY_APP_LOCK_ENABLED = "biometric_app_lock_enabled";
 
     public static class ScreenCastService extends Service {
+        private static volatile boolean foregroundRunning = false;
+        private static volatile Runnable pendingForegroundCallback = null;
+        private static volatile Runnable pendingForegroundError = null;
+        private static final Handler mainHandler = new Handler(android.os.Looper.getMainLooper());
+
+        public static void runWhenForegroundReady(Context ctx, Runnable onReady, Runnable onError) {
+            if (foregroundRunning) {
+                mainHandler.post(onReady);
+                return;
+            }
+            pendingForegroundCallback = onReady;
+            pendingForegroundError = onError;
+            try {
+                Intent svc = new Intent(ctx, ScreenCastService.class);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ctx.startForegroundService(svc);
+                } else {
+                    ctx.startService(svc);
+                }
+            } catch (Throwable t) {
+                pendingForegroundCallback = null;
+                pendingForegroundError = null;
+                if (onError != null) mainHandler.post(onError);
+            }
+        }
+
         @Override
         public int onStartCommand(Intent intent, int flags, int startId) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel ch = new NotificationChannel(
-                    "ad_rusty_cast",
-                    "AD Rusty Screen Share",
-                    NotificationManager.IMPORTANCE_LOW
-                );
-                NotificationManager nm = getSystemService(NotificationManager.class);
-                if (nm != null) nm.createNotificationChannel(ch);
-                Notification notif = new Notification.Builder(this, "ad_rusty_cast")
-                    .setContentTitle("AD Rusty Screen Share")
-                    .setContentText("Sharing phone screen to your PC")
-                    .setSmallIcon(android.R.drawable.presence_video_online)
-                    .build();
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(4106, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
-                } else {
-                    startForeground(4106, notif);
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    NotificationChannel ch = new NotificationChannel(
+                        "ad_rusty_cast",
+                        "AD Rusty Screen Share",
+                        NotificationManager.IMPORTANCE_LOW
+                    );
+                    NotificationManager nm = getSystemService(NotificationManager.class);
+                    if (nm != null) nm.createNotificationChannel(ch);
+                    Notification notif = new Notification.Builder(this, "ad_rusty_cast")
+                        .setContentTitle("AD Rusty Screen Share")
+                        .setContentText("Sharing phone screen to your PC")
+                        .setSmallIcon(android.R.drawable.presence_video_online)
+                        .build();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(4106, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                    } else {
+                        startForeground(4106, notif);
+                    }
                 }
+                foregroundRunning = true;
+                Runnable cb = pendingForegroundCallback;
+                pendingForegroundCallback = null;
+                pendingForegroundError = null;
+                if (cb != null) {
+                    mainHandler.post(cb);
+                }
+            } catch (Throwable t) {
+                foregroundRunning = false;
+                Runnable errCb = pendingForegroundError;
+                pendingForegroundCallback = null;
+                pendingForegroundError = null;
+                if (errCb != null) {
+                    mainHandler.post(errCb);
+                }
+                stopSelf();
             }
             return START_NOT_STICKY;
+        }
+
+        @Override
+        public void onDestroy() {
+            foregroundRunning = false;
+            pendingForegroundCallback = null;
+            pendingForegroundError = null;
+            super.onDestroy();
         }
 
         @Override
@@ -441,15 +500,25 @@ public class MainActivity extends BridgeActivity {
             notifySystemAudioState(false, "Requires Android 10 or newer");
             return;
         }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            notifySystemAudioState(false, "Allow Microphone permission for system audio capture");
+            return;
+        }
         stopSystemAudioProjection();
+        ScreenCastService.runWhenForegroundReady(
+            this,
+            () -> beginSystemAudioProjection(resultCode, data),
+            () -> notifySystemAudioState(false, "Could not start foreground capture service")
+        );
+    }
+
+    private void beginSystemAudioProjection(int resultCode, Intent data) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            notifySystemAudioState(false, "Requires Android 10 or newer");
+            return;
+        }
         try {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                    != PackageManager.PERMISSION_GRANTED) {
-                notifySystemAudioState(false, "Allow Microphone permission for system audio capture");
-                return;
-            }
-            Intent svc = new Intent(this, ScreenCastService.class);
-            startForegroundService(svc);
             MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             if (mpm == null) {
                 notifySystemAudioState(false, "MediaProjection unavailable");
@@ -460,6 +529,15 @@ public class MainActivity extends BridgeActivity {
                 notifySystemAudioState(false, "Could not start audio projection");
                 return;
             }
+            audioProjection.registerCallback(new MediaProjection.Callback() {
+                @Override
+                public void onStop() {
+                    runOnUiThread(() -> {
+                        stopSystemAudioProjection();
+                        notifySystemAudioState(false, null);
+                    });
+                }
+            }, new Handler(android.os.Looper.getMainLooper()));
 
             AudioPlaybackCaptureConfiguration config = new AudioPlaybackCaptureConfiguration.Builder(audioProjection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -514,7 +592,7 @@ public class MainActivity extends BridgeActivity {
                 }
             }, "AdRustySystemAudio");
             systemAudioThread.start();
-        } catch (Exception e) {
+        } catch (Throwable e) {
             stopSystemAudioProjection();
             notifySystemAudioState(false, e.getMessage());
         }
@@ -527,86 +605,108 @@ public class MainActivity extends BridgeActivity {
                 systemAudioRecord.stop();
                 systemAudioRecord.release();
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
         systemAudioRecord = null;
         if (systemAudioThread != null) {
-            try { systemAudioThread.interrupt(); } catch (Exception ignored) {}
+            try { systemAudioThread.interrupt(); } catch (Throwable ignored) {}
             systemAudioThread = null;
         }
-        try { if (audioProjection != null) audioProjection.stop(); } catch (Exception ignored) {}
+        try { if (audioProjection != null) audioProjection.stop(); } catch (Throwable ignored) {}
         audioProjection = null;
         if (mediaProjection == null) {
-            try { stopService(new Intent(this, ScreenCastService.class)); } catch (Exception ignored) {}
+            try { stopService(new Intent(this, ScreenCastService.class)); } catch (Throwable ignored) {}
         }
     }
 
     private void notifyScreenCastState(boolean active) {
+        notifyScreenCastState(active, null);
+    }
+
+    private void notifyScreenCastState(boolean active, String error) {
+        final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-screen-cast-state',{detail:{active:"
+            + active
+            + ",error:" + (error == null ? "null" : "\"" + escapeJsString(error) + "\"")
+            + "}}));";
         runOnUiThread(() -> {
             if (getBridge() != null && getBridge().getWebView() != null) {
-                getBridge().getWebView().evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('ad-rusty-screen-cast-state',{detail:{active:" + active + "}}));",
-                    null
-                );
+                getBridge().getWebView().evaluateJavascript(js, null);
             }
         });
     }
 
     private void startMediaProjectionCapture(int resultCode, Intent data) {
+        stopMediaProjectionCapture(false);
+        ScreenCastService.runWhenForegroundReady(
+            this,
+            () -> beginMediaProjectionCapture(resultCode, data),
+            () -> notifyScreenCastState(false, "Screen share service unavailable")
+        );
+    }
+
+    private void beginMediaProjectionCapture(int resultCode, Intent data) {
         try {
-            Intent svc = new Intent(this, ScreenCastService.class);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(svc);
-            } else {
-                startService(svc);
-            }
             MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             if (mpm == null) {
-                notifyScreenCastState(false);
+                notifyScreenCastState(false, "MediaProjection unavailable");
                 return;
             }
             mediaProjection = mpm.getMediaProjection(resultCode, data);
             if (mediaProjection == null) {
-                notifyScreenCastState(false);
+                notifyScreenCastState(false, "Screen share permission was not granted");
                 return;
             }
             DisplayMetrics dm = new DisplayMetrics();
             getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-            int width = Math.min(540, Math.max(320, dm.widthPixels / 2));
-            int height = Math.max(480, (int) Math.round((double) width * dm.heightPixels / Math.max(1, dm.widthPixels)));
-            int density = dm.densityDpi;
+            int width = Math.min(480, Math.max(320, dm.widthPixels / 2)) & ~1;
+            int height = Math.max(480, (int) Math.round((double) width * dm.heightPixels / Math.max(1, dm.widthPixels))) & ~1;
+            int density = Math.max(120, dm.densityDpi);
 
             screenCastThread = new HandlerThread("AdRustyScreenCast");
             screenCastThread.start();
             Handler handler = new Handler(screenCastThread.getLooper());
 
+            // Android 14+ (API 34+) REQUIRES registering a MediaProjection.Callback BEFORE createVirtualDisplay()!
+            mediaProjection.registerCallback(new MediaProjection.Callback() {
+                @Override
+                public void onStop() {
+                    runOnUiThread(() -> {
+                        stopMediaProjectionCapture(true);
+                        notifyScreenCastState(false, null);
+                    });
+                }
+            }, handler);
+
             screenImageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
             screenImageReader.setOnImageAvailableListener(reader -> {
                 Image img = null;
+                Bitmap rawBmp = null;
+                Bitmap cropped = null;
                 try {
                     img = reader.acquireLatestImage();
                     if (img == null) return;
                     long now = System.currentTimeMillis();
-                    if (now - lastScreenFrameMs < 75) return;
+                    if (now - lastScreenFrameMs < 95) return;
                     lastScreenFrameMs = now;
 
                     Image.Plane[] planes = img.getPlanes();
-                    if (planes.length == 0) return;
+                    if (planes == null || planes.length == 0) return;
                     java.nio.ByteBuffer buf = planes[0].getBuffer();
-                    int pixelStride = planes[0].getPixelStride();
+                    if (buf == null) return;
+                    buf.rewind();
+                    int pixelStride = Math.max(1, planes[0].getPixelStride());
                     int rowStride = planes[0].getRowStride();
-                    int rowPadding = rowStride - pixelStride * width;
-                    Bitmap rawBmp = Bitmap.createBitmap(
-                        width + rowPadding / Math.max(1, pixelStride),
-                        height,
-                        Bitmap.Config.ARGB_8888
-                    );
+                    int rowPadding = Math.max(0, rowStride - pixelStride * width);
+                    int paddedWidth = Math.max(width, width + rowPadding / pixelStride);
+                    rawBmp = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888);
                     rawBmp.copyPixelsFromBuffer(buf);
-                    Bitmap cropped = Bitmap.createBitmap(rawBmp, 0, 0, width, height);
+                    cropped = Bitmap.createBitmap(rawBmp, 0, 0, Math.min(width, rawBmp.getWidth()), height);
                     rawBmp.recycle();
+                    rawBmp = null;
 
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 58, baos);
+                    cropped.compress(Bitmap.CompressFormat.JPEG, 55, baos);
                     cropped.recycle();
+                    cropped = null;
                     String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
                     final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-screen-frame',{detail:\"data:image/jpeg;base64," + b64 + "\"}));";
                     runOnUiThread(() -> {
@@ -614,9 +714,13 @@ public class MainActivity extends BridgeActivity {
                             getBridge().getWebView().evaluateJavascript(js, null);
                         }
                     });
-                } catch (Exception ignored) {
+                } catch (Throwable ignored) {
                 } finally {
-                    if (img != null) img.close();
+                    if (rawBmp != null && !rawBmp.isRecycled()) rawBmp.recycle();
+                    if (cropped != null && !cropped.isRecycled()) cropped.recycle();
+                    if (img != null) {
+                        try { img.close(); } catch (Throwable ignored) {}
+                    }
                 }
             }, handler);
 
@@ -630,23 +734,29 @@ public class MainActivity extends BridgeActivity {
                 null,
                 handler
             );
-            notifyScreenCastState(true);
-        } catch (Exception e) {
-            stopMediaProjectionCapture();
-            notifyScreenCastState(false);
+            notifyScreenCastState(true, null);
+        } catch (Throwable e) {
+            stopMediaProjectionCapture(true);
+            notifyScreenCastState(false, e.getMessage());
         }
     }
 
     private void stopMediaProjectionCapture() {
-        try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Exception ignored) {}
+        stopMediaProjectionCapture(true);
+    }
+
+    private void stopMediaProjectionCapture(boolean stopSvc) {
+        try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Throwable ignored) {}
         virtualDisplay = null;
-        try { if (screenImageReader != null) screenImageReader.close(); } catch (Exception ignored) {}
+        try { if (screenImageReader != null) screenImageReader.close(); } catch (Throwable ignored) {}
         screenImageReader = null;
-        try { if (mediaProjection != null) mediaProjection.stop(); } catch (Exception ignored) {}
+        try { if (mediaProjection != null) mediaProjection.stop(); } catch (Throwable ignored) {}
         mediaProjection = null;
-        try { if (screenCastThread != null) screenCastThread.quitSafely(); } catch (Exception ignored) {}
+        try { if (screenCastThread != null) screenCastThread.quitSafely(); } catch (Throwable ignored) {}
         screenCastThread = null;
-        try { stopService(new Intent(this, ScreenCastService.class)); } catch (Exception ignored) {}
+        if (stopSvc && audioProjection == null) {
+            try { stopService(new Intent(this, ScreenCastService.class)); } catch (Throwable ignored) {}
+        }
     }
 
     private String resolveTreeDisplayName(Uri treeUri) {
@@ -772,10 +882,49 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onStop() {
+        super.onStop();
+        if (!biometricPromptActive) {
+            wentToBackground = true;
+        }
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         // Refresh permission statuses when returning from Android App Settings
         notifyWebPermissionsChanged();
+        if (wentToBackground) {
+            wentToBackground = false;
+            boolean lockOn = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .getBoolean(KEY_APP_LOCK_ENABLED, false);
+            if (lockOn && !biometricPromptActive) {
+                dispatchAppLockNeeded();
+            }
+        }
+    }
+
+    private void dispatchAppLockNeeded() {
+        runOnUiThread(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('ad-rusty-app-lock-needed'));",
+                        null
+                );
+            }
+        });
+    }
+
+    private void dispatchBiometricResult(String requestId, boolean ok, String errorMsg) {
+        String safeId = requestId == null ? "" : requestId.replace("\\", "\\\\").replace("'", "\\'");
+        String safeErr = errorMsg == null ? "" : errorMsg.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+        String js = "window.dispatchEvent(new CustomEvent('ad-rusty-biometric-result',{detail:{requestId:'"
+                + safeId + "',ok:" + (ok ? "true" : "false") + ",error:'" + safeErr + "'}}));";
+        runOnUiThread(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(js, null);
+            }
+        });
     }
 
     private class AdRustyPermissionBridge {
@@ -1429,6 +1578,163 @@ public class MainActivity extends BridgeActivity {
             String out = pendingShareText != null ? pendingShareText : "";
             pendingShareText = null;
             return out;
+        }
+
+        @JavascriptInterface
+        public boolean isBiometricAvailable() {
+            try {
+                BiometricManager bm = BiometricManager.from(MainActivity.this);
+                int authenticators = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                        ? (BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                | BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                        : (BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+                return bm.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isAppLockEnabled() {
+            try {
+                return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                        .getBoolean(KEY_APP_LOCK_ENABLED, false);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean setAppLockEnabled(boolean enabled) {
+            try {
+                getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(KEY_APP_LOCK_ENABLED, enabled)
+                        .apply();
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void authenticateBiometric(final String requestId, final String title, final String subtitle) {
+            runOnUiThread(() -> {
+                try {
+                    biometricPromptActive = true;
+                    BiometricPrompt.AuthenticationCallback callback =
+                            new BiometricPrompt.AuthenticationCallback() {
+                                @Override
+                                public void onAuthenticationSucceeded(
+                                        @NonNull BiometricPrompt.AuthenticationResult result) {
+                                    super.onAuthenticationSucceeded(result);
+                                    biometricPromptActive = false;
+                                    dispatchBiometricResult(requestId, true, "");
+                                }
+
+                                @Override
+                                public void onAuthenticationError(
+                                        int errorCode, @NonNull CharSequence errString) {
+                                    super.onAuthenticationError(errorCode, errString);
+                                    biometricPromptActive = false;
+                                    dispatchBiometricResult(requestId, false, errString.toString());
+                                }
+
+                                @Override
+                                public void onAuthenticationFailed() {
+                                    super.onAuthenticationFailed();
+                                }
+                            };
+
+                    BiometricPrompt prompt = new BiometricPrompt(
+                            MainActivity.this,
+                            ContextCompat.getMainExecutor(MainActivity.this),
+                            callback
+                    );
+
+                    int authenticators = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                            ? (BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                    | BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                            : (BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+
+                    BiometricPrompt.PromptInfo.Builder builder = new BiometricPrompt.PromptInfo.Builder()
+                            .setTitle(TextUtils.isEmpty(title) ? "Verify Identity" : title)
+                            .setSubtitle(TextUtils.isEmpty(subtitle) ? "Use fingerprint or screen lock" : subtitle)
+                            .setAllowedAuthenticators(authenticators);
+
+                    prompt.authenticate(builder.build());
+                } catch (Exception e) {
+                    biometricPromptActive = false;
+                    dispatchBiometricResult(requestId, false, e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isRemoteKeyboardEnabled() {
+            try {
+                InputMethodManager imm =
+                        (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm == null) return false;
+                List<InputMethodInfo> list = imm.getEnabledInputMethodList();
+                if (list == null) return false;
+                for (InputMethodInfo info : list) {
+                    if (info.getPackageName().equals(getPackageName())) {
+                        return true;
+                    }
+                }
+                return false;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isRemoteKeyboardSelected() {
+            try {
+                String current = Settings.Secure.getString(
+                        getContentResolver(),
+                        Settings.Secure.DEFAULT_INPUT_METHOD
+                );
+                return !TextUtils.isEmpty(current) && current.contains(getPackageName());
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void openKeyboardSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void showKeyboardPicker() {
+            runOnUiThread(() -> {
+                try {
+                    InputMethodManager imm =
+                            (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showInputMethodPicker();
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean sendRemoteKeyInput(String action, String text, String keyName, int deleteCount) {
+            return AdRustyKeyboardService.dispatchRemoteInput(action, text, keyName, deleteCount);
         }
     }
 }

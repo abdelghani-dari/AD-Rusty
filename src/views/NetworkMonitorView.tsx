@@ -544,27 +544,55 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
       const reader = dlRes.body?.getReader();
       let totalBytes = 0;
       let finalDown = 0;
+      let firstByteAt = 0;
+      const win: Array<{ t: number; b: number }> = [];
+      let lastUiUpdate = 0;
+
       if (reader) {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          const now = performance.now();
+          if (!firstByteAt) firstByteAt = now;
           totalBytes += value.byteLength;
-          const elapsedSec = Math.max(0.06, (performance.now() - dlStart) / 1000);
-          const curMbps = (totalBytes * 8) / (elapsedSec * 1_000_000);
-          smoothed = smoothed > 0 ? smoothed * 0.62 + curMbps * 0.38 : curMbps;
-          finalDown = curMbps;
-          setLiveMbps(smoothed);
-          setDownloadMbps(curMbps);
+          win.push({ t: now, b: totalBytes });
+          while (win.length > 2 && now - win[0].t > 1400) {
+            win.shift();
+          }
+
+          const totalSec = Math.max(0.12, (now - firstByteAt) / 1000);
+          const avgMbps = (totalBytes * 8) / (totalSec * 1_000_000);
+          let windowMbps = avgMbps;
+          if (win.length >= 2 && now - win[0].t >= 220) {
+            const dt = (now - win[0].t) / 1000;
+            const db = totalBytes - win[0].b;
+            if (dt > 0.15 && db > 0) {
+              windowMbps = (db * 8) / (dt * 1_000_000);
+            }
+          }
+
+          if (now - firstByteAt >= 200) {
+            const target = windowMbps * 0.65 + avgMbps * 0.35;
+            smoothed = smoothed > 0 ? smoothed * 0.72 + target * 0.28 : target;
+            finalDown = avgMbps;
+            if (now - lastUiUpdate >= 65) {
+              lastUiUpdate = now;
+              setLiveMbps(smoothed);
+              setDownloadMbps(smoothed);
+            }
+          }
+        }
+        const dlElapsedSec = Math.max(0.1, (performance.now() - (firstByteAt || dlStart)) / 1000);
+        if (totalBytes > 0) {
+          finalDown = (totalBytes * 8) / (dlElapsedSec * 1_000_000);
         }
       } else {
         const buf = await dlRes.arrayBuffer();
         totalBytes = buf.byteLength;
-        const elapsedSec = Math.max(0.06, (performance.now() - dlStart) / 1000);
+        const elapsedSec = Math.max(0.1, (performance.now() - dlStart) / 1000);
         finalDown = (totalBytes * 8) / (elapsedSec * 1_000_000);
-        smoothed = finalDown;
-        setLiveMbps(finalDown);
-        setDownloadMbps(finalDown);
       }
+
       if (finalDown > 0) {
         smoothed = finalDown;
         setLiveMbps(finalDown);
@@ -580,53 +608,68 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         setPingDown(Math.max(1, Math.round(performance.now() - pt0)));
       }
 
-      // Transition smoothly into Upload WITHOUT resetting liveMbps to 0!
+      // True server-acknowledged chunked upload (eliminates OS TCP-buffer fake 80+ Mbps spike!)
       setSpeedPhase('upload');
       setGaugeDirection('up');
-      const upBytes = useInternet ? 4 * 1024 * 1024 : 2 * 1024 * 1024;
-      const payload = new Uint8Array(upBytes);
       const upUrl = useInternet
         ? 'https://speed.cloudflare.com/__up'
         : `${apiBase}/api/network/speedtest/upload`;
 
-      const finalUp = await new Promise<number>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhrRef.current = xhr;
-        const upStart = performance.now();
-        let lastSent = 0;
-
-        xhr.upload.onprogress = (ev) => {
-          if (ev.loaded <= 0) return;
-          lastSent = ev.loaded;
-          const elapsedSec = Math.max(0.08, (performance.now() - upStart) / 1000);
-          const curMbps = (ev.loaded * 8) / (elapsedSec * 1_000_000);
-          smoothed = smoothed > 0 ? smoothed * 0.55 + curMbps * 0.45 : curMbps;
-          setLiveMbps(smoothed);
-          setUploadMbps(curMbps);
-        };
-        xhr.onload = () => {
-          xhrRef.current = null;
-          const elapsedSec = Math.max(0.06, (performance.now() - upStart) / 1000);
-          const bytes = Math.max(lastSent, upBytes);
-          resolve((bytes * 8) / (elapsedSec * 1_000_000));
-        };
-        xhr.onerror = () => {
-          xhrRef.current = null;
-          reject(new Error('Upload failed'));
-        };
-        xhr.onabort = () => {
-          xhrRef.current = null;
-          reject(new Error('Aborted'));
-        };
-
-        ac.signal.addEventListener('abort', () => xhr.abort(), { once: true });
-        xhr.open('POST', upUrl, true);
-        xhr.send(payload);
+      const warmupSize = useInternet ? 192 * 1024 : 256 * 1024;
+      const chunkSize = useInternet ? 384 * 1024 : 512 * 1024;
+      const warmupChunk = new Uint8Array(warmupSize);
+      const measureChunk = new Uint8Array(chunkSize);
+      // Warmup handshake chunk so TLS / TCP slow-start does not skew upload speed
+      const warmStart = performance.now();
+      await fetch(upUrl, {
+        method: 'POST',
+        body: warmupChunk,
+        cache: 'no-store',
+        signal: ac.signal,
       });
+      const warmSec = Math.max(0.05, (performance.now() - warmStart) / 1000);
+      const warmMbps = (warmupSize * 8) / (warmSec * 1_000_000);
+      smoothed = smoothed > 0 ? smoothed * 0.45 + warmMbps * 0.55 : warmMbps;
+      setLiveMbps(smoothed);
+      setUploadMbps(warmMbps);
 
-      // Keep needle & readout cleanly settled on the exact final measured speed (NEVER drop to 0!)
+      const chunkSpeeds: number[] = [];
+      let measuredBytes = 0;
+      let measuredSec = 0;
+      const uploadBudgetStart = performance.now();
+      const maxChunks = useInternet ? 6 : 5;
+
+      for (let i = 0; i < maxChunks; i++) {
+        if (ac.signal.aborted) throw new Error('Aborted');
+        if (i >= 2 && performance.now() - uploadBudgetStart > 5200) break;
+        const cStart = performance.now();
+        await fetch(upUrl, {
+          method: 'POST',
+          body: measureChunk,
+          cache: 'no-store',
+          signal: ac.signal,
+        });
+        const cSec = Math.max(0.025, (performance.now() - cStart) / 1000);
+        const cMbps = (chunkSize * 8) / (cSec * 1_000_000);
+        chunkSpeeds.push(cMbps);
+        measuredBytes += chunkSize;
+        measuredSec += cSec;
+        const runningAvg = (measuredBytes * 8) / (measuredSec * 1_000_000);
+        smoothed = smoothed > 0 ? smoothed * 0.55 + runningAvg * 0.45 : runningAvg;
+        setLiveMbps(smoothed);
+        setUploadMbps(runningAvg);
+      }
+
+      let finalUp = warmMbps;
+      if (chunkSpeeds.length >= 3) {
+        const sorted = [...chunkSpeeds].sort((a, b) => a - b);
+        const trimmed = sorted.slice(0, sorted.length - 1);
+        finalUp = trimmed.reduce((acc, v) => acc + v, 0) / trimmed.length;
+      } else if (measuredSec > 0) {
+        finalUp = (measuredBytes * 8) / (measuredSec * 1_000_000);
+      }
+
       setUploadMbps(finalUp);
-      setLiveMbps(finalUp);
 
       if (useInternet) {
         const pt1 = performance.now();
@@ -637,6 +680,9 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         setPingUp(Math.max(1, Math.round(performance.now() - pt1)));
       }
 
+      // Settle center gauge cleanly on the measured Download result (Upload remains visible in metric card)
+      setGaugeDirection('down');
+      setLiveMbps(finalDown > 0 ? finalDown : finalUp);
       setSpeedPhase('done');
     } catch {
       xhrRef.current = null;
@@ -651,11 +697,6 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   const arcLen = 2 * Math.PI * 102 * (sweepAngle / 360);
   const dashOffset = arcLen * (1 - progress);
   const running = speedPhase !== 'idle' && speedPhase !== 'done';
-
-  const unknownCount = useMemo(
-    () => scan.devices.filter((d) => !d.isSelf && !d.isGateway && !trustedMacs.has(d.mac)).length,
-    [scan.devices, trustedMacs]
-  );
 
   // Build subtle tick lines: major ticks at labeled numbers + minor ticks between them
   const subDivisions = (GAUGE_TICKS.length - 1) * 4;
@@ -1134,7 +1175,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               ) : (
                 <Activity className="w-4 h-4" />
               )}
-              Start Speed Test
+              {running ? 'Stop' : 'Start'}
             </RustButton>
           </div>
         </div>
@@ -1154,7 +1195,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                 {scan.ssid || 'Wi-Fi'} · {isp?.isp || 'Local Network'}
               </p>
               <p className="text-[11px] text-[var(--text-muted)] truncate">
-                {isp?.city ? `${isp.city} · ` : ''}Tap for network details
+                {isp?.city ? `${isp.city} · ` : ''}Network details
               </p>
             </div>
           </div>
@@ -1165,16 +1206,11 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
       {/* Connected Devices — Clean Minimalist Cards (No outer container background) */}
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-3 px-1">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <h2 className="font-display text-[15px] font-semibold">Wi-Fi Devices</h2>
             <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
               {scan.devices.length}
             </span>
-            {unknownCount > 0 && (
-              <span className="text-[11px] font-medium text-[#FF9442]">
-                · {unknownCount} new
-              </span>
-            )}
           </div>
           <button
             type="button"

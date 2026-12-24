@@ -74,6 +74,10 @@ export const AudioRelayProvider: React.FC<{
   const nativePcmCleanupRef = useRef<(() => void) | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
 
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const subscribeWebRtc = session.subscribeWebRtc;
+
   const relayLatencyRef = useRef(relayLatencyMs);
   relayLatencyRef.current = relayLatencyMs;
   const relayRawRef = useRef(relayRawStudio);
@@ -138,14 +142,14 @@ export const AudioRelayProvider: React.FC<{
       setRelayStatus('Off');
       setRelayHint(null);
       if (notifyPeer) {
-        session.sendWebRtcSignal({
+        sessionRef.current.sendWebRtcSignal({
           channel: 'audio_relay',
           signalType: 'stop',
           senderRole: mySenderRole,
         });
       }
     },
-    [mySenderRole, session, stopNativeSystemCapture]
+    [mySenderRole, stopNativeSystemCapture]
   );
 
   // Unlock HTMLAudioElement playback synchronously on user tap so remote stream plays immediately
@@ -177,7 +181,7 @@ export const AudioRelayProvider: React.FC<{
 
       pc.onicecandidate = (e) => {
         if (e.candidate) {
-          session.sendWebRtcSignal({
+          sessionRef.current.sendWebRtcSignal({
             channel: 'audio_relay',
             signalType: 'ice',
             candidate: e.candidate.toJSON(),
@@ -189,7 +193,7 @@ export const AudioRelayProvider: React.FC<{
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'connected') {
           setRelayStatus('Live');
-        } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        } else if (pc.connectionState === 'failed') {
           setRelayStatus('Error');
         }
       };
@@ -200,14 +204,14 @@ export const AudioRelayProvider: React.FC<{
         sdp: offer.sdp ? tuneOpusSdp(offer.sdp, rawStudio) : offer.sdp,
       };
       await pc.setLocalDescription(tuned);
-      session.sendWebRtcSignal({
+      sessionRef.current.sendWebRtcSignal({
         channel: 'audio_relay',
         signalType: 'offer',
         sdp: tuned,
         senderRole: mySenderRole,
       });
     },
-    [mySenderRole, session]
+    [mySenderRole]
   );
 
   const startAndroidNativeSystemCapture = useCallback(
@@ -381,9 +385,9 @@ export const AudioRelayProvider: React.FC<{
     [attachAndSendOffer, resolvedRole, startAndroidNativeSystemCapture, stopRelayLocal]
   );
 
-  // Persistent app-wide WebRTC signaling listener (active on EVERY tab so Relay works directly!)
+  // Persistent app-wide WebRTC signaling listener (active on EVERY tab so Relay stays connected!)
   useEffect(() => {
-    return session.subscribeWebRtc(async (sig) => {
+    return subscribeWebRtc(async (sig) => {
       if (sig.channel !== 'audio_relay') return;
       if (sig.senderRole === mySenderRole) return;
 
@@ -451,14 +455,14 @@ export const AudioRelayProvider: React.FC<{
 
         pc.onconnectionstatechange = () => {
           if (pc.connectionState === 'connected') setRelayStatus('Live');
-          else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+          else if (pc.connectionState === 'failed') {
             setRelayStatus('Error');
           }
         };
 
         pc.onicecandidate = (e) => {
           if (e.candidate) {
-            session.sendWebRtcSignal({
+            sessionRef.current.sendWebRtcSignal({
               channel: 'audio_relay',
               signalType: 'ice',
               candidate: e.candidate.toJSON(),
@@ -479,7 +483,7 @@ export const AudioRelayProvider: React.FC<{
           pendingIceRef.current = [];
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-          session.sendWebRtcSignal({
+          sessionRef.current.sendWebRtcSignal({
             channel: 'audio_relay',
             signalType: 'answer',
             sdp: answer,
@@ -522,13 +526,17 @@ export const AudioRelayProvider: React.FC<{
         }
       }
     });
-  }, [applyReceiverLatency, mySenderRole, resolvedRole, session, startRelaySender, stopRelayLocal]);
+  }, [applyReceiverLatency, mySenderRole, resolvedRole, startRelaySender, stopRelayLocal, subscribeWebRtc]);
 
+  const stopRelayLocalRef = useRef(stopRelayLocal);
+  stopRelayLocalRef.current = stopRelayLocal;
+
+  // Only tear down the relay on true provider unmount (never on state updates!)
   useEffect(() => {
     return () => {
-      stopRelayLocal(false);
+      stopRelayLocalRef.current(false);
     };
-  }, [stopRelayLocal]);
+  }, []);
 
   const setRelayLatencyMs = useCallback(
     (ms: number) => {
@@ -558,7 +566,7 @@ export const AudioRelayProvider: React.FC<{
       if (relayOn && relaySource === resolvedRole) {
         void startRelaySender(relayRawRef.current, next);
       } else if (relayOn) {
-        session.sendWebRtcSignal({
+        sessionRef.current.sendWebRtcSignal({
           channel: 'audio_relay',
           signalType: 'request',
           senderRole: mySenderRole,
@@ -570,7 +578,7 @@ export const AudioRelayProvider: React.FC<{
         });
       }
     },
-    [mySenderRole, relayOn, relaySource, resolvedRole, session, startRelaySender]
+    [mySenderRole, relayOn, relaySource, resolvedRole, startRelaySender]
   );
 
   const toggleRelay = useCallback(() => {
@@ -587,7 +595,7 @@ export const AudioRelayProvider: React.FC<{
       setRelayHint(
         relaySource === 'phone' ? 'Requesting audio from Phone…' : 'Requesting audio from PC…'
       );
-      session.sendWebRtcSignal({
+      sessionRef.current.sendWebRtcSignal({
         channel: 'audio_relay',
         signalType: 'request',
         senderRole: mySenderRole,
@@ -603,7 +611,6 @@ export const AudioRelayProvider: React.FC<{
     relayOn,
     relaySource,
     resolvedRole,
-    session,
     startRelaySender,
     stopRelayLocal,
     unlockRemoteAudioElement,

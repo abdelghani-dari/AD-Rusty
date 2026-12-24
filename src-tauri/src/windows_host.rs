@@ -76,10 +76,58 @@ mod win {
     const HTTP_QUERY_CONTENT_LENGTH: u32 = 5;
     const HTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
 
+    const INPUT_KEYBOARD: u32 = 1;
+    const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
+    const KEYEVENTF_UNICODE: u32 = 0x0004;
+    const MOUSEEVENTF_MOVE: u32 = 0x0001;
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x01;
+    const CRYPTPROTECT_LOCAL_MACHINE: u32 = 0x04;
+
     #[repr(C)]
     struct Point {
         x: i32,
         y: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct KeybdInput {
+        w_vk: u16,
+        w_scan: u16,
+        dw_flags: u32,
+        time: u32,
+        dw_extra_info: usize,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct MouseInputPad {
+        dx: i32,
+        dy: i32,
+        mouse_data: u32,
+        dw_flags: u32,
+        time: u32,
+        dw_extra_info: usize,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    union InputUnion {
+        ki: KeybdInput,
+        mi: MouseInputPad,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct InputEvent {
+        r#type: u32,
+        u: InputUnion,
+    }
+
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
     }
 
     #[link(name = "user32")]
@@ -89,12 +137,35 @@ mod win {
         fn GetSystemMetrics(n_index: i32) -> i32;
         fn mouse_event(dw_flags: u32, dx: u32, dy: u32, dw_data: i32, dw_extra_info: usize);
         fn keybd_event(b_vk: u8, b_scan: u8, dw_flags: u32, dw_extra_info: usize);
+        fn SendInput(c_inputs: u32, p_inputs: *const InputEvent, cb_size: i32) -> u32;
         fn OpenClipboard(h_wnd_new_owner: *mut c_void) -> i32;
         fn CloseClipboard() -> i32;
         fn EmptyClipboard() -> i32;
         fn GetClipboardData(u_format: u32) -> *mut c_void;
         fn SetClipboardData(u_format: u32, h_mem: *mut c_void) -> *mut c_void;
         fn LockWorkStation() -> i32;
+    }
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            p_data_in: *const DataBlob,
+            sz_data_descr: *const u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut c_void,
+            p_prompt_struct: *mut c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            p_data_in: *const DataBlob,
+            ppsz_data_descr: *mut *mut u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut c_void,
+            p_prompt_struct: *mut c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
     }
 
     const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x0000_0008;
@@ -105,6 +176,7 @@ mod win {
         fn GlobalLock(h_mem: *mut c_void) -> *mut c_void;
         fn GlobalUnlock(h_mem: *mut c_void) -> i32;
         fn GlobalFree(h_mem: *mut c_void) -> *mut c_void;
+        fn LocalFree(h_mem: *mut c_void) -> *mut c_void;
         fn SetDllDirectoryW(lp_path_name: *const u16) -> i32;
         fn LoadLibraryExW(
             lp_lib_file_name: *const u16,
@@ -325,6 +397,492 @@ mod win {
         unsafe {
             LockWorkStation();
         }
+    }
+
+    fn make_vk_event(vk: u16, flags: u32) -> InputEvent {
+        InputEvent {
+            r#type: INPUT_KEYBOARD,
+            u: InputUnion {
+                ki: KeybdInput {
+                    w_vk: vk,
+                    w_scan: 0,
+                    dw_flags: flags,
+                    time: 0,
+                    dw_extra_info: 0,
+                },
+            },
+        }
+    }
+
+    fn make_unicode_event(code_unit: u16, up: bool) -> InputEvent {
+        InputEvent {
+            r#type: INPUT_KEYBOARD,
+            u: InputUnion {
+                ki: KeybdInput {
+                    w_vk: 0,
+                    w_scan: code_unit,
+                    dw_flags: if up {
+                        KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+                    } else {
+                        KEYEVENTF_UNICODE
+                    },
+                    time: 0,
+                    dw_extra_info: 0,
+                },
+            },
+        }
+    }
+
+    fn dispatch_inputs(events: &[InputEvent]) {
+        if events.is_empty() {
+            return;
+        }
+        unsafe {
+            SendInput(
+                events.len() as u32,
+                events.as_ptr(),
+                std::mem::size_of::<InputEvent>() as i32,
+            );
+        }
+    }
+
+    pub fn send_unicode_text(text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let mut events: Vec<InputEvent> = Vec::with_capacity(text.len().min(512) * 2);
+        for ch in text.chars().take(512) {
+            match ch {
+                '\r' => continue,
+                '\n' => {
+                    events.push(make_vk_event(0x0D, 0));
+                    events.push(make_vk_event(0x0D, KEYEVENTF_KEYUP));
+                }
+                '\t' => {
+                    events.push(make_vk_event(0x09, 0));
+                    events.push(make_vk_event(0x09, KEYEVENTF_KEYUP));
+                }
+                _ => {
+                    let mut buf = [0u16; 2];
+                    for &unit in ch.encode_utf16(&mut buf) {
+                        events.push(make_unicode_event(unit, false));
+                        events.push(make_unicode_event(unit, true));
+                    }
+                }
+            }
+        }
+        dispatch_inputs(&events);
+    }
+
+    pub fn send_keyboard_key(
+        key_name: &str,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        meta: bool,
+        repeat: usize,
+    ) {
+        let count = repeat.clamp(1, 64);
+        let mapped: Option<(u16, bool)> = match key_name {
+            "Enter" | "Return" => Some((0x0D, false)),
+            "Backspace" => Some((0x08, false)),
+            "Tab" => Some((0x09, false)),
+            "Escape" | "Esc" => Some((0x1B, false)),
+            "Space" | " " => Some((0x20, false)),
+            "Delete" => Some((0x2E, true)),
+            "Insert" => Some((0x2D, true)),
+            "Home" => Some((0x24, true)),
+            "End" => Some((0x23, true)),
+            "PageUp" => Some((0x21, true)),
+            "PageDown" => Some((0x22, true)),
+            "ArrowUp" | "Up" => Some((0x26, true)),
+            "ArrowDown" | "Down" => Some((0x28, true)),
+            "ArrowLeft" | "Left" => Some((0x25, true)),
+            "ArrowRight" | "Right" => Some((0x27, true)),
+            other => token_to_vk(other).map(|v| (v as u16, false)),
+        };
+
+        let Some((vk, extended)) = mapped else {
+            return;
+        };
+
+        let mut mods: Vec<u16> = Vec::new();
+        if ctrl {
+            mods.push(0x11);
+        }
+        if alt {
+            mods.push(0x12);
+        }
+        if shift {
+            mods.push(0x10);
+        }
+        if meta {
+            mods.push(0x5B);
+        }
+
+        let mut events: Vec<InputEvent> = Vec::with_capacity(mods.len() * 2 + count * 2);
+        for &m in &mods {
+            events.push(make_vk_event(m, 0));
+        }
+        let ext_flag = if extended { KEYEVENTF_EXTENDEDKEY } else { 0 };
+        for _ in 0..count {
+            events.push(make_vk_event(vk, ext_flag));
+            events.push(make_vk_event(vk, ext_flag | KEYEVENTF_KEYUP));
+        }
+        for &m in mods.iter().rev() {
+            events.push(make_vk_event(m, KEYEVENTF_KEYUP));
+        }
+        dispatch_inputs(&events);
+    }
+
+    fn dpapi_protect_machine(plain: &[u8]) -> Option<Vec<u8>> {
+        if plain.is_empty() {
+            return None;
+        }
+        let mut input = plain.to_vec();
+        let in_blob = DataBlob {
+            cb_data: input.len() as u32,
+            pb_data: input.as_mut_ptr(),
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptProtectData(
+                &in_blob,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 || out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
+            return None;
+        }
+        let bytes = unsafe {
+            let slice = std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize);
+            let out = slice.to_vec();
+            LocalFree(out_blob.pb_data as *mut c_void);
+            out
+        };
+        Some(bytes)
+    }
+
+    fn dpapi_unprotect_machine(cipher: &[u8]) -> Option<String> {
+        if cipher.is_empty() {
+            return None;
+        }
+        let mut input = cipher.to_vec();
+        let in_blob = DataBlob {
+            cb_data: input.len() as u32,
+            pb_data: input.as_mut_ptr(),
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptUnprotectData(
+                &in_blob,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 || out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
+            return None;
+        }
+        let text = unsafe {
+            let slice = std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize);
+            let s = String::from_utf8_lossy(slice).to_string();
+            LocalFree(out_blob.pb_data as *mut c_void);
+            s
+        };
+        Some(text)
+    }
+
+    fn unlock_vault_path() -> PathBuf {
+        app_local_data_dir().join("unlock_vault.bin")
+    }
+
+    fn unlock_once_path() -> PathBuf {
+        app_local_data_dir().join("unlock_once.bin")
+    }
+
+    fn unlock_helper_script_path() -> PathBuf {
+        app_local_data_dir().join("unlock_helper.ps1")
+    }
+
+    fn is_unlock_helper_installed() -> bool {
+        Command::new("schtasks")
+            .args(["/Query", "/TN", "AD-Rusty-Unlock-Helper"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+
+    pub fn get_pc_unlock_status() -> Value {
+        json!({
+            "supported": true,
+            "helperInstalled": is_unlock_helper_installed(),
+            "passwordConfigured": unlock_vault_path().is_file()
+        })
+    }
+
+    pub fn save_pc_unlock_password(password: &str) -> bool {
+        let trimmed = password;
+        if trimmed.is_empty() || trimmed.len() > 256 {
+            return false;
+        }
+        let Some(cipher) = dpapi_protect_machine(trimmed.as_bytes()) else {
+            return false;
+        };
+        let path = unlock_vault_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&path, cipher).is_ok()
+    }
+
+    pub fn clear_pc_unlock_password() -> bool {
+        let _ = std::fs::remove_file(unlock_once_path());
+        let p = unlock_vault_path();
+        if p.exists() {
+            std::fs::remove_file(&p).is_ok()
+        } else {
+            true
+        }
+    }
+
+    fn write_unlock_helper_script() -> Result<PathBuf, String> {
+        let vault_str = unlock_vault_path().to_string_lossy().replace('\'', "''");
+        let once_str = unlock_once_path().to_string_lossy().replace('\'', "''");
+        let script = format!(
+            r#"
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Security
+$onceFile = '{once}'
+$vaultFile = '{vault}'
+$cipherBytes = $null
+if (Test-Path $onceFile) {{
+    $cipherBytes = [System.IO.File]::ReadAllBytes($onceFile)
+    Remove-Item -Force $onceFile -ErrorAction SilentlyContinue
+}} elseif (Test-Path $vaultFile) {{
+    $cipherBytes = [System.IO.File]::ReadAllBytes($vaultFile)
+}}
+if ($null -eq $cipherBytes -or $cipherBytes.Length -eq 0) {{ exit 0 }}
+$plainBytes = [System.Security.Cryptography.ProtectedData]::Unprotect($cipherBytes, $null, [System.Security.Cryptography.DataProtectionScope]::LocalMachine)
+$pw = [System.Text.Encoding]::UTF8.GetString($plainBytes)
+[Array]::Clear($plainBytes, 0, $plainBytes.Length)
+if ([string]::IsNullOrEmpty($pw)) {{ exit 0 }}
+
+$cs = @"
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class WinlogonUnlocker {{
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr OpenDesktop(string lpszDesktop, uint dwFlags, bool fInherit, uint dwDesiredAccess);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool SetThreadDesktop(IntPtr hDesktop);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool CloseDesktop(IntPtr hDesktop);
+
+    [DllImport("kernel32.dll")]
+    static extern uint SetThreadExecutionState(uint esFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct INPUT {{
+        public uint type;
+        public INPUTUNION U;
+    }}
+
+    [StructLayout(LayoutKind.Explicit)]
+    struct INPUTUNION {{
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+    }}
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MOUSEINPUT {{
+        public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo;
+    }}
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct KEYBDINPUT {{
+        public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo;
+    }}
+
+    const uint INPUT_KEYBOARD = 1;
+    const uint KEYEVENTF_KEYUP = 0x0002;
+    const uint KEYEVENTF_UNICODE = 0x0004;
+
+    static void SendVk(ushort vk) {{
+        var arr = new INPUT[2];
+        arr[0].type = INPUT_KEYBOARD;
+        arr[0].U.ki.wVk = vk;
+        arr[1].type = INPUT_KEYBOARD;
+        arr[1].U.ki.wVk = vk;
+        arr[1].U.ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(2, arr, Marshal.SizeOf(typeof(INPUT)));
+    }}
+
+    static void SendText(string text) {{
+        var list = new System.Collections.Generic.List<INPUT>();
+        foreach (char c in text) {{
+            var down = new INPUT {{ type = INPUT_KEYBOARD }};
+            down.U.ki.wScan = c;
+            down.U.ki.dwFlags = KEYEVENTF_UNICODE;
+            var up = new INPUT {{ type = INPUT_KEYBOARD }};
+            up.U.ki.wScan = c;
+            up.U.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+            list.Add(down);
+            list.Add(up);
+        }}
+        if (list.Count > 0) {{
+            SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+        }}
+    }}
+
+    public static void Unlock(string password) {{
+        // Wake monitor & keep active
+        SetThreadExecutionState(0x80000003);
+        IntPtr hDesk = OpenDesktop("Winlogon", 0, false, 0x01FF);
+        if (hDesk != IntPtr.Zero) {{
+            SetThreadDesktop(hDesk);
+        }}
+        try {{
+            // Dismiss lock curtain to reveal credential input box
+            SendVk(0x20);
+            Thread.Sleep(550);
+            // Clear any stray characters and enter password/PIN
+            SendText(password);
+            Thread.Sleep(120);
+            SendVk(0x0D);
+        }} finally {{
+            if (hDesk != IntPtr.Zero) {{
+                CloseDesktop(hDesk);
+            }}
+        }}
+    }}
+}}
+"@
+Add-Type -TypeDefinition $cs -ErrorAction SilentlyContinue
+[WinlogonUnlocker]::Unlock($pw)
+$pw = $null
+"#,
+            once = once_str,
+            vault = vault_str
+        );
+        let path = unlock_helper_script_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&path, script).map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+
+    pub fn setup_pc_unlock_helper() -> Value {
+        let Ok(script_path) = write_unlock_helper_script() else {
+            return json!({ "ok": false, "helperInstalled": false, "message": "Could not write unlock helper script" });
+        };
+        let sp = script_path.to_string_lossy().replace('\'', "''");
+        let setup_ps = format!(
+            "$ErrorActionPreference='SilentlyContinue'\n\
+             $helperPath = '{path}'\n\
+             $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (\"-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `\"$helperPath`\"\")\n\
+             $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest\n\
+             $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 1)\n\
+             Register-ScheduledTask -TaskName 'AD-Rusty-Unlock-Helper' -Action $action -Principal $principal -Settings $settings -Force | Out-Null\n",
+            path = sp
+        );
+        let reg_script = std::env::temp_dir().join("ad-rusty-register-unlock-helper.ps1");
+        if std::fs::write(&reg_script, setup_ps).is_ok() {
+            let reg_esc = reg_script.to_string_lossy().replace('\'', "''");
+            let elevate = format!(
+                "$p = Start-Process powershell.exe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File','{reg}' -Verb RunAs -PassThru -Wait; if ($p) {{ Write-Output 'DONE' }}",
+                reg = reg_esc
+            );
+            let _ = run_powershell_silent(&elevate);
+            let _ = std::fs::remove_file(&reg_script);
+        }
+        let installed = is_unlock_helper_installed();
+        json!({
+            "ok": installed,
+            "helperInstalled": installed,
+            "passwordConfigured": unlock_vault_path().is_file(),
+            "message": if installed { "Windows Lock Screen unlock helper active" } else { "Approve the admin prompt on PC to enable Lock Screen unlock" }
+        })
+    }
+
+    pub fn trigger_pc_unlock(one_time_password: Option<&str>) -> Value {
+        // Wake monitor gently
+        unsafe {
+            mouse_event(MOUSEEVENTF_MOVE, 1, 0, 0, 0);
+            mouse_event(MOUSEEVENTF_MOVE, 0xFFFF_FFFF, 0, 0, 0);
+        }
+
+        if let Some(pw) = one_time_password {
+            if !pw.is_empty() && pw.len() <= 256 {
+                if let Some(cipher) = dpapi_protect_machine(pw.as_bytes()) {
+                    let _ = std::fs::write(unlock_once_path(), cipher);
+                }
+            }
+        }
+
+        if is_unlock_helper_installed() {
+            let _ = write_unlock_helper_script();
+            let ok = Command::new("schtasks")
+                .args(["/Run", "/TN", "AD-Rusty-Unlock-Helper"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            return json!({
+                "ok": ok,
+                "helperInstalled": true,
+                "message": if ok { "Windows Lock Screen unlock triggered" } else { "Failed to start unlock helper" }
+            });
+        }
+
+        // Fallback if helper not yet registered: if user is on default desktop / overlay, still wake + type cleanly
+        let fallback_pw = one_time_password
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                std::fs::read(unlock_vault_path())
+                    .ok()
+                    .and_then(|bytes| dpapi_unprotect_machine(&bytes))
+            });
+        if let Some(pw) = fallback_pw {
+            send_unicode_text(&pw);
+            send_keyboard_key("Enter", false, false, false, false, 1);
+            let _ = std::fs::remove_file(unlock_once_path());
+            return json!({
+                "ok": true,
+                "helperInstalled": false,
+                "message": "Unlock sent (enable Windows Helper in Settings for locked Winlogon screen)"
+            });
+        }
+
+        json!({
+            "ok": false,
+            "helperInstalled": false,
+            "message": "Enter your PC password or enable the Windows Unlock Helper first"
+        })
     }
 
     pub fn read_clipboard_text() -> Option<String> {
@@ -2394,6 +2952,31 @@ mod win {
     pub fn send_media_key(_action: &str) {}
     pub fn send_hotkey(_shortcut: &str) {}
     pub fn lock_workstation() {}
+    pub fn send_unicode_text(_text: &str) {}
+    pub fn send_keyboard_key(
+        _key_name: &str,
+        _ctrl: bool,
+        _alt: bool,
+        _shift: bool,
+        _meta: bool,
+        _repeat: usize,
+    ) {
+    }
+    pub fn get_pc_unlock_status() -> Value {
+        json!({ "supported": false, "helperInstalled": false, "passwordConfigured": false })
+    }
+    pub fn save_pc_unlock_password(_password: &str) -> bool {
+        false
+    }
+    pub fn clear_pc_unlock_password() -> bool {
+        false
+    }
+    pub fn setup_pc_unlock_helper() -> Value {
+        json!({ "ok": false, "helperInstalled": false, "message": "Windows PC Unlock runs on Windows" })
+    }
+    pub fn trigger_pc_unlock(_one_time_password: Option<&str>) -> Value {
+        json!({ "ok": false, "helperInstalled": false, "message": "Windows PC Unlock runs on Windows" })
+    }
     pub fn read_clipboard_text() -> Option<String> {
         None
     }
@@ -2487,16 +3070,73 @@ mod win {
 }
 
 pub use win::{
-    apply_device_network_control, download_and_apply_web_ota, download_and_install_update,
-    focus_app_window, get_audio_and_brightness_snapshot, get_bluetooth_enabled,
-    get_system_metrics, https_get_string, install_npcap_engine, is_npcap_present, kill_process,
-    launch_app, launch_scrcpy, list_running_processes, load_saved_network_controls,
-    lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
-    open_external_url, read_clipboard_text, scan_installed_apps, scan_wifi_network, send_hotkey,
-    send_media_key, set_app_channel_volume, set_bluetooth_enabled, set_brightness,
-    set_default_audio_device, set_master_volume, set_mic_mute, try_acquire_single_instance,
+    apply_device_network_control, clear_pc_unlock_password, download_and_apply_web_ota,
+    download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
+    get_bluetooth_enabled, get_pc_unlock_status, get_system_metrics, https_get_string,
+    install_npcap_engine, is_npcap_present, kill_process, launch_app, launch_scrcpy,
+    list_running_processes, load_saved_network_controls, lock_workstation, mouse_click,
+    mouse_scroll, move_mouse_absolute, move_mouse_relative, open_external_url, read_clipboard_text,
+    save_pc_unlock_password, scan_installed_apps, scan_wifi_network, send_hotkey,
+    send_keyboard_key, send_media_key, send_unicode_text, set_app_channel_volume,
+    set_bluetooth_enabled, set_brightness, set_default_audio_device, set_master_volume,
+    set_mic_mute, setup_pc_unlock_helper, trigger_pc_unlock, try_acquire_single_instance,
     web_ota_dir, write_clipboard_text,
 };
+
+pub fn handle_keyboard_payload(payload: &Value) {
+    let dir = payload.get("direction").and_then(|v| v.as_str()).unwrap_or("to-pc");
+    if dir != "to-pc" {
+        return;
+    }
+    let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("text");
+    let text = payload.get("text").and_then(|v| v.as_str()).unwrap_or("");
+    let key = payload.get("key").and_then(|v| v.as_str()).unwrap_or("");
+    let delete_count = payload
+        .get("deleteCount")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0)
+        .min(64) as usize;
+
+    let mods = payload.get("modifiers");
+    let ctrl = mods.and_then(|m| m.get("ctrl")).and_then(|v| v.as_bool()).unwrap_or(false);
+    let alt = mods.and_then(|m| m.get("alt")).and_then(|v| v.as_bool()).unwrap_or(false);
+    let shift = mods.and_then(|m| m.get("shift")).and_then(|v| v.as_bool()).unwrap_or(false);
+    let meta = mods.and_then(|m| m.get("meta")).and_then(|v| v.as_bool()).unwrap_or(false);
+
+    match action {
+        "backspace" => {
+            send_keyboard_key("Backspace", ctrl, alt, shift, meta, delete_count.max(1));
+        }
+        "text" => {
+            if delete_count > 0 {
+                send_keyboard_key("Backspace", false, false, false, false, delete_count);
+            }
+            if !text.is_empty() {
+                if (ctrl || alt || meta) && text.chars().count() == 1 {
+                    send_keyboard_key(text, ctrl, alt, shift, meta, 1);
+                } else {
+                    send_unicode_text(text);
+                }
+            }
+        }
+        "combo" => match key.to_ascii_lowercase().as_str() {
+            "select_all" => send_keyboard_key("A", true, false, false, false, 1),
+            "copy" => send_keyboard_key("C", true, false, false, false, 1),
+            "paste" => send_keyboard_key("V", true, false, false, false, 1),
+            "cut" => send_keyboard_key("X", true, false, false, false, 1),
+            "undo" => send_keyboard_key("Z", true, false, false, false, 1),
+            "redo" => send_keyboard_key("Y", true, false, false, false, 1),
+            _ if !key.is_empty() => send_keyboard_key(key, ctrl, alt, shift, meta, 1),
+            _ => {}
+        },
+        "key" => {
+            if !key.is_empty() {
+                send_keyboard_key(key, ctrl, alt, shift, meta, 1);
+            }
+        }
+        _ => {}
+    }
+}
 
 pub fn handle_touchpad_payload(payload: &Value) {
     let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("");

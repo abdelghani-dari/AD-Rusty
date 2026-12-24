@@ -16,11 +16,10 @@ interface ActionSheetProps {
 }
 
 /**
- * Smooth native-style animated bottom sheet:
- * - Full-surface swipe-down to close from ANYWHERE inside the sheet (content rows, empty space, or handle)
- *   using non-passive touch listeners so Android/iOS WebView never hijacks downward drag at scrollTop === 0
- * - Mouse drag also supported cleanly from both handle and content
- * - Zero scrollbar flicker or viewport width shrink during open/close/drag
+ * Ultra-fast, zero-lag GPU-composited bottom sheet:
+ * - Zero backdrop-filter blur recomposition and zero React setState during swipe-down
+ * - Drives sheet transform + backdrop opacity directly on DOM refs at 60/120fps
+ * - Snappy 180ms native spring curve on open, release, and dismiss
  * - Registers on global hardware-Back LIFO stack so phone Back closes it first
  */
 export const ActionSheet: React.FC<ActionSheetProps> = ({
@@ -33,9 +32,8 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 }) => {
   const [rendered, setRendered] = useState(open);
   const [visible, setVisible] = useState(false);
-  const [dragY, setDragY] = useState(0);
-  const [dragging, setDragging] = useState(false);
 
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<HTMLDivElement | null>(null);
@@ -47,7 +45,6 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
   const startTimeRef = useRef<number>(0);
   const trackingRef = useRef<boolean>(false);
   const engagedRef = useRef<boolean>(false);
-  const fromHandleRef = useRef<boolean>(false);
   const didDragRef = useRef<boolean>(false);
   const dragYRef = useRef<number>(0);
 
@@ -57,7 +54,6 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
   useEffect(() => {
     if (open) {
       setRendered(true);
-      setDragY(0);
       dragYRef.current = 0;
       const raf = window.requestAnimationFrame(() => {
         setVisible(true);
@@ -67,9 +63,8 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
       setVisible(false);
       const timer = window.setTimeout(() => {
         setRendered(false);
-        setDragY(0);
         dragYRef.current = 0;
-      }, 240);
+      }, 190);
       return () => window.clearTimeout(timer);
     }
   }, [open, rendered]);
@@ -89,15 +84,34 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  // Unified native non-passive touch + mouse full-surface swipe-down listener
+  // Unified native non-passive touch + mouse full-surface swipe-down listener (100% DOM-driven, 0 re-renders)
   useEffect(() => {
     if (!rendered) return;
     const sheetEl = sheetRef.current;
+    const backdropEl = backdropRef.current;
     if (!sheetEl) return;
 
     const shouldIgnoreTarget = (target: EventTarget | null) => {
       const el = target as HTMLElement | null;
       return Boolean(el && el.closest('input, textarea, select, [data-no-sheet-drag="true"]'));
+    };
+
+    const setDirectDragVisual = (y: number) => {
+      sheetEl.style.transition = 'none';
+      sheetEl.style.transform = `translate3d(0, ${y}px, 0)`;
+      if (backdropEl) {
+        const h = Math.max(220, sheetEl.offsetHeight || 320);
+        const progress = Math.max(0.05, 1 - Math.max(0, y) / h);
+        backdropEl.style.transition = 'none';
+        backdropEl.style.opacity = progress.toFixed(3);
+      }
+    };
+
+    const restoreTransitions = () => {
+      sheetEl.style.transition = 'transform 185ms cubic-bezier(0.22, 1, 0.36, 1)';
+      if (backdropEl) {
+        backdropEl.style.transition = 'opacity 175ms ease-out';
+      }
     };
 
     const startGesture = (clientX: number, clientY: number, target: EventTarget | null) => {
@@ -109,11 +123,10 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
       startYRef.current = clientY;
       startTimeRef.current = performance.now();
       trackingRef.current = true;
-      fromHandleRef.current = onHandle;
       didDragRef.current = false;
       engagedRef.current = onHandle;
       if (onHandle) {
-        setDragging(true);
+        setDirectDragVisual(0);
       }
     };
 
@@ -124,12 +137,10 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 
       if (!engagedRef.current) {
         const scrollTop = contentRef.current?.scrollTop ?? 0;
-        // If user is scrolled down inside the sheet body, let native vertical scroll happen
         if (scrollTop > 1) {
           trackingRef.current = false;
           return;
         }
-        // Horizontal gesture (e.g. swipe row) or upward scroll — do not hijack
         if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
           trackingRef.current = false;
           return;
@@ -138,13 +149,11 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
           trackingRef.current = false;
           return;
         }
-        // Engage full-surface drag-to-close cleanly after 6px downward movement
-        if (dy > 6 && dy >= Math.abs(dx) * 1.15) {
+        if (dy > 5 && dy >= Math.abs(dx) * 1.1) {
           engagedRef.current = true;
           didDragRef.current = true;
           startYRef.current = clientY;
           startTimeRef.current = performance.now();
-          setDragging(true);
           preventDefault?.();
         }
         return;
@@ -152,9 +161,9 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 
       preventDefault?.();
       didDragRef.current = true;
-      const nextY = dy < 0 ? Math.max(-16, dy * 0.14) : dy;
+      const nextY = dy < 0 ? Math.max(-14, dy * 0.12) : dy;
       dragYRef.current = nextY;
-      setDragY(nextY);
+      setDirectDragVisual(nextY);
     };
 
     const endGesture = () => {
@@ -162,24 +171,26 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
       const wasEngaged = engagedRef.current;
       trackingRef.current = false;
       engagedRef.current = false;
-      fromHandleRef.current = false;
 
       if (!wasEngaged) return;
-      setDragging(false);
 
       const currentY = dragYRef.current;
-      const sheetHeight = sheetRef.current?.offsetHeight || 320;
+      const sheetHeight = sheetEl.offsetHeight || 320;
       const elapsed = Math.max(1, performance.now() - startTimeRef.current);
-      const velocity = currentY / elapsed; // px per ms
+      const velocity = currentY / elapsed;
 
-      if (currentY > Math.min(sheetHeight * 0.42, 160) || (velocity > 0.55 && currentY > 36)) {
-        setVisible(false);
+      restoreTransitions();
+
+      if (currentY > Math.min(sheetHeight * 0.34, 130) || (velocity > 0.42 && currentY > 28)) {
+        sheetEl.style.transform = 'translate3d(0, 100%, 0)';
+        if (backdropEl) backdropEl.style.opacity = '0';
         window.setTimeout(() => {
           onCloseRef.current();
-        }, 185);
+        }, 160);
       } else {
         dragYRef.current = 0;
-        setDragY(0);
+        sheetEl.style.transform = 'translate3d(0, 0px, 0)';
+        if (backdropEl) backdropEl.style.opacity = '1';
       }
     };
 
@@ -199,7 +210,6 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 
     const onTouchEnd = () => endGesture();
 
-    // Desktop mouse drag support from anywhere inside the sheet
     const onMouseDown = (e: MouseEvent) => {
       if (e.button !== 0) return;
       startGesture(e.clientX, e.clientY, e.target);
@@ -233,25 +243,25 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 
   if (!rendered || typeof document === 'undefined') return null;
 
-  const backdropProgress = visible
-    ? Math.max(0.06, 1 - Math.max(0, dragY) / Math.max(240, sheetRef.current?.offsetHeight || 360))
-    : 0;
-
   return createPortal(
     <div
       className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
-      style={{
-        backgroundColor: `rgba(0, 0, 0, ${(0.56 * backdropProgress).toFixed(3)})`,
-        backdropFilter: visible ? 'blur(5px)' : 'blur(0px)',
-        transition: dragging
-          ? 'none'
-          : 'background-color 240ms cubic-bezier(0.22, 1, 0.36, 1), backdrop-filter 220ms ease',
-      }}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={title || 'Options'}
     >
+      {/* Pure GPU-composited dark scrim — zero backdrop-filter blur lag */}
+      <div
+        ref={backdropRef}
+        aria-hidden="true"
+        className="absolute inset-0 bg-black/58 will-change-[opacity]"
+        style={{
+          opacity: visible ? 1 : 0,
+          transition: 'opacity 175ms ease-out',
+        }}
+      />
+
       <div
         ref={sheetRef}
         data-snow-modal="sheet"
@@ -264,13 +274,10 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
           }
         }}
         style={{
-          transform: visible ? `translate3d(0, ${dragY}px, 0)` : 'translate3d(0, 100%, 0)',
-          opacity: visible ? 1 : 0.72,
-          transition: dragging
-            ? 'none'
-            : 'transform 290ms cubic-bezier(0.18, 0.96, 0.28, 1.02), opacity 200ms ease',
+          transform: visible ? 'translate3d(0, 0px, 0)' : 'translate3d(0, 100%, 0)',
+          transition: 'transform 185ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
-        className="w-full sm:max-w-[430px] rounded-t-[26px] sm:rounded-[22px] app-sheet overflow-hidden will-change-transform select-none"
+        className="relative z-10 w-full sm:max-w-[430px] rounded-t-[26px] sm:rounded-[22px] app-sheet overflow-hidden will-change-transform select-none"
       >
         {/* Swipe-down Drag Pill Handle */}
         <div
@@ -334,7 +341,7 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
   href,
   download,
 }) => {
-  const baseClasses = `relative overflow-hidden w-full min-h-[54px] px-3.5 py-2.5 rounded-[15px] flex items-center justify-between gap-3.5 text-left transition-all active:scale-[0.985] ${
+  const baseClasses = `relative overflow-hidden w-full min-h-[54px] px-3.5 py-2.5 rounded-[15px] flex items-center justify-between gap-3.5 text-left transition-transform duration-100 active:scale-[0.985] ${
     solidDanger
       ? 'bg-[#DC2626] hover:bg-[#EF4444] text-white'
       : active

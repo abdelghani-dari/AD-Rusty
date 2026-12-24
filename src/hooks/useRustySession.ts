@@ -19,7 +19,11 @@ import {
   getStableDeviceUid,
   saveCustomDeviceName,
 } from '../lib/deviceInfo';
-import { getAndroidNativeBridge, sanitizeServerOrigin } from '../lib/nativePermissions';
+import {
+  commitRemoteKeyboardToAndroid,
+  getAndroidNativeBridge,
+  sanitizeServerOrigin,
+} from '../lib/nativePermissions';
 import type {
   ActivityToast,
   AudioChannel,
@@ -33,6 +37,7 @@ import type {
   GalleryPhoto,
   HandoffItem,
   HandoffKind,
+  KeyboardEventPayload,
   MacroItem,
   MediaKind,
   MediaTransferProgress,
@@ -251,9 +256,19 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   }>({ disconnectOnExit: false, mutualDisconnect: false });
 
   const touchpadListenersRef = useRef<Set<(ev: TouchpadEventPayload) => void>>(new Set());
+  const keyboardListenersRef = useRef<Set<(ev: KeyboardEventPayload) => void>>(new Set());
   const mirrorListenersRef = useRef<Set<(ev: MirrorControlPayload) => void>>(new Set());
   const webrtcListenersRef = useRef<Set<(ev: WebRtcSignalPayload) => void>>(new Set());
   const filesListenersRef = useRef<Set<(ev: RemoteFilesSignal) => void>>(new Set());
+  const stateRef = useRef<RoomStateSnapshot | null>(null);
+  stateRef.current = state;
+  const lastNonZeroVolRef = useRef<number>(50);
+  const audioOptimisticLockRef = useRef<{
+    masterMutedUntil: number;
+    masterMutedVal?: boolean;
+    micMutedUntil: number;
+    micMutedVal?: boolean;
+  }>({ masterMutedUntil: 0, micMutedUntil: 0 });
 
   const pushToast = useCallback((title: string, detail?: string, tone: ActivityToast['tone'] = 'neutral') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1116,7 +1131,24 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
               }
 
               case 'audio:updated': {
-                setState((prev) => (prev ? { ...prev, audio: msg.audio } : prev));
+                const incoming = msg.audio;
+                const nowMs = Date.now();
+                const lock = audioOptimisticLockRef.current;
+                if (incoming && typeof incoming.masterVolume === 'number' && incoming.masterVolume > 0 && !incoming.masterMuted) {
+                  lastNonZeroVolRef.current = incoming.masterVolume;
+                }
+                const mergedAudio = {
+                  ...incoming,
+                  masterMuted:
+                    nowMs < lock.masterMutedUntil && typeof lock.masterMutedVal === 'boolean'
+                      ? lock.masterMutedVal
+                      : incoming.masterMuted,
+                  micMuted:
+                    nowMs < lock.micMutedUntil && typeof lock.micMutedVal === 'boolean'
+                      ? lock.micMutedVal
+                      : incoming.micMuted,
+                };
+                setState((prev) => (prev ? { ...prev, audio: mergedAudio } : prev));
                 if (msg.bluetoothChange && msg.bluetoothChange.host === 'phone' && role === 'mobile') {
                   getAndroidNativeBridge()?.setBluetoothEnabled?.(Boolean(msg.bluetoothChange.enabled));
                 }
@@ -1241,6 +1273,17 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
               case 'touchpad:event': {
                 const payload = msg.payload as TouchpadEventPayload;
                 touchpadListenersRef.current.forEach((fn) => fn(payload));
+                break;
+              }
+
+              case 'keyboard:event': {
+                const payload = msg.payload as KeyboardEventPayload;
+                if (payload) {
+                  if (role === 'mobile' && payload.direction === 'to-phone') {
+                    commitRemoteKeyboardToAndroid(payload);
+                  }
+                  keyboardListenersRef.current.forEach((fn) => fn(payload));
+                }
                 break;
               }
 
@@ -1889,18 +1932,41 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
   const updateMasterAudio = useCallback(
     (patch: { volume?: number; muted?: boolean }) => {
+      const cur = stateRef.current?.audio;
+      const curVol = cur?.masterVolume ?? 50;
+      if (curVol > 0) lastNonZeroVolRef.current = curVol;
+
+      const resolvedPatch: { volume?: number; muted?: boolean } = { ...patch };
+      if (typeof patch.volume === 'number') {
+        const clamped = Math.max(0, Math.min(100, Math.round(patch.volume)));
+        resolvedPatch.volume = clamped;
+        if (clamped > 0) {
+          lastNonZeroVolRef.current = clamped;
+          if (patch.muted === undefined) resolvedPatch.muted = false;
+        } else if (patch.muted === undefined) {
+          resolvedPatch.muted = true;
+        }
+      } else if (patch.muted === false && curVol <= 0) {
+        resolvedPatch.volume = Math.max(10, lastNonZeroVolRef.current || 50);
+      }
+
+      if (typeof resolvedPatch.muted === 'boolean') {
+        audioOptimisticLockRef.current.masterMutedUntil = Date.now() + 750;
+        audioOptimisticLockRef.current.masterMutedVal = resolvedPatch.muted;
+      }
+
       setState((prev) => {
         if (!prev) return prev;
         return {
           ...prev,
           audio: {
             ...prev.audio,
-            masterVolume: patch.volume ?? prev.audio.masterVolume,
-            masterMuted: patch.muted ?? prev.audio.masterMuted,
+            masterVolume: resolvedPatch.volume ?? prev.audio.masterVolume,
+            masterMuted: resolvedPatch.muted ?? prev.audio.masterMuted,
           },
         };
       });
-      sendRaw({ type: 'audio:master_update', ...patch });
+      sendRaw({ type: 'audio:master_update', ...resolvedPatch });
     },
     [sendRaw]
   );
@@ -1990,6 +2056,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [sendRaw]
   );
 
+  const sendKeyboardEvent = useCallback(
+    (payload: KeyboardEventPayload) => {
+      sendRaw({ type: 'keyboard:event', payload });
+    },
+    [sendRaw]
+  );
+
   const sendMirrorControl = useCallback(
     (payload: MirrorControlPayload) => {
       sendRaw({ type: 'mirror:control', payload });
@@ -2045,22 +2118,31 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   }, [sendRaw]);
 
   const approveUnlock = useCallback(
-    (method: 'Biometric' | 'PIN' | 'Manual' = 'Biometric') => {
-      sendRaw({ type: 'proximity:approve_unlock', method });
+    (
+      method: 'Biometric' | 'PIN' | 'Manual' = 'Biometric',
+      password?: string,
+      skipHostTrigger?: boolean
+    ) => {
+      sendRaw({
+        type: 'proximity:approve_unlock',
+        method,
+        ...(password ? { password } : {}),
+        ...(skipHostTrigger ? { skipHostTrigger: true } : {}),
+      });
     },
     [sendRaw]
   );
 
   const togglePcMicMute = useCallback(
     (muted?: boolean) => {
-      let nextVal = muted;
-      setState((prev) => {
-        if (!prev) return prev;
-        const resolved = typeof muted === 'boolean' ? muted : !prev.audio.micMuted;
-        nextVal = resolved;
-        return { ...prev, audio: { ...prev.audio, micMuted: resolved } };
-      });
-      sendRaw({ type: 'audio:mic_mute', muted: nextVal });
+      const currentMicMuted = Boolean(stateRef.current?.audio?.micMuted);
+      const resolved = typeof muted === 'boolean' ? muted : !currentMicMuted;
+      audioOptimisticLockRef.current.micMutedUntil = Date.now() + 750;
+      audioOptimisticLockRef.current.micMutedVal = resolved;
+      setState((prev) =>
+        prev ? { ...prev, audio: { ...prev.audio, micMuted: resolved } } : prev
+      );
+      sendRaw({ type: 'audio:mic_mute', muted: resolved });
     },
     [sendRaw]
   );
@@ -2366,6 +2448,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     };
   }, []);
 
+  const subscribeKeyboard = useCallback((fn: (ev: KeyboardEventPayload) => void) => {
+    keyboardListenersRef.current.add(fn);
+    return () => {
+      keyboardListenersRef.current.delete(fn);
+    };
+  }, []);
+
   const subscribeMirrorControl = useCallback((fn: (ev: MirrorControlPayload) => void) => {
     mirrorListenersRef.current.add(fn);
     return () => {
@@ -2459,6 +2548,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     addMacro,
     deleteMacro,
     sendTouchpadEvent,
+    sendKeyboardEvent,
     sendMirrorControl,
     triggerNativeScrcpy,
     sendWebRtcSignal,
@@ -2472,6 +2562,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     requestUnlock,
     approveUnlock,
     subscribeTouchpad,
+    subscribeKeyboard,
     subscribeMirrorControl,
     subscribeWebRtc,
     subscribeFilesSignal,

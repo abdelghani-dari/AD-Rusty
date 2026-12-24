@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FileText,
   Globe,
+  Info,
   Laptop,
   Link2,
   MapPin,
@@ -25,6 +26,8 @@ import {
 } from '../lib/smartDetectors';
 import { getAndroidNativeBridge } from '../lib/nativePermissions';
 import { RustButton } from '../components/RustButton';
+import { ActionSheet } from '../components/ActionSheet';
+import { ViewportModal } from '../components/ViewportModal';
 
 interface HandoffViewProps {
   session: RustySessionApi;
@@ -44,9 +47,9 @@ function readAutoOpenPref(): boolean {
 
 function formatAgo(ts: number): string {
   const diff = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diff < 60) return 'Just now';
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  if (diff < 60) return 'Now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
   return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
@@ -71,7 +74,7 @@ function kindLabel(kind: HandoffKind): string {
     case 'youtube':
       return 'YouTube';
     case 'maps':
-      return 'Google Maps';
+      return 'Maps';
     case 'pdf':
       return 'PDF';
     case 'file':
@@ -93,6 +96,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
   const [timestampInput, setTimestampInput] = useState('');
   const [autoOpen, setAutoOpen] = useState<boolean>(() => readAutoOpenPref());
   const [clipNotice, setClipNotice] = useState<string | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
 
   const handoffs = session.state?.handoffs || [];
 
@@ -120,8 +124,8 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
     e.preventDefault();
     const parsed = parseHandoffInput(rawUrl, customTitle, timestampInput);
     if (!parsed) {
-      setClipNotice('Paste a valid link, YouTube URL, Maps link, or PDF URL.');
-      window.setTimeout(() => setClipNotice(null), 2600);
+      setClipNotice('Paste a valid URL.');
+      window.setTimeout(() => setClipNotice(null), 2400);
       return;
     }
     session.sendHandoff({
@@ -145,8 +149,8 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
         : (await navigator.clipboard?.readText?.()) || session.state?.clipboard.text || '';
       const parsed = parseHandoffInput(text);
       if (!parsed) {
-        setClipNotice('No link found in clipboard right now.');
-        window.setTimeout(() => setClipNotice(null), 2600);
+        setClipNotice('No link in clipboard.');
+        window.setTimeout(() => setClipNotice(null), 2400);
         return;
       }
       session.sendHandoff({
@@ -169,8 +173,8 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
           autoOpen,
         });
       } else {
-        setClipNotice('Paste a link below to continue on your other device.');
-        window.setTimeout(() => setClipNotice(null), 2600);
+        setClipNotice('No link in clipboard.');
+        window.setTimeout(() => setClipNotice(null), 2400);
       }
     }
   };
@@ -193,58 +197,79 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
     anchor.click();
   };
 
+  const infoContent = (
+    <div className="space-y-3 text-xs text-[var(--text-secondary)] leading-relaxed">
+      <div className="rounded-xl bg-[var(--bg-subtle)] p-3.5 space-y-1.5">
+        <p className="font-semibold text-[var(--text-primary)]">Instant Link Continuation</p>
+        <p>
+          Send articles, YouTube videos (with exact timestamps), Google Maps locations, or PDFs directly to your {targetLabel.toLowerCase()}.
+        </p>
+      </div>
+      <div className="rounded-xl bg-[var(--bg-subtle)] p-3.5 space-y-1.5">
+        <p className="font-semibold text-[var(--text-primary)]">Android Share Sheet</p>
+        <p>
+          Tap <span className="font-semibold text-[var(--text-primary)]">Share → AD Rusty</span> in YouTube, Chrome, or Maps on Android to open it right in your PC browser.
+        </p>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="max-w-4xl mx-auto space-y-5 pb-6">
-      {/* Primary Instant Handoff Composer */}
-      <section className="surface-card rounded-[22px] p-5 space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="space-y-1">
-            <h2 className="font-display text-[16px] font-semibold tracking-tight">
-              Continue on {targetLabel}
-            </h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              Send any webpage, YouTube timestamp, Google Maps place, or PDF to open immediately on your {targetLabel.toLowerCase()}.
-            </p>
+    <div className="max-w-4xl mx-auto space-y-4 pb-6">
+      {/* Minimalist Handoff Composer */}
+      <section className="surface-card rounded-[22px] p-4 sm:p-5 space-y-3.5">
+        <div className="flex items-center justify-between gap-2.5">
+          <h2 className="font-display text-[15px] font-semibold tracking-tight">
+            Continue on {targetLabel}
+          </h2>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleContinueFromClipboard()}
+              data-snow-frost="btn"
+              className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
+            >
+              <ClipboardPaste className="w-3.5 h-3.5 text-[#FF9442]" />
+              Clipboard
+            </button>
+            <button
+              type="button"
+              onClick={() => setInfoOpen(true)}
+              aria-label="Handoff info"
+              data-snow-frost="btn"
+              className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-all cursor-pointer"
+            >
+              <Info className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleContinueFromClipboard()}
-            data-snow-frost="btn"
-            className="h-9 px-3.5 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
-          >
-            <ClipboardPaste className="w-3.5 h-3.5 text-[#FF9442]" />
-            From Clipboard
-          </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
-          <div className="space-y-2.5">
-            <div className="relative">
-              <input
-                type="text"
-                value={rawUrl}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setRawUrl(val);
-                  const detected = parseHandoffInput(val);
-                  if (detected?.timestampSec && !timestampInput) {
-                    setTimestampInput(formatSecondsClock(detected.timestampSec));
-                  }
-                }}
-                placeholder="Paste URL, YouTube link, Google Maps, or PDF..."
-                className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[#EA580C]/60 transition-colors"
-              />
-            </div>
+          <div className="space-y-2">
+            <input
+              type="text"
+              value={rawUrl}
+              onChange={(e) => {
+                const val = e.target.value;
+                setRawUrl(val);
+                const detected = parseHandoffInput(val);
+                if (detected?.timestampSec && !timestampInput) {
+                  setTimestampInput(formatSecondsClock(detected.timestampSec));
+                }
+              }}
+              placeholder="Paste link..."
+              className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[#EA580C]/60 transition-colors"
+            />
 
             {showTimestampField && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="relative">
                   <Clock className="w-3.5 h-3.5 text-[#FF9442] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={timestampInput}
                     onChange={(e) => setTimestampInput(e.target.value)}
-                    placeholder="Timestamp (e.g. 14:32)"
+                    placeholder="Timestamp (14:32)"
                     className="w-full h-10 pl-9 pr-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[#EA580C]/60 transition-colors"
                   />
                 </div>
@@ -252,7 +277,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
                   type="text"
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
-                  placeholder="Optional title (e.g. System Design Talk)"
+                  placeholder="Title (optional)"
                   className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[#EA580C]/60 transition-colors"
                 />
               </div>
@@ -270,22 +295,17 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
                   <p className="text-[11px] text-[var(--text-muted)] truncate">
                     {kindLabel(parsedPreview.kind)}
                     {parsedPreview.timestampSec
-                      ? ` · Jump to ${formatSecondsClock(parsedPreview.timestampSec)}`
+                      ? ` · ${formatSecondsClock(parsedPreview.timestampSec)}`
                       : ''}
                   </p>
                 </div>
               </div>
-              <span className="text-[11px] font-medium text-[var(--text-muted)] shrink-0">
-                Ready
-              </span>
             </div>
           )}
 
-          {clipNotice && (
-            <p className="text-xs text-[#FF9442] px-1">{clipNotice}</p>
-          )}
+          {clipNotice && <p className="text-xs text-[#FF9442] px-1">{clipNotice}</p>}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
             <button
               type="button"
               role="switch"
@@ -305,7 +325,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
                 />
               </span>
               <span className="text-xs text-[var(--text-secondary)]">
-                Auto-open instantly on {targetLabel}
+                Auto-open
               </span>
             </button>
 
@@ -316,27 +336,17 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
               disabled={!parsedPreview}
             >
               <Zap className="w-4 h-4" />
-              Continue on {targetLabel}
+              Send to {targetLabel}
             </RustButton>
           </div>
         </form>
       </section>
 
-      {/* Android Share Sheet Hint (compact, helpful) */}
-      {isMobile && (
-        <div className="rounded-2xl bg-[var(--bg-subtle)] px-4 py-3 flex items-center gap-3 text-xs text-[var(--text-secondary)]">
-          <Send className="w-4 h-4 text-[#FF9442] shrink-0" />
-          <p className="leading-snug">
-            Tip: Tap <span className="font-semibold text-[var(--text-primary)]">Share → AD Rusty</span> from YouTube, Chrome, or Maps on your phone to open it instantly on your PC.
-          </p>
-        </div>
-      )}
-
       {/* Recent Handoffs History */}
-      <section className="space-y-3">
+      <section className="space-y-2.5">
         <div className="flex items-center justify-between px-1">
           <div className="flex items-center gap-2">
-            <h3 className="font-display text-[15px] font-semibold">Recent Handoffs</h3>
+            <h3 className="font-display text-[15px] font-semibold">Recent</h3>
             <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
               {handoffs.length}
             </span>
@@ -347,18 +357,15 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
               onClick={() => session.clearHandoffs()}
               className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
-              Clear all
+              Clear
             </button>
           )}
         </div>
 
         {handoffs.length === 0 ? (
-          <div className="surface-card rounded-2xl p-8 text-center space-y-2">
-            <Zap className="w-6 h-6 mx-auto text-[var(--text-muted)]" />
-            <p className="text-xs font-semibold">No active handoffs yet</p>
-            <p className="text-[11px] text-[var(--text-muted)] max-w-sm mx-auto">
-              Paste a link above or tap From Clipboard to jump seamlessly between your Windows PC and Android phone.
-            </p>
+          <div className="surface-card rounded-2xl py-8 px-4 text-center space-y-1.5">
+            <Zap className="w-5 h-5 mx-auto text-[var(--text-muted)]" />
+            <p className="text-xs font-medium text-[var(--text-muted)]">No handoffs yet</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -375,7 +382,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
               return (
                 <div
                   key={item.id}
-                  className="surface-card rounded-[16px] px-4 py-3.5 flex items-center justify-between gap-3"
+                  className="surface-card rounded-[16px] px-4 py-3 flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] text-[#FF9442] flex items-center justify-center shrink-0">
@@ -450,6 +457,21 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
           </div>
         )}
       </section>
+
+      {isMobile ? (
+        <ActionSheet open={infoOpen} onClose={() => setInfoOpen(false)} title="Handoff">
+          {infoContent}
+        </ActionSheet>
+      ) : (
+        <ViewportModal
+          open={infoOpen}
+          onClose={() => setInfoOpen(false)}
+          title="Handoff"
+          maxWidthClass="max-w-sm"
+        >
+          {infoContent}
+        </ViewportModal>
+      )}
     </div>
   );
 };

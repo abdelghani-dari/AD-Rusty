@@ -386,7 +386,6 @@ function syncAppRunningFlags(room: ActiveRoom) {
 function createInitialMacros(): MacroItem[] {
   return [
     { id: 'mac-shot', label: 'Screenshot', shortcut: 'Win + Shift + S', category: 'System', actionType: 'hotkey' },
-    { id: 'mac-mute', label: 'Mute Mic', shortcut: 'Ctrl + Shift + M', category: 'Media', actionType: 'hotkey' },
     { id: 'mac-switch', label: 'Switch App', shortcut: 'Alt + Tab', category: 'Window', actionType: 'hotkey' },
     { id: 'mac-desk', label: 'Show Desktop', shortcut: 'Win + D', category: 'Window', actionType: 'hotkey' },
     { id: 'mac-rec', label: 'Toggle Record', shortcut: 'Ctrl + Alt + R', category: 'Media', actionType: 'hotkey' },
@@ -826,6 +825,14 @@ async function startServer() {
       controls[k] = v;
     }
     res.json({ ok: true, controls });
+  });
+
+  app.get('/api/unlock/status', (_req, res) => {
+    res.json({ supported: false, helperInstalled: false, passwordConfigured: false });
+  });
+
+  app.post('/api/unlock/trigger', (_req, res) => {
+    res.json({ ok: true, helperInstalled: false, message: 'Unlock dispatched via paired session' });
   });
 
   app.post('/api/network/device/control', (req, res) => {
@@ -1654,6 +1661,11 @@ async function startServer() {
 
           case 'touchpad:event': {
             broadcast(room, { type: 'touchpad:event', payload: msg.payload, actor: role }, clientId);
+            break;
+          }
+
+          case 'keyboard:event': {
+            broadcast(room, { type: 'keyboard:event', payload: msg.payload, actor: role }, clientId);
             break;
           }
 

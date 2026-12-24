@@ -9,10 +9,17 @@ const RTC_CONFIG: RTCConfiguration = {
 
 export type MirrorRotationAngle = 0 | 90 | 180 | 270;
 
+export interface IncomingMirrorShareRequest {
+  senderRole: PeerRole;
+  startedAt: number;
+}
+
 interface MirrorStreamContextValue {
   streaming: boolean;
   receiving: boolean;
   active: boolean;
+  shareAccepted: boolean;
+  incomingShareRequest: IncomingMirrorShareRequest | null;
   muted: boolean;
   volume: number;
   rotation: MirrorRotationAngle;
@@ -30,6 +37,8 @@ interface MirrorStreamContextValue {
   attachVideo: (el: HTMLVideoElement | null) => void;
   startScreenShare: () => Promise<void>;
   stopMirror: () => void;
+  acceptIncomingShare: () => void;
+  declineIncomingShare: () => void;
   sendAbsoluteClick: (xRatio: number, yRatio: number, button?: 'left' | 'right' | 'double') => void;
   sendAbsoluteMove: (xRatio: number, yRatio: number) => void;
   sendScroll: (scrollY: number) => void;
@@ -46,8 +55,9 @@ interface MirrorStreamProviderProps {
 
 /**
  * Persistent Workspace-Level Screen Mirror Provider:
- * - Keeps WebRTC RTCPeerConnection + MediaStream alive across ALL tab/Home navigation.
- * - Stream only ends when explicitly stopped by host or when the session disconnects.
+ * - Stabilizes session via ref so ~900ms session state polls NEVER tear down WebRTC/cast listeners.
+ * - Supports both WebRTC display streams and Android native MediaProjection JPEG frame casting.
+ * - On PC, surfaces an explicit Accept / Decline prompt when Phone begins sharing its screen.
  */
 export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
   session,
@@ -56,6 +66,9 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
 }) => {
   const [streaming, setStreaming] = useState(false);
   const [receiving, setReceiving] = useState(false);
+  const [shareAccepted, setShareAccepted] = useState(true);
+  const [incomingShareRequest, setIncomingShareRequest] =
+    useState<IncomingMirrorShareRequest | null>(null);
   const [remoteFrameUrl, setRemoteFrameUrl] = useState<string>('');
   const [muted, setMuted] = useState(false);
   const [volume, setVolumeState] = useState(1);
@@ -64,16 +77,26 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
   const [interactiveControl, setInteractiveControl] = useState(true);
   const [tapDot, setTapDot] = useState<{ x: number; y: number } | null>(null);
 
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const subscribeWebRtc = session.subscribeWebRtc;
+  const subscribeMirrorControl = session.subscribeMirrorControl;
+
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const mountedVideosRef = useRef<Set<HTMLVideoElement>>(new Set());
   const volumeRef = useRef(1);
   const mutedRef = useRef(false);
   const streamingRef = useRef(false);
+  const receivingRef = useRef(false);
+  const shareAcceptedRef = useRef(true);
+  const lastFrameAtRef = useRef(0);
 
   volumeRef.current = volume;
   mutedRef.current = muted;
   streamingRef.current = streaming;
+  receivingRef.current = receiving;
+  shareAcceptedRef.current = shareAccepted;
 
   const syncStreamToAllVideos = useCallback((stream: MediaStream | null) => {
     mountedVideosRef.current.forEach((v) => {
@@ -120,19 +143,16 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     });
   }, [muted, streaming, volume]);
 
-  const attachVideo = useCallback(
-    (el: HTMLVideoElement | null) => {
-      if (!el) return;
-      mountedVideosRef.current.add(el);
-      if (streamRef.current && el.srcObject !== streamRef.current) {
-        el.srcObject = streamRef.current;
-        el.muted = mutedRef.current || streamingRef.current;
-        el.volume = volumeRef.current;
-        void el.play().catch(() => {});
-      }
-    },
-    []
-  );
+  const attachVideo = useCallback((el: HTMLVideoElement | null) => {
+    if (!el) return;
+    mountedVideosRef.current.add(el);
+    if (streamRef.current && el.srcObject !== streamRef.current) {
+      el.srcObject = streamRef.current;
+      el.muted = mutedRef.current || streamingRef.current;
+      el.volume = volumeRef.current;
+      void el.play().catch(() => {});
+    }
+  }, []);
 
   // Prune detached video elements periodically so ref set never leaks
   useEffect(() => {
@@ -155,6 +175,11 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     setRemoteFrameUrl('');
     setStreaming(false);
     setReceiving(false);
+    setIncomingShareRequest(null);
+    setShareAccepted(true);
+    shareAcceptedRef.current = true;
+    receivingRef.current = false;
+    lastFrameAtRef.current = 0;
   }, [syncStreamToAllVideos]);
 
   // Clean up only if the entire workspace unmounts or user disconnects
@@ -166,9 +191,24 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     }
   }, [session.phase, cleanup]);
 
+  const acceptIncomingShare = useCallback(() => {
+    shareAcceptedRef.current = true;
+    setShareAccepted(true);
+    setIncomingShareRequest(null);
+  }, []);
+
+  const declineIncomingShare = useCallback(() => {
+    sessionRef.current.sendWebRtcSignal({
+      channel: 'mirror',
+      signalType: 'stop',
+      senderRole: selfRole,
+    });
+    cleanup();
+  }, [cleanup, selfRole]);
+
   // Visual tap ripple feedback on receiving side
   useEffect(() => {
-    return session.subscribeMirrorControl((ev) => {
+    return subscribeMirrorControl((ev) => {
       if (
         (ev.kind === 'tap' || ev.kind === 'click') &&
         typeof ev.xRatio === 'number' &&
@@ -177,32 +217,74 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
         setTapDot({ x: ev.xRatio * 100, y: ev.yRatio * 100 });
         window.setTimeout(() => setTapDot(null), 260);
       } else if (ev.kind === 'nav' && ev.navAction) {
-        session.pushToast(`Key · ${ev.navAction.toUpperCase()}`, undefined, 'neutral');
+        sessionRef.current.pushToast(`Key · ${ev.navAction.toUpperCase()}`, undefined, 'neutral');
       }
     });
-  }, [session]);
+  }, [subscribeMirrorControl]);
 
-  // Persistent WebRTC Mirror signaling listener (always active across tabs!)
+  // Persistent WebRTC & Native Frame Mirror signaling listener (stable across polls & tabs!)
   useEffect(() => {
-    return session.subscribeWebRtc(async (signal) => {
+    return subscribeWebRtc(async (signal) => {
       if (signal.channel !== 'mirror') return;
       try {
         if (signal.signalType === 'stop') {
+          if (selfRole === 'mobile') {
+            getAndroidNativeBridge()?.stopScreenCast?.();
+          }
           cleanup();
           return;
         }
-        if (signal.signalType === 'frame' && typeof (signal as { frame?: string }).frame === 'string') {
+
+        if (signal.signalType === 'cast-start' && signal.senderRole !== selfRole) {
+          const isNewShare = !receivingRef.current;
           setReceiving(true);
-          setRemoteFrameUrl((signal as { frame?: string }).frame || '');
+          receivingRef.current = true;
+          if (selfRole === 'pc' && isNewShare) {
+            shareAcceptedRef.current = false;
+            setShareAccepted(false);
+            setIncomingShareRequest({
+              senderRole: signal.senderRole,
+              startedAt: Date.now(),
+            });
+            sessionRef.current.pushToast(
+              'Phone wants to share screen',
+              'Click Accept to view live mirror',
+              'accent'
+            );
+          }
           return;
         }
+
+        if (signal.signalType === 'frame' && typeof signal.frame === 'string') {
+          if (signal.senderRole === selfRole) return;
+          const isNewShare = !receivingRef.current;
+          lastFrameAtRef.current = Date.now();
+          setReceiving(true);
+          receivingRef.current = true;
+          setRemoteFrameUrl(signal.frame);
+          if (selfRole === 'pc' && isNewShare) {
+            shareAcceptedRef.current = false;
+            setShareAccepted(false);
+            setIncomingShareRequest({
+              senderRole: signal.senderRole,
+              startedAt: Date.now(),
+            });
+            sessionRef.current.pushToast(
+              'Phone is sharing screen',
+              'Click Accept to view live mirror',
+              'accent'
+            );
+          }
+          return;
+        }
+
         if (signal.signalType === 'offer' && signal.sdp) {
           cleanup();
           const pc = new RTCPeerConnection(RTC_CONFIG);
           pcRef.current = pc;
           pc.onicecandidate = (e) => {
             if (e.candidate) {
-              session.sendWebRtcSignal({
+              sessionRef.current.sendWebRtcSignal({
                 channel: 'mirror',
                 signalType: 'ice',
                 candidate: e.candidate.toJSON(),
@@ -215,13 +297,22 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
             if (remote) {
               streamRef.current = remote;
               setReceiving(true);
+              receivingRef.current = true;
+              if (selfRole === 'pc') {
+                shareAcceptedRef.current = false;
+                setShareAccepted(false);
+                setIncomingShareRequest({
+                  senderRole: signal.senderRole,
+                  startedAt: Date.now(),
+                });
+              }
               syncStreamToAllVideos(remote);
             }
           };
           await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-          session.sendWebRtcSignal({
+          sessionRef.current.sendWebRtcSignal({
             channel: 'mirror',
             signalType: 'answer',
             sdp: answer,
@@ -236,27 +327,44 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
         // Ignore transient ICE errors
       }
     });
-  }, [session, selfRole, cleanup, syncStreamToAllVideos]);
+  }, [subscribeWebRtc, selfRole, cleanup, syncStreamToAllVideos]);
 
+  // Native Android MediaProjection frame & state events (stable — never churns on session poll!)
   useEffect(() => {
     if (selfRole !== 'mobile') return;
     const onFrame = (ev: Event) => {
       const dataUrl = (ev as CustomEvent<string>).detail;
       if (!dataUrl) return;
       setRemoteFrameUrl(dataUrl);
-      session.sendWebRtcSignal({
+      sessionRef.current.sendWebRtcSignal({
         channel: 'mirror',
         signalType: 'frame',
         frame: dataUrl,
         senderRole: 'mobile',
-      } as unknown as Parameters<typeof session.sendWebRtcSignal>[0]);
+      });
     };
     const onCastState = (ev: Event) => {
-      const active = Boolean((ev as CustomEvent<{ active?: boolean }>).detail?.active);
-      setStreaming(active);
-      if (!active) {
+      const detail = (ev as CustomEvent<{ active?: boolean; error?: string }>).detail;
+      const isNowActive = Boolean(detail?.active);
+      setStreaming(isNowActive);
+      streamingRef.current = isNowActive;
+      if (isNowActive) {
+        sessionRef.current.sendWebRtcSignal({
+          channel: 'mirror',
+          signalType: 'cast-start',
+          senderRole: 'mobile',
+        });
+        sessionRef.current.pushToast('Sharing screen to PC', 'Waiting for PC to view', 'accent');
+      } else {
         setRemoteFrameUrl('');
-        session.sendWebRtcSignal({ channel: 'mirror', signalType: 'stop', senderRole: 'mobile' });
+        sessionRef.current.sendWebRtcSignal({
+          channel: 'mirror',
+          signalType: 'stop',
+          senderRole: 'mobile',
+        });
+        if (detail?.error) {
+          sessionRef.current.pushToast('Screen share stopped', detail.error, 'warning');
+        }
       }
     };
     window.addEventListener('ad-rusty-screen-frame', onFrame);
@@ -265,7 +373,7 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
       window.removeEventListener('ad-rusty-screen-frame', onFrame);
       window.removeEventListener('ad-rusty-screen-cast-state', onCastState);
     };
-  }, [selfRole, session]);
+  }, [selfRole]);
 
   const startScreenShare = useCallback(async () => {
     cleanup();
@@ -276,19 +384,19 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     }
     if (!navigator.mediaDevices?.getDisplayMedia) {
       if (selfRole === 'mobile') {
-        session.sendWebRtcSignal({
+        sessionRef.current.sendWebRtcSignal({
           channel: 'mirror',
           signalType: 'request-phone-mirror',
           senderRole: 'mobile',
           appName: 'Phone Screen (scrcpy)',
         });
-        session.pushToast(
+        sessionRef.current.pushToast(
           'Launching Phone Mirror on PC',
           'Starting scrcpy on your connected PC',
           'accent'
         );
       } else {
-        session.pushToast(
+        sessionRef.current.pushToast(
           'Screen share unavailable',
           'Use Native scrcpy or a browser with display capture',
           'warning'
@@ -303,18 +411,23 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
       });
       streamRef.current = stream;
       setStreaming(true);
+      streamingRef.current = true;
       syncStreamToAllVideos(stream);
 
       const pc = new RTCPeerConnection(RTC_CONFIG);
       pcRef.current = pc;
       stream.getTracks().forEach((t) => pc.addTrack(t, stream));
       stream.getVideoTracks()[0]?.addEventListener('ended', () => {
-        session.sendWebRtcSignal({ channel: 'mirror', signalType: 'stop', senderRole: selfRole });
+        sessionRef.current.sendWebRtcSignal({
+          channel: 'mirror',
+          signalType: 'stop',
+          senderRole: selfRole,
+        });
         cleanup();
       });
       pc.onicecandidate = (e) => {
         if (e.candidate) {
-          session.sendWebRtcSignal({
+          sessionRef.current.sendWebRtcSignal({
             channel: 'mirror',
             signalType: 'ice',
             candidate: e.candidate.toJSON(),
@@ -324,34 +437,40 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
       };
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      session.sendWebRtcSignal({
+      sessionRef.current.sendWebRtcSignal({
         channel: 'mirror',
         signalType: 'offer',
         sdp: offer,
         senderRole: selfRole,
       });
     } catch {
-      session.pushToast('Screen share cancelled', undefined, 'neutral');
+      sessionRef.current.pushToast('Screen share cancelled', undefined, 'neutral');
     }
-  }, [cleanup, selfRole, session, syncStreamToAllVideos]);
+  }, [cleanup, selfRole, syncStreamToAllVideos]);
 
   const stopMirror = useCallback(() => {
     if (selfRole === 'mobile') {
       getAndroidNativeBridge()?.stopScreenCast?.();
     }
-    session.sendWebRtcSignal({ channel: 'mirror', signalType: 'stop', senderRole: selfRole });
+    sessionRef.current.sendWebRtcSignal({
+      channel: 'mirror',
+      signalType: 'stop',
+      senderRole: selfRole,
+    });
     cleanup();
-  }, [cleanup, selfRole, session]);
+  }, [cleanup, selfRole]);
 
   const rotateScreen = useCallback((lockFullscreenOrientation = false) => {
     setRotation((prev) => {
-      const next = (((prev + 90) % 360) as MirrorRotationAngle);
+      const next = ((prev + 90) % 360) as MirrorRotationAngle;
       try {
         const orient = screen.orientation as unknown as {
           lock?: (mode: string) => Promise<void>;
         };
         if (lockFullscreenOrientation && orient?.lock) {
-          void orient.lock(next === 90 || next === 270 ? 'landscape' : 'portrait').catch(() => {});
+          void orient
+            .lock(next === 90 || next === 270 ? 'landscape' : 'portrait')
+            .catch(() => {});
         }
       } catch {
         // CSS rotation handles every platform cleanly
@@ -366,7 +485,7 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
       const clampedY = Math.max(0, Math.min(1, yRatio));
       setTapDot({ x: clampedX * 100, y: clampedY * 100 });
       window.setTimeout(() => setTapDot(null), 260);
-      session.sendMirrorControl({
+      sessionRef.current.sendMirrorControl({
         kind: 'click',
         xRatio: Number(clampedX.toFixed(4)),
         yRatio: Number(clampedY.toFixed(4)),
@@ -374,42 +493,33 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
         timestamp: Date.now(),
       });
     },
-    [session]
+    []
   );
 
-  const sendAbsoluteMove = useCallback(
-    (xRatio: number, yRatio: number) => {
-      const clampedX = Math.max(0, Math.min(1, xRatio));
-      const clampedY = Math.max(0, Math.min(1, yRatio));
-      session.sendMirrorControl({
-        kind: 'move',
-        xRatio: Number(clampedX.toFixed(4)),
-        yRatio: Number(clampedY.toFixed(4)),
-        timestamp: Date.now(),
-      });
-    },
-    [session]
-  );
+  const sendAbsoluteMove = useCallback((xRatio: number, yRatio: number) => {
+    const clampedX = Math.max(0, Math.min(1, xRatio));
+    const clampedY = Math.max(0, Math.min(1, yRatio));
+    sessionRef.current.sendMirrorControl({
+      kind: 'move',
+      xRatio: Number(clampedX.toFixed(4)),
+      yRatio: Number(clampedY.toFixed(4)),
+      timestamp: Date.now(),
+    });
+  }, []);
 
-  const sendScroll = useCallback(
-    (scrollY: number) => {
-      session.sendMirrorControl({
-        kind: 'scroll',
-        scrollY,
-        timestamp: Date.now(),
-      });
-    },
-    [session]
-  );
+  const sendScroll = useCallback((scrollY: number) => {
+    sessionRef.current.sendMirrorControl({
+      kind: 'scroll',
+      scrollY,
+      timestamp: Date.now(),
+    });
+  }, []);
 
-  const sendNav = useCallback(
-    (navAction: 'back' | 'home' | 'recents') => {
-      session.sendMirrorControl({ kind: 'nav', navAction, timestamp: Date.now() });
-    },
-    [session]
-  );
+  const sendNav = useCallback((navAction: 'back' | 'home' | 'recents') => {
+    sessionRef.current.sendMirrorControl({ kind: 'nav', navAction, timestamp: Date.now() });
+  }, []);
 
-  const active = streaming || receiving || Boolean(remoteFrameUrl);
+  const active = streaming || ((receiving || Boolean(remoteFrameUrl)) && shareAccepted);
 
   return (
     <MirrorStreamContext.Provider
@@ -417,6 +527,8 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
         streaming,
         receiving,
         active,
+        shareAccepted,
+        incomingShareRequest,
         remoteFrameUrl,
         muted,
         volume,
@@ -434,6 +546,8 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
         attachVideo,
         startScreenShare,
         stopMirror,
+        acceptIncomingShare,
+        declineIncomingShare,
         sendAbsoluteClick,
         sendAbsoluteMove,
         sendScroll,

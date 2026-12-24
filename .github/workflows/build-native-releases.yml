@@ -155,7 +155,9 @@ jobs:
           cp native/android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp native/android/network_security_config.xml android/app/src/main/res/xml/network_security_config.xml
           cp native/android/file_paths.xml android/app/src/main/res/xml/file_paths.xml
+          cp native/android/ime_method.xml android/app/src/main/res/xml/ime_method.xml
           cp native/android/MainActivity.java android/app/src/main/java/com/adrusty/companion/MainActivity.java
+          cp native/android/AdRustyKeyboardService.java android/app/src/main/java/com/adrusty/companion/AdRustyKeyboardService.java
           cp native/android/proguard-rules.pro android/app/proguard-rules.pro
 
           export KEYSTORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-adrusty-release-key}"

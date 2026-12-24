@@ -37,6 +37,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     streaming,
     receiving,
     active,
+    incomingShareRequest,
     remoteFrameUrl,
     muted,
     volume,
@@ -52,6 +53,8 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     attachVideo,
     startScreenShare,
     stopMirror,
+    acceptIncomingShare,
+    declineIncomingShare,
     sendAbsoluteClick,
     sendAbsoluteMove,
     sendScroll,
@@ -266,7 +269,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           }}
           className="absolute inset-0 flex items-center justify-center"
         >
-          {remoteFrameUrl ? (
+          {active && remoteFrameUrl ? (
             <img
               src={remoteFrameUrl}
               alt="Live phone screen"
@@ -326,8 +329,32 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           </div>
         )}
 
+        {/* Incoming Phone Screen Share Accept / Decline Prompt */}
+        {!active && incomingShareRequest && selfRole === 'pc' && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative z-10 w-full flex flex-col items-center justify-center gap-4 px-6 py-8 text-center"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-[#EA580C]/16 text-[#FF9442] flex items-center justify-center">
+              <Radio className="w-6 h-6 animate-pulse" />
+            </div>
+            <div className="space-y-1 max-w-sm">
+              <p className="text-sm font-semibold text-zinc-100">Phone is sharing screen</p>
+              <p className="text-xs text-zinc-400">Accept to view your phone live on this PC</p>
+            </div>
+            <div className="flex items-center justify-center gap-2.5">
+              <RustButton variant="primary" size="md" onClick={acceptIncomingShare}>
+                Accept &amp; View
+              </RustButton>
+              <RustButton variant="secondary" size="md" onClick={declineIncomingShare}>
+                Decline
+              </RustButton>
+            </div>
+          </div>
+        )}
+
         {/* Perfectly Centered Empty State (ONLY colored primary CTA on the entire screen) */}
-        {!active && (
+        {!active && !incomingShareRequest && (
           <div
             onClick={(e) => e.stopPropagation()}
             className="relative z-10 w-full flex flex-col items-center justify-center gap-4 px-6 py-8 text-center"
@@ -499,15 +526,25 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
               }}
               className="flex items-center justify-center shrink-0"
             >
-              <video
-                ref={attachVideo}
-                autoPlay
-                playsInline
-                muted={muted || streaming}
-                className={`w-full h-full ${
-                  fillMode === 'cover' ? 'object-cover' : 'object-contain'
-                } bg-black ${active ? 'block' : 'hidden'}`}
-              />
+              {active && remoteFrameUrl ? (
+                <img
+                  src={remoteFrameUrl}
+                  alt="Live phone screen"
+                  className={`w-full h-full ${
+                    fillMode === 'cover' ? 'object-cover' : 'object-contain'
+                  } bg-black`}
+                />
+              ) : (
+                <video
+                  ref={attachVideo}
+                  autoPlay
+                  playsInline
+                  muted={muted || streaming}
+                  className={`w-full h-full ${
+                    fillMode === 'cover' ? 'object-cover' : 'object-contain'
+                  } bg-black ${active ? 'block' : 'hidden'}`}
+                />
+              )}
               {!active && (
                 <div className="flex flex-col items-center gap-3 text-center px-6">
                   <Radio className="w-9 h-9 text-zinc-500" />
@@ -713,14 +750,23 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             onClick={(e) => handleStageClick(e, false)}
             className="relative w-full aspect-[9/16] max-h-[460px] bg-black flex items-center justify-center cursor-pointer overflow-hidden"
           >
-            <video
-              ref={attachVideo}
-              autoPlay
-              playsInline
-              muted={muted || streaming}
-              style={{ transform: `rotate(${rotation}deg)` }}
-              className={`w-full h-full object-contain transition-transform ${active ? 'block' : 'hidden'}`}
-            />
+            {active && remoteFrameUrl ? (
+              <img
+                src={remoteFrameUrl}
+                alt="Live phone screen"
+                style={{ transform: `rotate(${rotation}deg)` }}
+                className="w-full h-full object-contain transition-transform bg-black"
+              />
+            ) : (
+              <video
+                ref={attachVideo}
+                autoPlay
+                playsInline
+                muted={muted || streaming}
+                style={{ transform: `rotate(${rotation}deg)` }}
+                className={`w-full h-full object-contain transition-transform ${active ? 'block' : 'hidden'}`}
+              />
+            )}
             {!active && (
               <div className="px-5 text-center space-y-3">
                 <RustButton variant="primary" size="sm" onClick={() => void startScreenShare()}>

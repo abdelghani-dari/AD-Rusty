@@ -9,6 +9,7 @@ import {
   Fingerprint,
   FolderOpen,
   Home,
+  Keyboard,
   LayoutDashboard,
   LayoutGrid,
   Lock,
@@ -83,7 +84,14 @@ import { SettingsView } from '../views/SettingsView';
 import { NetworkMonitorView } from '../views/NetworkMonitorView';
 import { HandoffView } from '../views/HandoffView';
 import { OtpMirrorView } from '../views/OtpMirrorView';
+import { KeyboardView } from '../views/KeyboardView';
 import { LiveBridgeToasts } from './LiveBridgeToasts';
+import { BiometricLockOverlay } from './BiometricLockOverlay';
+import {
+  checkBiometricAvailable,
+  getBiometricAppLockEnabled,
+  promptNativeBiometric,
+} from '../lib/nativePermissions';
 
 export type MobileToolId = Exclude<WorkspaceTabId, 'connect'>;
 
@@ -109,6 +117,7 @@ const TOOL_TITLES: Record<MobileToolId, string> = {
   handoff: 'Handoff',
   otp: 'OTP & 2FA',
   touchpad: 'Touchpad',
+  keyboard: 'Keyboard',
   audio: 'Audio',
   apps: 'Apps',
   processes: 'Processes',
@@ -129,6 +138,7 @@ const CENTER_ACTION_ICON: Record<
 > = {
   home: { Icon: Home, label: 'Home' },
   touchpad: { Icon: Pointer, label: 'Touchpad' },
+  keyboard: { Icon: Keyboard, label: 'Keyboard' },
   gallery: { Icon: FolderOpen, label: 'Files' },
   pip: { Icon: PictureInPicture2, label: 'Video PiP' },
   audio: { Icon: SlidersHorizontal, label: 'Audio' },
@@ -249,6 +259,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   if (pair) {
     return (
       <>
+        <BiometricLockOverlay />
         <PairedMobileWorkspace
           pair={pair}
           initialTool={initialTool ?? readSavedMobileTool()}
@@ -321,6 +332,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
           />
         )}
         <RealisticSnowOverlay enabled={snowMode} />
+        <BiometricLockOverlay />
       </div>
     );
   }
@@ -334,6 +346,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
 
   return (
     <>
+      <BiometricLockOverlay />
       <UnpairedRootBackGuard onBack={handleUnpairedRootBack} />
       <MobileHomeView
         connected={false}
@@ -678,6 +691,7 @@ const PairedMobileWorkspaceInner: React.FC<
               menuOpen={menuOpen}
               onCloseMenu={() => setMenuOpen(false)}
               onOpenMirror={() => setActiveTool('mirror', true)}
+              onOpenKeyboard={() => setActiveTool('keyboard', true)}
               pwa={pwa}
               onReplayWalkthrough={onReplayWalkthrough}
             />
@@ -710,6 +724,16 @@ const PairedMobileWorkspaceInner: React.FC<
           </ActionSheet>
         )}
         {liveMirrorPill}
+        {activeTool !== 'mirror' && (
+          <FloatingUpdateBadge
+            updater={updater}
+            positionClass={
+              mirror.active
+                ? 'fixed bottom-[64px] right-3.5 z-40'
+                : 'fixed bottom-5 right-3.5 z-40'
+            }
+          />
+        )}
         {phoneLocked && (
           <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
         )}
@@ -728,7 +752,16 @@ const PairedMobileWorkspaceInner: React.FC<
         e2eeActive={session.e2eeMode === 'ecdh' || Boolean(session.e2eeFingerprint)}
         pcLocked={pcLocked}
         badges={badges}
-        onApproveUnlock={() => session.approveUnlock('Biometric')}
+        onApproveUnlock={async () => {
+          if (getBiometricAppLockEnabled() && checkBiometricAvailable()) {
+            const res = await promptNativeBiometric(
+              'Unlock Windows PC',
+              'Verify your fingerprint to unlock your PC'
+            );
+            if (!res.ok) return;
+          }
+          session.approveUnlock('Biometric');
+        }}
         onSelectTool={(toolId) => setActiveTool(toolId, true)}
         onOpenScanner={onOpenScanner}
         onRefreshSession={() => session.refreshSession()}
@@ -766,9 +799,19 @@ const ActiveToolBody: React.FC<{
   menuOpen: boolean;
   onCloseMenu: () => void;
   onOpenMirror: () => void;
+  onOpenKeyboard: () => void;
   pwa: ReturnType<typeof usePWAInstall>;
   onReplayWalkthrough?: () => void;
-}> = ({ tool, session, menuOpen, onCloseMenu, onOpenMirror, pwa, onReplayWalkthrough }) => {
+}> = ({
+  tool,
+  session,
+  menuOpen,
+  onCloseMenu,
+  onOpenMirror,
+  onOpenKeyboard,
+  pwa,
+  onReplayWalkthrough,
+}) => {
   switch (tool) {
     case 'clipboard':
       return <ClipboardView session={session} selfRole="mobile" />;
@@ -777,7 +820,16 @@ const ActiveToolBody: React.FC<{
     case 'otp':
       return <OtpMirrorView session={session} selfRole="mobile" />;
     case 'touchpad':
-      return <TouchpadView session={session} sheetOpen={menuOpen} onCloseSheet={onCloseMenu} />;
+      return (
+        <TouchpadView
+          session={session}
+          sheetOpen={menuOpen}
+          onCloseSheet={onCloseMenu}
+          onOpenKeyboard={onOpenKeyboard}
+        />
+      );
+    case 'keyboard':
+      return <KeyboardView session={session} selfRole="mobile" />;
     case 'audio':
       return <AudioMixerView session={session} />;
     case 'apps':
@@ -871,9 +923,6 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   const [editMode, setEditMode] = useState(false);
   const [selectedEditId, setSelectedEditId] = useState<ToolCardId | null>(null);
   const [draggingId, setDraggingId] = useState<ToolCardId | null>(null);
-  // In Grid/List mode: pixel delta from natural slot; in Bento mode: exact card top-left inside grid
-  const [dragDelta, setDragDelta] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [bentoDragPos, setBentoDragPos] = useState<{ left: number; top: number } | null>(null);
   const [liveResize, setLiveResize] = useState<{
     id: ToolCardId;
     edge: ResizeEdge;
@@ -954,7 +1003,20 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
   // Smooth direct-manipulation drag (finger-centered) & 4-edge anchored 2D widget resize refs
   const longPressRef = useRef<number | null>(null);
-  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  const bentoLayoutRef = useRef(bentoLayout);
+  bentoLayoutRef.current = bentoLayout;
+  const cellSizeRef = useRef(cellSize);
+  cellSizeRef.current = cellSize;
+  const homeViewModeRef = useRef(homeViewMode);
+  homeViewModeRef.current = homeViewMode;
+  const moveBentoTileToRef = useRef(moveBentoTileTo);
+  moveBentoTileToRef.current = moveBentoTileTo;
+  const reorderBentoCardsRef = useRef(reorderBentoCards);
+  reorderBentoCardsRef.current = reorderBentoCards;
+  const compactBentoLayoutRef = useRef(compactBentoLayout);
+  compactBentoLayoutRef.current = compactBentoLayout;
+
   const dragSessionRef = useRef<{
     id: ToolCardId;
     pointerId: number;
@@ -964,6 +1026,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     lastPointerY: number;
     lastSwapAt: number;
     moved: boolean;
+    enteredFromLongPress: boolean;
   } | null>(null);
   const resizeStateRef = useRef<{
     id: ToolCardId;
@@ -980,36 +1043,51 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     lastRowSpan: number;
   } | null>(null);
 
-  // FLIP layout animation: smoothly glides every affected tile in real-time AND glides released card into its bay
+  const applyDraggedTileTransform = useCallback(
+    (drag: NonNullable<typeof dragSessionRef.current>) => {
+      const dragEl = tileElementsRef.current.get(drag.id);
+      if (!dragEl) return;
+
+      if (homeViewModeRef.current === 'bento' && bentoGridRef.current) {
+        const gridRect = bentoGridRef.current.getBoundingClientRect();
+        const unitStep = cellSizeRef.current + BENTO_GAP_PX;
+        const tile = bentoLayoutRef.current.find((t) => t.id === drag.id);
+        if (!tile) return;
+        const naturalLeft = tile.col * unitStep;
+        const naturalTop = tile.row * unitStep;
+        const desiredLeft = drag.lastPointerX - drag.grabOffsetX - gridRect.left;
+        const desiredTop = drag.lastPointerY - drag.grabOffsetY - gridRect.top;
+        dragEl.style.transition = 'none';
+        dragEl.style.transform = `translate3d(${desiredLeft - naturalLeft}px, ${desiredTop - naturalTop}px, 0) scale(1.03)`;
+      } else {
+        const prevTransform = dragEl.style.transform;
+        dragEl.style.transform = 'none';
+        const naturalRect = dragEl.getBoundingClientRect();
+        dragEl.style.transform = prevTransform;
+        const dx = drag.lastPointerX - drag.grabOffsetX - naturalRect.left;
+        const dy = drag.lastPointerY - drag.grabOffsetY - naturalRect.top;
+        dragEl.style.transition = 'none';
+        dragEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.03)`;
+      }
+    },
+    []
+  );
+
+  // FLIP layout animation: smoothly glides every affected tile in real-time AND keeps dragged card glued 1:1 under finger
   useLayoutEffect(() => {
     const prevMap = prevRectsRef.current;
-    if (prevMap.size === 0) return;
-
     const drag = dragSessionRef.current;
+
+    if (drag) {
+      applyDraggedTileTransform(drag);
+    }
+
+    if (prevMap.size === 0) return;
 
     for (const [id, el] of tileElementsRef.current.entries()) {
       if (!el) continue;
 
-      // In Bento mode, the dragged tile's transform is computed deterministically from bentoDragPos (zero jump!);
-      // in Grid/List mode, keep dragged tile glued under the finger across live swaps.
       if (drag && drag.id === id) {
-        if (homeViewMode !== 'bento') {
-          const slotRect = el.getBoundingClientRect();
-          const curTransform = el.style.transform;
-          el.style.transform = 'none';
-          const naturalRect = el.getBoundingClientRect();
-          el.style.transform = curTransform;
-          const targetLeft = drag.lastPointerX - drag.grabOffsetX;
-          const targetTop = drag.lastPointerY - drag.grabOffsetY;
-          const nextDx = targetLeft - naturalRect.left;
-          const nextDy = targetTop - naturalRect.top;
-          if (
-            Math.abs(nextDx - (slotRect.left - naturalRect.left)) > 0.5 ||
-            Math.abs(nextDy - (slotRect.top - naturalRect.top)) > 0.5
-          ) {
-            setDragDelta({ x: nextDx, y: nextDy });
-          }
-        }
         continue;
       }
 
@@ -1033,129 +1111,88 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       el.style.transition = 'none';
       el.style.transformOrigin = 'top left';
       el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
-      // Force synchronous layout flush
       void el.getBoundingClientRect();
-      el.style.transition = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)';
+      el.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)';
       el.style.transform = 'translate3d(0px, 0px, 0) scale(1, 1)';
     }
 
     prevRectsRef.current = new Map();
-  }, [bentoLayout, draggingId, homeViewMode]);
+  }, [bentoLayout, draggingId, homeViewMode, applyDraggedTileTransform]);
 
   const getTileBadgeProps = (toolId: ToolCardId) => ({
     badgeCount: toolId === 'drop' ? badges?.messagesCount ?? 0 : undefined,
     showBadgeDot: toolId !== 'drop' ? Boolean(badges?.dots[toolId]) : false,
   });
 
-  const clearLongPress = () => {
+  const clearLongPress = useCallback(() => {
     if (longPressRef.current) {
       window.clearTimeout(longPressRef.current);
       longPressRef.current = null;
     }
     longPressOriginRef.current = null;
-  };
+  }, []);
 
-  const handleCardPointerDown = (
-    toolId: ToolCardId,
-    e: React.PointerEvent<HTMLDivElement>
-  ) => {
-    if (resizeStateRef.current) return;
-
-    if (editMode) {
-      setSelectedEditId(toolId);
-      const rect = e.currentTarget.getBoundingClientRect();
-      const grabOffsetX = e.clientX - rect.left;
-      const grabOffsetY = e.clientY - rect.top;
-      dragSessionRef.current = {
-        id: toolId,
-        pointerId: e.pointerId,
-        grabOffsetX,
-        grabOffsetY,
-        lastPointerX: e.clientX,
-        lastPointerY: e.clientY,
-        lastSwapAt: 0,
-        moved: false,
-      };
-      setDraggingId(toolId);
-      setDragDelta({ x: 0, y: 0 });
-      setDropTargetId(null);
-      if (homeViewMode === 'bento' && bentoGridRef.current) {
-        const gridRect = bentoGridRef.current.getBoundingClientRect();
-        setBentoDragPos({
-          left: rect.left - gridRect.left,
-          top: rect.top - gridRect.top,
-        });
-      } else {
-        setBentoDragPos(null);
-      }
-      e.currentTarget.setPointerCapture(e.pointerId);
-      return;
-    }
-
+  const finishActiveDrag = useCallback(() => {
     clearLongPress();
-    const cardEl = e.currentTarget;
-    const rect = cardEl.getBoundingClientRect();
-    const grabOffsetX = e.clientX - rect.left;
-    const grabOffsetY = e.clientY - rect.top;
-    const pointerId = e.pointerId;
-    longPressOriginRef.current = { x: e.clientX, y: e.clientY };
-    longPressRef.current = window.setTimeout(() => {
-      if (navigator.vibrate) navigator.vibrate(14);
-      cardEl.style.touchAction = 'none';
-      setEditMode(true);
-      setSelectedEditId(null);
-      const origin = longPressOriginRef.current;
-      dragSessionRef.current = {
-        id: toolId,
-        pointerId,
-        grabOffsetX,
-        grabOffsetY,
-        lastPointerX: origin?.x ?? rect.left + grabOffsetX,
-        lastPointerY: origin?.y ?? rect.top + grabOffsetY,
-        lastSwapAt: 0,
-        moved: false,
-      };
-      setDraggingId(toolId);
-      setDragDelta({ x: 0, y: 0 });
-      setDropTargetId(null);
-      if (homeViewMode === 'bento' && bentoGridRef.current) {
-        const gridRect = bentoGridRef.current.getBoundingClientRect();
-        setBentoDragPos({
-          left: rect.left - gridRect.left,
-          top: rect.top - gridRect.top,
-        });
-      } else {
-        setBentoDragPos(null);
-      }
-      try {
-        cardEl.setPointerCapture(pointerId);
-      } catch {
-        // Ignore
-      }
-      longPressRef.current = null;
-    }, 360);
-  };
+    const drag = dragSessionRef.current;
+    if (!drag) return;
 
-  const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (longPressOriginRef.current && longPressRef.current) {
-      const dist = Math.hypot(
-        e.clientX - longPressOriginRef.current.x,
-        e.clientY - longPressOriginRef.current.y
-      );
-      if (dist > 10) clearLongPress();
+    const didMove = drag.moved;
+    const draggedId = drag.id;
+    const fromLongPress = drag.enteredFromLongPress;
+
+    captureTileRects();
+    dragSessionRef.current = null;
+    setDraggingId(null);
+    setDropTargetId(null);
+
+    // Only show resize handles on a separate tap in Edit Mode (never after a hold-to-drag reposition)
+    if (!didMove && !fromLongPress) {
+      setSelectedEditId(draggedId);
+    } else if (didMove) {
+      setSelectedEditId(null);
     }
 
-    const drag = dragSessionRef.current;
-    if (drag && drag.pointerId === e.pointerId) {
-      drag.lastPointerX = e.clientX;
-      drag.lastPointerY = e.clientY;
+    if (homeViewModeRef.current === 'bento') {
+      compactBentoLayoutRef.current();
+    }
+  }, [captureTileRects, clearLongPress]);
 
-      if (homeViewMode === 'bento' && bentoGridRef.current) {
+  const handleGlobalDragMove = useCallback(
+    (clientX: number, clientY: number, pointerId: number) => {
+      if (longPressOriginRef.current && longPressRef.current && longPressOriginRef.current.pointerId === pointerId) {
+        const dist = Math.hypot(
+          clientX - longPressOriginRef.current.x,
+          clientY - longPressOriginRef.current.y
+        );
+        if (dist > 12) clearLongPress();
+      }
+
+      const drag = dragSessionRef.current;
+      if (!drag || drag.pointerId !== pointerId) return;
+
+      drag.lastPointerX = clientX;
+      drag.lastPointerY = clientY;
+
+      // Auto-scroll home container gently near top/bottom viewport edges while dragging
+      const scroller = mainScrollRef.current;
+      if (scroller) {
+        const sRect = scroller.getBoundingClientRect();
+        if (clientY < sRect.top + 64) {
+          scroller.scrollTop = Math.max(0, scroller.scrollTop - 8);
+        } else if (clientY > sRect.bottom - 64) {
+          scroller.scrollTop += 8;
+        }
+      }
+
+      if (homeViewModeRef.current === 'bento' && bentoGridRef.current) {
         const gridRect = bentoGridRef.current.getBoundingClientRect();
-        const unitStep = cellSize + BENTO_GAP_PX;
-        const desiredLeft = e.clientX - drag.grabOffsetX - gridRect.left;
-        const desiredTop = e.clientY - drag.grabOffsetY - gridRect.top;
-        const currentTile = bentoLayout.find((t) => t.id === drag.id);
+        const cs = cellSizeRef.current;
+        const unitStep = cs + BENTO_GAP_PX;
+        const desiredLeft = clientX - drag.grabOffsetX - gridRect.left;
+        const desiredTop = clientY - drag.grabOffsetY - gridRect.top;
+        const layout = bentoLayoutRef.current;
+        const currentTile = layout.find((t) => t.id === drag.id);
 
         if (currentTile) {
           const naturalLeft = currentTile.col * unitStep;
@@ -1163,25 +1200,22 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           if (Math.abs(desiredLeft - naturalLeft) > 5 || Math.abs(desiredTop - naturalTop) > 5) {
             drag.moved = true;
           }
-          // Move dragged card directly on GPU compositor without re-rendering React on every pointermove
+
           const dragEl = tileElementsRef.current.get(drag.id);
           if (dragEl) {
             dragEl.style.transition = 'none';
             dragEl.style.transform = `translate3d(${desiredLeft - naturalLeft}px, ${desiredTop - naturalTop}px, 0) scale(1.03)`;
           }
 
-          // Real-time midpoint-between-cards arrangement with clean left/right column snapping
           const now = performance.now();
           if (drag.moved && now - drag.lastSwapAt > 55) {
-            setBentoDragPos({ left: desiredLeft, top: desiredTop });
             const tileWidthPx =
-              currentTile.colSpan * cellSize + (currentTile.colSpan - 1) * BENTO_GAP_PX;
+              currentTile.colSpan * cs + (currentTile.colSpan - 1) * BENTO_GAP_PX;
             const tileHeightPx =
-              currentTile.rowSpan * cellSize + (currentTile.rowSpan - 1) * BENTO_GAP_PX;
+              currentTile.rowSpan * cs + (currentTile.rowSpan - 1) * BENTO_GAP_PX;
             const dragCenterX = desiredLeft + tileWidthPx / 2;
             const dragCenterRow = (desiredTop + tileHeightPx / 2) / unitStep;
 
-            // Snap column cleanly left-or-right so right column is never left stranded with awkward slivers
             let targetCol = 0;
             if (currentTile.colSpan >= 9) {
               targetCol = 0;
@@ -1203,10 +1237,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               }
             }
 
-            // Detect insertion boundary using the middle of the dragged card vs midpoints of cards in target column:
-            // If the dragged card's center is below the top card's midpoint and above the bottom card's midpoint,
-            // insert right between them so the top card stays put and lower cards smoothly part to make room!
-            const columnOthers = bentoLayout
+            const columnOthers = layout
               .filter(
                 (other) =>
                   other.id !== drag.id &&
@@ -1228,64 +1259,166 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             if (targetCol !== currentTile.col || targetRow !== currentTile.row) {
               drag.lastSwapAt = now;
               captureTileRects();
-              moveBentoTileTo(drag.id, targetCol, targetRow);
+              moveBentoTileToRef.current(drag.id, targetCol, targetRow);
             }
           }
         }
       } else {
-        // Grid / List reorder by hovered neighbor tile
-        const el = e.currentTarget;
-        const prevTransform = el.style.transform;
-        el.style.transform = 'none';
-        const naturalRect = el.getBoundingClientRect();
-        el.style.transform = prevTransform;
+        const dragEl = tileElementsRef.current.get(drag.id);
+        if (!dragEl) return;
 
-        const dx = e.clientX - drag.grabOffsetX - naturalRect.left;
-        const dy = e.clientY - drag.grabOffsetY - naturalRect.top;
+        const prevTransform = dragEl.style.transform;
+        dragEl.style.transform = 'none';
+        const naturalRect = dragEl.getBoundingClientRect();
+        dragEl.style.transform = prevTransform;
+
+        const dx = clientX - drag.grabOffsetX - naturalRect.left;
+        const dy = clientY - drag.grabOffsetY - naturalRect.top;
         if (Math.abs(dx) > 5 || Math.abs(dy) > 5) drag.moved = true;
-        setDragDelta({ x: dx, y: dy });
+
+        dragEl.style.transition = 'none';
+        dragEl.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.03)`;
 
         const now = performance.now();
-        const prevPe = el.style.pointerEvents;
-        el.style.pointerEvents = 'none';
-        const underneath = document.elementFromPoint(e.clientX, e.clientY);
-        el.style.pointerEvents = prevPe;
+        const prevPe = dragEl.style.pointerEvents;
+        dragEl.style.pointerEvents = 'none';
+        const underneath = document.elementFromPoint(clientX, clientY);
+        dragEl.style.pointerEvents = prevPe;
 
         const tileEl = underneath?.closest('[data-tool-tile]') as HTMLElement | null;
         const hoveredId = tileEl?.dataset.toolTile as ToolCardId | undefined;
-        if (hoveredId && hoveredId !== drag.id && now - drag.lastSwapAt > 140) {
+        if (hoveredId && hoveredId !== drag.id && now - drag.lastSwapAt > 125) {
           drag.lastSwapAt = now;
           setDropTargetId(hoveredId);
           captureTileRects();
-          reorderBentoCards(drag.id, hoveredId);
+          reorderBentoCardsRef.current(drag.id, hoveredId);
         } else if (!hoveredId || hoveredId === drag.id) {
           setDropTargetId(null);
         }
       }
+    },
+    [captureTileRects, clearLongPress]
+  );
+
+  // Global window pointer & touch scroll-lock listeners so hold-to-edit-and-drag NEVER drops on Android WebView
+  useEffect(() => {
+    const onWinPointerMove = (e: PointerEvent) => {
+      if (dragSessionRef.current || longPressRef.current) {
+        handleGlobalDragMove(e.clientX, e.clientY, e.pointerId);
+      }
+    };
+    const onWinPointerUp = (e: PointerEvent) => {
+      if (longPressOriginRef.current?.pointerId === e.pointerId) {
+        clearLongPress();
+      }
+      if (dragSessionRef.current && dragSessionRef.current.pointerId === e.pointerId) {
+        finishActiveDrag();
+      }
+    };
+    const onWinTouchMove = (e: TouchEvent) => {
+      // Lock page scrolling smoothly ONLY while actively dragging a card
+      if (dragSessionRef.current && e.cancelable) {
+        e.preventDefault();
+        const t = e.touches[0];
+        if (t) {
+          handleGlobalDragMove(t.clientX, t.clientY, dragSessionRef.current.pointerId);
+        }
+      }
+    };
+    const onWinTouchEnd = () => {
+      if (dragSessionRef.current) {
+        finishActiveDrag();
+      } else {
+        clearLongPress();
+      }
+    };
+
+    window.addEventListener('pointermove', onWinPointerMove);
+    window.addEventListener('pointerup', onWinPointerUp);
+    window.addEventListener('touchmove', onWinTouchMove, { passive: false });
+    window.addEventListener('touchend', onWinTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onWinTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onWinPointerMove);
+      window.removeEventListener('pointerup', onWinPointerUp);
+      window.removeEventListener('touchmove', onWinTouchMove);
+      window.removeEventListener('touchend', onWinTouchEnd);
+      window.removeEventListener('touchcancel', onWinTouchEnd);
+    };
+  }, [handleGlobalDragMove, finishActiveDrag, clearLongPress]);
+
+  const handleCardPointerDown = (
+    toolId: ToolCardId,
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    if (resizeStateRef.current) return;
+
+    if (editMode) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const grabOffsetX = e.clientX - rect.left;
+      const grabOffsetY = e.clientY - rect.top;
+      dragSessionRef.current = {
+        id: toolId,
+        pointerId: e.pointerId,
+        grabOffsetX,
+        grabOffsetY,
+        lastPointerX: e.clientX,
+        lastPointerY: e.clientY,
+        lastSwapAt: 0,
+        moved: false,
+        enteredFromLongPress: false,
+      };
+      setDraggingId(toolId);
+      setDropTargetId(null);
+      applyDraggedTileTransform(dragSessionRef.current);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Window listeners act as primary tracker
+      }
+      return;
+    }
+
+    clearLongPress();
+    const cardEl = e.currentTarget;
+    const rect = cardEl.getBoundingClientRect();
+    const grabOffsetX = e.clientX - rect.left;
+    const grabOffsetY = e.clientY - rect.top;
+    const pointerId = e.pointerId;
+    longPressOriginRef.current = { x: e.clientX, y: e.clientY, pointerId };
+    longPressRef.current = window.setTimeout(() => {
+      if (navigator.vibrate) navigator.vibrate(14);
+      const origin = longPressOriginRef.current;
+      dragSessionRef.current = {
+        id: toolId,
+        pointerId,
+        grabOffsetX,
+        grabOffsetY,
+        lastPointerX: origin?.x ?? rect.left + grabOffsetX,
+        lastPointerY: origin?.y ?? rect.top + grabOffsetY,
+        lastSwapAt: 0,
+        moved: false,
+        enteredFromLongPress: true,
+      };
+      setEditMode(true);
+      setSelectedEditId(null);
+      setDraggingId(toolId);
+      setDropTargetId(null);
+      applyDraggedTileTransform(dragSessionRef.current);
+      longPressRef.current = null;
+    }, 310);
+  };
+
+  const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragSessionRef.current || longPressRef.current) {
+      handleGlobalDragMove(e.clientX, e.clientY, e.pointerId);
     }
   };
 
   const handleCardPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     clearLongPress();
-    const drag = dragSessionRef.current;
-    if (drag && drag.pointerId === e.pointerId) {
-      const didMove = drag.moved;
-      const draggedId = drag.id;
-      // Capture current visual positions (including the floating dragged card) so FLIP glides it smoothly into its bay!
-      captureTileRects();
-      dragSessionRef.current = null;
-      setBentoDragPos(null);
-      setDraggingId(null);
-      setDragDelta({ x: 0, y: 0 });
-      setDropTargetId(null);
-
-      if (!didMove) {
-        setSelectedEditId(draggedId);
-      }
-
-      if (homeViewMode === 'bento') {
-        compactBentoLayout();
-      }
+    if (dragSessionRef.current && dragSessionRef.current.pointerId === e.pointerId) {
+      finishActiveDrag();
     }
   };
 
@@ -1439,8 +1572,8 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease'
         : 'none';
       spinnerWrapEl.style.opacity = String(opacity);
-      // Center vertically in the pulled gap between top edge and top of cards
-      const centerOffset = Math.max(0, y * 0.5 - 12);
+      // Center slightly higher in the pulled gap between top edge and top of cards
+      const centerOffset = Math.max(0, y * 0.42 - 14);
       spinnerWrapEl.style.transform = `translate3d(0, ${centerOffset.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
     }
     if (spinnerIconEl && !animate && y > 0) {
@@ -1455,7 +1588,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   }, []);
 
   const handlePullTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isNativeApk || editMode || refreshing) return;
+    if (!isNativeApk || editMode || refreshing || dragSessionRef.current) return;
     const scroller = mainScrollRef.current;
     if (!scroller) return;
     const atTop = scroller.scrollTop <= 1;
@@ -1473,7 +1606,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   };
 
   const handlePullTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isNativeApk || editMode || refreshing || pullStartYRef.current === null) return;
+    if (!isNativeApk || editMode || refreshing || dragSessionRef.current || pullStartYRef.current === null) return;
     const t = e.touches[0];
     const scroller = mainScrollRef.current;
     if (!t || !scroller) return;
@@ -1557,11 +1690,20 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     <div className="relative h-dvh w-full app-canvas flex flex-col overflow-hidden no-mobile-select section-transition">
       <AmbientGlowBackdrop />
 
-      {/* Transparent Floating Top Navbar (cards remain visible scrolling behind it) */}
+      {/* Solid Top Status-Bar Safe-Area Shield so scrolling cards never bleed behind phone notification/status icons */}
+      <div
+        aria-hidden="true"
+        className="fixed top-0 inset-x-0 z-40 mobile-status-bar-strip pointer-events-none"
+      />
+
+      {/* Transparent Floating Top Navbar (cards remain visible scrolling behind it, never behind status bar) */}
       <header className="fixed top-0 inset-x-0 z-30 mobile-status-safe-top bg-transparent pointer-events-none">
-        <div className="h-[52px] px-4 flex items-center justify-between gap-2 pointer-events-auto">
+        <div className="h-[52px] px-3.5 flex items-center justify-between gap-2 pointer-events-auto">
         {editMode ? (
-          <div className="flex items-center justify-between w-full gap-2">
+          <div
+            data-snow-frost="card"
+            className="relative overflow-hidden flex items-center justify-between w-full gap-2 px-3.5 py-1.5 rounded-[18px] bg-[var(--bg-elevated)]/82 backdrop-blur-xl border border-[var(--border-hairline)] shadow-[0_8px_24px_-8px_rgba(0,0,0,0.45)]"
+          >
             <span className="font-display text-sm font-semibold truncate">Edit Home</span>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -1588,7 +1730,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           </div>
         ) : (
           <>
-            <div className="flex items-center">
+            <div className="flex items-center pl-0.5">
               <BrandLogo size={28} />
             </div>
 
@@ -1639,7 +1781,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         onClick={() => {
           if (editMode) setSelectedEditId(null);
         }}
-        className="relative z-10 flex-1 min-h-0 px-3.5 pt-[calc(3.5rem+env(safe-area-inset-top))] pb-4 overflow-y-auto overflow-x-hidden no-scrollbar"
+        className="relative z-10 flex-1 min-h-0 px-3.5 pt-[calc(3.5rem+var(--ad-status-bar-inset))] pb-4 overflow-y-auto overflow-x-hidden no-scrollbar"
       >
         {/* Native-APK-Only Floating GPU-Composited Pull-to-Refresh Spinner */}
         {isNativeApk && (
@@ -1647,7 +1789,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             ref={pullSpinnerWrapRef}
             aria-hidden="true"
             style={{ opacity: 0, transform: 'translate3d(0, 0px, 0) scale(0.72)' }}
-            className="pointer-events-none absolute top-[calc(3.15rem+env(safe-area-inset-top))] left-0 right-0 z-30 flex items-center justify-center will-change-transform"
+            className="pointer-events-none absolute top-[calc(2.5rem+var(--ad-status-bar-inset))] left-0 right-0 z-30 flex items-center justify-center will-change-transform"
           >
             <div ref={pullSpinnerIconRef} className="will-change-transform">
               <ArcSpinner
@@ -1704,7 +1846,6 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             {bentoLayout.map((tile) => {
               const isDraggingThis = draggingId === tile.id;
               const isResizingThis = liveResize?.id === tile.id;
-              const unitStep = cellSize + BENTO_GAP_PX;
 
               const tileStyle: React.CSSProperties = {
                 gridColumn: `${tile.col + 1} / span ${tile.colSpan}`,
@@ -1719,11 +1860,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 transition: isDraggingThis || isResizingThis ? 'none' : undefined,
               };
 
-              if (isDraggingThis && bentoDragPos) {
-                const tx = bentoDragPos.left - tile.col * unitStep;
-                const ty = bentoDragPos.top - tile.row * unitStep;
-                tileStyle.transform = `translate3d(${tx}px, ${ty}px, 0) scale(1.03)`;
-              } else if (isResizingThis && liveResize) {
+              if (isResizingThis && liveResize) {
                 if (liveResize.edge === 'right') {
                   tileStyle.width = `${Math.max(40, liveResize.origWidth + liveResize.dx)}px`;
                 } else if (liveResize.edge === 'left') {
@@ -1789,15 +1926,14 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   onPointerDown={(e) => handleCardPointerDown(tile.id, e)}
                   onPointerMove={handleCardPointerMove}
                   onPointerUp={handleCardPointerUp}
-                  onPointerCancel={handleCardPointerUp}
+                  onPointerCancel={(e) => {
+                    if (!dragSessionRef.current) handleCardPointerUp(e);
+                  }}
                   style={{
-                    transform: isDraggingThis
-                      ? `translate3d(${dragDelta.x}px, ${dragDelta.y}px, 0)`
-                      : undefined,
                     zIndex: isDraggingThis ? 45 : 1,
                     transition: isDraggingThis ? 'none' : undefined,
                   }}
-                  className={editMode ? 'touch-none' : ''}
+                  className={editMode || draggingId === tile.id ? 'touch-none' : 'touch-pan-y'}
                 >
                   <GlassToolCard
                     toolId={tile.id}
@@ -1805,7 +1941,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                     onClick={() => onSelectTool(tile.id)}
                     className="w-full"
                     editMode={editMode}
-                    isSelectedInEdit={selectedEditId === tile.id}
+                    isSelectedInEdit={selectedEditId === tile.id && !draggingId}
                     isDragging={isDraggingThis}
                     isDropTarget={dropTargetId === tile.id}
                     {...getTileBadgeProps(tile.id)}
@@ -1832,15 +1968,14 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   onPointerDown={(e) => handleCardPointerDown(tile.id, e)}
                   onPointerMove={handleCardPointerMove}
                   onPointerUp={handleCardPointerUp}
-                  onPointerCancel={handleCardPointerUp}
+                  onPointerCancel={(e) => {
+                    if (!dragSessionRef.current) handleCardPointerUp(e);
+                  }}
                   style={{
-                    transform: isDraggingThis
-                      ? `translate3d(${dragDelta.x}px, ${dragDelta.y}px, 0)`
-                      : undefined,
                     zIndex: isDraggingThis ? 45 : 1,
                     transition: isDraggingThis ? 'none' : undefined,
                   }}
-                  className={editMode ? 'touch-none' : ''}
+                  className={editMode || draggingId === tile.id ? 'touch-none' : 'touch-pan-y'}
                 >
                   <GlassToolCard
                     toolId={tile.id}
@@ -2009,8 +2144,9 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 <button
                   key={id}
                   type="button"
+                  data-snow-frost="card"
                   onClick={() => setHomeViewMode(id)}
-                  className={`relative h-[62px] rounded-[15px] flex flex-col items-center justify-center gap-1.5 text-xs font-semibold transition-all active:scale-95 ${
+                  className={`relative overflow-hidden h-[62px] rounded-[15px] flex flex-col items-center justify-center gap-1.5 text-xs font-semibold transition-all active:scale-95 ${
                     active
                       ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
                       : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -2042,6 +2178,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 <button
                   key={t.id}
                   type="button"
+                  data-snow-frost="card"
                   onClick={() => setAppTheme(t.id)}
                   className={`group relative h-[76px] rounded-[16px] overflow-hidden text-left transition-all active:scale-[0.98] ${
                     active
@@ -2078,7 +2215,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           <div className="pt-2 border-t border-[var(--border-hairline)] space-y-2">
             {connected && pcPeer ? (
               <>
-                <div className="rounded-[15px] bg-[var(--bg-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <div
+                  data-snow-frost="card"
+                  className="relative overflow-hidden rounded-[15px] bg-[var(--bg-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                >
                   <div className="min-w-0">
                     <p className="font-display text-[13.5px] font-semibold truncate">
                       {pcPeer.name}

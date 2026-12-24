@@ -52,7 +52,13 @@ const signingBlock = [
 g = g.slice(0, startIdx) + signingBlock + g.slice(endIdx);
 g = g.replace(/versionCode\s+\d+/, `versionCode ${appVersionCode}`);
 g = g.replace(/versionName\s+"[^"]+"/, `versionName "${appVersion}"`);
+if (!g.includes('androidx.biometric:biometric')) {
+  g = g.replace(
+    /dependencies\s*\{/,
+    'dependencies {\n    implementation "androidx.biometric:biometric:1.1.0"'
+  );
+}
 fs.writeFileSync(gradlePath, g, 'utf8');
 console.log(
-  `Patched android/app/build.gradle with v${appVersion} (code ${appVersionCode}), R8 release signing & shrinking`
+  `Patched android/app/build.gradle with v${appVersion} (code ${appVersionCode}), BiometricPrompt, R8 release signing & shrinking`
 );

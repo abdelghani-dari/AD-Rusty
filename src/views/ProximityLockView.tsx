@@ -3,6 +3,11 @@ import { Fingerprint, Laptop, Lock, Radio, Smartphone, Unlock } from 'lucide-rea
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { PeerRole } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
+import {
+  checkBiometricAvailable,
+  getBiometricAppLockEnabled,
+  promptNativeBiometric,
+} from '../lib/nativePermissions';
 
 interface ProximityLockViewProps {
   session: RustySessionApi;
@@ -27,13 +32,23 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
   const strengthPct = Math.max(4, Math.min(100, Math.round(((prox.signalDbm + 95) / 65) * 100)));
   const outOfRange = prox.signalDbm <= prox.thresholdDbm;
 
-  const handlePrimaryToggle = () => {
+  const handlePrimaryToggle = async () => {
     if (isControllingPhone) {
       if (targetLocked) session.unlockPhone();
       else session.lockPhone();
     } else {
-      if (targetLocked) session.approveUnlock('Biometric');
-      else session.lockPc();
+      if (targetLocked) {
+        if (getBiometricAppLockEnabled() && checkBiometricAvailable()) {
+          const res = await promptNativeBiometric(
+            'Unlock Windows PC',
+            'Verify your fingerprint to unlock your PC'
+          );
+          if (!res.ok) return;
+        }
+        session.approveUnlock('Biometric');
+      } else {
+        session.lockPc();
+      }
     }
   };
 

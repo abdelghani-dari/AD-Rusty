@@ -9,8 +9,8 @@ interface FloatingUpdateBadgeProps {
 }
 
 /**
- * Quiet floating in-app update button shown only when a newer GitHub release is available.
- * Supports one-tap direct in-place APK/EXE installation with live download percentage.
+ * Quiet floating in-app update button shown when a newer GitHub release is available.
+ * Supports one-tap direct in-place APK/EXE installation with circular live progress ring.
  */
 export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
   updater,
@@ -23,19 +23,28 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
   if (!updater.info?.updateAvailable && !isBusy) return null;
   if (updater.bannerDismissed && !isBusy) return null;
 
+  const isIndeterminate =
+    updater.phase === 'installing' ||
+    updater.phase === 'applied' ||
+    (updater.phase === 'downloading' && updater.percent <= 2);
+
   return (
     <div
-      className={`${positionClass} flex items-center gap-1 rounded-full surface-elevated border border-[var(--border-hairline)] p-1 pl-1.5 shadow-xl animate-backdrop select-none`}
+      data-snow-frost="btn"
+      className={`${positionClass} flex items-center gap-1 rounded-full surface-elevated border border-[var(--border-hairline)] p-1 pl-1.5 shadow-xl animate-backdrop select-none overflow-hidden`}
     >
       <button
         type="button"
         disabled={isBusy}
         onClick={() => void updater.installUpdateNow()}
-        className="h-8 px-3 rounded-full bg-[#EA580C] hover:bg-[#FF7A33] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-90 whitespace-nowrap"
+        className="h-8 px-3 rounded-full bg-[#EA580C] hover:bg-[#FF7A33] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-95 whitespace-nowrap active:scale-[0.97]"
       >
         {isBusy ? (
           <>
-            <svg viewBox="0 0 24 24" className="w-4 h-4 -rotate-90 shrink-0">
+            <svg
+              viewBox="0 0 24 24"
+              className={`w-4 h-4 shrink-0 ${isIndeterminate ? 'animate-spin' : '-rotate-90'}`}
+            >
               <circle
                 cx="12"
                 cy="12"
@@ -53,15 +62,22 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
                 strokeWidth="3"
                 strokeLinecap="round"
                 strokeDasharray={56.55}
-                strokeDashoffset={56.55 * (1 - Math.max(6, updater.percent) / 100)}
+                strokeDashoffset={
+                  isIndeterminate
+                    ? 36
+                    : 56.55 * (1 - Math.max(6, Math.min(100, updater.percent)) / 100)
+                }
+                style={{ transition: 'stroke-dashoffset 160ms ease-out' }}
               />
             </svg>
             <span className="font-mono tabular-nums">
               {updater.phase === 'applied'
                 ? 'Applying...'
                 : updater.phase === 'installing'
-                ? 'Installing...'
-                : `${updater.percent}%`}
+                  ? 'Updating...'
+                  : updater.percent > 0
+                    ? `${updater.percent}%`
+                    : 'Updating...'}
             </span>
           </>
         ) : (

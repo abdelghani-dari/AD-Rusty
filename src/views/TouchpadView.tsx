@@ -1,6 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
+  Eye,
+  EyeOff,
+  Fingerprint,
+  Keyboard,
   Lock,
   Mic,
   MicOff,
@@ -8,40 +13,45 @@ import {
   Pause,
   Play,
   Plus,
+  ShieldCheck,
   SkipBack,
   SkipForward,
   Sun,
   Trash2,
+  Unlock,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
-import type { MacroItem, TouchpadEventPayload } from '../types/rusty';
+import type { MacroItem, PcUnlockStatus, TouchpadEventPayload } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
 import { ActionSheet } from '../components/ActionSheet';
 import { VerticalControlPill } from '../components/VerticalControlPill';
+import {
+  checkBiometricAvailable,
+  getBiometricAppLockEnabled,
+  promptNativeBiometric,
+} from '../lib/nativePermissions';
 
 interface TouchpadViewProps {
   session: RustySessionApi;
   sheetOpen?: boolean;
   onCloseSheet?: () => void;
+  onOpenKeyboard?: () => void;
 }
 
-const BUILTIN_SHORTCUTS = [
-  { id: 'builtin-lock', label: 'Lock', shortcut: 'Win + L', Icon: Lock, action: 'lock' as const },
+const BUILTIN_MACROS = [
   {
     id: 'builtin-shot',
     label: 'Screenshot',
     shortcut: 'Win + Shift + S',
     Icon: Camera,
-    action: 'macro' as const,
   },
   {
     id: 'builtin-desktop',
     label: 'Desktop',
     shortcut: 'Win + D',
     Icon: Monitor,
-    action: 'macro' as const,
   },
 ];
 
@@ -49,6 +59,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   session,
   sheetOpen = false,
   onCloseSheet,
+  onOpenKeyboard,
 }) => {
   const [cursor, setCursor] = useState({ x: 50, y: 50 });
   const [touchActive, setTouchActive] = useState(false);
@@ -75,6 +86,24 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   const [label, setLabel] = useState('');
   const [shortcut, setShortcut] = useState('');
 
+  // PC Unlock state + manual password sheet fallback
+  const [unlockStatus, setUnlockStatus] = useState<PcUnlockStatus>({
+    helperInstalled: false,
+    passwordConfigured: false,
+    supported: false,
+  });
+  const [unlockSheetOpen, setUnlockSheetOpen] = useState(false);
+  const [unlockPasswordInput, setUnlockPasswordInput] = useState('');
+  const [showUnlockPassword, setShowUnlockPassword] = useState(false);
+  const [savePasswordForFuture, setSavePasswordForFuture] = useState(true);
+  const [unlockBusy, setUnlockBusy] = useState(false);
+
+  // Settings-sheet PC Unlock credential inputs
+  const [settingsPcPass, setSettingsPcPass] = useState('');
+  const [showSettingsPcPass, setShowSettingsPcPass] = useState(false);
+  const [savingPcPass, setSavingPcPass] = useState(false);
+  const [settingUpHelper, setSettingUpHelper] = useState(false);
+
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const originRef = useRef<{ x: number; y: number } | null>(null);
   const startTapRef = useRef<{ x: number; y: number; ts: number; count: number } | null>(null);
@@ -87,11 +116,47 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   const masterMuted = Boolean(audio?.masterMuted);
   const micMuted = Boolean(audio?.micMuted);
   const brightness = audio?.brightness ?? 75;
+  const apiBase = session.serverOrigin || '';
 
+  // Exclude built-ins and legacy redundant "Mute Mic" macro (Mic Mute lives in the toolbar)
   const customMacros = (session.state?.macros ?? []).filter((m) => {
     const norm = m.shortcut.replace(/\s+/g, '').toLowerCase();
-    return norm !== 'win+l' && norm !== 'win+shift+s' && norm !== 'win+d';
+    const lbl = m.label.trim().toLowerCase();
+    return (
+      m.id !== 'mac-mute' &&
+      lbl !== 'mute mic' &&
+      norm !== 'ctrl+shift+m' &&
+      norm !== 'win+l' &&
+      norm !== 'win+shift+s' &&
+      norm !== 'win+d'
+    );
   });
+
+  const refreshUnlockStatus = useCallback(async () => {
+    try {
+      const res = await fetch(`${apiBase}/api/unlock/status`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as Partial<PcUnlockStatus>;
+      setUnlockStatus({
+        helperInstalled: Boolean(data.helperInstalled),
+        passwordConfigured: Boolean(data.passwordConfigured),
+        supported: Boolean(data.supported),
+        lastMessage: data.lastMessage,
+      });
+    } catch {
+      // Offline or browser preview without Windows host
+    }
+  }, [apiBase]);
+
+  useEffect(() => {
+    void refreshUnlockStatus();
+  }, [refreshUnlockStatus]);
+
+  useEffect(() => {
+    if (sheetOpen || internalAddOpen || unlockSheetOpen) {
+      void refreshUnlockStatus();
+    }
+  }, [sheetOpen, internalAddOpen, unlockSheetOpen, refreshUnlockStatus]);
 
   useEffect(() => {
     return session.subscribeTouchpad((ev) => {
@@ -107,6 +172,135 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
     if (payload.kind === 'click') {
       setClickPulse(true);
       window.setTimeout(() => setClickPulse(false), 150);
+    }
+  };
+
+  const executePcUnlock = useCallback(
+    async (opts: { method: 'Biometric' | 'Manual'; password?: string; savePassword?: boolean }) => {
+      setUnlockBusy(true);
+      try {
+        if (opts.password && opts.savePassword) {
+          await fetch(`${apiBase}/api/unlock/password`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: opts.password }),
+          }).catch(() => {});
+        }
+        // Clear paired lock overlay state without double-firing native host trigger (REST endpoint runs it below)
+        session.approveUnlock(opts.method, undefined, true);
+        const res = await fetch(`${apiBase}/api/unlock/trigger`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: opts.method,
+            ...(opts.password ? { password: opts.password } : {}),
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { ok?: boolean; message?: string };
+          if (data.ok) {
+            session.pushToast('PC Unlocked', data.message || 'Windows session unlocked', 'accent');
+          } else {
+            session.pushToast('Unlock notice', data.message || 'Check PC unlock helper setup', 'warning');
+          }
+        } else {
+          session.pushToast('Unlock sent', 'Unlock signal sent to PC', 'accent');
+        }
+        setUnlockPasswordInput('');
+        setUnlockSheetOpen(false);
+        void refreshUnlockStatus();
+      } catch {
+        session.pushToast('Unlock sent', 'Unlock command dispatched', 'neutral');
+      } finally {
+        setUnlockBusy(false);
+      }
+    },
+    [apiBase, refreshUnlockStatus, session]
+  );
+
+  const handleUnlockShortcutClick = async () => {
+    const bioEnabled = getBiometricAppLockEnabled();
+    const bioAvailable = checkBiometricAvailable();
+
+    // If PC has a saved encrypted password AND phone biometrics are enabled/available -> verify with real fingerprint!
+    if (unlockStatus.passwordConfigured && (bioEnabled || bioAvailable)) {
+      const bio = await promptNativeBiometric(
+        'Unlock Windows PC',
+        'Verify with your fingerprint to unlock your PC'
+      );
+      if (bio.ok) {
+        await executePcUnlock({ method: 'Biometric' });
+        return;
+      }
+      if (!bio.unavailable) {
+        session.pushToast('Fingerprint cancelled', 'Enter PC password to unlock manually', 'neutral');
+        setUnlockSheetOpen(true);
+        return;
+      }
+    }
+
+    // If PC password is saved and user is on web / biometrics unavailable -> unlock directly or show manual sheet
+    if (unlockStatus.passwordConfigured && !bioAvailable && !bioEnabled) {
+      await executePcUnlock({ method: 'Manual' });
+      return;
+    }
+
+    // Otherwise open clean bottom sheet to enter PC password/PIN directly
+    setUnlockSheetOpen(true);
+  };
+
+  const handleSaveSettingsPcPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settingsPcPass.trim() || savingPcPass) return;
+    setSavingPcPass(true);
+    try {
+      const res = await fetch(`${apiBase}/api/unlock/password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: settingsPcPass }),
+      });
+      if (res.ok) {
+        setSettingsPcPass('');
+        session.pushToast('PC password saved', 'Encrypted securely with Windows DPAPI', 'accent');
+        await refreshUnlockStatus();
+      } else {
+        session.pushToast('Save failed', 'Could not reach PC host', 'warning');
+      }
+    } catch {
+      session.pushToast('Save failed', 'Connect to your PC first', 'warning');
+    } finally {
+      setSavingPcPass(false);
+    }
+  };
+
+  const handleClearSettingsPcPassword = async () => {
+    try {
+      await fetch(`${apiBase}/api/unlock/password`, { method: 'DELETE' });
+      session.pushToast('Saved PC password cleared', undefined, 'neutral');
+      await refreshUnlockStatus();
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleSetupUnlockHelper = async () => {
+    if (settingUpHelper) return;
+    setSettingUpHelper(true);
+    try {
+      const res = await fetch(`${apiBase}/api/unlock/setup-helper`, { method: 'POST' });
+      if (res.ok) {
+        const data = (await res.json()) as { ok?: boolean; message?: string };
+        session.pushToast(
+          data.ok ? 'Unlock Helper Ready' : 'Approve Prompt on PC',
+          data.message || 'Windows Lock Screen unlock configured',
+          data.ok ? 'accent' : 'neutral'
+        );
+        await refreshUnlockStatus();
+      }
+    } catch {
+      session.pushToast('Setup unavailable', 'Connect to Windows PC app first', 'warning');
+    } finally {
+      setSettingUpHelper(false);
     }
   };
 
@@ -143,8 +337,214 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
 
   return (
     <div className="max-w-lg mx-auto flex flex-col gap-3 pb-4 select-none">
-      {/* Trackpad Canvas + Stacked Apple Control Center–style Brightness & Volume Pills */}
+      {/* 1. TOP: Shortcuts Grid — Lock, Unlock (replaces Mute Mic), Keyboard, Screenshot, Desktop + Custom */}
+      <div className="rounded-[16px] surface-card p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between px-0.5">
+          <span className="text-xs font-semibold text-[var(--text-secondary)]">Shortcuts</span>
+          <button
+            type="button"
+            onClick={() => setInternalAddOpen(true)}
+            aria-label="Touchpad & Unlock settings"
+            className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          {/* Lock PC */}
+          <button
+            type="button"
+            onClick={() => {
+              session.lockPc();
+              session.pushToast('PC Locked', undefined, 'neutral');
+            }}
+            className="min-h-[44px] h-11 px-2 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-primary)]/85 transition-all active:scale-95"
+          >
+            <Lock className="w-3.5 h-3.5 text-[var(--text-secondary)]/85 shrink-0" />
+            <span className="truncate">Lock</span>
+          </button>
+
+          {/* Unlock PC (replaces old redundant Mute Mic shortcut) */}
+          <button
+            type="button"
+            disabled={unlockBusy}
+            onClick={() => void handleUnlockShortcutClick()}
+            className="min-h-[44px] h-11 px-2 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-primary)]/85 transition-all active:scale-95 disabled:opacity-60"
+          >
+            {unlockStatus.passwordConfigured && checkBiometricAvailable() ? (
+              <Fingerprint className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+            ) : (
+              <Unlock className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+            )}
+            <span className="truncate">{unlockBusy ? 'Unlocking' : 'Unlock'}</span>
+          </button>
+
+          {/* Live Keyboard Shortcut */}
+          <button
+            type="button"
+            onClick={() => onOpenKeyboard?.()}
+            className="min-h-[44px] h-11 px-2 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-primary)]/85 transition-all active:scale-95"
+          >
+            <Keyboard className="w-3.5 h-3.5 text-[var(--text-secondary)]/85 shrink-0" />
+            <span className="truncate">Keyboard</span>
+          </button>
+
+          {BUILTIN_MACROS.map(({ id, label: lbl, shortcut: sc, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                emit({ kind: 'macro', macroId: id, macroLabel: lbl, shortcut: sc });
+                session.pushToast(lbl, undefined, 'neutral');
+              }}
+              className="min-h-[44px] h-11 px-2 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-primary)]/85 transition-all active:scale-95"
+            >
+              <Icon className="w-3.5 h-3.5 text-[var(--text-secondary)]/85 shrink-0" />
+              <span className="truncate">{lbl}</span>
+            </button>
+          ))}
+
+          {customMacros.map((m) => (
+            <div key={m.id} className="group relative">
+              <button
+                type="button"
+                onClick={() => triggerMacro(m)}
+                className="w-full min-h-[44px] h-11 px-2 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[11px] font-medium text-[var(--text-primary)]/85 truncate transition-all active:scale-95"
+              >
+                <span className="truncate">{m.label}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => session.deleteMacro(m.id)}
+                aria-label={`Delete ${m.label}`}
+                className="absolute -top-1 -right-1 opacity-0 group-hover:opacity-100 focus:opacity-100 w-5 h-5 rounded-full bg-[#DC2626] text-white flex items-center justify-center transition-opacity"
+              >
+                <Trash2 className="w-2.5 h-2.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 2. UPPER-MIDDLE: Media & Mute Strip — Single-Source Instant Mute (zero double-toggle) */}
+      <div className="rounded-[16px] surface-card p-2 grid grid-cols-5 gap-1.5">
+        <button
+          type="button"
+          aria-label="Previous track"
+          onClick={() => emit({ kind: 'media', mediaAction: 'prev' })}
+          className="min-h-[44px] h-11 rounded-xl hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center active:scale-95 transition-all"
+        >
+          <SkipBack className="w-[18px] h-[18px]" strokeWidth={1.9} />
+        </button>
+
+        <button
+          type="button"
+          aria-label="Play or pause"
+          onClick={() => {
+            setIsPlaying((p) => !p);
+            emit({ kind: 'media', mediaAction: 'play_pause' });
+          }}
+          className="min-h-[44px] h-11 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-primary)] flex items-center justify-center active:scale-95 transition-all"
+        >
+          {isPlaying ? (
+            <Pause className="w-[18px] h-[18px]" strokeWidth={2} />
+          ) : (
+            <Play className="w-[18px] h-[18px]" strokeWidth={2} />
+          )}
+        </button>
+
+        <button
+          type="button"
+          aria-label="Next track"
+          onClick={() => emit({ kind: 'media', mediaAction: 'next' })}
+          className="min-h-[44px] h-11 rounded-xl hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center active:scale-95 transition-all"
+        >
+          <SkipForward className="w-[18px] h-[18px]" strokeWidth={1.9} />
+        </button>
+
+        <button
+          type="button"
+          aria-label={masterMuted ? 'Unmute PC speaker' : 'Mute PC speaker'}
+          onClick={() => {
+            session.updateMasterAudio({ muted: !masterMuted });
+          }}
+          className={`min-h-[44px] h-11 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center active:scale-95 transition-all ${
+            masterMuted || masterVolume === 0 ? 'text-[#EA580C]' : 'text-[var(--text-primary)]'
+          }`}
+        >
+          {masterMuted || masterVolume === 0 ? (
+            <VolumeX className="w-[18px] h-[18px]" strokeWidth={2} />
+          ) : (
+            <Volume2 className="w-[18px] h-[18px]" strokeWidth={1.9} />
+          )}
+        </button>
+
+        <button
+          type="button"
+          aria-label={micMuted ? 'Unmute PC microphone' : 'Mute PC microphone'}
+          onClick={() => session.togglePcMicMute(!micMuted)}
+          className={`min-h-[44px] h-11 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center active:scale-95 transition-all ${
+            micMuted ? 'text-[#EA580C]' : 'text-[var(--text-primary)]'
+          }`}
+        >
+          {micMuted ? (
+            <MicOff className="w-[18px] h-[18px]" strokeWidth={2} />
+          ) : (
+            <Mic className="w-[18px] h-[18px]" strokeWidth={1.9} />
+          )}
+        </button>
+      </div>
+
+      {/* 3. MIDDLE: Crisp Left / Right Mouse Buttons directly above the thumb-zone boxes */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <RustButton
+          variant="secondary"
+          size="lg"
+          fullWidth
+          onClick={() => emit({ kind: 'click', button: 'left' })}
+        >
+          Left
+        </RustButton>
+        <RustButton
+          variant="secondary"
+          size="lg"
+          fullWidth
+          onClick={() => emit({ kind: 'click', button: 'right' })}
+        >
+          Right
+        </RustButton>
+      </div>
+
+      {/* 4. BOTTOM THUMB ZONE: Left = Stacked Brightness (top) + Volume (bottom) | Right = Touchpad Canvas */}
       <div className="flex gap-2.5 items-stretch">
+        {/* Left Side OS Control Pills: PC Brightness (top) + PC Volume (bottom) */}
+        <div className="flex flex-col gap-2.5 shrink-0">
+          <VerticalControlPill
+            value={brightness}
+            onChange={(val) => session.setPcBrightness(val)}
+            icon={<Sun className="w-[18px] h-[18px]" strokeWidth={2} />}
+            label="PC Brightness"
+            heightClass="flex-1 min-h-[156px]"
+          />
+          <VerticalControlPill
+            value={masterMuted ? 0 : masterVolume}
+            muted={masterMuted}
+            onChange={(val) => session.updateMasterAudio({ volume: val, muted: val <= 0 })}
+            onIconClick={() => session.updateMasterAudio({ muted: !masterMuted })}
+            icon={
+              masterMuted || masterVolume === 0 ? (
+                <VolumeX className="w-[18px] h-[18px]" strokeWidth={2} />
+              ) : (
+                <Volume2 className="w-[18px] h-[18px]" strokeWidth={2} />
+              )
+            }
+            label="PC Volume"
+            heightClass="flex-1 min-h-[156px]"
+          />
+        </div>
+
+        {/* Right Side Trackpad Canvas (Natural Right-Thumb Zone) */}
         <div
           onPointerDown={(e) => {
             try {
@@ -153,8 +553,14 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
               // Ignore
             }
             const rect = e.currentTarget.getBoundingClientRect();
-            const relX = Math.max(4, Math.min(96, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
-            const relY = Math.max(6, Math.min(94, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+            const relX = Math.max(
+              4,
+              Math.min(96, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100)
+            );
+            const relY = Math.max(
+              6,
+              Math.min(94, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100)
+            );
             setCursor({ x: relX, y: relY });
             setTouchActive(true);
 
@@ -177,10 +583,15 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             if (!activePointersRef.current.has(e.pointerId)) return;
             activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-            // Keep touch indicator glued directly under the user's finger
             const rect = e.currentTarget.getBoundingClientRect();
-            const relX = Math.max(4, Math.min(96, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
-            const relY = Math.max(6, Math.min(94, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100));
+            const relX = Math.max(
+              4,
+              Math.min(96, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100)
+            );
+            const relY = Math.max(
+              6,
+              Math.min(94, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100)
+            );
             setCursor({ x: relX, y: relY });
 
             const now = performance.now();
@@ -207,7 +618,6 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             const speed = Math.hypot(rawDx, rawDy);
             if (speed < 0.25) return;
 
-            // Responsive laptop-trackpad precision curve: steady on micro-moves, snappy on glides
             const curve = speed < 2.5 ? 0.85 : speed < 10 ? 1.25 : 1.55;
             const dx = rawDx * sensitivity * curve;
             const dy = rawDy * sensitivity * curve;
@@ -258,18 +668,15 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
           onWheel={(e) => emit({ kind: 'scroll', scrollY: Math.sign(e.deltaY) * 48 })}
           className="relative flex-1 min-h-[330px] rounded-[20px] surface-card overflow-hidden touch-none select-none cursor-crosshair"
         >
-          {/* Subtle micro-dot surface texture */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 subtle-canvas-texture opacity-70"
           />
 
-          {/* Subtle two-finger scroll hint in bottom-left */}
           <span className="pointer-events-none absolute bottom-3 left-3.5 text-[10px] font-medium text-[var(--text-muted)] opacity-55">
             2-finger scroll · tap click
           </span>
 
-          {/* Finger-following precision touch reticle */}
           <div
             style={{
               left: `${cursor.x}%`,
@@ -282,181 +689,9 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-primary)]" />
           </div>
         </div>
-
-        {/* Right Side OS Control Pills: PC Brightness (top) + PC Volume (bottom) */}
-        <div className="flex flex-col gap-2.5 shrink-0">
-          <VerticalControlPill
-            value={brightness}
-            onChange={(val) => session.setPcBrightness(val)}
-            icon={<Sun className="w-[18px] h-[18px]" strokeWidth={2} />}
-            label="PC Brightness"
-            heightClass="flex-1 min-h-[156px]"
-          />
-          <VerticalControlPill
-            value={masterVolume}
-            muted={masterMuted}
-            onChange={(val) => session.updateMasterAudio({ volume: val, muted: false })}
-            onIconClick={() => session.updateMasterAudio({ muted: !masterMuted })}
-            icon={
-              masterMuted || masterVolume === 0 ? (
-                <VolumeX className="w-[18px] h-[18px]" strokeWidth={2} />
-              ) : (
-                <Volume2 className="w-[18px] h-[18px]" strokeWidth={2} />
-              )
-            }
-            label="PC Volume"
-            heightClass="flex-1 min-h-[156px]"
-          />
-        </div>
       </div>
 
-      {/* Crisp Left / Right Mouse Buttons */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <RustButton
-          variant="secondary"
-          size="lg"
-          fullWidth
-          onClick={() => emit({ kind: 'click', button: 'left' })}
-        >
-          Left
-        </RustButton>
-        <RustButton
-          variant="secondary"
-          size="lg"
-          fullWidth
-          onClick={() => emit({ kind: 'click', button: 'right' })}
-        >
-          Right
-        </RustButton>
-      </div>
-
-      {/* Media & Mute Strip — Prev · Play/Pause · Next · Mute Speaker · Mute Mic (ONLY toggled icons turn orange) */}
-      <div className="rounded-[16px] surface-card p-2 grid grid-cols-5 gap-1.5">
-        <button
-          type="button"
-          aria-label="Previous track"
-          onClick={() => emit({ kind: 'media', mediaAction: 'prev' })}
-          className="h-11 rounded-xl hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center active:scale-95 transition-all"
-        >
-          <SkipBack className="w-[18px] h-[18px]" strokeWidth={1.9} />
-        </button>
-
-        <button
-          type="button"
-          aria-label="Play or pause"
-          onClick={() => {
-            setIsPlaying((p) => !p);
-            emit({ kind: 'media', mediaAction: 'play_pause' });
-          }}
-          className="h-11 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-primary)] flex items-center justify-center active:scale-95 transition-all"
-        >
-          {isPlaying ? (
-            <Pause className="w-[18px] h-[18px]" strokeWidth={2} />
-          ) : (
-            <Play className="w-[18px] h-[18px]" strokeWidth={2} />
-          )}
-        </button>
-
-        <button
-          type="button"
-          aria-label="Next track"
-          onClick={() => emit({ kind: 'media', mediaAction: 'next' })}
-          className="h-11 rounded-xl hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center active:scale-95 transition-all"
-        >
-          <SkipForward className="w-[18px] h-[18px]" strokeWidth={1.9} />
-        </button>
-
-        <button
-          type="button"
-          aria-label={masterMuted ? 'Unmute PC speaker' : 'Mute PC speaker'}
-          onClick={() => {
-            session.updateMasterAudio({ muted: !masterMuted });
-            emit({ kind: 'media', mediaAction: 'mute' });
-          }}
-          className={`h-11 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center active:scale-95 transition-all ${
-            masterMuted ? 'text-[#EA580C]' : 'text-[var(--text-primary)]'
-          }`}
-        >
-          {masterMuted ? (
-            <VolumeX className="w-[18px] h-[18px]" strokeWidth={2} />
-          ) : (
-            <Volume2 className="w-[18px] h-[18px]" strokeWidth={1.9} />
-          )}
-        </button>
-
-        <button
-          type="button"
-          aria-label={micMuted ? 'Unmute PC microphone' : 'Mute PC microphone'}
-          onClick={() => session.togglePcMicMute()}
-          className={`h-11 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center active:scale-95 transition-all ${
-            micMuted ? 'text-[#EA580C]' : 'text-[var(--text-primary)]'
-          }`}
-        >
-          {micMuted ? (
-            <MicOff className="w-[18px] h-[18px]" strokeWidth={2} />
-          ) : (
-            <Mic className="w-[18px] h-[18px]" strokeWidth={1.9} />
-          )}
-        </button>
-      </div>
-
-      {/* Shortcuts Grid: Built-in Lock, Screenshot, Desktop + Custom Macros */}
-      <div className="rounded-[16px] surface-card p-3.5 space-y-2.5">
-        <div className="flex items-center justify-between px-0.5">
-          <span className="text-xs font-semibold text-[var(--text-secondary)]">Shortcuts</span>
-          <button
-            type="button"
-            onClick={() => setInternalAddOpen(true)}
-            aria-label="Add shortcut"
-            className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          {BUILTIN_SHORTCUTS.map(({ id, label: lbl, shortcut: sc, Icon, action }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                if (action === 'lock') {
-                  session.lockPc();
-                } else {
-                  emit({ kind: 'macro', macroId: id, macroLabel: lbl, shortcut: sc });
-                  session.pushToast(lbl, undefined, 'neutral');
-                }
-              }}
-              className="h-11 px-2 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center gap-1.5 text-[10.5px] font-medium text-[var(--text-primary)]/75 transition-all active:scale-95"
-            >
-              <Icon className="w-3.5 h-3.5 text-[var(--text-secondary)]/80 shrink-0" />
-              <span className="truncate">{lbl}</span>
-            </button>
-          ))}
-
-          {customMacros.map((m) => (
-            <div key={m.id} className="group relative">
-              <button
-                type="button"
-                onClick={() => triggerMacro(m)}
-                className="w-full h-11 px-2 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[10.5px] font-medium text-[var(--text-primary)]/75 truncate transition-all active:scale-95"
-              >
-                <span className="truncate">{m.label}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => session.deleteMacro(m.id)}
-                aria-label={`Delete ${m.label}`}
-                className="absolute -top-1 -right-1 opacity-0 group-hover:opacity-100 focus:opacity-100 w-5 h-5 rounded-full bg-[#DC2626] text-white flex items-center justify-center transition-opacity"
-              >
-                <Trash2 className="w-2.5 h-2.5" />
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Clean Headerless Touchpad Settings & New Macro Bottom Sheet */}
+      {/* Touchpad Settings, PC Unlock Setup & New Macro Sheet */}
       <ActionSheet open={isSheetOpen} onClose={closeAllSheets}>
         <div className="space-y-5">
           <div>
@@ -475,10 +710,88 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             />
           </div>
 
+          {/* Windows PC Unlock Setup & Encrypted Password Vault */}
+          <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-[var(--text-primary)]">Windows PC Unlock</p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {unlockStatus.passwordConfigured
+                    ? 'Password encrypted on PC'
+                    : 'Save PC password/PIN for 1-tap fingerprint unlock'}
+                </p>
+              </div>
+              {unlockStatus.helperInstalled ? (
+                <span className="text-[11px] font-medium text-emerald-500 flex items-center gap-1 shrink-0">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Helper Ready
+                </span>
+              ) : (
+                <RustButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={settingUpHelper}
+                  onClick={() => void handleSetupUnlockHelper()}
+                >
+                  {settingUpHelper ? 'Setting up…' : 'Enable Helper'}
+                </RustButton>
+              )}
+            </div>
+
+            <form onSubmit={handleSaveSettingsPcPassword} className="space-y-2">
+              <div className="relative flex items-center gap-2">
+                <div className="relative flex-1">
+                  <input
+                    type={showSettingsPcPass ? 'text' : 'password'}
+                    value={settingsPcPass}
+                    onChange={(e) => setSettingsPcPass(e.target.value)}
+                    placeholder={
+                      unlockStatus.passwordConfigured
+                        ? 'Enter new PC password or PIN'
+                        : 'Windows login password or PIN'
+                    }
+                    autoComplete="off"
+                    className="w-full h-10 pl-3 pr-9 rounded-xl bg-[var(--bg-input)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-white/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSettingsPcPass((v) => !v)}
+                    aria-label={showSettingsPcPass ? 'Hide password' : 'Show password'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    {showSettingsPcPass ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+                <RustButton
+                  type="submit"
+                  variant="secondary"
+                  size="sm"
+                  disabled={!settingsPcPass.trim() || savingPcPass}
+                >
+                  {savingPcPass ? 'Saving' : 'Save'}
+                </RustButton>
+              </div>
+              {unlockStatus.passwordConfigured && (
+                <button
+                  type="button"
+                  onClick={() => void handleClearSettingsPcPassword()}
+                  className="text-[11px] text-red-400 hover:text-red-300 transition-colors"
+                >
+                  Clear saved PC password
+                </button>
+              )}
+            </form>
+          </div>
+
           <form
             onSubmit={handleAddMacro}
             className="pt-4 border-t border-[var(--border-hairline)] space-y-2.5"
           >
+            <p className="text-xs font-semibold text-[var(--text-primary)]">Add Shortcut</p>
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="text"
@@ -500,6 +813,106 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             </RustButton>
           </form>
         </div>
+      </ActionSheet>
+
+      {/* Manual PC Password Unlock Sheet (when no password saved or biometrics disabled) */}
+      <ActionSheet open={unlockSheetOpen} onClose={() => setUnlockSheetOpen(false)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!unlockPasswordInput.trim() || unlockBusy) return;
+            void executePcUnlock({
+              method: 'Manual',
+              password: unlockPasswordInput,
+              savePassword: savePasswordForFuture,
+            });
+          }}
+          className="space-y-4"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
+              <Unlock className="w-5 h-5 text-[#EA580C]" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                Unlock Windows PC
+              </h3>
+              <p className="text-[11.5px] text-[var(--text-muted)]">
+                Enter your Windows login PIN or password
+              </p>
+            </div>
+          </div>
+
+          <div className="relative">
+            <input
+              type={showUnlockPassword ? 'text' : 'password'}
+              value={unlockPasswordInput}
+              onChange={(e) => setUnlockPasswordInput(e.target.value)}
+              placeholder="Windows PIN or password"
+              autoFocus
+              autoComplete="off"
+              className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-[var(--bg-input)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[#EA580C]/60"
+            />
+            <button
+              type="button"
+              onClick={() => setShowUnlockPassword((v) => !v)}
+              aria-label={showUnlockPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              {showUnlockPassword ? (
+                <EyeOff className="w-4 h-4" />
+              ) : (
+                <Eye className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSavePasswordForFuture((v) => !v)}
+            className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--bg-subtle)] text-left"
+          >
+            <span className="text-xs text-[var(--text-secondary)]">
+              Save encrypted on PC for fingerprint unlock
+            </span>
+            <span
+              className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors ${
+                savePasswordForFuture
+                  ? 'bg-[#EA580C] text-white'
+                  : 'border border-[var(--border-hairline)]'
+              }`}
+            >
+              {savePasswordForFuture && <Check className="w-3 h-3" strokeWidth={2.5} />}
+            </span>
+          </button>
+
+          {!unlockStatus.helperInstalled && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[var(--bg-subtle)]">
+              <span className="text-[11px] text-[var(--text-muted)]">
+                1-time Windows helper unlocks real Lock Screen
+              </span>
+              <button
+                type="button"
+                disabled={settingUpHelper}
+                onClick={() => void handleSetupUnlockHelper()}
+                className="text-[11px] font-semibold text-[#EA580C] whitespace-nowrap shrink-0"
+              >
+                {settingUpHelper ? 'Setting up…' : 'Enable'}
+              </button>
+            </div>
+          )}
+
+          <RustButton
+            type="submit"
+            variant="primary"
+            size="lg"
+            fullWidth
+            disabled={!unlockPasswordInput.trim() || unlockBusy}
+          >
+            <Unlock className="w-4 h-4" />
+            {unlockBusy ? 'Unlocking PC…' : 'Unlock PC'}
+          </RustButton>
+        </form>
       </ActionSheet>
     </div>
   );
