@@ -322,7 +322,11 @@ export const AudioRelayProvider: React.FC<{
             if (started) return;
             setRelayStatus('Error');
             setRelayOn(false);
-            setRelayHint('Approve Phone System Audio capture prompt to stream Phone output');
+            setRelayHint((prev) =>
+              prev && prev !== 'Approve audio capture prompt on phone'
+                ? prev
+                : 'Approve Phone System Audio capture prompt to stream Phone output'
+            );
             return;
           }
           setRelayStatus('Error');

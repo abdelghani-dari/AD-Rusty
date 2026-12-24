@@ -39,6 +39,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const prevValueRef = useRef<string>('');
+  const isComposingRef = useRef(false);
 
   const peers = session.state?.peers ?? [];
   const remoteConnected = peers.some((p) =>
@@ -155,7 +156,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
 
   const handleBeforeInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
     const native = e.nativeEvent as InputEvent | undefined;
-    if (!native) return;
+    if (!native || isComposingRef.current) return;
     if (native.inputType === 'deleteContentBackward' && prevValueRef.current.length === 0) {
       e.preventDefault();
       emitKey({ action: 'backspace', deleteCount: 1 });
@@ -304,7 +305,21 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         <textarea
           ref={inputRef}
           value={draftText}
-          onChange={(e) => syncLiveDiff(e.target.value)}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onCompositionEnd={(e) => {
+            isComposingRef.current = false;
+            syncLiveDiff(e.currentTarget.value);
+          }}
+          onChange={(e) => {
+            const val = e.target.value;
+            if (isComposingRef.current) {
+              setDraftText(val);
+              return;
+            }
+            syncLiveDiff(val);
+          }}
           onBeforeInput={handleBeforeInput}
           onKeyDown={handleKeyDown}
           onFocus={() => setFocused(true)}

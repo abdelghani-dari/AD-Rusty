@@ -1565,6 +1565,16 @@ public class MainActivity extends BridgeActivity {
                 notifySystemAudioState(false, "Requires Android 10 or newer");
                 return;
             }
+            if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[]{Manifest.permission.RECORD_AUDIO},
+                        REQ_PERMISSION_AUDIO
+                );
+                notifySystemAudioState(false, "Allow Microphone permission, then toggle Relay again");
+                return;
+            }
             runOnUiThread(() -> {
                 try {
                     MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);

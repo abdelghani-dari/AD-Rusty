@@ -413,11 +413,6 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                     {relayRawStudio ? 'RAW' : 'VOICE'}
                   </span>
                 </button>
-                {relayHint && (
-                  <p className="text-[10.5px] text-[var(--text-muted)] leading-snug pt-0.5">
-                    {relayHint}
-                  </p>
-                )}
               </div>
             </div>
 
@@ -431,6 +426,16 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
               heightClass="h-[154px] shrink-0"
             />
           </div>
+
+          {relayHint && (
+            <p
+              className={`text-[11px] leading-snug ${
+                relayStatus === 'Error' ? 'text-red-400 font-medium' : 'text-[var(--text-muted)]'
+              }`}
+            >
+              {relayHint}
+            </p>
+          )}
         </section>
 
         <section className="surface-card rounded-2xl p-5 space-y-4">
