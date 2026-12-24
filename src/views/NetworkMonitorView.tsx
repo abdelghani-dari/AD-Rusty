@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Globe,
   Laptop,
-  RefreshCw,
   Router,
   ShieldCheck,
   Smartphone,
@@ -623,19 +622,26 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         <div className="relative flex flex-col items-center justify-center pt-1">
           <svg viewBox="0 0 260 215" className="w-[250px] sm:w-[275px] overflow-visible">
             <defs>
-              {/* Darker orange at 0 (bottom-left) -> lighter warm orange at progressing head */}
-              <linearGradient
-                id="speed-orange-grad"
-                gradientUnits="userSpaceOnUse"
-                x1="46"
-                y1="190"
-                x2="214"
-                y2="65"
-              >
-                <stop offset="0%" stopColor="#7C2D12" />
-                <stop offset="48%" stopColor="#EA580C" />
-                <stop offset="100%" stopColor="#FFA366" />
-              </linearGradient>
+              {/* Darker orange at 0 (startAngle) -> lighter glowing orange right at the needle head */}
+              {(() => {
+                const startRad = (startAngle * Math.PI) / 180;
+                const effAngle = Math.abs(needleAngle - startAngle) < 2 ? startAngle + 12 : needleAngle;
+                const headRad = (effAngle * Math.PI) / 180;
+                return (
+                  <linearGradient
+                    id="speed-orange-grad"
+                    gradientUnits="userSpaceOnUse"
+                    x1={130 + Math.cos(startRad) * 102}
+                    y1={125 + Math.sin(startRad) * 102}
+                    x2={130 + Math.cos(headRad) * 102}
+                    y2={125 + Math.sin(headRad) * 102}
+                  >
+                    <stop offset="0%" stopColor="#7C2D12" />
+                    <stop offset="45%" stopColor="#EA580C" />
+                    <stop offset="100%" stopColor="#FDBA74" />
+                  </linearGradient>
+                );
+              })()}
             </defs>
 
             {/* Track Arc */}
@@ -799,9 +805,10 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
             type="button"
             onClick={() => void runWifiScan()}
             aria-label="Scan Wi-Fi"
+            data-snow-frost="btn"
             className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-secondary)] flex items-center justify-center transition-all"
           >
-            <RefreshCw className={`w-4 h-4 ${scanning ? 'animate-spin opacity-75' : ''}`} />
+            <ArcSpinner size={16} spinning={scanning} className={scanning ? 'opacity-85' : 'opacity-75'} />
           </button>
         </div>
 

@@ -155,6 +155,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAnimateTransitions,
     snowMode,
     setSnowMode,
+    snowFrostEnabled,
+    setSnowFrostEnabled,
+    snowFallingEnabled,
+    setSnowFallingEnabled,
+    snow3dDepthEnabled,
+    setSnow3dDepthEnabled,
+    snowShakeEnabled,
+    setSnowShakeEnabled,
     hideCardDescriptions,
     setHideCardDescriptions,
     centerNavAction,
@@ -365,13 +373,77 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </div>
 
-        <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
-          <span className="text-[12.5px] text-[var(--text-primary)]">Realistic Snow Mode</span>
-          <ToggleSwitch
-            checked={snowMode}
-            onChange={setSnowMode}
-            label="Toggle realistic falling and accumulating snow"
-          />
+        <div className="pt-2.5 border-t border-[var(--border-hairline)] space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[12.5px] text-[var(--text-primary)]">Realistic Snow Mode</span>
+            <ToggleSwitch
+              checked={snowMode}
+              onChange={setSnowMode}
+              label="Toggle realistic falling and accumulating snow"
+            />
+          </div>
+
+          {snowMode && (
+            <div className="pl-3 ml-1 border-l border-[var(--border-hairline)] space-y-2.5 pt-1">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[12px] text-[var(--text-primary)]">Freezing Ice</p>
+                  <p className="text-[10.5px] text-[var(--text-muted)]">Frost on cards, headers & buttons</p>
+                </div>
+                <ToggleSwitch
+                  checked={snowFrostEnabled}
+                  onChange={setSnowFrostEnabled}
+                  label="Toggle freezing ice on cards and buttons"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[12px] text-[var(--text-primary)]">Snow Falling</p>
+                  <p className="text-[10.5px] text-[var(--text-muted)]">Animated snowflakes</p>
+                </div>
+                <ToggleSwitch
+                  checked={snowFallingEnabled}
+                  onChange={setSnowFallingEnabled}
+                  label="Toggle falling snow"
+                />
+              </div>
+
+              {snowFallingEnabled && (
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[12px] text-[var(--text-primary)]">3D Snow & Stacking</p>
+                      <p className="text-[10.5px] text-[var(--text-muted)]">
+                        {snow3dDepthEnabled
+                          ? 'In-front flakes & snow piles on cards'
+                          : 'Background-only snow (no stacking)'}
+                      </p>
+                    </div>
+                    <ToggleSwitch
+                      checked={snow3dDepthEnabled}
+                      onChange={setSnow3dDepthEnabled}
+                      label="Toggle 3D snow and card stacking"
+                    />
+                  </div>
+
+                  {snow3dDepthEnabled && (
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-[12px] text-[var(--text-primary)]">Shake to Scatter</p>
+                        <p className="text-[10.5px] text-[var(--text-muted)]">Shake phone to clear piled snow</p>
+                      </div>
+                      <ToggleSwitch
+                        checked={snowShakeEnabled}
+                        onChange={setSnowShakeEnabled}
+                        label="Toggle shake phone to scatter snow"
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {isMobile && (

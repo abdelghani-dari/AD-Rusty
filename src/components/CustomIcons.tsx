@@ -203,30 +203,13 @@ export const ArcSpinner: React.FC<{
 );
 
 /**
- * Sleek modern single-arc refresh icon — morphs into the breathing dotted arc spinner when active.
+ * Unified custom dotted-arc spinner icon (replaces traditional refresh arrow icons everywhere).
  */
 export const RefreshArcIcon: React.FC<{
   className?: string;
   size?: number;
   spinning?: boolean;
-}> = ({ className = '', size, spinning = false }) =>
-  spinning ? (
-    <ArcSpinner className={className} size={size} spinning />
-  ) : (
-    <svg
-      viewBox="0 0 24 24"
-      width={size}
-      height={size}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={`shrink-0 transition-transform ${size ? '' : 'w-4 h-4'} ${className}`}
-    >
-      <path d="M20 12a8 8 0 1 1-2.34-5.66" />
-      <path d="M20 4v5h-5" />
-    </svg>
-  );
+}> = ({ className = '', size, spinning = false }) => (
+  <ArcSpinner className={className} size={size} spinning={spinning} />
+);
 

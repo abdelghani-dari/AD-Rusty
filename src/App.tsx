@@ -640,7 +640,7 @@ const DesktopWorkspaceInner: React.FC<{
                 if ((e.target as HTMLElement).closest('button, a, input')) return;
                 void fetch('/api/window/maximize', { method: 'POST' }).catch(() => {});
               }}
-              className="shrink-0 z-30 h-[54px] px-6 app-header flex items-center justify-between gap-4"
+              className="shrink-0 z-30 h-[54px] px-6 app-header rounded-b-[18px] flex items-center justify-between gap-4"
             >
               <h1 className="font-display text-[15px] font-semibold tracking-tight truncate">
                 {ALL_TAB_LABELS[activeTab]}

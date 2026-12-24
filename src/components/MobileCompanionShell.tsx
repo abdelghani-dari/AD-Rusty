@@ -269,7 +269,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
         key="tool-settings-unpaired"
         className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
       >
-        <header className="shrink-0 z-30 mobile-status-safe-top app-header no-mobile-select">
+        <header className="shrink-0 z-30 mobile-status-safe-top app-header rounded-b-[18px] no-mobile-select">
           <div className="h-[52px] px-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <button
@@ -620,7 +620,7 @@ const PairedMobileWorkspaceInner: React.FC<
         key={`tool-${activeTool}`}
         className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
       >
-        <header className="shrink-0 z-30 mobile-status-safe-top app-header no-mobile-select">
+        <header className="shrink-0 z-30 mobile-status-safe-top app-header rounded-b-[18px] no-mobile-select">
           <div className="h-[52px] px-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <button
@@ -1398,7 +1398,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
-  // GPU compositor-only 60/120fps rubber-band pull-to-refresh (Native APK ONLY — zero height reflow!)
+  // GPU compositor-only 60/120fps rubber-band pull-to-refresh + bottom overscroll (Native APK ONLY)
   const applyPullTransforms = useCallback((y: number, animate: boolean) => {
     const contentEl = pullContentRef.current;
     const spinnerWrapEl = pullSpinnerWrapRef.current;
@@ -1407,18 +1407,21 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
     if (contentEl) {
       contentEl.style.transition = transitionVal;
-      contentEl.style.transform = y > 0.5 ? `translate3d(0, ${y.toFixed(1)}px, 0)` : 'translate3d(0, 0, 0)';
+      contentEl.style.transform =
+        Math.abs(y) > 0.5 ? `translate3d(0, ${y.toFixed(1)}px, 0)` : 'translate3d(0, 0, 0)';
     }
     if (spinnerWrapEl) {
-      const opacity = y <= 2 ? 0 : Math.min(1, y / 38);
-      const scale = 0.65 + 0.35 * Math.min(1, y / 52);
+      const opacity = y <= 2 ? 0 : Math.min(1, (y - 2) / 36);
+      const scale = 0.72 + 0.28 * Math.min(1, y / 52);
       spinnerWrapEl.style.transition = animate
         ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease'
         : 'none';
       spinnerWrapEl.style.opacity = String(opacity);
-      spinnerWrapEl.style.transform = `translate3d(0, ${(y * 0.45).toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+      // Center vertically in the pulled gap between top edge and top of cards
+      const centerOffset = Math.max(0, y * 0.5 - 12);
+      spinnerWrapEl.style.transform = `translate3d(0, ${centerOffset.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
     }
-    if (spinnerIconEl && !animate) {
+    if (spinnerIconEl && !animate && y > 0) {
       spinnerIconEl.style.transform = `rotate(${Math.round(y * 4.5)}deg)`;
     }
   }, []);
@@ -1431,7 +1434,11 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
   const handlePullTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (!isNativeApk || editMode || refreshing) return;
-    if ((mainScrollRef.current?.scrollTop ?? 0) <= 1) {
+    const scroller = mainScrollRef.current;
+    if (!scroller) return;
+    const atTop = scroller.scrollTop <= 1;
+    const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+    if (atTop || atBottom) {
       const t = e.touches[0];
       pullStartYRef.current = t?.clientY ?? null;
       pullStartXRef.current = t?.clientX ?? null;
@@ -1446,39 +1453,46 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   const handlePullTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     if (!isNativeApk || editMode || refreshing || pullStartYRef.current === null) return;
     const t = e.touches[0];
-    if (!t) return;
+    const scroller = mainScrollRef.current;
+    if (!t || !scroller) return;
     const dy = t.clientY - pullStartYRef.current;
     const dx = pullStartXRef.current !== null ? Math.abs(t.clientX - pullStartXRef.current) : 0;
 
+    const atTop = scroller.scrollTop <= 1;
+    const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+
     if (!pullEngagedRef.current) {
-      if (dy <= 4 || dx > dy) return;
-      if ((mainScrollRef.current?.scrollTop ?? 0) > 1) {
+      if (Math.abs(dy) <= 4 || dx > Math.abs(dy)) return;
+      if ((dy > 0 && !atTop) || (dy < 0 && !atBottom)) {
         pullStartYRef.current = null;
         return;
       }
       pullEngagedRef.current = true;
     }
 
-    if (dy <= 0) {
+    if (dy > 0 && atTop) {
+      // Smooth top pull-to-refresh rubber-band
+      const damped = 84 * (1 - Math.exp(-dy / 165));
+      pullOffsetRef.current = damped;
+      if (damped >= 52 && !pullThresholdHitRef.current) {
+        pullThresholdHitRef.current = true;
+        if (navigator.vibrate) navigator.vibrate(8);
+      } else if (damped < 48) {
+        pullThresholdHitRef.current = false;
+      }
+      if (pullRafRef.current) cancelAnimationFrame(pullRafRef.current);
+      pullRafRef.current = requestAnimationFrame(() => applyPullTransforms(damped, false));
+    } else if (dy < 0 && atBottom) {
+      // Smooth bottom overscroll bounce (no spinner)
+      const damped = -64 * (1 - Math.exp(-Math.abs(dy) / 165));
+      pullOffsetRef.current = damped;
+      if (pullRafRef.current) cancelAnimationFrame(pullRafRef.current);
+      pullRafRef.current = requestAnimationFrame(() => applyPullTransforms(damped, false));
+    } else {
       pullOffsetRef.current = 0;
       if (pullRafRef.current) cancelAnimationFrame(pullRafRef.current);
       pullRafRef.current = requestAnimationFrame(() => applyPullTransforms(0, false));
-      return;
     }
-
-    // Smooth iOS/Android rubber-band resistance curve (max 84px)
-    const damped = 84 * (1 - Math.exp(-dy / 165));
-    pullOffsetRef.current = damped;
-
-    if (damped >= 52 && !pullThresholdHitRef.current) {
-      pullThresholdHitRef.current = true;
-      if (navigator.vibrate) navigator.vibrate(8);
-    } else if (damped < 48) {
-      pullThresholdHitRef.current = false;
-    }
-
-    if (pullRafRef.current) cancelAnimationFrame(pullRafRef.current);
-    pullRafRef.current = requestAnimationFrame(() => applyPullTransforms(damped, false));
   };
 
   const handlePullTouchEnd = () => {
@@ -1610,8 +1624,8 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           <div
             ref={pullSpinnerWrapRef}
             aria-hidden="true"
-            style={{ opacity: 0, transform: 'translate3d(0, 0px, 0) scale(0.65)' }}
-            className="pointer-events-none absolute top-[calc(3.4rem+env(safe-area-inset-top))] left-0 right-0 z-30 flex items-center justify-center will-change-transform"
+            style={{ opacity: 0, transform: 'translate3d(0, 0px, 0) scale(0.72)' }}
+            className="pointer-events-none absolute top-[calc(3.15rem+env(safe-area-inset-top))] left-0 right-0 z-30 flex items-center justify-center will-change-transform"
           >
             <div ref={pullSpinnerIconRef} className="will-change-transform">
               <ArcSpinner
@@ -1853,7 +1867,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       <nav
         aria-label="Mobile Navigation"
         data-snow-surface="bar"
-        className="relative shrink-0 h-[64px] pb-[env(safe-area-inset-bottom)] app-header border-t grid grid-cols-5 items-center px-1.5"
+        className="relative shrink-0 h-[64px] pb-[env(safe-area-inset-bottom)] app-header rounded-t-[18px] grid grid-cols-5 items-center px-1.5"
       >
         <button
           type="button"

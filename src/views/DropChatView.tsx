@@ -180,16 +180,6 @@ const SwipeableStarredRow: React.FC<{
           {message.text || message.attachment?.name || 'Media attachment'}
         </p>
       </div>
-      {/* WhatsApp-Style In-App Camera with Snow/Ice Filter */}
-      <WhatsAppCameraModal
-        open={cameraOpen}
-        onClose={() => setCameraOpen(false)}
-        onCaptureFile={(file) => {
-          void session.sendMediaFile(file, { hdQuality, replyTo: replyTo || undefined });
-          setReplyTo(null);
-        }}
-        onFallbackNativeCamera={() => cameraInputRef.current?.click()}
-      />
     </div>
   );
 };
@@ -289,16 +279,6 @@ const CircularProgressRing: React.FC<{ percent: number; size?: number }> = ({
       <span className="absolute text-[10px] font-sans font-semibold tabular-nums text-white">
         {percent}%
       </span>
-      {/* WhatsApp-Style In-App Camera with Snow/Ice Filter */}
-      <WhatsAppCameraModal
-        open={cameraOpen}
-        onClose={() => setCameraOpen(false)}
-        onCaptureFile={(file) => {
-          void session.sendMediaFile(file, { hdQuality, replyTo: replyTo || undefined });
-          setReplyTo(null);
-        }}
-        onFallbackNativeCamera={() => cameraInputRef.current?.click()}
-      />
     </div>
   );
 };
@@ -349,16 +329,6 @@ const TransferSkeletonCard: React.FC<{
           </div>
         )}
       </div>
-      {/* WhatsApp-Style In-App Camera with Snow/Ice Filter */}
-      <WhatsAppCameraModal
-        open={cameraOpen}
-        onClose={() => setCameraOpen(false)}
-        onCaptureFile={(file) => {
-          void session.sendMediaFile(file, { hdQuality, replyTo: replyTo || undefined });
-          setReplyTo(null);
-        }}
-        onFallbackNativeCamera={() => cameraInputRef.current?.click()}
-      />
     </div>
   );
 };
@@ -920,7 +890,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       )}
 
       {/* Slim Clean Top Navbar — Peer Name Only + WhatsApp 3-Vertical-Dots Menu */}
-      <header className="relative z-20 app-header border-b shrink-0 no-mobile-select">
+      <header className="relative z-20 app-header rounded-b-[18px] shrink-0 no-mobile-select">
         <div className="h-[54px] px-3 sm:px-5 flex items-center justify-between gap-2.5">
           {searchOpen ? (
             <div className="flex items-center gap-2 w-full">

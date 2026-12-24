@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, RefreshCw, Snowflake, Video, X } from 'lucide-react';
+import { Camera, Snowflake, SwitchCamera, Video, X } from 'lucide-react';
 import { useBackHandler } from '../hooks/useBackStack';
+import { ArcSpinner } from './CustomIcons';
 
 interface WhatsAppCameraModalProps {
   open: boolean;
@@ -41,12 +42,17 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
   const [snowFilter, setSnowFilter] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
+  const [videoReady, setVideoReady] = useState(false);
 
   useBackHandler(open, onClose);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setVideoReady(false);
+      return;
+    }
     let active = true;
+    setVideoReady(false);
 
     async function startCamera() {
       streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -120,34 +126,63 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
       phase: Math.random() * Math.PI * 2,
     }));
 
+    // Deterministic per-corner micro-speckles for realistic frozen lens filter
+    const cornerSeeds = [101, 203, 307, 409];
+    const randFor = (s: number) => {
+      let v = s;
+      return () => {
+        v = (Math.imul(1664525, v) + 1013904223) >>> 0;
+        return v / 4294967296;
+      };
+    };
+
     let raf = 0;
     const draw = () => {
       ctx.clearRect(0, 0, w, h);
 
-      // Frosted crystalline ice corners on camera lens
-      const drawIce = (cx: number, cy: number, dx: number, dy: number) => {
-        const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 92);
-        g.addColorStop(0, 'rgba(220, 240, 255, 0.42)');
-        g.addColorStop(0.6, 'rgba(200, 228, 255, 0.14)');
-        g.addColorStop(1, 'rgba(200, 228, 255, 0)');
+      // Realistic organic micro-speckle & hairline rim frost on camera corners
+      const corners: Array<[number, number, number, number]> = [
+        [0, 0, 1, 1],
+        [w, 0, -1, 1],
+        [w, h, -1, -1],
+        [0, h, 1, -1],
+      ];
+      for (let c = 0; c < corners.length; c++) {
+        const [cx, cy, dx, dy] = corners[c];
+        const r = randFor(cornerSeeds[c]);
+        const weight = 0.5 + r() * 0.65;
+        const spread = 56 + r() * 38;
+        const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, spread);
+        g.addColorStop(0, `rgba(225, 242, 255, ${(0.34 * weight).toFixed(3)})`);
+        g.addColorStop(0.55, `rgba(205, 232, 255, ${(0.12 * weight).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(205, 232, 255, 0)');
         ctx.fillStyle = g;
-        ctx.fillRect(dx > 0 ? 0 : w - 92, dy > 0 ? 0 : h - 92, 92, 92);
+        ctx.fillRect(dx > 0 ? 0 : w - spread, dy > 0 ? 0 : h - spread, spread, spread);
 
-        ctx.strokeStyle = 'rgba(235, 246, 255, 0.45)';
-        ctx.lineWidth = 0.85;
+        for (let i = 0; i < 34; i++) {
+          const dist = Math.pow(r(), 1.65) * spread;
+          const ang = r() * (Math.PI * 0.5);
+          const px = cx + dx * Math.cos(ang) * dist;
+          const py = cy + dy * Math.sin(ang) * dist;
+          const size = 0.6 + r() * 1.1;
+          const a = (0.28 + r() * 0.55) * (1 - dist / spread) * weight;
+          ctx.fillStyle = `rgba(235, 248, 255, ${a.toFixed(3)})`;
+          ctx.fillRect(px, py, size, size);
+        }
+
+        ctx.strokeStyle = `rgba(235, 248, 255, ${(0.28 * weight).toFixed(3)})`;
+        ctx.lineWidth = 0.45;
         ctx.beginPath();
         for (let k = 0; k < 4; k++) {
-          const ang = 0.25 + k * 0.32;
-          const len = 42 + (k % 2) * 18;
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(cx + dx * Math.cos(ang) * len, cy + dy * Math.sin(ang) * len);
+          const ang = 0.14 + r() * 1.2;
+          const len = 12 + r() * (spread * 0.42);
+          const sx = cx + dx * r() * 6;
+          const sy = cy + dy * r() * 6;
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + dx * Math.cos(ang) * len, sy + dy * Math.sin(ang) * len);
         }
         ctx.stroke();
-      };
-      drawIce(0, 0, 1, 1);
-      drawIce(w, 0, -1, 1);
-      drawIce(0, h, 1, -1);
-      drawIce(w, h, -1, -1);
+      }
 
       for (const f of flakes) {
         f.phase += 0.03;
@@ -173,9 +208,11 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
   const capturePhoto = () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth) return;
+    const maxDim = 1440;
+    const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
     const out = document.createElement('canvas');
-    out.width = video.videoWidth;
-    out.height = video.videoHeight;
+    out.width = Math.round(video.videoWidth * scale);
+    out.height = Math.round(video.videoHeight * scale);
     const ctx = out.getContext('2d');
     if (!ctx) return;
 
@@ -198,7 +235,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
         onClose();
       },
       'image/jpeg',
-      0.92
+      0.85
     );
   };
 
@@ -264,14 +301,26 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
       </div>
 
       {/* WhatsApp-aspect 3:4 Viewfinder */}
-      <div className="relative w-full max-w-[400px] aspect-[3/4] rounded-[24px] overflow-hidden bg-zinc-950 shadow-2xl">
+      <div className="relative w-full max-w-[400px] aspect-[3/4] rounded-[24px] overflow-hidden bg-black shadow-2xl">
         <video
           ref={videoRef}
           autoPlay
           playsInline
           muted
-          className={`w-full h-full object-cover ${facing === 'user' ? '-scale-x-100' : ''}`}
+          onLoadedData={() => setVideoReady(true)}
+          onPlaying={() => setVideoReady(true)}
+          className={`w-full h-full object-cover transition-opacity duration-200 ${
+            videoReady ? 'opacity-100' : 'opacity-0'
+          } ${facing === 'user' ? '-scale-x-100' : ''}`}
         />
+        {!videoReady && (
+          <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-white/[0.06] flex items-center justify-center">
+              <Camera className="w-6 h-6 text-white/55" />
+            </div>
+            <ArcSpinner size={20} className="text-[#EA580C]" />
+          </div>
+        )}
         {snowFilter && (
           <canvas
             ref={canvasRef}
@@ -305,10 +354,12 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             type="button"
             aria-label={mode === 'photo' ? 'Take photo' : 'Record video'}
             onClick={() => (mode === 'photo' ? capturePhoto() : toggleVideoRecord())}
-            className="w-[68px] h-[68px] rounded-full border-4 border-white flex items-center justify-center active:scale-95 transition-transform"
+            className={`w-[68px] h-[68px] rounded-full border-4 flex items-center justify-center active:scale-95 transition-transform ${
+              mode === 'photo' ? 'border-[#EA580C]/85' : 'border-white'
+            }`}
           >
             {mode === 'photo' ? (
-              <span className="w-[54px] h-[54px] rounded-full bg-white flex items-center justify-center text-black">
+              <span className="w-[54px] h-[54px] rounded-full bg-gradient-to-br from-[#FF7A33] to-[#EA580C] flex items-center justify-center text-white shadow-[0_0_20px_rgba(234,88,12,0.45)]">
                 <Camera className="w-5 h-5" />
               </span>
             ) : (
@@ -329,7 +380,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
             className="w-11 h-11 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center"
           >
-            <RefreshCw className="w-5 h-5" />
+            <SwitchCamera className="w-5 h-5" />
           </button>
         </div>
       </div>

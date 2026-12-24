@@ -119,7 +119,7 @@ export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
 
   return (
     <div className="min-h-dvh w-full app-canvas flex flex-col no-mobile-select">
-      <header className="app-header border-b shrink-0 mobile-status-safe-top">
+      <header className="app-header rounded-b-[18px] shrink-0 mobile-status-safe-top">
         <div className="h-[54px] px-3 flex items-center gap-2">
           {onCancel && (
             <button

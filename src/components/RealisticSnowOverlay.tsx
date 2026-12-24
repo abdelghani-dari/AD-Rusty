@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useAppPreferences } from '../hooks/useAppPreferences';
 
 interface RealisticSnowOverlayProps {
   enabled: boolean;
@@ -15,6 +16,8 @@ interface Flake {
   fromShake?: boolean;
 }
 
+type CornerRadii = [number, number, number, number]; // TL, TR, BR, BL
+
 interface SurfaceTracker {
   key: string;
   seed: number;
@@ -23,11 +26,14 @@ interface SurfaceTracker {
   width: number;
   height: number;
   radius: number;
+  radii: CornerRadii;
   isCircle: boolean;
   isBar: boolean;
   isHomeTile: boolean;
   isButton: boolean;
+  isOrangeBtn: boolean;
   isHeader: boolean;
+  isSwitch: boolean;
   rowRank: number;
   locked: boolean;
   opacity: number;
@@ -80,13 +86,23 @@ function seededRand(seed: number): () => number {
  */
 export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enabled }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const {
+    snowFrostEnabled,
+    snowFallingEnabled,
+    snow3dDepthEnabled,
+    snowShakeEnabled,
+  } = useAppPreferences();
 
   useEffect(() => {
     if (!enabled) return;
+    if (!snowFrostEnabled && !snowFallingEnabled) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    const allowStacking = snowFallingEnabled && snow3dDepthEnabled;
+    const allowShake = allowStacking && snowShakeEnabled;
 
     let rafId = 0;
     let width = window.innerWidth;
@@ -106,20 +122,35 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     window.addEventListener('resize', resize);
 
     const surfaceMap = new Map<string, SurfaceTracker>();
-    const radiusCache = new WeakMap<HTMLElement, number>();
+    const radiiCache = new WeakMap<HTMLElement, CornerRadii>();
     let circleExcludeSpan: { left: number; right: number } | null = null;
     let maxRowRank = 0;
 
-    const getRadius = (el: HTMLElement): number => {
-      const cached = radiusCache.get(el);
-      if (cached !== undefined && cached > 0) return cached;
-      let raw = parseFloat(window.getComputedStyle(el).borderTopLeftRadius || '0');
-      if ((!Number.isFinite(raw) || raw < 1) && el.firstElementChild instanceof HTMLElement) {
-        raw = parseFloat(window.getComputedStyle(el.firstElementChild).borderTopLeftRadius || '0');
+    const parseCorner = (val: string): number => {
+      const n = parseFloat(val || '0');
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+
+    const getRadii = (el: HTMLElement): CornerRadii => {
+      const cached = radiiCache.get(el);
+      if (cached) return cached;
+      let target = el;
+      let cs = window.getComputedStyle(target);
+      let tl = parseCorner(cs.borderTopLeftRadius);
+      let tr = parseCorner(cs.borderTopRightRadius);
+      let br = parseCorner(cs.borderBottomRightRadius);
+      let bl = parseCorner(cs.borderBottomLeftRadius);
+      if (tl + tr + br + bl < 1 && el.firstElementChild instanceof HTMLElement) {
+        target = el.firstElementChild;
+        cs = window.getComputedStyle(target);
+        tl = parseCorner(cs.borderTopLeftRadius);
+        tr = parseCorner(cs.borderTopRightRadius);
+        br = parseCorner(cs.borderBottomRightRadius);
+        bl = parseCorner(cs.borderBottomLeftRadius);
       }
-      const val = Number.isFinite(raw) && raw > 0 ? raw : 14;
-      radiusCache.set(el, val);
-      return val;
+      const radii: CornerRadii = [tl, tr, br, bl];
+      radiiCache.set(el, radii);
+      return radii;
     };
 
     const getSurfaceKey = (
@@ -127,27 +158,30 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       idx: number,
       rect: DOMRect,
       isButton: boolean,
-      isHeader: boolean
+      isHeader: boolean,
+      isSwitch: boolean
     ): string =>
       el.dataset.toolTile ||
       el.dataset.snowSurface ||
-      `${isHeader ? 'hdr' : isButton ? 'btn' : 'card'}-${idx}-${Math.round(rect.left)}-${Math.round(rect.width)}`;
+      `${isHeader ? 'hdr' : isSwitch ? 'sw' : isButton ? 'btn' : 'card'}-${idx}-${Math.round(rect.left)}-${Math.round(rect.width)}`;
 
     const syncSurfaces = () => {
       const els = document.querySelectorAll<HTMLElement>(
-        '[data-tool-tile], [data-snow-surface], .surface-card, .app-header, .btn-primary-rust, .btn-specular'
+        '[data-tool-tile], [data-snow-surface], .surface-card, .app-header, .btn-primary-rust, .btn-specular, [data-snow-frost], [role="switch"]'
       );
       const activeKeys = new Set<string>();
       const collected: Array<{
         el: HTMLElement;
         rect: DOMRect;
         key: string;
-        radius: number;
+        radii: CornerRadii;
         isCircle: boolean;
         isBar: boolean;
         isHomeTile: boolean;
         isButton: boolean;
+        isOrangeBtn: boolean;
         isHeader: boolean;
+        isSwitch: boolean;
       }> = [];
 
       circleExcludeSpan = null;
@@ -159,35 +193,41 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
             ? el.firstElementChild
             : el;
         const rect = visualEl.getBoundingClientRect();
-        if (rect.width < 32 || rect.height < 20 || rect.bottom < 0 || rect.top > height) {
+        if (rect.width < 28 || rect.height < 18 || rect.bottom < 0 || rect.top > height) {
           return;
         }
         const isCircle = el.dataset.snowSurface === 'circle';
         const isBar = el.dataset.snowSurface === 'bar';
         const isHomeTile = Boolean(el.dataset.toolTile);
         const isHeader = el.classList.contains('app-header') && !isBar;
+        const isSwitch = el.getAttribute('role') === 'switch';
+        const isOrangeBtn = el.classList.contains('btn-primary-rust');
         const isButton =
-          el.classList.contains('btn-primary-rust') || el.classList.contains('btn-specular');
+          isOrangeBtn ||
+          el.classList.contains('btn-specular') ||
+          el.dataset.snowFrost === 'btn';
 
         if (isCircle) {
           circleExcludeSpan = { left: rect.left - 6, right: rect.right + 6 };
         }
-        const key = getSurfaceKey(el, idx, rect, isButton, isHeader);
+        const key = getSurfaceKey(el, idx, rect, isButton, isHeader, isSwitch);
         collected.push({
           el,
           rect,
           key,
-          radius: getRadius(visualEl),
+          radii: getRadii(visualEl),
           isCircle,
           isBar,
           isHomeTile,
           isButton,
+          isOrangeBtn,
           isHeader,
+          isSwitch,
         });
       });
 
       const cardTops = collected
-        .filter((c) => !c.isCircle && !c.isBar && !c.isButton && !c.isHeader)
+        .filter((c) => !c.isCircle && !c.isBar && !c.isButton && !c.isHeader && !c.isSwitch)
         .map((c) => c.rect.top)
         .sort((a, b) => a - b);
 
@@ -200,11 +240,23 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       maxRowRank = Math.max(0, rowAnchors.length - 1);
 
       for (const item of collected) {
-        const { rect, key, radius, isCircle, isBar, isHomeTile, isButton, isHeader } = item;
+        const {
+          rect,
+          key,
+          radii,
+          isCircle,
+          isBar,
+          isHomeTile,
+          isButton,
+          isOrangeBtn,
+          isHeader,
+          isSwitch,
+        } = item;
+        const radius = Math.max(radii[0], radii[1], radii[2], radii[3]);
         activeKeys.add(key);
 
         let rowRank = 0;
-        if (!isCircle && !isBar && !isButton && !isHeader) {
+        if (!isCircle && !isBar && !isButton && !isHeader && !isSwitch) {
           rowRank = rowAnchors.findIndex((anchor) => Math.abs(rect.top - anchor) <= 38);
           if (rowRank < 0) rowRank = 0;
         }
@@ -221,7 +273,15 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           const locked = validSaved ? saved.locked : false;
           const opacity = validSaved ? saved.opacity : 1;
           // Default resting frost level immediately on secondary pages, headers & home cards
-          const initialFrost = isHomeTile ? 0.82 : isHeader ? 0.78 : isButton ? 0.78 : 0.9;
+          const initialFrost = isHomeTile
+            ? 0.82
+            : isHeader
+              ? 0.78
+              : isButton
+                ? 0.82
+                : isSwitch
+                  ? 0.78
+                  : 0.9;
           const frostLevel = validSaved ? saved.frostLevel : initialFrost;
           persistedPiles.set(key, {
             width: rect.width,
@@ -239,11 +299,14 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
             width: rect.width,
             height: rect.height,
             radius,
+            radii,
             isCircle,
             isBar,
             isHomeTile,
             isButton,
+            isOrangeBtn,
             isHeader,
+            isSwitch,
             rowRank,
             locked,
             opacity,
@@ -270,7 +333,10 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           existing.width = rect.width;
           existing.height = rect.height;
           existing.radius = radius;
+          existing.radii = radii;
           existing.isHeader = isHeader;
+          existing.isOrangeBtn = isOrangeBtn;
+          existing.isSwitch = isSwitch;
           existing.rowRank = rowRank;
           existing.locked = false;
           existing.opacity = 1;
@@ -281,7 +347,10 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           existing.top = rect.top;
           existing.height = rect.height;
           existing.radius = radius;
+          existing.radii = radii;
           existing.isHeader = isHeader;
+          existing.isOrangeBtn = isOrangeBtn;
+          existing.isSwitch = isSwitch;
           existing.rowRank = rowRank;
         }
       }
@@ -314,6 +383,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     let lastShakeAt = 0;
     const onDeviceMotion = (e: DeviceMotionEvent) => {
+      if (!allowShake) return;
       const acc = e.acceleration || e.accelerationIncludingGravity;
       if (!acc) return;
       const mag = Math.abs(acc.x || 0) + Math.abs(acc.y || 0) + Math.abs(acc.z || 0);
@@ -389,21 +459,22 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         if (Math.abs(dx) >= r - 2) return null;
         return s.top + (r - Math.sqrt(r * r - dx * dx));
       }
-      const corner = Math.min(s.radius, s.width * 0.35, s.height * 0.45);
-      if (corner > 1 && relX < corner) {
-        const dx = corner - relX;
-        return s.top + (corner - Math.sqrt(Math.max(0, corner * corner - dx * dx)));
+      const cLeft = Math.min(s.radii[0], s.width * 0.35, s.height * 0.45);
+      const cRight = Math.min(s.radii[1], s.width * 0.35, s.height * 0.45);
+      if (cLeft > 1 && relX < cLeft) {
+        const dx = cLeft - relX;
+        return s.top + (cLeft - Math.sqrt(Math.max(0, cLeft * cLeft - dx * dx)));
       }
-      if (corner > 1 && relX > s.width - corner) {
-        const dx = relX - (s.width - corner);
-        return s.top + (corner - Math.sqrt(Math.max(0, corner * corner - dx * dx)));
+      if (cRight > 1 && relX > s.width - cRight) {
+        const dx = relX - (s.width - cRight);
+        return s.top + (cRight - Math.sqrt(Math.max(0, cRight * cRight - dx * dx)));
       }
       return s.top;
     };
 
     const getCornerTaper = (s: SurfaceTracker, x: number): number => {
-      if (s.isBar) return 1;
-      const margin = Math.max(18, s.radius * 1.45);
+      const topR = Math.max(s.radii[0], s.radii[1]);
+      const margin = Math.max(18, topR * 1.45);
       const d = Math.min(x - s.left, s.left + s.width - x);
       if (d <= 0) return 0;
       if (d >= margin) return 1;
@@ -413,7 +484,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     const getSnowOpacity = (s: SurfaceTracker): number => {
       if (s.isBar) return 0.8 * s.opacity;
-      if (s.isButton || s.isHeader) return 0;
+      if (s.isButton || s.isHeader || s.isSwitch) return 0;
       const factor = maxRowRank > 0 ? Math.max(0, 1 - s.rowRank / maxRowRank) : 1;
       const base = s.isHomeTile ? 0.88 : 0.48;
       return base * factor * s.opacity;
@@ -438,7 +509,10 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       if (s.isHeader) {
         return 0.78 * touchFactor;
       }
-      if (s.isButton) {
+      if (s.isOrangeBtn) {
+        return 0.9 * touchFactor;
+      }
+      if (s.isButton || s.isSwitch) {
         return 0.8 * touchFactor;
       }
       // Secondary pages (Settings, Network, mobile & desktop): same frozen look, slightly lower opacity than Home
@@ -447,7 +521,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     // Realistic organic micro-speckle & hairline frost: unique per card and unique per corner
     const drawOrganicFrost = (s: SurfaceTracker, isLight: boolean) => {
-      if (s.isCircle) return;
+      if (!snowFrostEnabled || s.isCircle) return;
 
       const lightBoost = isLight ? 1.32 : 1.0;
       let masterAlpha: number;
@@ -458,6 +532,10 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         masterAlpha = Math.min(0.46, 0.34 * s.frostLevel * lightBoost);
       } else if (s.isHeader) {
         masterAlpha = Math.min(0.36, 0.26 * s.frostLevel * lightBoost);
+      } else if (s.isOrangeBtn) {
+        masterAlpha = Math.min(0.48, 0.36 * s.frostLevel * lightBoost);
+      } else if (s.isSwitch) {
+        masterAlpha = Math.min(0.3, 0.22 * s.frostLevel * lightBoost);
       } else if (s.isButton) {
         masterAlpha = Math.min(0.38, 0.28 * s.frostLevel * lightBoost);
       } else {
@@ -471,9 +549,15 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
       ctx.save();
       ctx.beginPath();
-      const r = Math.min(s.radius, s.width * 0.45, s.height * 0.45);
+      const maxR = Math.min(s.width * 0.48, s.height * 0.48);
+      const rArr: [number, number, number, number] = [
+        Math.min(s.radii[0], maxR),
+        Math.min(s.radii[1], maxR),
+        Math.min(s.radii[2], maxR),
+        Math.min(s.radii[3], maxR),
+      ];
       if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(s.left, s.top, s.width, s.height, r);
+        ctx.roundRect(s.left, s.top, s.width, s.height, rArr);
       } else {
         ctx.rect(s.left, s.top, s.width, s.height);
       }
@@ -622,7 +706,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         drawOrganicFrost(s, isLight);
 
         const snowAlpha = getSnowOpacity(s);
-        if (snowAlpha <= 0.01 || firstNonZero === -1 || s.isButton || s.isHeader) continue;
+        if (!allowStacking || snowAlpha <= 0.01 || firstNonZero === -1 || s.isButton || s.isHeader || s.isSwitch) continue;
 
         // Smooth 3D snow drifts along top edge with slippery corner taper (thinner as it reaches corners)
         let i = firstNonZero;
@@ -718,7 +802,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       }
 
       // Falling flakes
-      for (let i = 0; i < flakes.length; i++) {
+      if (snowFallingEnabled) for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i];
         f.phase += dt * 1.4;
         const wind = Math.sin(f.phase) * 0.22;
@@ -730,8 +814,8 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         if (f.x > width + 10) f.x = -8;
 
         let hitHandled = false;
-        for (const s of surfaces) {
-          if (s.isButton || s.isHeader) continue;
+        if (allowStacking) for (const s of surfaces) {
+          if (s.isButton || s.isHeader || s.isSwitch) continue;
           const surfY = getSurfaceTopAt(s, f.x);
           if (surfY === null) continue;
 
@@ -825,15 +909,15 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
     };
-  }, [enabled]);
+  }, [enabled, snowFrostEnabled, snowFallingEnabled, snow3dDepthEnabled, snowShakeEnabled]);
 
-  if (!enabled) return null;
+  if (!enabled || (!snowFrostEnabled && !snowFallingEnabled)) return null;
 
   return (
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-[35]"
+      className={`pointer-events-none fixed inset-0 ${snow3dDepthEnabled ? 'z-[35]' : 'z-[5]'}`}
     />
   );
 };

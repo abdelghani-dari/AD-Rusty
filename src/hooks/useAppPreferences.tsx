@@ -302,6 +302,10 @@ interface StoredPrefs {
   animateCards: boolean;
   animateTransitions: boolean;
   snowMode: boolean;
+  snowFrostEnabled: boolean;
+  snowFallingEnabled: boolean;
+  snow3dDepthEnabled: boolean;
+  snowShakeEnabled: boolean;
   hideCardDescriptions: boolean;
   statusBarSpace: boolean;
   homeViewMode: HomeViewMode;
@@ -555,6 +559,14 @@ function readStoredPrefs(): StoredPrefs {
         animateTransitions:
           typeof parsed.animateTransitions === 'boolean' ? parsed.animateTransitions : true,
         snowMode: typeof parsed.snowMode === 'boolean' ? parsed.snowMode : false,
+        snowFrostEnabled:
+          typeof parsed.snowFrostEnabled === 'boolean' ? parsed.snowFrostEnabled : true,
+        snowFallingEnabled:
+          typeof parsed.snowFallingEnabled === 'boolean' ? parsed.snowFallingEnabled : true,
+        snow3dDepthEnabled:
+          typeof parsed.snow3dDepthEnabled === 'boolean' ? parsed.snow3dDepthEnabled : true,
+        snowShakeEnabled:
+          typeof parsed.snowShakeEnabled === 'boolean' ? parsed.snowShakeEnabled : true,
         hideCardDescriptions:
           typeof parsed.hideCardDescriptions === 'boolean' ? parsed.hideCardDescriptions : false,
         statusBarSpace:
@@ -574,6 +586,10 @@ function readStoredPrefs(): StoredPrefs {
     animateCards: true,
     animateTransitions: true,
     snowMode: false,
+    snowFrostEnabled: true,
+    snowFallingEnabled: true,
+    snow3dDepthEnabled: true,
+    snowShakeEnabled: true,
     hideCardDescriptions: false,
     statusBarSpace: true,
     homeViewMode: 'bento',
@@ -600,6 +616,10 @@ interface AppPreferencesContextValue extends StoredPrefs {
   setAnimateCards: (enabled: boolean) => void;
   setAnimateTransitions: (enabled: boolean) => void;
   setSnowMode: (enabled: boolean) => void;
+  setSnowFrostEnabled: (enabled: boolean) => void;
+  setSnowFallingEnabled: (enabled: boolean) => void;
+  setSnow3dDepthEnabled: (enabled: boolean) => void;
+  setSnowShakeEnabled: (enabled: boolean) => void;
   setHideCardDescriptions: (enabled: boolean) => void;
   setStatusBarSpace: (enabled: boolean) => void;
   setHomeViewMode: (mode: HomeViewMode) => void;
@@ -706,7 +726,38 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
   }, []);
 
   const setSnowMode = useCallback((snowMode: boolean) => {
-    setPrefs((prev) => ({ ...prev, snowMode }));
+    setPrefs((prev) => ({
+      ...prev,
+      snowMode,
+      ...(snowMode && !prev.snowMode
+        ? {
+            snowFrostEnabled: true,
+            snowFallingEnabled: true,
+            snow3dDepthEnabled: true,
+            snowShakeEnabled: true,
+          }
+        : {}),
+    }));
+  }, []);
+
+  const setSnowFrostEnabled = useCallback((snowFrostEnabled: boolean) => {
+    setPrefs((prev) => ({ ...prev, snowFrostEnabled }));
+  }, []);
+
+  const setSnowFallingEnabled = useCallback((snowFallingEnabled: boolean) => {
+    setPrefs((prev) => ({ ...prev, snowFallingEnabled }));
+  }, []);
+
+  const setSnow3dDepthEnabled = useCallback((snow3dDepthEnabled: boolean) => {
+    setPrefs((prev) => ({
+      ...prev,
+      snow3dDepthEnabled,
+      ...(snow3dDepthEnabled ? {} : { snowShakeEnabled: false }),
+    }));
+  }, []);
+
+  const setSnowShakeEnabled = useCallback((snowShakeEnabled: boolean) => {
+    setPrefs((prev) => ({ ...prev, snowShakeEnabled }));
   }, []);
 
   const setHideCardDescriptions = useCallback((hideCardDescriptions: boolean) => {
@@ -838,6 +889,10 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setAnimateCards,
       setAnimateTransitions,
       setSnowMode,
+      setSnowFrostEnabled,
+      setSnowFallingEnabled,
+      setSnow3dDepthEnabled,
+      setSnowShakeEnabled,
       setHideCardDescriptions,
       setStatusBarSpace,
       setHomeViewMode,
@@ -860,6 +915,10 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setAnimateCards,
       setAnimateTransitions,
       setSnowMode,
+      setSnowFrostEnabled,
+      setSnowFallingEnabled,
+      setSnow3dDepthEnabled,
+      setSnowShakeEnabled,
       setHideCardDescriptions,
       setStatusBarSpace,
       setHomeViewMode,

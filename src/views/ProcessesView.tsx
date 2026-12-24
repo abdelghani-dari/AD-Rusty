@@ -87,6 +87,7 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
                 ) : (
                   <button
                     type="button"
+                    data-snow-frost="btn"
                     onClick={() => setConfirmPid(proc.pid)}
                     className="h-8 px-3 rounded-xl bg-[var(--bg-subtle)] hover:bg-red-500/15 hover:text-red-400 text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5 transition-colors"
                   >
