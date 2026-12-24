@@ -1085,6 +1085,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     longPressOriginRef.current = { x: e.clientX, y: e.clientY };
     longPressRef.current = window.setTimeout(() => {
       if (navigator.vibrate) navigator.vibrate(14);
+      cardEl.style.touchAction = 'none';
       setEditMode(true);
       setSelectedEditId(null);
       const origin = longPressOriginRef.current;
@@ -1146,12 +1147,17 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           if (Math.abs(desiredLeft - naturalLeft) > 5 || Math.abs(desiredTop - naturalTop) > 5) {
             drag.moved = true;
           }
-          // Update exact visual coordinates in grid space (glues card 1:1 to finger across live slot changes!)
-          setBentoDragPos({ left: desiredLeft, top: desiredTop });
+          // Move dragged card directly on GPU compositor without re-rendering React on every pointermove
+          const dragEl = tileElementsRef.current.get(drag.id);
+          if (dragEl) {
+            dragEl.style.transition = 'none';
+            dragEl.style.transform = `translate3d(${desiredLeft - naturalLeft}px, ${desiredTop - naturalTop}px, 0) scale(1.03)`;
+          }
 
           // Real-time midpoint-between-cards arrangement with clean left/right column snapping
           const now = performance.now();
           if (drag.moved && now - drag.lastSwapAt > 55) {
+            setBentoDragPos({ left: desiredLeft, top: desiredTop });
             const tileWidthPx =
               currentTile.colSpan * cellSize + (currentTile.colSpan - 1) * BENTO_GAP_PX;
             const tileHeightPx =

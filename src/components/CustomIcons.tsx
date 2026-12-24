@@ -181,14 +181,14 @@ export const ArcSpinner: React.FC<{
     height={size}
     fill="none"
     aria-hidden="true"
-    className={`shrink-0 ${spinning ? 'animate-spin' : ''} ${size ? '' : 'w-4 h-4'} ${className}`}
+    className={`shrink-0 ${spinning ? 'animate-spinner-ease' : ''} ${size ? '' : 'w-4 h-4'} ${className}`}
     style={!spinning ? { transform: `rotate(${Math.round(progress * 260)}deg)` } : undefined}
   >
     {/* Trailing diminishing dots along the empty quarter */}
     <circle cx="17.8" cy="18.2" r="0.95" fill="currentColor" fillOpacity="0.48" />
     <circle cx="14.6" cy="20.4" r="0.72" fill="currentColor" fillOpacity="0.3" />
     <circle cx="10.8" cy="20.8" r="0.52" fill="currentColor" fillOpacity="0.16" />
-    {/* Breathing main arc (~60% circumference) */}
+    {/* Breathing main arc (75% circumference -> 50% -> 75%) */}
     <circle
       cx="12"
       cy="12"
@@ -197,7 +197,7 @@ export const ArcSpinner: React.FC<{
       strokeWidth="2.3"
       strokeLinecap="round"
       className={spinning ? 'animate-spinner-breathe' : undefined}
-      strokeDasharray="34 56.55"
+      strokeDasharray="42.4 56.55"
     />
   </svg>
 );

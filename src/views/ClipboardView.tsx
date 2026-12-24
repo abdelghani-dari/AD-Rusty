@@ -132,6 +132,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
           <div className="grid grid-cols-2 gap-1 w-full">
             <button
               type="button"
+              data-snow-frost={sourceFilter === 'pc' ? 'tab' : undefined}
               onClick={() => setSourceFilter('pc')}
               className={`h-9 px-3 rounded-[11px] text-xs font-semibold flex items-center justify-center gap-2 transition-all whitespace-nowrap ${
                 sourceFilter === 'pc'
@@ -144,6 +145,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
             </button>
             <button
               type="button"
+              data-snow-frost={sourceFilter === 'mobile' ? 'tab' : undefined}
               onClick={() => setSourceFilter('mobile')}
               className={`h-9 px-3 rounded-[11px] text-xs font-semibold flex items-center justify-center gap-2 transition-all whitespace-nowrap ${
                 sourceFilter === 'mobile'

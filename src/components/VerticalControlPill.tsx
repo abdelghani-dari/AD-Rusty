@@ -188,7 +188,12 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
           transition: dragging ? 'none' : 'transform 120ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
         className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#C2410C]/80 via-[#EA580C]/72 to-[#FB923C]/65 will-change-transform"
-      />
+      >
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 top-0 h-3 bg-gradient-to-b from-white/30 to-transparent"
+        />
+      </div>
 
       {/* Low-opacity numeric percentage inside top (never blocks touch sliding) */}
       <span

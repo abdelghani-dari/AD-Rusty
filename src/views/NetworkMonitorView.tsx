@@ -637,8 +637,8 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                     y2={125 + Math.sin(headRad) * 102}
                   >
                     <stop offset="0%" stopColor="#7C2D12" />
-                    <stop offset="45%" stopColor="#EA580C" />
-                    <stop offset="100%" stopColor="#FDBA74" />
+                    <stop offset="48%" stopColor="#EA580C" />
+                    <stop offset="100%" stopColor="#FFA366" />
                   </linearGradient>
                 );
               })()}
