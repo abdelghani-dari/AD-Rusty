@@ -2217,7 +2217,7 @@ fn handle_ws_message(
                 let sender = msg
                     .get("sender")
                     .and_then(|v| v.as_str())
-                    .unwrap_or(peer_name)
+                    .unwrap_or(&peer_name)
                     .trim()
                     .chars()
                     .take(64)

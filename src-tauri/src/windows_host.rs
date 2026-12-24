@@ -1536,13 +1536,14 @@ mod win {
 }
 
 pub use win::{
-    download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
-    get_system_metrics, https_get_string, kill_process, launch_app, launch_scrcpy,
-    list_running_processes,
+    apply_device_network_control, download_and_install_update, focus_app_window,
+    get_audio_and_brightness_snapshot, get_bluetooth_enabled, get_system_metrics,
+    https_get_string, kill_process, launch_app, launch_scrcpy, list_running_processes,
     lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
-    read_clipboard_text, scan_installed_apps, scan_wifi_network, send_hotkey, send_media_key,
-    set_app_channel_volume, set_brightness, set_default_audio_device, set_master_volume,
-    set_mic_mute, try_acquire_single_instance, write_clipboard_text,
+    open_external_url, read_clipboard_text, scan_installed_apps, scan_wifi_network, send_hotkey,
+    send_media_key, set_app_channel_volume, set_bluetooth_enabled, set_brightness,
+    set_default_audio_device, set_master_volume, set_mic_mute, try_acquire_single_instance,
+    write_clipboard_text,
 };
 
 pub fn handle_touchpad_payload(payload: &Value) {
