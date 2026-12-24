@@ -2,6 +2,7 @@ package com.adrusty.companion;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -75,6 +76,7 @@ public class MainActivity extends BridgeActivity {
     private static final int REQ_PICK_FOLDER = 4105;
     private static final int REQ_SCREEN_CAST = 4106;
     private static final int REQ_AUDIO_CAPTURE = 4107;
+    private static final int REQ_DEVICE_CREDENTIAL = 4108;
     private static final String PREFS_NAME = "ad_rusty_perm_prefs";
 
     private PermissionRequest pendingWebViewRequest = null;
@@ -91,6 +93,7 @@ public class MainActivity extends BridgeActivity {
     private String pendingShareText = null;
     private boolean wentToBackground = false;
     private boolean biometricPromptActive = false;
+    private String pendingCredentialRequestId = null;
     private static final String KEY_APP_LOCK_ENABLED = "biometric_app_lock_enabled";
 
     public static class ScreenCastService extends Service {
@@ -479,6 +482,17 @@ public class MainActivity extends BridgeActivity {
                 startSystemAudioProjection(resultCode, data);
             } else {
                 notifySystemAudioState(false, "System audio capture cancelled");
+            }
+        } else if (requestCode == REQ_DEVICE_CREDENTIAL) {
+            String reqId = pendingCredentialRequestId;
+            pendingCredentialRequestId = null;
+            biometricPromptActive = false;
+            if (!TextUtils.isEmpty(reqId)) {
+                dispatchBiometricResult(
+                    reqId,
+                    resultCode == Activity.RESULT_OK,
+                    resultCode == Activity.RESULT_OK ? "" : "Verification cancelled"
+                );
             }
         }
     }
@@ -1583,16 +1597,34 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public boolean isBiometricAvailable() {
             try {
+                KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                if (km != null && km.isDeviceSecure()) {
+                    return true;
+                }
                 BiometricManager bm = BiometricManager.from(MainActivity.this);
-                int authenticators = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                        ? (BiometricManager.Authenticators.BIOMETRIC_STRONG
-                                | BiometricManager.Authenticators.BIOMETRIC_WEAK
-                                | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-                        : (BiometricManager.Authenticators.BIOMETRIC_WEAK
-                                | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
-                return bm.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    if (bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK
+                            | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                            == BiometricManager.BIOMETRIC_SUCCESS) {
+                        return true;
+                    }
+                    if (bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG
+                            | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                            == BiometricManager.BIOMETRIC_SUCCESS) {
+                        return true;
+                    }
+                }
+                return bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                        == BiometricManager.BIOMETRIC_SUCCESS
+                        || bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                        == BiometricManager.BIOMETRIC_SUCCESS;
             } catch (Exception e) {
-                return false;
+                try {
+                    KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                    return km != null && km.isDeviceSecure();
+                } catch (Exception ignored) {
+                    return false;
+                }
             }
         }
 
@@ -1619,9 +1651,36 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        private boolean launchDeviceCredentialFallback(String requestId, String title, String subtitle) {
+            try {
+                KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                if (km == null || !km.isDeviceSecure()) {
+                    return false;
+                }
+                @SuppressWarnings("deprecation")
+                Intent intent = km.createConfirmDeviceCredentialIntent(
+                        TextUtils.isEmpty(title) ? "Verify Identity" : title,
+                        TextUtils.isEmpty(subtitle) ? "Use fingerprint or screen lock" : subtitle
+                );
+                if (intent == null) {
+                    return false;
+                }
+                pendingCredentialRequestId = requestId;
+                biometricPromptActive = true;
+                startActivityForResult(intent, REQ_DEVICE_CREDENTIAL);
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
         @JavascriptInterface
         public void authenticateBiometric(final String requestId, final String title, final String subtitle) {
             runOnUiThread(() -> {
+                final String safeTitle = TextUtils.isEmpty(title) ? "Verify Identity" : title;
+                final String safeSubtitle = TextUtils.isEmpty(subtitle)
+                        ? "Use fingerprint or screen lock"
+                        : subtitle;
                 try {
                     biometricPromptActive = true;
                     BiometricPrompt.AuthenticationCallback callback =
@@ -1638,6 +1697,16 @@ public class MainActivity extends BridgeActivity {
                                 public void onAuthenticationError(
                                         int errorCode, @NonNull CharSequence errString) {
                                     super.onAuthenticationError(errorCode, errString);
+                                    // On OEM ROMs where BiometricPrompt rejects hardware or user picks fallback, drop cleanly to system screen lock
+                                    if (errorCode == BiometricPrompt.ERROR_HW_UNAVAILABLE
+                                            || errorCode == BiometricPrompt.ERROR_HW_NOT_PRESENT
+                                            || errorCode == BiometricPrompt.ERROR_NO_BIOMETRICS
+                                            || errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL
+                                            || errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                                        if (launchDeviceCredentialFallback(requestId, safeTitle, safeSubtitle)) {
+                                            return;
+                                        }
+                                    }
                                     biometricPromptActive = false;
                                     dispatchBiometricResult(requestId, false, errString.toString());
                                 }
@@ -1654,20 +1723,45 @@ public class MainActivity extends BridgeActivity {
                             callback
                     );
 
-                    int authenticators = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                            ? (BiometricManager.Authenticators.BIOMETRIC_STRONG
-                                    | BiometricManager.Authenticators.BIOMETRIC_WEAK
-                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-                            : (BiometricManager.Authenticators.BIOMETRIC_WEAK
-                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
-
+                    BiometricManager bm = BiometricManager.from(MainActivity.this);
                     BiometricPrompt.PromptInfo.Builder builder = new BiometricPrompt.PromptInfo.Builder()
-                            .setTitle(TextUtils.isEmpty(title) ? "Verify Identity" : title)
-                            .setSubtitle(TextUtils.isEmpty(subtitle) ? "Use fingerprint or screen lock" : subtitle)
-                            .setAllowedAuthenticators(authenticators);
+                            .setTitle(safeTitle)
+                            .setSubtitle(safeSubtitle)
+                            .setConfirmationRequired(false);
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        int weakCred = BiometricManager.Authenticators.BIOMETRIC_WEAK
+                                | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+                        int strongCred = BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+                        if (bm.canAuthenticate(weakCred) == BiometricManager.BIOMETRIC_SUCCESS) {
+                            builder.setAllowedAuthenticators(weakCred);
+                        } else if (bm.canAuthenticate(strongCred) == BiometricManager.BIOMETRIC_SUCCESS) {
+                            builder.setAllowedAuthenticators(strongCred);
+                        } else if (bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                                == BiometricManager.BIOMETRIC_SUCCESS) {
+                            builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                                    .setNegativeButtonText("Use Screen Lock");
+                        } else {
+                            if (launchDeviceCredentialFallback(requestId, safeTitle, safeSubtitle)) {
+                                return;
+                            }
+                            biometricPromptActive = false;
+                            dispatchBiometricResult(requestId, false, "Set up a screen lock or fingerprint in Android Settings");
+                            return;
+                        }
+                    } else {
+                        // Android 9-10 (API 28-29): banking-app standard uses setDeviceCredentialAllowed(true)
+                        @SuppressWarnings("deprecation")
+                        BiometricPrompt.PromptInfo.Builder compat = builder.setDeviceCredentialAllowed(true);
+                        builder = compat;
+                    }
 
                     prompt.authenticate(builder.build());
                 } catch (Exception e) {
+                    if (launchDeviceCredentialFallback(requestId, safeTitle, safeSubtitle)) {
+                        return;
+                    }
                     biometricPromptActive = false;
                     dispatchBiometricResult(requestId, false, e.getMessage());
                 }
@@ -1733,8 +1827,19 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
-        public boolean sendRemoteKeyInput(String action, String text, String keyName, int deleteCount) {
-            return AdRustyKeyboardService.dispatchRemoteInput(action, text, keyName, deleteCount);
+        public void setRemoteKeyboardEndpoint(String origin, String roomId, String token) {
+            AdRustyKeyboardService.saveEndpoint(MainActivity.this, origin, roomId, token);
+        }
+
+        @JavascriptInterface
+        public boolean sendRemoteKeyInput(
+                String action,
+                String text,
+                String keyName,
+                int deleteCount,
+                long timestamp
+        ) {
+            return AdRustyKeyboardService.dispatchRemoteInput(action, text, keyName, deleteCount, timestamp);
         }
     }
 }

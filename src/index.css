@@ -906,21 +906,33 @@ input[type="range"].rusty-audio-slider::-moz-range-thumb {
   background-color: rgba(220, 38, 38, 0.22);
 }
 
-@keyframes spinnerBreathe {
-  0%, 100% {
-    stroke-dasharray: 45.2 56.55;
+@keyframes googleSpinRotate {
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes googleSpinDash {
+  0% {
+    stroke-dasharray: 2 56.55;
+    stroke-dashoffset: 0;
   }
   50% {
-    stroke-dasharray: 34 56.55;
+    stroke-dasharray: 42 56.55;
+    stroke-dashoffset: -14;
+  }
+  100% {
+    stroke-dasharray: 42 56.55;
+    stroke-dashoffset: -55.5;
   }
 }
 
-.animate-spinner-breathe {
-  animation: spinnerBreathe 1.3s ease-in-out infinite;
+.animate-google-spin {
+  animation: googleSpinRotate 1.45s linear infinite;
 }
 
-.animate-spinner-ease {
-  animation: spin 1.05s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+.animate-google-arc {
+  animation: googleSpinDash 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 @keyframes logoSnowFall {
@@ -971,6 +983,7 @@ input[type="range"].rusty-audio-slider::-moz-range-thumb {
 html[data-snow-frost-mode="on"] :is(
   .surface-card,
   .glass-bento-card,
+  .floating-sidebar,
   .btn-primary-rust,
   .btn-specular,
   [data-snow-frost],
@@ -984,6 +997,7 @@ html[data-snow-frost-mode="on"] :is(
 html[data-snow-frost-mode="on"] :is(
   .surface-card,
   .glass-bento-card,
+  .floating-sidebar,
   .btn-primary-rust,
   .btn-specular,
   [data-snow-frost],
@@ -1003,21 +1017,34 @@ html[data-snow-frost-mode="on"] :is(
     var(--ad-frost-br),
     var(--ad-frost-bl);
   background-position: left top, right top, right bottom, left bottom;
-  background-size: var(--ad-frost-sz, 54px) var(--ad-frost-sz, 54px);
+  background-size: var(--ad-frost-sz, 64px) var(--ad-frost-sz, 64px);
   background-repeat: no-repeat;
-  opacity: var(--ad-frost-op, 0.62);
+  opacity: var(--ad-frost-op, 0.52);
 }
 
 html[data-snow-frost-mode="on"] .glass-bento-card::before {
-  --ad-frost-sz: 64px;
-  --ad-frost-op: 0.78;
+  --ad-frost-sz: 72px;
+  --ad-frost-op: 0.7;
 }
 
 html[data-snow-frost-mode="on"] .surface-card::before,
-html[data-snow-frost-mode="on"] [data-snow-frost="card"]::before,
+html[data-snow-frost-mode="on"] [data-snow-frost="card"]::before {
+  --ad-frost-sz: 68px;
+  --ad-frost-op: 0.48;
+}
+
+/* Large boxes & modals: lower intensity, wider glacial spread across corners */
+html[data-snow-frost-mode="on"] [data-snow-size="lg"]::before,
 html[data-snow-frost-mode="on"] [data-snow-modal]::before {
-  --ad-frost-sz: 54px;
-  --ad-frost-op: 0.62;
+  --ad-frost-sz: 122px;
+  --ad-frost-op: 0.34;
+}
+
+/* Desktop floating sidebar frost */
+html[data-snow-frost-mode="on"] .floating-sidebar::before,
+html[data-snow-frost-mode="on"] [data-snow-frost="sidebar"]::before {
+  --ad-frost-sz: 66px;
+  --ad-frost-op: 0.54;
 }
 
 html[data-snow-frost-mode="on"] [data-snow-frost="row"]::before,
@@ -1025,22 +1052,22 @@ html[data-snow-frost-mode="on"] [data-snow-frost="btn"]::before,
 html[data-snow-frost-mode="on"] [data-snow-frost="tab"]::before,
 html[data-snow-frost-mode="on"] [data-snow-frost="input"]::before,
 html[data-snow-frost-mode="on"] .btn-specular::before {
-  --ad-frost-sz: 30px;
-  --ad-frost-op: 0.52;
+  --ad-frost-sz: 34px;
+  --ad-frost-op: 0.48;
 }
 
 html[data-snow-frost-mode="on"] .btn-primary-rust::before {
-  --ad-frost-sz: 30px;
-  --ad-frost-op: 0.62;
+  --ad-frost-sz: 34px;
+  --ad-frost-op: 0.58;
 }
 
 html[data-snow-frost-mode="on"] [data-snow-frost="pill"]::before {
-  --ad-frost-sz: 36px;
-  --ad-frost-op: 0.64;
+  --ad-frost-sz: 40px;
+  --ad-frost-op: 0.58;
 }
 
 html[data-snow-frost-mode="on"] [data-snow-surface="bar"]::before {
-  --ad-frost-sz: 38px;
+  --ad-frost-sz: 44px;
   --ad-frost-op: 0.44;
 }
 
@@ -1048,22 +1075,29 @@ html[data-snow-frost-mode="on"] [data-snow-surface="circle"]::before {
   background-image: var(--ad-frost-circle);
   background-position: center;
   background-size: 100% 100%;
-  --ad-frost-op: 0.68;
+  --ad-frost-op: 0.66;
 }
 
-/* Light theme stronger glacial blue edge contrast */
+/* Light theme glacial blue edge contrast */
 html[data-theme="light"][data-snow-frost-mode="on"] :is(
   .surface-card,
   .glass-bento-card,
+  .floating-sidebar,
   [data-snow-frost="card"],
   [data-snow-modal],
   [data-snow-frost="input"]
 ):not(input):not(textarea)::before {
-  --ad-frost-op: 0.88;
+  --ad-frost-op: 0.78;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.84),
-    inset 0 0 0 1px rgba(68, 128, 206, 0.3),
-    inset 0 -2px 8px rgba(52, 108, 184, 0.14);
+    inset 0 0 0 1px rgba(68, 128, 206, 0.28),
+    inset 0 -2px 8px rgba(52, 108, 184, 0.12);
+}
+
+html[data-theme="light"][data-snow-frost-mode="on"] [data-snow-size="lg"]::before,
+html[data-theme="light"][data-snow-frost-mode="on"] [data-snow-modal]::before {
+  --ad-frost-sz: 122px;
+  --ad-frost-op: 0.54;
 }
 
 html[data-theme="light"][data-snow-frost-mode="on"] :is(
@@ -1072,7 +1106,7 @@ html[data-theme="light"][data-snow-frost-mode="on"] :is(
   [data-snow-frost="tab"],
   .btn-specular
 )::before {
-  --ad-frost-op: 0.78;
+  --ad-frost-op: 0.72;
 }
 
 /* Zero-lag GPU-composited organic 3D snow cap curving naturally around rounded card corners */

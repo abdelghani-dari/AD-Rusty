@@ -172,7 +172,9 @@ export const OrangeCheckCircle: React.FC<{
 };
 
 /**
- * Clean unified circular arc spinner matching the native pull-to-refresh aesthetic.
+ * Smooth Google Material-style circular progress spinner:
+ * - When spinning: fluid variable-arc morphing rotation (Material cubic-bezier curve).
+ * - When idle (icon-only refresh buttons): crisp arc with neatly spaced trailing dots inside the open gap.
  */
 export const ArcSpinner: React.FC<{
   className?: string;
@@ -186,30 +188,43 @@ export const ArcSpinner: React.FC<{
     height={size}
     fill="none"
     aria-hidden="true"
-    className={`shrink-0 ${spinning ? 'animate-spinner-ease' : ''} ${size ? '' : 'w-4 h-4'} ${className}`}
+    className={`shrink-0 ${spinning ? 'animate-google-spin' : ''} ${size ? '' : 'w-4 h-4'} ${className}`}
     style={!spinning ? { transform: `rotate(${Math.round(progress * 260)}deg)` } : undefined}
   >
-    {/* Diminishing continuation dots seated precisely along the compact bottom-left opening (r = 9) */}
-    <circle cx="7.1" cy="19.55" r="1.05" fill="currentColor" fillOpacity="0.72" />
-    <circle cx="5.11" cy="17.79" r="0.88" fill="currentColor" fillOpacity="0.46" />
-    <circle cx="3.78" cy="15.66" r="0.68" fill="currentColor" fillOpacity="0.24" />
-    {/* Main rounded arc (~80% circumference) starting at 174° so the compact gap sits cleanly at bottom-left */}
-    <circle
-      cx="12"
-      cy="12"
-      r="9"
-      transform="rotate(174 12 12)"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      className={spinning ? 'animate-spinner-breathe' : undefined}
-      strokeDasharray="45.2 56.55"
-    />
+    {spinning ? (
+      <circle
+        cx="12"
+        cy="12"
+        r="9"
+        stroke="currentColor"
+        strokeWidth="2.35"
+        strokeLinecap="round"
+        className="animate-google-arc"
+      />
+    ) : (
+      <>
+        {/* 3 balanced micro-dots seated cleanly inside the open bottom-left gap (r = 9) */}
+        <circle cx="8.3" cy="20.2" r="1.05" fill="currentColor" fillOpacity="0.82" />
+        <circle cx="5.2" cy="17.9" r="0.92" fill="currentColor" fillOpacity="0.54" />
+        <circle cx="3.45" cy="14.75" r="0.78" fill="currentColor" fillOpacity="0.3" />
+        {/* Crisp rounded open arc leaving generous room for the trailing dots */}
+        <circle
+          cx="12"
+          cy="12"
+          r="9"
+          transform="rotate(192 12 12)"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeDasharray="39.5 56.55"
+        />
+      </>
+    )}
   </svg>
 );
 
 /**
- * Unified custom dotted-arc spinner icon (replaces traditional refresh arrow icons everywhere).
+ * Unified refresh icon for icon-only refresh controls.
  */
 export const RefreshArcIcon: React.FC<{
   className?: string;
@@ -218,4 +233,30 @@ export const RefreshArcIcon: React.FC<{
 }> = ({ className = '', size, spinning = false }) => (
   <ArcSpinner className={className} size={size} spinning={spinning} />
 );
+
+/**
+ * Clean action button label: shows text-only at rest (no cluttered static spinner icon),
+ * then hides text while preserving exact button width and centers a smooth spinning indicator.
+ */
+export const LoadingButtonLabel: React.FC<{
+  loading: boolean;
+  spinnerSize?: number;
+  children: React.ReactNode;
+}> = ({ loading, spinnerSize = 15, children }) => (
+  <span className="relative inline-flex items-center justify-center min-w-0">
+    <span
+      className={`inline-flex items-center justify-center gap-1.5 transition-opacity duration-150 ${
+        loading ? 'opacity-0 select-none' : 'opacity-100'
+      }`}
+    >
+      {children}
+    </span>
+    {loading && (
+      <span className="absolute inset-0 flex items-center justify-center">
+        <ArcSpinner size={spinnerSize} spinning />
+      </span>
+    )}
+  </span>
+);
+
 

@@ -263,9 +263,32 @@ struct AppState {
     last_clipboard: Arc<RwLock<String>>,
     installed_apps_cache: Arc<RwLock<Vec<Value>>>,
     win_tx: std::sync::mpsc::Sender<&'static str>,
+    keyboard_queue: Arc<RwLock<std::collections::VecDeque<(u64, String, Value)>>>,
+    keyboard_seq: std::sync::atomic::AtomicU64,
+    keyboard_notify: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
+    fn enqueue_phone_keyboard(&self, room_id: &str, payload: Value) {
+        let dir = payload
+            .get("direction")
+            .and_then(|v| v.as_str())
+            .unwrap_or("to-pc");
+        if dir != "to-phone" {
+            return;
+        }
+        let seq = self
+            .keyboard_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        if let Ok(mut q) = self.keyboard_queue.write() {
+            q.push_back((seq, room_id.to_string(), payload));
+            while q.len() > 256 {
+                q.pop_front();
+            }
+        }
+        self.keyboard_notify.notify_waiters();
+    }
     fn lan_origin(&self) -> String {
         let ip = detect_lan_ip();
         format!("http://{}:{}", ip, self.port)
@@ -2736,6 +2759,7 @@ fn handle_ws_message(
         "keyboard:event" => {
             if let Some(payload) = msg.get("payload") {
                 windows_host::handle_keyboard_payload(payload);
+                state.enqueue_phone_keyboard(room_id, payload.clone());
             }
             broadcast_room(
                 room,
@@ -3012,6 +3036,9 @@ pub async fn run_lan_server(
         last_clipboard: Arc::new(RwLock::new(String::new())),
         installed_apps_cache: Arc::new(RwLock::new(Vec::new())),
         win_tx,
+        keyboard_queue: Arc::new(RwLock::new(std::collections::VecDeque::with_capacity(256))),
+        keyboard_seq: std::sync::atomic::AtomicU64::new(0),
+        keyboard_notify: Arc::new(tokio::sync::Notify::new()),
     });
     state.load_persisted_rooms();
 
@@ -3386,6 +3413,126 @@ async fn api_unlock_trigger(Json(body): Json<Value>) -> Response {
     Json(res).into_response()
 }
 
+#[derive(Deserialize)]
+struct KeyboardPollQuery {
+    #[serde(rename = "roomId")]
+    room_id: Option<String>,
+    token: Option<String>,
+    after: Option<u64>,
+}
+
+async fn api_keyboard_event(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let room_id = body
+        .get("roomId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let token = body
+        .get("token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let role = body
+        .get("role")
+        .and_then(|v| v.as_str())
+        .unwrap_or("mobile")
+        .to_string();
+    let Some(payload) = body.get("payload").cloned() else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response();
+    };
+
+    // Validate room/token when provided
+    let authorized = if room_id.is_empty() {
+        true
+    } else if let Ok(guard) = state.rooms.read() {
+        if let Some(room) = guard.get(&room_id) {
+            token.is_empty() || safe_eq(&room.token, &token)
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if !authorized {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "ok": false }))).into_response();
+    }
+
+    windows_host::handle_keyboard_payload(&payload);
+    if !room_id.is_empty() {
+        state.enqueue_phone_keyboard(&room_id, payload.clone());
+        if let Ok(guard) = state.rooms.read() {
+            if let Some(room) = guard.get(&room_id) {
+                broadcast_room(
+                    room,
+                    &json!({ "type": "keyboard:event", "payload": payload, "actor": role }),
+                    None,
+                );
+            }
+        }
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn api_keyboard_poll(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<KeyboardPollQuery>,
+) -> Response {
+    let room_id = q.room_id.unwrap_or_default().trim().to_string();
+    let token = q.token.unwrap_or_default().trim().to_string();
+    if room_id.is_empty() || token.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response();
+    }
+
+    let valid = state
+        .rooms
+        .read()
+        .ok()
+        .and_then(|g| g.get(&room_id).map(|r| safe_eq(&r.token, &token)))
+        .unwrap_or(false);
+    if !valid {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "ok": false }))).into_response();
+    }
+
+    let latest_now = state.keyboard_seq.load(std::sync::atomic::Ordering::SeqCst);
+    let after = match q.after {
+        Some(v) => v,
+        None => {
+            return Json(json!({ "ok": true, "seq": latest_now, "events": [] })).into_response();
+        }
+    };
+
+    let collect_since = |since: u64| -> (u64, Vec<Value>) {
+        let mut max_seq = since;
+        let mut out = Vec::new();
+        if let Ok(q_guard) = state.keyboard_queue.read() {
+            for (seq, rid, ev) in q_guard.iter() {
+                if *seq > since && rid == &room_id {
+                    max_seq = max_seq.max(*seq);
+                    out.push(ev.clone());
+                }
+            }
+        }
+        (max_seq, out)
+    };
+
+    let (seq1, events1) = collect_since(after);
+    if !events1.is_empty() {
+        return Json(json!({ "ok": true, "seq": seq1, "events": events1 })).into_response();
+    }
+
+    let notified = state.keyboard_notify.notified();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(18), notified).await;
+
+    let (seq2, events2) = collect_since(after);
+    let final_seq = seq2.max(state.keyboard_seq.load(std::sync::atomic::Ordering::SeqCst));
+    Json(json!({ "ok": true, "seq": final_seq, "events": events2 })).into_response()
+}
+
 async fn api_window_action(
     State(state): State<Arc<AppState>>,
     Path(action): Path<String>,
@@ -3410,6 +3557,8 @@ async fn api_window_action(
         .route("/api/window/:action", post(api_window_action))
         .route("/api/clipboard/write", post(api_clipboard_write))
         .route("/api/handoff/open", post(api_handoff_open))
+        .route("/api/keyboard/event", post(api_keyboard_event))
+        .route("/api/keyboard/poll", get(api_keyboard_poll))
         .route("/api/bluetooth/state", get(api_bluetooth_state))
         .route("/api/bluetooth/set", post(api_bluetooth_set))
         .route("/api/unlock/status", get(api_unlock_status))

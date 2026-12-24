@@ -27,6 +27,7 @@ import type { MacroItem, PcUnlockStatus, TouchpadEventPayload } from '../types/r
 import { RustButton } from '../components/RustButton';
 import { ActionSheet } from '../components/ActionSheet';
 import { VerticalControlPill } from '../components/VerticalControlPill';
+import { LoadingButtonLabel } from '../components/CustomIcons';
 import {
   checkBiometricAvailable,
   getBiometricAppLockEnabled,
@@ -219,33 +220,54 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   );
 
   const handleUnlockShortcutClick = async () => {
+    if (unlockBusy) return;
+    setUnlockBusy(true);
+    let latestStatus = unlockStatus;
+    try {
+      const res = await fetch(`${apiBase}/api/unlock/status`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as Partial<PcUnlockStatus>;
+        latestStatus = {
+          helperInstalled: Boolean(data.helperInstalled),
+          passwordConfigured: Boolean(data.passwordConfigured),
+          supported: Boolean(data.supported),
+          lastMessage: data.lastMessage,
+        };
+        setUnlockStatus(latestStatus);
+      }
+    } catch {
+      // Continue with last known status
+    } finally {
+      setUnlockBusy(false);
+    }
+
     const bioEnabled = getBiometricAppLockEnabled();
     const bioAvailable = checkBiometricAvailable();
 
-    // If PC has a saved encrypted password AND phone biometrics are enabled/available -> verify with real fingerprint!
-    if (unlockStatus.passwordConfigured && (bioEnabled || bioAvailable)) {
+    // If PC has a saved encrypted password AND phone biometrics/screen lock are available -> verify first!
+    if (latestStatus.passwordConfigured && (bioEnabled || bioAvailable)) {
       const bio = await promptNativeBiometric(
         'Unlock Windows PC',
-        'Verify with your fingerprint to unlock your PC'
+        'Verify with your fingerprint or screen lock to unlock your PC'
       );
       if (bio.ok) {
         await executePcUnlock({ method: 'Biometric' });
         return;
       }
       if (!bio.unavailable) {
-        session.pushToast('Fingerprint cancelled', 'Enter PC password to unlock manually', 'neutral');
+        session.pushToast('Verification cancelled', 'Enter PC password to unlock manually', 'neutral');
         setUnlockSheetOpen(true);
         return;
       }
     }
 
-    // If PC password is saved and user is on web / biometrics unavailable -> unlock directly or show manual sheet
-    if (unlockStatus.passwordConfigured && !bioAvailable && !bioEnabled) {
+    // If PC password is saved and biometrics aren't present -> unlock directly
+    if (latestStatus.passwordConfigured) {
       await executePcUnlock({ method: 'Manual' });
       return;
     }
 
-    // Otherwise open clean bottom sheet to enter PC password/PIN directly
+    // Otherwise open clean bottom sheet to enter & save PC password/PIN directly
     setUnlockSheetOpen(true);
   };
 
@@ -370,14 +392,16 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             type="button"
             disabled={unlockBusy}
             onClick={() => void handleUnlockShortcutClick()}
-            className="min-h-[44px] h-11 px-2 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-primary)]/85 transition-all active:scale-95 disabled:opacity-60"
+            className="min-h-[44px] h-11 px-2 rounded-[12px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[var(--text-primary)]/85 transition-all active:scale-95 disabled:opacity-70"
           >
-            {unlockStatus.passwordConfigured && checkBiometricAvailable() ? (
-              <Fingerprint className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
-            ) : (
-              <Unlock className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
-            )}
-            <span className="truncate">{unlockBusy ? 'Unlocking' : 'Unlock'}</span>
+            <LoadingButtonLabel loading={unlockBusy} spinnerSize={14}>
+              {unlockStatus.passwordConfigured && checkBiometricAvailable() ? (
+                <Fingerprint className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+              ) : (
+                <Unlock className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+              )}
+              <span className="truncate">Unlock</span>
+            </LoadingButtonLabel>
           </button>
 
           {/* Live Keyboard Shortcut */}
@@ -909,8 +933,10 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             fullWidth
             disabled={!unlockPasswordInput.trim() || unlockBusy}
           >
-            <Unlock className="w-4 h-4" />
-            {unlockBusy ? 'Unlocking PC…' : 'Unlock PC'}
+            <LoadingButtonLabel loading={unlockBusy} spinnerSize={16}>
+              <Unlock className="w-4 h-4" />
+              <span>Unlock PC</span>
+            </LoadingButtonLabel>
           </RustButton>
         </form>
       </ActionSheet>

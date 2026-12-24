@@ -77,7 +77,7 @@ function buildCornerFrostSprite(
   cornerIdx: 0 | 1 | 2 | 3,
   isLight: boolean
 ): string {
-  const sz = 64;
+  const sz = 128;
   const off = document.createElement('canvas');
   off.width = sz;
   off.height = sz;
@@ -93,40 +93,41 @@ function buildCornerFrostSprite(
   const dirX = cx === 0 ? 1 : -1;
   const dirY = cy === 0 ? 1 : -1;
 
-  const spread = sz * (0.86 + rand() * 0.12);
-  const grad = octx.createRadialGradient(cx, cy, 1, cx, cy, spread);
-  grad.addColorStop(0, `rgba(${iceRgb}, ${isLight ? 0.78 : 0.62})`);
-  grad.addColorStop(0.45, `rgba(${iceRgb}, ${isLight ? 0.3 : 0.2})`);
+  const spread = sz * (0.9 + rand() * 0.08);
+  const grad = octx.createRadialGradient(cx, cy, 2, cx, cy, spread);
+  grad.addColorStop(0, `rgba(${iceRgb}, ${isLight ? 0.72 : 0.56})`);
+  grad.addColorStop(0.32, `rgba(${iceRgb}, ${isLight ? 0.34 : 0.24})`);
+  grad.addColorStop(0.68, `rgba(${iceRgb}, ${isLight ? 0.11 : 0.075})`);
   grad.addColorStop(1, `rgba(${iceRgb}, 0)`);
   octx.fillStyle = grad;
   octx.fillRect(0, 0, sz, sz);
 
-  // Subtle crystalline frost granules clustered near the corner
-  const dotCount = 26;
+  // Subtle crystalline frost granules spread naturally across the corner
+  const dotCount = 42;
   for (let i = 0; i < dotCount; i++) {
-    const dist = Math.pow(rand(), 1.65) * spread * 0.92;
+    const dist = Math.pow(rand(), 1.55) * spread * 0.92;
     const ang = rand() * (Math.PI * 0.5);
     const px = cx + dirX * Math.cos(ang) * dist;
     const py = cy + dirY * Math.sin(ang) * dist;
-    const dotSize = (isLight ? 0.7 : 0.5) + rand() * 0.95;
+    const dotSize = (isLight ? 1.1 : 0.85) + rand() * 1.45;
     const dotAlpha = Math.min(
-      0.92,
-      (isLight ? 0.54 + rand() * 0.42 : 0.36 + rand() * 0.54) * (1 - dist / spread)
+      0.86,
+      (isLight ? 0.48 + rand() * 0.38 : 0.32 + rand() * 0.48) * (1 - dist / spread)
     );
     octx.fillStyle = `rgba(${i % 4 === 0 ? glintRgb : iceRgb}, ${dotAlpha.toFixed(3)})`;
     octx.fillRect(px, py, dotSize, dotSize);
   }
 
   // Delicate frost hairline needles radiating inward from the corner
-  octx.strokeStyle = `rgba(${iceRgb}, ${isLight ? 0.58 : 0.4})`;
-  octx.lineWidth = isLight ? 0.65 : 0.42;
+  octx.strokeStyle = `rgba(${iceRgb}, ${isLight ? 0.52 : 0.36})`;
+  octx.lineWidth = isLight ? 1.0 : 0.65;
   octx.beginPath();
-  const hairCount = 4;
+  const hairCount = 6;
   for (let hIdx = 0; hIdx < hairCount; hIdx++) {
-    const ang = 0.14 + (hIdx / hairCount) * 1.15 + rand() * 0.14;
-    const len = 9 + rand() * 20;
-    const sx = cx + dirX * rand() * 4;
-    const sy = cy + dirY * rand() * 4;
+    const ang = 0.12 + (hIdx / hairCount) * 1.2 + rand() * 0.12;
+    const len = 18 + rand() * 44;
+    const sx = cx + dirX * rand() * 8;
+    const sy = cy + dirY * rand() * 8;
     octx.moveTo(sx, sy);
     octx.lineTo(sx + dirX * Math.cos(ang) * len, sy + dirY * Math.sin(ang) * len);
   }
@@ -359,7 +360,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     const syncSurfaces = () => {
       const els = document.querySelectorAll<HTMLElement>(
-        '[data-tool-tile], [data-snow-surface], [data-snow-modal], .surface-card, .app-header, .btn-primary-rust, .btn-specular, [data-snow-frost], [role="switch"]'
+        '[data-tool-tile], [data-snow-surface], [data-snow-modal], .floating-sidebar, .surface-card, .app-header, .btn-primary-rust, .btn-specular, [data-snow-frost], [role="switch"]'
       );
       const activeKeys = new Set<string>();
       const collected: Array<{
@@ -398,11 +399,12 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         }
         const isCircle = el.dataset.snowSurface === 'circle';
         const isBar = el.dataset.snowSurface === 'bar';
+        const isSidebar = el.dataset.snowFrost === 'sidebar' || el.classList.contains('floating-sidebar');
         const isInput = el.dataset.snowFrost === 'input';
         const isModal = Boolean(el.dataset.snowModal) || Boolean(el.closest('[data-snow-modal], [role="dialog"]'));
         const isHomeTile = Boolean(el.dataset.toolTile);
         const isHeader =
-          (el.classList.contains('app-header') || Boolean(el.closest('header, nav, .app-header'))) && !isBar;
+          (el.classList.contains('app-header') || Boolean(el.closest('header, nav, .app-header'))) && !isBar && !isSidebar;
         const isSwitch = el.getAttribute('role') === 'switch';
         const isOrangeBtn = el.classList.contains('btn-primary-rust');
         const isButton =
@@ -410,6 +412,17 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           el.classList.contains('btn-specular') ||
           el.dataset.snowFrost === 'btn' ||
           el.dataset.snowFrost === 'tab';
+
+        // Tag large content containers so CSS renders wider, lower-opacity glacial frost instead of small intense corners
+        if (!isButton && !isCircle && !isBar && !isSidebar && !isSwitch && !isHomeTile && !isInput) {
+          const isLargeBox =
+            (rect.width >= 300 && rect.height >= 165) || rect.width * rect.height >= 54000;
+          if (isLargeBox) {
+            if (visualEl.dataset.snowSize !== 'lg') visualEl.dataset.snowSize = 'lg';
+          } else if (visualEl.dataset.snowSize) {
+            delete visualEl.dataset.snowSize;
+          }
+        }
 
         if (isHeader && rect.bottom > contentTop && rect.top < height * 0.3) {
           contentTop = rect.bottom;

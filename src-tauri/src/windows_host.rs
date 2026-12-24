@@ -138,6 +138,8 @@ mod win {
         fn mouse_event(dw_flags: u32, dx: u32, dy: u32, dw_data: i32, dw_extra_info: usize);
         fn keybd_event(b_vk: u8, b_scan: u8, dw_flags: u32, dw_extra_info: usize);
         fn SendInput(c_inputs: u32, p_inputs: *const InputEvent, cb_size: i32) -> u32;
+        fn VkKeyScanW(ch: u16) -> i16;
+        fn MapVirtualKeyW(u_code: u32, u_map_type: u32) -> u32;
         fn OpenClipboard(h_wnd_new_owner: *mut c_void) -> i32;
         fn CloseClipboard() -> i32;
         fn EmptyClipboard() -> i32;
@@ -415,11 +417,12 @@ mod win {
 
     fn make_vk_event(vk: u16, flags: u32) -> InputEvent {
         let mut ev: InputEvent = unsafe { std::mem::zeroed() };
+        let scan = unsafe { MapVirtualKeyW(vk as u32, 0) as u16 };
         ev.r#type = INPUT_KEYBOARD;
         ev.u = InputUnion {
             ki: KeybdInput {
                 w_vk: vk,
-                w_scan: 0,
+                w_scan: scan,
                 dw_flags: flags,
                 time: 0,
                 dw_extra_info: 0,
@@ -469,7 +472,7 @@ mod win {
         if text.is_empty() {
             return;
         }
-        let mut events: Vec<InputEvent> = Vec::with_capacity(text.len().min(512) * 2);
+        let mut events: Vec<InputEvent> = Vec::with_capacity(text.len().min(512) * 4);
         for ch in text.chars().take(512) {
             match ch {
                 '\r' => continue,
@@ -480,6 +483,32 @@ mod win {
                 '\t' => {
                     events.push(make_vk_event(0x09, 0));
                     events.push(make_vk_event(0x09, KEYEVENTF_KEYUP));
+                }
+                ' ' => {
+                    events.push(make_vk_event(0x20, 0));
+                    events.push(make_vk_event(0x20, KEYEVENTF_KEYUP));
+                }
+                c if c.is_ascii_graphic() => {
+                    // Prefer real virtual-key + scan code for ASCII so Chrome, terminals, games & Electron always accept it
+                    let vk_scan = unsafe { VkKeyScanW(c as u16) };
+                    if vk_scan != -1 {
+                        let vk = (vk_scan & 0xFF) as u16;
+                        let shift_state = ((vk_scan >> 8) & 0xFF) as u8;
+                        // Only use VK path when no Ctrl/Alt/AltGr modifier is needed
+                        if shift_state <= 1 && vk != 0 {
+                            if shift_state == 1 {
+                                events.push(make_vk_event(0x10, 0));
+                            }
+                            events.push(make_vk_event(vk, 0));
+                            events.push(make_vk_event(vk, KEYEVENTF_KEYUP));
+                            if shift_state == 1 {
+                                events.push(make_vk_event(0x10, KEYEVENTF_KEYUP));
+                            }
+                            continue;
+                        }
+                    }
+                    events.push(make_unicode_event(c as u16, false));
+                    events.push(make_unicode_event(c as u16, true));
                 }
                 _ => {
                     let mut buf = [0u16; 2];
@@ -839,17 +868,46 @@ $pw = $null
              $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (\"-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `\"$helperPath`\"\")\n\
              $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest\n\
              $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 1)\n\
-             Register-ScheduledTask -TaskName 'AD-Rusty-Unlock-Helper' -Action $action -Principal $principal -Settings $settings -Force | Out-Null\n",
+             Register-ScheduledTask -TaskName 'AD-Rusty-Unlock-Helper' -Action $action -Principal $principal -Settings $settings -Force | Out-Null\n\
+             try {{\n\
+               $svc = New-Object -ComObject Schedule.Service\n\
+               $svc.Connect()\n\
+               $task = $svc.GetFolder('\\').GetTask('AD-Rusty-Unlock-Helper')\n\
+               $sddl = $task.GetSecurityDescriptor(0xF)\n\
+               if ($sddl -and ($sddl -notmatch 'GRGX;;;AU')) {{\n\
+                 $task.SetSecurityDescriptor($sddl + '(A;;GRGX;;;AU)', 0)\n\
+               }}\n\
+             }} catch {{}}\n",
             path = sp
         );
         let reg_script = std::env::temp_dir().join("ad-rusty-register-unlock-helper.ps1");
         if std::fs::write(&reg_script, setup_ps).is_ok() {
-            let reg_esc = reg_script.to_string_lossy().replace('\'', "''");
-            let elevate = format!(
-                "$p = Start-Process powershell.exe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File','{reg}' -Verb RunAs -PassThru -Wait; if ($p) {{ Write-Output 'DONE' }}",
-                reg = reg_esc
+            let verb_runas = to_wide_null("runas");
+            let exe_ps = to_wide_null("powershell.exe");
+            let args = format!(
+                "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{}\"",
+                reg_script.to_string_lossy()
             );
-            let _ = run_powershell_silent(&elevate);
+            let args_w = to_wide_null(&args);
+            let rc = unsafe {
+                ShellExecuteW(
+                    std::ptr::null_mut(),
+                    verb_runas.as_ptr(),
+                    exe_ps.as_ptr(),
+                    args_w.as_ptr(),
+                    std::ptr::null(),
+                    0,
+                )
+            };
+            if rc > 32 {
+                // Wait briefly for the elevated registration to complete
+                for _ in 0..25 {
+                    if is_unlock_helper_installed() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+            }
             let _ = std::fs::remove_file(&reg_script);
         }
         let installed = is_unlock_helper_installed();

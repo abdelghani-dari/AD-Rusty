@@ -17,7 +17,7 @@ import {
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { NetworkDeviceControl } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
-import { ArcSpinner } from '../components/CustomIcons';
+import { ArcSpinner, LoadingButtonLabel } from '../components/CustomIcons';
 import { ActionSheet } from '../components/ActionSheet';
 import { ViewportModal } from '../components/ViewportModal';
 import { VerticalControlPill } from '../components/VerticalControlPill';
@@ -935,10 +935,14 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                 type="button"
                 disabled={engineInstallState.status === 'installing'}
                 onClick={() => void triggerEngineInstall()}
-                className="shrink-0 h-8 px-3 rounded-lg bg-[#EA580C] hover:bg-[#FF7A33] text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-70"
+                className="shrink-0 h-8 px-3 rounded-lg bg-[#EA580C] hover:bg-[#FF7A33] text-white text-[11px] font-semibold flex items-center justify-center transition-colors disabled:opacity-80"
               >
-                {engineInstallState.status === 'installing' && <ArcSpinner size={12} />}
-                <span>{engineInstallState.status === 'installing' ? 'Installing...' : 'Enable Now'}</span>
+                <LoadingButtonLabel
+                  loading={engineInstallState.status === 'installing'}
+                  spinnerSize={13}
+                >
+                  Enable Now
+                </LoadingButtonLabel>
               </button>
             </div>
           </div>

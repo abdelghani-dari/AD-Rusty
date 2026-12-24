@@ -12,7 +12,7 @@ import {
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { ClipboardEntry, PeerRole } from '../types/rusty';
 import { ActionSheet } from '../components/ActionSheet';
-import { RefreshArcIcon } from '../components/CustomIcons';
+import { LoadingButtonLabel } from '../components/CustomIcons';
 import { RustButton } from '../components/RustButton';
 
 interface ClipboardViewProps {
@@ -185,8 +185,9 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
           </button>
 
           <RustButton variant="secondary" size="sm" onClick={() => void handleSyncNow()}>
-            <RefreshArcIcon spinning={syncing} className="w-3.5 h-3.5" />
-            Sync
+            <LoadingButtonLabel loading={syncing} spinnerSize={14}>
+              Sync
+            </LoadingButtonLabel>
           </RustButton>
         </div>
       </div>

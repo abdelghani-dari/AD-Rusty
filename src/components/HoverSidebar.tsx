@@ -97,6 +97,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
       className="relative h-full shrink-0 z-30 hidden md:flex pl-3.5 -ml-3.5"
     >
       <aside
+        data-snow-frost="sidebar"
         style={{ width: expanded ? 224 : 68 }}
         className="relative h-full flex flex-col justify-between floating-sidebar rounded-[24px] transition-[width] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] select-none overflow-hidden"
         aria-label="Workspace Navigation"

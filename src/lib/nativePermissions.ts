@@ -41,11 +41,13 @@ export interface AndroidNativeBridge {
   isRemoteKeyboardSelected?: () => boolean;
   openKeyboardSettings?: () => void;
   showKeyboardPicker?: () => void;
+  setRemoteKeyboardEndpoint?: (origin: string, roomId: string, token: string) => void;
   sendRemoteKeyInput?: (
     action: string,
     text: string,
     keyName: string,
-    deleteCount: number
+    deleteCount: number,
+    timestamp?: number
   ) => boolean;
 }
 
@@ -347,9 +349,11 @@ export function checkBiometricAvailable(): boolean {
   const bridge = getAndroidNativeBridge();
   if (bridge?.isBiometricAvailable) {
     try {
-      return Boolean(bridge.isBiometricAvailable());
+      if (Boolean(bridge.isBiometricAvailable())) return true;
+      // On OEM Android builds where BiometricManager misreports hardware, still allow native prompt fallback to Keyguard
+      return typeof bridge.authenticateBiometric === 'function';
     } catch {
-      return false;
+      return typeof bridge.authenticateBiometric === 'function';
     }
   }
   return false;
@@ -464,6 +468,18 @@ export function showAndroidKeyboardPicker(): void {
   }
 }
 
+export function syncAndroidRemoteKeyboardEndpoint(
+  origin: string,
+  roomId: string,
+  token: string
+): void {
+  try {
+    getAndroidNativeBridge()?.setRemoteKeyboardEndpoint?.(origin, roomId, token);
+  } catch {
+    // Ignore on older APKs or web
+  }
+}
+
 export function commitRemoteKeyboardToAndroid(ev: KeyboardEventPayload): boolean {
   const bridge = getAndroidNativeBridge();
   if (!bridge?.sendRemoteKeyInput) return false;
@@ -473,11 +489,24 @@ export function commitRemoteKeyboardToAndroid(ev: KeyboardEventPayload): boolean
         ev.action || 'text',
         ev.text || '',
         ev.key || '',
-        ev.deleteCount ?? 0
+        ev.deleteCount ?? 0,
+        ev.timestamp ?? Date.now()
       )
     );
   } catch {
-    return false;
+    try {
+      // Backwards compatibility with older 4-arg APK bridge
+      return Boolean(
+        (bridge.sendRemoteKeyInput as unknown as (a: string, t: string, k: string, d: number) => boolean)(
+          ev.action || 'text',
+          ev.text || '',
+          ev.key || '',
+          ev.deleteCount ?? 0
+        )
+      );
+    } catch {
+      return false;
+    }
   }
 }
 

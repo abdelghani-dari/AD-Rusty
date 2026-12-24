@@ -47,7 +47,7 @@ import {
 import { useSharedUpdater } from '../lib/appVersion';
 import { BrandLogo } from '../components/BrandLogo';
 import { RustButton } from '../components/RustButton';
-import { OrangeCheckCircle, RefreshArcIcon } from '../components/CustomIcons';
+import { LoadingButtonLabel, OrangeCheckCircle, RefreshArcIcon } from '../components/CustomIcons';
 import { useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet } from '../components/ActionSheet';
 import { ViewportModal } from '../components/ViewportModal';
@@ -242,8 +242,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleToggleBioLock = async (next: boolean) => {
     setBioStatusMsg(null);
+    const liveBioAvail = checkBiometricAvailable();
     if (next) {
-      if (!bioAvail) {
+      if (!liveBioAvail) {
         setBioStatusMsg(
           'Fingerprint or screen lock is unavailable here. Set up biometrics in Android Settings.'
         );
@@ -251,7 +252,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       }
       const res = await promptNativeBiometric(
         'Enable Fingerprint Lock',
-        'Verify your fingerprint to protect AD Rusty'
+        'Verify your fingerprint or screen lock to protect AD Rusty'
       );
       if (!res.ok) {
         setBioStatusMsg(res.error || 'Verification cancelled.');
@@ -261,10 +262,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setBioLockEnabled(true);
       session?.pushToast('Fingerprint Lock enabled', 'App & PC unlock protected', 'accent');
     } else {
-      if (bioAvail) {
+      if (liveBioAvail) {
         const res = await promptNativeBiometric(
           'Disable Fingerprint Lock',
-          'Verify your fingerprint to turn off app lock'
+          'Verify your fingerprint or screen lock to turn off app lock'
         );
         if (!res.ok) {
           setBioStatusMsg(res.error || 'Verification cancelled.');
@@ -953,7 +954,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     disabled={unlockBusy}
                     onClick={() => void handleSetupUnlockHelper()}
                   >
-                    Enable Helper
+                    <LoadingButtonLabel loading={unlockBusy} spinnerSize={14}>
+                      Enable Helper
+                    </LoadingButtonLabel>
                   </RustButton>
                 )}
               </div>
@@ -1055,8 +1058,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               disabled={updater.phase === 'checking' || isUpdating}
               onClick={() => void updater.checkForUpdates()}
             >
-              <RefreshArcIcon size={14} spinning={updater.phase === 'checking'} />
-              <span>Check</span>
+              <LoadingButtonLabel loading={updater.phase === 'checking'} spinnerSize={14}>
+                Check
+              </LoadingButtonLabel>
             </RustButton>
           </div>
         </div>

@@ -1,6 +1,7 @@
 package com.adrusty.companion;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.inputmethodservice.InputMethodService;
@@ -18,13 +19,50 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+
 /**
  * Built-in Android InputMethodService allowing real-time PC -> Phone typing
- * directly into any Android application (WhatsApp, Chrome, Notes, etc.).
+ * directly into any Android application (WhatsApp, Chrome, Notes, etc.),
+ * including when AD Rusty is completely in the background via native long-polling.
  */
 public class AdRustyKeyboardService extends InputMethodService {
+    private static final String PREFS_NAME = "ad_rusty_perm_prefs";
+    private static final String KEY_KB_ORIGIN = "remote_kb_origin";
+    private static final String KEY_KB_ROOM = "remote_kb_room";
+    private static final String KEY_KB_TOKEN = "remote_kb_token";
+
     private static volatile AdRustyKeyboardService activeInstance = null;
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static volatile long lastProcessedTimestamp = 0L;
+
+    private volatile boolean pollingActive = false;
+    private Thread pollThread = null;
+    private volatile HttpURLConnection activeConn = null;
+
+    public static void saveEndpoint(Context ctx, String origin, String roomId, String token) {
+        if (ctx == null) return;
+        try {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .putString(KEY_KB_ORIGIN, origin != null ? origin.trim() : "")
+                    .putString(KEY_KB_ROOM, roomId != null ? roomId.trim() : "")
+                    .putString(KEY_KB_TOKEN, token != null ? token.trim() : "")
+                    .apply();
+            AdRustyKeyboardService svc = activeInstance;
+            if (svc != null && svc.getCurrentInputConnection() != null) {
+                svc.restartPoller();
+            }
+        } catch (Exception ignored) {
+        }
+    }
 
     @Override
     public void onCreate() {
@@ -34,10 +72,145 @@ public class AdRustyKeyboardService extends InputMethodService {
 
     @Override
     public void onDestroy() {
+        stopPoller();
         if (activeInstance == this) {
             activeInstance = null;
         }
         super.onDestroy();
+    }
+
+    @Override
+    public void onStartInput(EditorInfo attribute, boolean restarting) {
+        super.onStartInput(attribute, restarting);
+        if (attribute != null && attribute.inputType != 0) {
+            startPoller();
+        }
+    }
+
+    @Override
+    public void onStartInputView(EditorInfo info, boolean restarting) {
+        super.onStartInputView(info, restarting);
+        startPoller();
+    }
+
+    @Override
+    public void onFinishInput() {
+        stopPoller();
+        super.onFinishInput();
+    }
+
+    private synchronized void restartPoller() {
+        stopPoller();
+        startPoller();
+    }
+
+    private synchronized void startPoller() {
+        if (pollingActive && pollThread != null && pollThread.isAlive()) {
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        final String origin = prefs.getString(KEY_KB_ORIGIN, "");
+        final String roomId = prefs.getString(KEY_KB_ROOM, "");
+        final String token = prefs.getString(KEY_KB_TOKEN, "");
+        if (TextUtils.isEmpty(origin) || TextUtils.isEmpty(roomId) || TextUtils.isEmpty(token)) {
+            return;
+        }
+
+        pollingActive = true;
+        pollThread = new Thread(() -> runPollLoop(origin, roomId, token), "ad-rusty-kb-poll");
+        pollThread.setDaemon(true);
+        pollThread.start();
+    }
+
+    private synchronized void stopPoller() {
+        pollingActive = false;
+        HttpURLConnection conn = activeConn;
+        activeConn = null;
+        if (conn != null) {
+            try {
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+        }
+        if (pollThread != null) {
+            pollThread.interrupt();
+            pollThread = null;
+        }
+    }
+
+    private void runPollLoop(String rawOrigin, String roomId, String token) {
+        String base = rawOrigin.endsWith("/") ? rawOrigin.substring(0, rawOrigin.length() - 1) : rawOrigin;
+        long seq = -1L;
+        while (pollingActive && !Thread.currentThread().isInterrupted()) {
+            HttpURLConnection conn = null;
+            try {
+                String qRoom = URLEncoder.encode(roomId, "UTF-8");
+                String qToken = URLEncoder.encode(token, "UTF-8");
+                String urlStr = seq < 0
+                        ? base + "/api/keyboard/poll?roomId=" + qRoom + "&token=" + qToken
+                        : base + "/api/keyboard/poll?roomId=" + qRoom + "&token=" + qToken + "&after=" + seq;
+
+                conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                activeConn = conn;
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(22000);
+                conn.setUseCaches(false);
+
+                int code = conn.getResponseCode();
+                if (code == 200) {
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
+                        String line;
+                        while ((line = br.readLine()) != null) {
+                            sb.append(line);
+                        }
+                    }
+                    JSONObject obj = new JSONObject(sb.toString());
+                    if (obj.has("seq")) {
+                        seq = obj.optLong("seq", seq < 0 ? 0L : seq);
+                    }
+                    JSONArray events = obj.optJSONArray("events");
+                    if (events != null && events.length() > 0) {
+                        for (int i = 0; i < events.length(); i++) {
+                            JSONObject ev = events.optJSONObject(i);
+                            if (ev == null) continue;
+                            final long ts = ev.optLong("timestamp", 0L);
+                            if (ts > 0 && ts <= lastProcessedTimestamp) {
+                                continue;
+                            }
+                            if (ts > 0) {
+                                lastProcessedTimestamp = ts;
+                            }
+                            final String action = ev.optString("action", "text");
+                            final String text = ev.optString("text", "");
+                            final String keyName = ev.optString("key", "");
+                            final int deleteCount = ev.optInt("deleteCount", 0);
+                            MAIN_HANDLER.post(() -> applyInput(action, text, keyName, deleteCount));
+                        }
+                    }
+                } else {
+                    Thread.sleep(1500);
+                }
+            } catch (Exception e) {
+                if (!pollingActive) break;
+                try {
+                    Thread.sleep(1200);
+                } catch (InterruptedException ie) {
+                    break;
+                }
+            } finally {
+                if (conn != null) {
+                    try {
+                        conn.disconnect();
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (activeConn == conn) {
+                    activeConn = null;
+                }
+            }
+        }
     }
 
     @Override
@@ -64,7 +237,7 @@ public class AdRustyKeyboardService extends InputMethodService {
         infoCol.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Type on your PC to enter text here");
+        sub.setText("Ready · Type on your PC");
         sub.setTextColor(Color.parseColor("#A1A1AA"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         infoCol.addView(sub);
@@ -109,7 +282,8 @@ public class AdRustyKeyboardService extends InputMethodService {
             final String action,
             final String text,
             final String keyName,
-            final int deleteCount
+            final int deleteCount,
+            final long timestamp
     ) {
         final AdRustyKeyboardService svc = activeInstance;
         if (svc == null) {
@@ -121,6 +295,12 @@ public class AdRustyKeyboardService extends InputMethodService {
             }
         } catch (Exception e) {
             return false;
+        }
+        if (timestamp > 0) {
+            if (timestamp <= lastProcessedTimestamp) {
+                return true;
+            }
+            lastProcessedTimestamp = timestamp;
         }
         MAIN_HANDLER.post(() -> svc.applyInput(action, text, keyName, deleteCount));
         return true;
@@ -194,6 +374,10 @@ public class AdRustyKeyboardService extends InputMethodService {
                 }
                 break;
             }
+            case "Space":
+            case " ":
+                ic.commitText(" ", 1);
+                break;
             case "Backspace": {
                 CharSequence sel = ic.getSelectedText(0);
                 if (!TextUtils.isEmpty(sel)) {

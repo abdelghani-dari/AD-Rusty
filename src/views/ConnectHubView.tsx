@@ -19,7 +19,7 @@ import { PremiumQrCode } from '../components/PremiumQrCode';
 import { RustButton } from '../components/RustButton';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { GlassToolCard, type ToolCardId } from '../components/GlassToolCard';
-import { ArcSpinner, RefreshArcIcon } from '../components/CustomIcons';
+import { ArcSpinner, LoadingButtonLabel } from '../components/CustomIcons';
 import type { WorkspaceTabId } from '../types/rusty';
 
 interface ConnectHubViewProps {
@@ -216,8 +216,9 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
                     size="sm"
                     onClick={() => void session.regenerateRoom()}
                   >
-                    <RefreshArcIcon size={14} />
-                    Generate Code
+                    <LoadingButtonLabel loading={session.regenerating} spinnerSize={14}>
+                      Generate Code
+                    </LoadingButtonLabel>
                   </RustButton>
                 </>
               ) : (
@@ -270,8 +271,9 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
               disabled={session.regenerating}
               onClick={() => void session.regenerateRoom()}
             >
-              <RefreshArcIcon size={15} spinning={session.regenerating} />
-              New QR
+              <LoadingButtonLabel loading={session.regenerating} spinnerSize={15}>
+                New QR
+              </LoadingButtonLabel>
             </RustButton>
 
             <RustButton

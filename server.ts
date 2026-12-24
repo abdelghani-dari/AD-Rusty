@@ -848,8 +848,64 @@ async function startServer() {
     res.json({ supported: false, helperInstalled: false, passwordConfigured: false });
   });
 
+  app.post('/api/unlock/setup-helper', (_req, res) => {
+    res.json({
+      ok: false,
+      helperInstalled: false,
+      message: 'Run AD Rusty Windows desktop app on PC to register the Lock Screen helper.',
+    });
+  });
+
+  app.post('/api/unlock/password', (_req, res) => {
+    res.json({ ok: true, passwordConfigured: true });
+  });
+
+  app.delete('/api/unlock/password', (_req, res) => {
+    res.json({ ok: true, passwordConfigured: false });
+  });
+
   app.post('/api/unlock/trigger', (_req, res) => {
     res.json({ ok: true, helperInstalled: false, message: 'Unlock dispatched via paired session' });
+  });
+
+  const kbQueue: Array<{ seq: number; roomId: string; payload: unknown }> = [];
+  let kbSeq = 0;
+
+  app.post('/api/keyboard/event', (req, res) => {
+    const rid = String(req.body?.roomId || '').trim();
+    const payload = req.body?.payload;
+    if (!payload) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    const room = rid ? rooms.get(rid) : undefined;
+    if (payload.direction === 'to-phone' && rid) {
+      kbSeq += 1;
+      kbQueue.push({ seq: kbSeq, roomId: rid, payload });
+      if (kbQueue.length > 256) kbQueue.shift();
+    }
+    if (room) {
+      broadcast(room, {
+        type: 'keyboard:event',
+        payload,
+        actor: String(req.body?.role || 'mobile'),
+      });
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/keyboard/poll', (req, res) => {
+    const rid = String(req.query.roomId || '').trim();
+    const afterParam = req.query.after;
+    if (afterParam === undefined) {
+      res.json({ ok: true, seq: kbSeq, events: [] });
+      return;
+    }
+    const after = Number(afterParam) || 0;
+    const events = kbQueue
+      .filter((item) => item.seq > after && (!rid || item.roomId === rid))
+      .map((item) => item.payload);
+    res.json({ ok: true, seq: kbSeq, events });
   });
 
   app.post('/api/network/device/control', (req, res) => {

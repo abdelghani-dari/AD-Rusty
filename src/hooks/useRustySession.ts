@@ -23,6 +23,7 @@ import {
   commitRemoteKeyboardToAndroid,
   getAndroidNativeBridge,
   sanitizeServerOrigin,
+  syncAndroidRemoteKeyboardEndpoint,
 } from '../lib/nativePermissions';
 import type {
   ActivityToast,
@@ -2297,11 +2298,29 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [sendRaw]
   );
 
+  // Keep native Android InputMethodService synced so PC -> Phone typing works even when AD Rusty is backgrounded
+  useEffect(() => {
+    if (role !== 'mobile') return;
+    if (!apiBase || !roomId || !token) return;
+    syncAndroidRemoteKeyboardEndpoint(apiBase, roomId, token);
+  }, [role, apiBase, roomId, token]);
+
   const sendKeyboardEvent = useCallback(
     (payload: KeyboardEventPayload) => {
-      sendRaw({ type: 'keyboard:event', payload });
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'keyboard:event', payload }));
+        return;
+      }
+      // Instant HTTP fallback if WebSocket is reconnecting or temporarily unavailable
+      const targetBase = apiBase || '';
+      void fetch(`${targetBase}/api/keyboard/event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId, token, role, payload }),
+      }).catch(() => {});
     },
-    [sendRaw]
+    [apiBase, roomId, token, role]
   );
 
   const sendMirrorControl = useCallback(
