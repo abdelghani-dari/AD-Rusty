@@ -131,7 +131,7 @@ export const CHAT_THEMES: ChatThemeMeta[] = [
     replyName: 'text-[#FDBA74]',
     canvasTint: 'rgba(234, 88, 12, 0.025)',
     composerClass:
-      'bg-[#1B1614]/95 border border-[#EA580C]/22 shadow-[0_2px_12px_rgba(0,0,0,0.26)] focus-within:border-[#EA580C]/45',
+      'border-0 bg-[#1E1A18] focus-within:bg-[#241E1B] shadow-[0_2px_10px_rgba(0,0,0,0.22)]',
   },
   {
     id: 'forest',
@@ -148,7 +148,7 @@ export const CHAT_THEMES: ChatThemeMeta[] = [
     replyName: 'text-[#86EFAC]',
     canvasTint: 'rgba(16, 185, 129, 0.02)',
     composerClass:
-      'bg-[#162228]/95 border border-[#25D366]/18 shadow-[0_2px_12px_rgba(0,0,0,0.26)] focus-within:border-[#25D366]/42',
+      'border-0 bg-[#19242A] focus-within:bg-[#1E2B32] shadow-[0_2px_10px_rgba(0,0,0,0.22)]',
   },
   {
     id: 'ocean',
@@ -165,7 +165,7 @@ export const CHAT_THEMES: ChatThemeMeta[] = [
     replyName: 'text-[#7DD3FC]',
     canvasTint: 'rgba(14, 165, 233, 0.025)',
     composerClass:
-      'bg-[#141D28]/95 border border-[#38BDF8]/18 shadow-[0_2px_12px_rgba(0,0,0,0.26)] focus-within:border-[#38BDF8]/42',
+      'border-0 bg-[#161F2A] focus-within:bg-[#1B2633] shadow-[0_2px_10px_rgba(0,0,0,0.22)]',
   },
   {
     id: 'violet',
@@ -182,7 +182,7 @@ export const CHAT_THEMES: ChatThemeMeta[] = [
     replyName: 'text-[#DDD6FE]',
     canvasTint: 'rgba(139, 92, 246, 0.025)',
     composerClass:
-      'bg-[#1A1727]/95 border border-[#A78BFA]/20 shadow-[0_2px_12px_rgba(0,0,0,0.26)] focus-within:border-[#A78BFA]/44',
+      'border-0 bg-[#1C1928] focus-within:bg-[#221E30] shadow-[0_2px_10px_rgba(0,0,0,0.22)]',
   },
   {
     id: 'graphite',
@@ -199,7 +199,7 @@ export const CHAT_THEMES: ChatThemeMeta[] = [
     replyName: 'text-zinc-200',
     canvasTint: 'rgba(255, 255, 255, 0.01)',
     composerClass:
-      'bg-[#191920]/95 border border-white/[0.09] shadow-[0_2px_12px_rgba(0,0,0,0.26)] focus-within:border-white/[0.22]',
+      'border-0 bg-[#1B1B22] focus-within:bg-[#21212A] shadow-[0_2px_10px_rgba(0,0,0,0.22)]',
   },
 ];
 
@@ -218,7 +218,7 @@ export const LIGHT_CHAT_THEMES: Record<
     otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
     composerClass:
-      'bg-[#FFF9F5]/95 border border-[#EA580C]/22 shadow-[0_2px_10px_rgba(124,45,18,0.08)] focus-within:border-[#EA580C]/48',
+      'border-0 bg-[#FBF4EF] focus-within:bg-[#FFF9F5] shadow-[0_2px_8px_rgba(15,23,42,0.06)]',
   },
   forest: {
     mineBg: 'bg-[#D9FDD3]',
@@ -228,7 +228,7 @@ export const LIGHT_CHAT_THEMES: Record<
     otherTailHex: '#FFFFFF',
     otherText: 'text-[#111B21]',
     composerClass:
-      'bg-[#F4FBF6]/95 border border-[#16A34A]/22 shadow-[0_2px_10px_rgba(15,61,38,0.08)] focus-within:border-[#16A34A]/46',
+      'border-0 bg-[#F1F8F3] focus-within:bg-[#F7FCF8] shadow-[0_2px_8px_rgba(15,23,42,0.06)]',
   },
   ocean: {
     mineBg: 'bg-[#0284C7]',
@@ -238,7 +238,7 @@ export const LIGHT_CHAT_THEMES: Record<
     otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
     composerClass:
-      'bg-[#F3F9FE]/95 border border-[#0284C7]/22 shadow-[0_2px_10px_rgba(12,74,110,0.08)] focus-within:border-[#0284C7]/46',
+      'border-0 bg-[#F0F6FC] focus-within:bg-[#F6FAFF] shadow-[0_2px_8px_rgba(15,23,42,0.06)]',
   },
   violet: {
     mineBg: 'bg-[#7C3AED]',
@@ -248,7 +248,7 @@ export const LIGHT_CHAT_THEMES: Record<
     otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
     composerClass:
-      'bg-[#F8F5FF]/95 border border-[#7C3AED]/22 shadow-[0_2px_10px_rgba(76,29,149,0.08)] focus-within:border-[#7C3AED]/46',
+      'border-0 bg-[#F5F2FC] focus-within:bg-[#FAF8FF] shadow-[0_2px_8px_rgba(15,23,42,0.06)]',
   },
   graphite: {
     mineBg: 'bg-[#27272A]',
@@ -258,7 +258,7 @@ export const LIGHT_CHAT_THEMES: Record<
     otherTailHex: '#FFFFFF',
     otherText: 'text-zinc-900',
     composerClass:
-      'bg-white/95 border border-black/[0.11] shadow-[0_2px_10px_rgba(15,23,42,0.07)] focus-within:border-black/[0.25]',
+      'border-0 bg-[#F3F4F6] focus-within:bg-white shadow-[0_2px_8px_rgba(15,23,42,0.06)]',
   },
 };
 

@@ -504,26 +504,26 @@
     0 3px 10px -3px rgba(15, 23, 42, 0.08);
 }
 
-/* Smooth spring bottom-sheet, section transitions, card float & OS jiggle animations */
+/* Crisp GPU-composited sheet, popover, and instant page transitions */
 @keyframes sheetSlideUp {
   from {
     opacity: 0;
-    transform: translateY(36px);
+    transform: translate3d(0, 22px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes popoverPop {
   from {
     opacity: 0;
-    transform: scale(0.94) translateY(-4px);
+    transform: scale3d(0.96, 0.96, 1) translate3d(0, -3px, 0);
   }
   to {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
   }
 }
 
@@ -538,10 +538,12 @@
 
 @keyframes sectionEnter {
   from {
-    opacity: 0;
+    opacity: 0.01;
+    transform: translate3d(0, 5px, 0) scale(0.996);
   }
   to {
     opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -670,15 +672,17 @@
 }
 
 .animate-sheet-up {
-  animation: sheetSlideUp 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+  animation: sheetSlideUp 175ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .animate-popover-pop {
-  animation: popoverPop 150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+  animation: popoverPop 120ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .animate-backdrop {
-  animation: fadeInBackdrop 180ms ease-out forwards;
+  animation: fadeInBackdrop 125ms ease-out forwards;
 }
 
 .animate-logo-reveal {
@@ -751,9 +755,10 @@
   animation: osJiggle 260ms ease-in-out infinite;
 }
 
-/* Gated by user's Settings -> Animations switches (opacity-only: zero shake!) */
+/* Gated by user's Settings -> Animations switches (instant premium spring transition) */
 [data-animate-transitions="on"] .section-transition {
-  animation: sectionEnter 180ms ease-out forwards;
+  will-change: transform, opacity;
+  animation: sectionEnter 135ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 [data-animate-cards="on"] .bento-art-motion {
@@ -967,6 +972,25 @@ input[type="range"].rusty-audio-slider::-moz-range-thumb {
   background-repeat: no-repeat;
   opacity: var(--ad-frost-opacity, 0);
   transition: opacity 280ms ease;
+}
+
+/* Zero-lag GPU-composited 3D snow cap stuck directly to each card (never above headers or modals!) */
+[data-ad-snow-cap="1"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--ad-snow-cap-h, 11px);
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+  pointer-events: none;
+  z-index: 5;
+  background-image: var(--ad-snow-cap-img);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  opacity: var(--ad-snow-cap-opacity, 0);
+  transition: opacity 320ms ease;
 }
 
 html.theme-light [data-ad-frost="1"]::before {

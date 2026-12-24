@@ -54,6 +54,7 @@ mod win {
     const INTERNET_FLAG_RELOAD: u32 = 0x8000_0000;
     const INTERNET_FLAG_NO_CACHE_WRITE: u32 = 0x0400_0000;
     const INTERNET_FLAG_SECURE: u32 = 0x0080_0000;
+    const INTERNET_FLAG_PRAGMA_NOCACHE: u32 = 0x0000_0100;
     const HTTP_QUERY_CONTENT_LENGTH: u32 = 5;
     const HTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
 
@@ -84,6 +85,8 @@ mod win {
         fn GlobalLock(h_mem: *mut c_void) -> *mut c_void;
         fn GlobalUnlock(h_mem: *mut c_void) -> i32;
         fn GlobalFree(h_mem: *mut c_void) -> *mut c_void;
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const u8) -> *mut c_void;
     }
 
     #[link(name = "wininet")]
@@ -590,7 +593,10 @@ try {
                 wide_url.as_ptr(),
                 headers.as_ptr(),
                 headers.len().saturating_sub(1) as u32,
-                INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_SECURE,
+                INTERNET_FLAG_RELOAD
+                    | INTERNET_FLAG_NO_CACHE_WRITE
+                    | INTERNET_FLAG_PRAGMA_NOCACHE
+                    | INTERNET_FLAG_SECURE,
                 0,
             );
             if h_url.is_null() {
@@ -623,10 +629,27 @@ try {
         }
     }
 
-    pub fn download_and_install_update(
-        url: String,
-        status_arc: Arc<RwLock<UpdateInstallStatus>>,
-    ) {
+    pub fn app_local_data_dir() -> PathBuf {
+        let base = std::env::var("LOCALAPPDATA")
+            .or_else(|_| std::env::var("APPDATA"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let dir = base.join("AD-Rusty");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    pub fn web_ota_dir() -> PathBuf {
+        app_local_data_dir().join("web_ota")
+    }
+
+    fn download_file_with_progress(
+        url: &str,
+        dest_path: &PathBuf,
+        min_bytes: u64,
+        label: &str,
+        status_arc: &Arc<RwLock<UpdateInstallStatus>>,
+    ) -> Result<u64, String> {
         let set_status = |st: &str, pct: u8, msg: &str, err: Option<String>| {
             if let Ok(mut guard) = status_arc.write() {
                 guard.status = st.to_string();
@@ -636,12 +659,8 @@ try {
             }
         };
 
-        set_status("downloading", 2, "Connecting to release server...", None);
-
-        let agent = to_wide_null("AD-Rusty-Updater/1.1");
-        let wide_url = to_wide_null(&url);
-
-        let dest_path: PathBuf = std::env::temp_dir().join("AD-Rusty-Update-Setup.exe");
+        let agent = to_wide_null("AD-Rusty-Updater/2.0");
+        let wide_url = to_wide_null(url);
 
         unsafe {
             let h_inet = InternetOpenW(
@@ -652,8 +671,7 @@ try {
                 0,
             );
             if h_inet.is_null() {
-                set_status("error", 0, "Download failed", Some("Windows networking init failed".to_string()));
-                return;
+                return Err("Windows networking init failed".to_string());
             }
 
             let h_url = InternetOpenUrlW(
@@ -661,13 +679,15 @@ try {
                 wide_url.as_ptr(),
                 std::ptr::null(),
                 0,
-                INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_SECURE,
+                INTERNET_FLAG_RELOAD
+                    | INTERNET_FLAG_NO_CACHE_WRITE
+                    | INTERNET_FLAG_PRAGMA_NOCACHE
+                    | INTERNET_FLAG_SECURE,
                 0,
             );
             if h_url.is_null() {
                 InternetCloseHandle(h_inet);
-                set_status("error", 0, "Download failed", Some("Could not open release download URL".to_string()));
-                return;
+                return Err("Could not open release download URL".to_string());
             }
 
             let mut total_size: u32 = 0;
@@ -681,11 +701,10 @@ try {
                 &mut idx,
             );
 
-            let Ok(mut file) = File::create(&dest_path) else {
+            let Ok(mut file) = File::create(dest_path) else {
                 InternetCloseHandle(h_url);
                 InternetCloseHandle(h_inet);
-                set_status("error", 0, "Download failed", Some("Cannot write temporary installer".to_string()));
-                return;
+                return Err("Cannot write temporary update file".to_string());
             };
 
             let mut downloaded: u64 = 0;
@@ -701,8 +720,7 @@ try {
                 if ok == 0 {
                     InternetCloseHandle(h_url);
                     InternetCloseHandle(h_inet);
-                    set_status("error", 0, "Download interrupted", Some("Network stream interrupted".to_string()));
-                    return;
+                    return Err("Network stream interrupted".to_string());
                 }
                 if bytes_read == 0 {
                     break;
@@ -710,16 +728,15 @@ try {
                 if file.write_all(&buf[..bytes_read as usize]).is_err() {
                     InternetCloseHandle(h_url);
                     InternetCloseHandle(h_inet);
-                    set_status("error", 0, "Disk write error", Some("Failed writing update file".to_string()));
-                    return;
+                    return Err("Failed writing update file".to_string());
                 }
                 downloaded += bytes_read as u64;
                 let pct = if total_size > 0 {
-                    ((downloaded * 98) / total_size as u64).min(98) as u8
+                    ((downloaded * 90) / total_size as u64).min(90) as u8
                 } else {
-                    ((downloaded / 65536).min(95)) as u8
+                    ((downloaded / 32768).min(88)) as u8
                 };
-                set_status("downloading", pct, "Downloading AD Rusty update...", None);
+                set_status("downloading", pct, label, None);
             }
 
             let _ = file.flush();
@@ -727,102 +744,229 @@ try {
             InternetCloseHandle(h_url);
             InternetCloseHandle(h_inet);
 
-            if downloaded < 100_000 {
-                set_status("error", 0, "Invalid installer", Some("Downloaded file is too small".to_string()));
-                return;
+            if downloaded < min_bytes {
+                return Err("Downloaded update package is incomplete".to_string());
             }
-
-            set_status("installing", 100, "Updating and restarting AD Rusty...", None);
-
-            // Spawn detached hidden helper that waits for this process to exit, runs NSIS /S in-place,
-            // and automatically relaunches the updated AD Rusty without wizard clicks or manual reinstall.
-            let current_exe = std::env::current_exe().ok();
-            let current_pid = std::process::id();
-            let script_path = std::env::temp_dir().join("ad-rusty-apply-update.ps1");
-            let installer_escaped = dest_path.to_string_lossy().replace('\'', "''");
-            let exe_escaped = current_exe
-                .as_ref()
-                .map(|p| p.to_string_lossy().replace('\'', "''"))
-                .unwrap_or_default();
-
-            let script_body = format!(
-                "$ErrorActionPreference = 'SilentlyContinue'\n\
-                 $pidToWait = {pid}\n\
-                 for ($i = 0; $i -lt 30; $i++) {{\n\
-                   if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}\n\
-                   Start-Sleep -Milliseconds 250\n\
-                 }}\n\
-                 Get-Process -Name 'ad-rusty' -ErrorAction SilentlyContinue | Stop-Process -Force\n\
-                 Start-Sleep -Milliseconds 900\n\
-                 $uninstPaths = @(\n\
-                   (Join-Path $env:LOCALAPPDATA 'AD Rusty\\uninstall.exe'),\n\
-                   (Join-Path $env:LOCALAPPDATA 'Programs\\AD Rusty\\uninstall.exe')\n\
-                 )\n\
-                 try {{\n\
-                   Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | ForEach-Object {{\n\
-                     if ($_.DisplayName -like '*AD Rusty*' -and $_.UninstallString) {{\n\
-                       $u = ($_.UninstallString -replace '\"','').Trim()\n\
-                       if (Test-Path $u) {{ $uninstPaths += $u }}\n\
-                     }}\n\
-                   }}\n\
-                 }} catch {{}}\n\
-                 foreach ($u in ($uninstPaths | Select-Object -Unique)) {{\n\
-                   if (Test-Path $u) {{\n\
-                     Start-Process -FilePath $u -ArgumentList '/S' -Wait\n\
-                     Start-Sleep -Milliseconds 500\n\
-                     break\n\
-                   }}\n\
-                 }}\n\
-                 $installer = '{installer}'\n\
-                 $appExe = '{app_exe}'\n\
-                 Start-Process -FilePath $installer -ArgumentList '/S' -Wait\n\
-                 Start-Sleep -Milliseconds 600\n\
-                 try {{ Start-Process 'ie4uinit.exe' -ArgumentList '-show' -WindowStyle Hidden }} catch {{}}\n\
-                 $launchCandidates = @(\n\
-                   (Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'),\n\
-                   (Join-Path $env:LOCALAPPDATA 'Programs\\AD Rusty\\ad-rusty.exe'),\n\
-                   $appExe\n\
-                 )\n\
-                 foreach ($cand in $launchCandidates) {{\n\
-                   if ($cand -and (Test-Path $cand)) {{\n\
-                     Start-Process -FilePath $cand\n\
-                     break\n\
-                   }}\n\
-                 }}\n\
-                 Remove-Item -Force $installer -ErrorAction SilentlyContinue\n\
-                 Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n",
-                pid = current_pid,
-                installer = installer_escaped,
-                app_exe = exe_escaped
-            );
-
-            let launched = if std::fs::write(&script_path, script_body).is_ok() {
-                Command::new("powershell.exe")
-                    .args([
-                        "-NoProfile",
-                        "-NonInteractive",
-                        "-WindowStyle",
-                        "Hidden",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-File",
-                        &script_path.to_string_lossy(),
-                    ])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .spawn()
-                    .is_ok()
-            } else {
-                Command::new(&dest_path).arg("/S").spawn().is_ok()
-            };
-
-            if !launched {
-                set_status("error", 100, "Install failed", Some("Could not launch silent updater".to_string()));
-                return;
+            if total_size > 0 && downloaded + 1024 < total_size as u64 {
+                return Err("Update download was truncated".to_string());
             }
-
-            std::thread::sleep(std::time::Duration::from_millis(550));
-            std::process::exit(0);
+            Ok(downloaded)
         }
+    }
+
+    /// Zero-close live in-app OTA web bundle update on Windows (identical seamless UX to Android!):
+    /// Downloads latest AD-Rusty-web.zip, extracts cleanly to staging, swaps atomically into %LOCALAPPDATA%\AD-Rusty\web_ota,
+    /// writes version.txt, and marks status="applied" so the UI reloads in-place without closing the app or dropping connections.
+    pub fn download_and_apply_web_ota(
+        url: String,
+        target_version: String,
+        status_arc: Arc<RwLock<UpdateInstallStatus>>,
+    ) {
+        let set_status = |st: &str, pct: u8, msg: &str, err: Option<String>| {
+            if let Ok(mut guard) = status_arc.write() {
+                guard.status = st.to_string();
+                guard.percent = pct;
+                guard.message = msg.to_string();
+                guard.error = err;
+            }
+        };
+
+        set_status("downloading", 3, "Downloading live update...", None);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let zip_path = std::env::temp_dir().join(format!("AD-Rusty-web-{}.zip", stamp));
+
+        if let Err(err) = download_file_with_progress(
+            &url,
+            &zip_path,
+            10_000,
+            "Downloading live update...",
+            &status_arc,
+        ) {
+            let _ = std::fs::remove_file(&zip_path);
+            set_status("error", 0, "Live update failed", Some(err));
+            return;
+        }
+
+        set_status("installing", 94, "Applying live update in-place...", None);
+
+        let data_dir = app_local_data_dir();
+        let staging_dir = data_dir.join(format!("web_ota_stage_{}", stamp));
+        let final_dir = web_ota_dir();
+        let _ = std::fs::remove_dir_all(&staging_dir);
+
+        let zip_esc = zip_path.to_string_lossy().replace('\'', "''");
+        let stage_esc = staging_dir.to_string_lossy().replace('\'', "''");
+        let expand_script = format!(
+            "$ErrorActionPreference='Stop'; \
+             if (Test-Path '{stage}') {{ Remove-Item -Recurse -Force '{stage}' }}; \
+             Add-Type -AssemblyName System.IO.Compression.FileSystem; \
+             [System.IO.Compression.ZipFile]::ExtractToDirectory('{zip}', '{stage}'); \
+             Write-Output 'EXTRACTED'",
+            zip = zip_esc,
+            stage = stage_esc
+        );
+
+        let extracted = run_powershell_silent(&expand_script)
+            .map(|s| s.contains("EXTRACTED"))
+            .unwrap_or(false);
+        let _ = std::fs::remove_file(&zip_path);
+
+        if !extracted || !staging_dir.join("index.html").exists() {
+            let _ = std::fs::remove_dir_all(&staging_dir);
+            set_status(
+                "error",
+                0,
+                "Update extraction failed",
+                Some("Invalid web update bundle".to_string()),
+            );
+            return;
+        }
+
+        let clean_ver = target_version.trim().trim_start_matches('v').to_string();
+        if !clean_ver.is_empty() {
+            let _ = std::fs::write(staging_dir.join("version.txt"), &clean_ver);
+        }
+
+        let backup_dir = data_dir.join(format!("web_ota_prev_{}", stamp));
+        let _ = std::fs::remove_dir_all(&backup_dir);
+        if final_dir.exists() {
+            let _ = std::fs::rename(&final_dir, &backup_dir);
+        }
+
+        if std::fs::rename(&staging_dir, &final_dir).is_err() {
+            if backup_dir.exists() {
+                let _ = std::fs::rename(&backup_dir, &final_dir);
+            }
+            let _ = std::fs::remove_dir_all(&staging_dir);
+            set_status(
+                "error",
+                0,
+                "Could not activate update",
+                Some("Failed to swap live web folder".to_string()),
+            );
+            return;
+        }
+        let _ = std::fs::remove_dir_all(&backup_dir);
+
+        set_status(
+            "applied",
+            100,
+            &format!("Updated to v{} — refreshing...", clean_ver),
+            None,
+        );
+    }
+
+    pub fn download_and_install_update(
+        url: String,
+        status_arc: Arc<RwLock<UpdateInstallStatus>>,
+    ) {
+        let set_status = |st: &str, pct: u8, msg: &str, err: Option<String>| {
+            if let Ok(mut guard) = status_arc.write() {
+                guard.status = st.to_string();
+                guard.percent = pct;
+                guard.message = msg.to_string();
+                guard.error = err;
+            }
+        };
+
+        set_status("downloading", 2, "Connecting to release server...", None);
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let dest_path: PathBuf = std::env::temp_dir().join(format!("AD-Rusty-Setup-{}.exe", stamp));
+
+        if let Err(err) = download_file_with_progress(
+            &url,
+            &dest_path,
+            150_000,
+            "Downloading AD Rusty installer...",
+            &status_arc,
+        ) {
+            let _ = std::fs::remove_file(&dest_path);
+            set_status("error", 0, "Download failed", Some(err));
+            return;
+        }
+
+        set_status("installing", 100, "Installing latest AD Rusty...", None);
+
+        // Single-shot clean NSIS in-place upgrade (NO separate uninstall.exe race!):
+        // 1. Wait cleanly for current process to exit completely
+        // 2. Clear any old web_ota overlay so the fresh .exe loads its exact bundled version
+        // 3. Run NSIS /S ONCE to overwrite in-place, then launch the updated binary ONCE.
+        let current_exe = std::env::current_exe().ok();
+        let current_pid = std::process::id();
+        let script_path = std::env::temp_dir().join(format!("ad-rusty-apply-update-{}.ps1", stamp));
+        let installer_escaped = dest_path.to_string_lossy().replace('\'', "''");
+        let exe_escaped = current_exe
+            .as_ref()
+            .map(|p| p.to_string_lossy().replace('\'', "''"))
+            .unwrap_or_default();
+        let ota_escaped = web_ota_dir().to_string_lossy().replace('\'', "''");
+
+        let script_body = format!(
+            "$ErrorActionPreference = 'SilentlyContinue'\n\
+             $pidToWait = {pid}\n\
+             for ($i = 0; $i -lt 40; $i++) {{\n\
+               if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}\n\
+               Start-Sleep -Milliseconds 200\n\
+             }}\n\
+             Get-Process -Name 'ad-rusty' -ErrorAction SilentlyContinue | Stop-Process -Force\n\
+             Start-Sleep -Milliseconds 600\n\
+             if (Test-Path '{ota_dir}') {{ Remove-Item -Recurse -Force '{ota_dir}' -ErrorAction SilentlyContinue }}\n\
+             $installer = '{installer}'\n\
+             $appExe = '{app_exe}'\n\
+             $proc = Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait\n\
+             Start-Sleep -Milliseconds 900\n\
+             $launchCandidates = @(\n\
+               $appExe,\n\
+               (Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'),\n\
+               (Join-Path $env:LOCALAPPDATA 'Programs\\AD Rusty\\ad-rusty.exe')\n\
+             )\n\
+             foreach ($cand in ($launchCandidates | Select-Object -Unique)) {{\n\
+               if ($cand -and (Test-Path $cand)) {{\n\
+                 Start-Process -FilePath $cand\n\
+                 break\n\
+               }}\n\
+             }}\n\
+             Remove-Item -Force $installer -ErrorAction SilentlyContinue\n\
+             Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n",
+            pid = current_pid,
+            ota_dir = ota_escaped,
+            installer = installer_escaped,
+            app_exe = exe_escaped
+        );
+
+        let launched = if std::fs::write(&script_path, script_body).is_ok() {
+            Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    &script_path.to_string_lossy(),
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .is_ok()
+        } else {
+            Command::new(&dest_path).arg("/S").spawn().is_ok()
+        };
+
+        if !launched {
+            set_status("error", 100, "Install failed", Some("Could not launch silent updater".to_string()));
+            return;
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        std::process::exit(0);
     }
 
     const CORE_AUDIO_CS: &str = r#"
@@ -1244,7 +1388,373 @@ public class AdRustyAudio {
         let _ = run_powershell_silent(&script);
     }
 
+    #[derive(Clone, Default)]
+    struct NetContext {
+        interface_guid: String,
+        local_ip: String,
+        local_mac: String,
+        gateway_ip: String,
+        gateway_mac: String,
+        _npcap_available: bool,
+    }
+
+    #[derive(Clone)]
+    struct DeviceNetRule {
+        ip: String,
+        mac: String,
+        blocked: bool,
+        speed_limit_percent: u8,
+        restored_bursts_left: u8,
+    }
+
+    static NET_CTX: OnceLock<Mutex<NetContext>> = OnceLock::new();
+    static NET_RULES: OnceLock<Mutex<std::collections::HashMap<String, DeviceNetRule>>> =
+        OnceLock::new();
+    static ARP_WORKER_STARTED: OnceLock<()> = OnceLock::new();
+
+    type PcapOpenLiveFn = unsafe extern "C" fn(
+        *const std::os::raw::c_char,
+        std::os::raw::c_int,
+        std::os::raw::c_int,
+        std::os::raw::c_int,
+        *mut std::os::raw::c_char,
+    ) -> *mut c_void;
+    type PcapSendPacketFn =
+        unsafe extern "C" fn(*mut c_void, *const u8, std::os::raw::c_int) -> std::os::raw::c_int;
+    type PcapCloseFn = unsafe extern "C" fn(*mut c_void);
+
+    struct NpcapFns {
+        open_live: PcapOpenLiveFn,
+        send_packet: PcapSendPacketFn,
+        close: PcapCloseFn,
+    }
+
+    fn load_npcap_fns() -> Option<NpcapFns> {
+        let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        let candidates = [
+            format!("{}\\System32\\Npcap\\wpcap.dll", sys_root),
+            format!("{}\\System32\\wpcap.dll", sys_root),
+            "wpcap.dll".to_string(),
+        ];
+        unsafe {
+            let mut hmod: *mut c_void = std::ptr::null_mut();
+            for path in &candidates {
+                let wide = to_wide_null(path);
+                let h = LoadLibraryW(wide.as_ptr());
+                if !h.is_null() {
+                    hmod = h;
+                    break;
+                }
+            }
+            if hmod.is_null() {
+                return None;
+            }
+            let p_open = GetProcAddress(hmod, b"pcap_open_live\0".as_ptr());
+            let p_send = GetProcAddress(hmod, b"pcap_sendpacket\0".as_ptr());
+            let p_close = GetProcAddress(hmod, b"pcap_close\0".as_ptr());
+            if p_open.is_null() || p_send.is_null() || p_close.is_null() {
+                return None;
+            }
+            Some(NpcapFns {
+                open_live: std::mem::transmute::<*mut c_void, PcapOpenLiveFn>(p_open),
+                send_packet: std::mem::transmute::<*mut c_void, PcapSendPacketFn>(p_send),
+                close: std::mem::transmute::<*mut c_void, PcapCloseFn>(p_close),
+            })
+        }
+    }
+
+    fn is_npcap_present() -> bool {
+        let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        std::path::Path::new(&format!("{}\\System32\\Npcap\\wpcap.dll", sys_root)).exists()
+            || std::path::Path::new(&format!("{}\\System32\\wpcap.dll", sys_root)).exists()
+    }
+
+    fn parse_mac_bytes(mac: &str) -> Option<[u8; 6]> {
+        let parts: Vec<&str> = mac
+            .trim()
+            .split([':', '-'])
+            .filter(|s| !s.is_empty())
+            .collect();
+        if parts.len() != 6 {
+            return None;
+        }
+        let mut out = [0u8; 6];
+        for (i, part) in parts.iter().enumerate() {
+            out[i] = u8::from_str_radix(part, 16).ok()?;
+        }
+        Some(out)
+    }
+
+    fn parse_ipv4_bytes(ip: &str) -> Option<[u8; 4]> {
+        let parsed: std::net::Ipv4Addr = ip.trim().parse().ok()?;
+        Some(parsed.octets())
+    }
+
+    fn build_arp_reply(
+        dst_mac: [u8; 6],
+        src_mac: [u8; 6],
+        sender_mac: [u8; 6],
+        sender_ip: [u8; 4],
+        target_mac: [u8; 6],
+        target_ip: [u8; 4],
+    ) -> [u8; 42] {
+        let mut pkt = [0u8; 42];
+        pkt[0..6].copy_from_slice(&dst_mac);
+        pkt[6..12].copy_from_slice(&src_mac);
+        pkt[12] = 0x08;
+        pkt[13] = 0x06; // EtherType ARP
+        pkt[14] = 0x00;
+        pkt[15] = 0x01; // Ethernet
+        pkt[16] = 0x08;
+        pkt[17] = 0x00; // IPv4
+        pkt[18] = 6;
+        pkt[19] = 4;
+        pkt[20] = 0x00;
+        pkt[21] = 0x02; // Opcode: ARP Reply
+        pkt[22..28].copy_from_slice(&sender_mac);
+        pkt[28..32].copy_from_slice(&sender_ip);
+        pkt[32..38].copy_from_slice(&target_mac);
+        pkt[38..42].copy_from_slice(&target_ip);
+        pkt
+    }
+
+    fn network_controls_file() -> PathBuf {
+        app_local_data_dir().join("network_controls.json")
+    }
+
+    fn persist_network_rules() {
+        let rules_cell = NET_RULES.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+        let mut map = serde_json::Map::new();
+        if let Ok(guard) = rules_cell.lock() {
+            for (k, r) in guard.iter() {
+                if r.blocked || r.speed_limit_percent < 100 {
+                    map.insert(
+                        k.clone(),
+                        json!({
+                            "ip": r.ip,
+                            "mac": r.mac,
+                            "blocked": r.blocked,
+                            "speedLimitPercent": r.speed_limit_percent,
+                            "updatedAt": std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis() as u64)
+                                .unwrap_or(0)
+                        }),
+                    );
+                }
+            }
+        }
+        if let Ok(text) = serde_json::to_string_pretty(&Value::Object(map)) {
+            let _ = std::fs::write(network_controls_file(), text);
+        }
+    }
+
+    pub fn load_saved_network_controls() -> Value {
+        let Ok(raw) = std::fs::read_to_string(network_controls_file()) else {
+            return json!({});
+        };
+        let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
+            return json!({});
+        };
+        if let Some(obj) = parsed.as_object() {
+            let rules_cell = NET_RULES.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+            let mut has_active = false;
+            if let Ok(mut guard) = rules_cell.lock() {
+                for (k, v) in obj {
+                    let ip = v.get("ip").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                    let mac = v
+                        .get("mac")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_ascii_uppercase();
+                    let blocked = v.get("blocked").and_then(|x| x.as_bool()).unwrap_or(false);
+                    let pct = v
+                        .get("speedLimitPercent")
+                        .and_then(|x| x.as_u64())
+                        .unwrap_or(100)
+                        .min(100) as u8;
+                    if !ip.is_empty() && (blocked || pct < 100) {
+                        guard.insert(
+                            k.clone(),
+                            DeviceNetRule {
+                                ip,
+                                mac,
+                                blocked: blocked || pct == 0,
+                                speed_limit_percent: if blocked { 0 } else { pct },
+                                restored_bursts_left: 0,
+                            },
+                        );
+                        has_active = true;
+                    }
+                }
+            }
+            if has_active {
+                std::thread::spawn(|| {
+                    let _ = scan_wifi_network();
+                    ensure_arp_worker_running();
+                });
+            }
+            return parsed;
+        }
+        json!({})
+    }
+
+    fn ensure_arp_worker_running() {
+        ARP_WORKER_STARTED.get_or_init(|| {
+            std::thread::spawn(|| {
+                let mut tick: u64 = 0;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    tick = tick.wrapping_add(1);
+
+                    let rules_snapshot: Vec<(String, DeviceNetRule)> = {
+                        let cell =
+                            NET_RULES.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+                        let Ok(mut guard) = cell.lock() else {
+                            continue;
+                        };
+                        let mut out = Vec::new();
+                        let mut to_remove = Vec::new();
+                        for (k, r) in guard.iter_mut() {
+                            if r.blocked || r.speed_limit_percent < 100 {
+                                out.push((k.clone(), r.clone()));
+                            } else if r.restored_bursts_left > 0 {
+                                out.push((k.clone(), r.clone()));
+                                r.restored_bursts_left = r.restored_bursts_left.saturating_sub(1);
+                                if r.restored_bursts_left == 0 {
+                                    to_remove.push(k.clone());
+                                }
+                            } else {
+                                to_remove.push(k.clone());
+                            }
+                        }
+                        for k in to_remove {
+                            guard.remove(&k);
+                        }
+                        out
+                    };
+
+                    if rules_snapshot.is_empty() {
+                        continue;
+                    }
+
+                    let ctx = {
+                        let cell = NET_CTX.get_or_init(|| Mutex::new(NetContext::default()));
+                        cell.lock().map(|g| g.clone()).unwrap_or_default()
+                    };
+
+                    if ctx.interface_guid.is_empty()
+                        || ctx.local_mac.is_empty()
+                        || ctx.gateway_ip.is_empty()
+                        || ctx.gateway_mac.is_empty()
+                    {
+                        continue;
+                    }
+
+                    let Some(npcap) = load_npcap_fns() else {
+                        continue;
+                    };
+                    let (Some(local_mac), Some(gw_ip), Some(gw_mac)) = (
+                        parse_mac_bytes(&ctx.local_mac),
+                        parse_ipv4_bytes(&ctx.gateway_ip),
+                        parse_mac_bytes(&ctx.gateway_mac),
+                    ) else {
+                        continue;
+                    };
+
+                    let dev_name = format!("\\Device\\NPF_{}", ctx.interface_guid);
+                    let Ok(c_dev) = std::ffi::CString::new(dev_name) else {
+                        continue;
+                    };
+                    let mut errbuf = [0 as std::os::raw::c_char; 256];
+                    let handle = unsafe {
+                        (npcap.open_live)(c_dev.as_ptr(), 128, 0, 10, errbuf.as_mut_ptr())
+                    };
+                    if handle.is_null() {
+                        continue;
+                    }
+
+                    // 2-second (10 ticks x 200ms) pacing window for speed throttling
+                    let phase_in_cycle = tick % 10;
+                    // Locally administered non-routing sink MAC for clean Wi-Fi pause
+                    let sink_mac: [u8; 6] = [
+                        0x02,
+                        local_mac[1] ^ 0x5A,
+                        local_mac[2],
+                        local_mac[3],
+                        local_mac[4],
+                        local_mac[5] ^ 0xA5,
+                    ];
+
+                    for (_k, rule) in &rules_snapshot {
+                        if rule.ip == ctx.local_ip || rule.ip == ctx.gateway_ip {
+                            continue;
+                        }
+                        let (Some(target_ip), Some(target_mac)) =
+                            (parse_ipv4_bytes(&rule.ip), parse_mac_bytes(&rule.mac))
+                        else {
+                            continue;
+                        };
+
+                        let should_restore = !rule.blocked && rule.speed_limit_percent >= 100;
+                        let should_pause = if rule.blocked || rule.speed_limit_percent == 0 {
+                            // Refresh ARP cut every 800ms (every 4 ticks)
+                            tick % 4 == 0
+                        } else if rule.speed_limit_percent < 100 {
+                            // Speed throttling duty-cycle: allow first (pct/10) slots, pause remaining slots
+                            let allow_slots = ((rule.speed_limit_percent as u64) + 5) / 10;
+                            phase_in_cycle >= allow_slots.clamp(1, 9)
+                        } else {
+                            false
+                        };
+
+                        if should_restore {
+                            let to_target = build_arp_reply(
+                                target_mac, local_mac, gw_mac, gw_ip, target_mac, target_ip,
+                            );
+                            let to_gw = build_arp_reply(
+                                gw_mac, local_mac, target_mac, target_ip, gw_mac, gw_ip,
+                            );
+                            unsafe {
+                                (npcap.send_packet)(handle, to_target.as_ptr(), 42);
+                                (npcap.send_packet)(handle, to_gw.as_ptr(), 42);
+                            }
+                        } else if should_pause {
+                            let to_target = build_arp_reply(
+                                target_mac, local_mac, sink_mac, gw_ip, target_mac, target_ip,
+                            );
+                            let to_gw = build_arp_reply(
+                                gw_mac, local_mac, sink_mac, target_ip, gw_mac, gw_ip,
+                            );
+                            unsafe {
+                                (npcap.send_packet)(handle, to_target.as_ptr(), 42);
+                                (npcap.send_packet)(handle, to_gw.as_ptr(), 42);
+                            }
+                        } else if rule.speed_limit_percent < 100 && phase_in_cycle == 0 {
+                            // Beginning of each allowed throttle burst: briefly restore real gateway MAC
+                            let to_target = build_arp_reply(
+                                target_mac, local_mac, gw_mac, gw_ip, target_mac, target_ip,
+                            );
+                            let to_gw = build_arp_reply(
+                                gw_mac, local_mac, target_mac, target_ip, gw_mac, gw_ip,
+                            );
+                            unsafe {
+                                (npcap.send_packet)(handle, to_target.as_ptr(), 42);
+                                (npcap.send_packet)(handle, to_gw.as_ptr(), 42);
+                            }
+                        }
+                    }
+
+                    unsafe {
+                        (npcap.close)(handle);
+                    }
+                }
+            });
+        });
+    }
+
     pub fn scan_wifi_network() -> Value {
+        let npcap_ok = is_npcap_present();
         let script = r#"
 $ErrorActionPreference='SilentlyContinue'
 $ssid = ''
@@ -1257,6 +1767,15 @@ $localIp = if ($cfg -and $cfg.IPv4Address) { $cfg.IPv4Address[0].IPAddress } els
 $gwIp = if ($cfg -and $cfg.IPv4DefaultGateway) { $cfg.IPv4DefaultGateway[0].NextHop } else { '' }
 $ifaceAlias = if ($cfg) { $cfg.InterfaceAlias } else { '' }
 $ifaceIdx = if ($cfg) { $cfg.InterfaceIndex } else { $null }
+$ifaceGuid = ''
+$selfMac = ''
+try {
+  $ad = Get-NetAdapter -InterfaceIndex $ifaceIdx | Select-Object -First 1
+  if ($ad) {
+    $ifaceGuid = $ad.InterfaceGuid
+    $selfMac = ($ad.MacAddress -replace '-', ':').ToUpper()
+  }
+} catch {}
 if ($localIp -match '^(\d+\.\d+\.\d+)\.') {
   $prefix = $matches[1]
   try {
@@ -1266,15 +1785,16 @@ if ($localIp -match '^(\d+\.\d+\.\d+)\.') {
     1..254 | ForEach-Object {
       $target = "$prefix.$_"
       $p = New-Object System.Net.NetworkInformation.Ping
-      $tasks.Add($p.SendPingAsync($target, 160))
+      $tasks.Add($p.SendPingAsync($target, 110))
       try { $tasks.Add($udp.SendAsync($probeBytes, 1, $target, 5353)) } catch {}
     }
-    [System.Threading.Tasks.Task]::WaitAll($tasks.ToArray(), 2200) | Out-Null
+    [System.Threading.Tasks.Task]::WaitAll($tasks.ToArray(), 480) | Out-Null
     $udp.Close()
   } catch {}
 }
 $seen = @{}
-$neigh = New-Object System.Collections.Generic.List[object]
+$arpList = New-Object System.Collections.Generic.List[object]
+$gwMac = ''
 try {
   $arpRows = Get-NetNeighbor -AddressFamily IPv4 | Where-Object {
     (!$ifaceIdx -or $_.InterfaceIndex -eq $ifaceIdx) -and
@@ -1288,21 +1808,37 @@ try {
     $mac = ($r.LinkLayerAddress -replace '-', ':').ToUpper()
     if ($seen.ContainsKey($ip)) { continue }
     $seen[$ip] = $true
-    $hn = ''
-    try { $hn = ([System.Net.Dns]::GetHostEntry($ip)).HostName } catch {}
-    $neigh.Add([pscustomobject]@{
-      ip = $ip
-      mac = $mac
-      hostname = $hn
-      isGateway = ($ip -eq $gwIp)
-      isSelf = ($ip -eq $localIp)
-      online = ($r.State -eq 'Reachable' -or $r.State -eq 'Delay' -or $ip -eq $gwIp -or $ip -eq $localIp)
-    })
+    if ($ip -eq $gwIp) { $gwMac = $mac }
+    $arpList.Add(@{ ip = $ip; mac = $mac; state = [string]$r.State })
   }
 } catch {}
+$dnsTasks = @{}
+foreach ($item in $arpList) {
+  try { $dnsTasks[$item.ip] = [System.Net.Dns]::GetHostEntryAsync($item.ip) } catch {}
+}
+if ($dnsTasks.Count -gt 0) {
+  try { [System.Threading.Tasks.Task]::WaitAll(@($dnsTasks.Values), 320) | Out-Null } catch {}
+}
+$neigh = New-Object System.Collections.Generic.List[object]
+foreach ($item in $arpList) {
+  $ip = $item.ip
+  $hn = ''
+  if ($dnsTasks.ContainsKey($ip)) {
+    $t = $dnsTasks[$ip]
+    if ($t -and $t.IsCompleted -and -not $t.IsFaulted -and $t.Result) {
+      $hn = $t.Result.HostName
+    }
+  }
+  $neigh.Add([pscustomobject]@{
+    ip = $ip
+    mac = $item.mac
+    hostname = $hn
+    isGateway = ($ip -eq $gwIp)
+    isSelf = ($ip -eq $localIp)
+    online = ($item.state -eq 'Reachable' -or $item.state -eq 'Delay' -or $ip -eq $gwIp -or $ip -eq $localIp)
+  })
+}
 if ($localIp -and -not $seen.ContainsKey($localIp)) {
-  $selfMac = ''
-  try { $selfMac = ((Get-NetAdapter -InterfaceIndex $ifaceIdx).MacAddress -replace '-', ':').ToUpper() } catch {}
   $neigh.Add([pscustomobject]@{
     ip = $localIp
     mac = $selfMac
@@ -1315,17 +1851,62 @@ if ($localIp -and -not $seen.ContainsKey($localIp)) {
 [pscustomobject]@{
   ssid = $ssid
   interfaceName = $ifaceAlias
+  interfaceGuid = $ifaceGuid
   localIp = $localIp
+  localMac = $selfMac
   gatewayIp = $gwIp
+  gatewayMac = $gwMac
   devices = $neigh
 } | ConvertTo-Json -Depth 4 -Compress
 "#;
         if let Some(raw) = run_powershell_silent(script) {
-            if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if let Ok(mut v) = serde_json::from_str::<Value>(&raw) {
+                if let Some(obj) = v.as_object_mut() {
+                    let ctx = NetContext {
+                        interface_guid: obj
+                            .get("interfaceGuid")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        local_ip: obj
+                            .get("localIp")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        local_mac: obj
+                            .get("localMac")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        gateway_ip: obj
+                            .get("gatewayIp")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        gateway_mac: obj
+                            .get("gatewayMac")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        _npcap_available: npcap_ok,
+                    };
+                    let cell = NET_CTX.get_or_init(|| Mutex::new(NetContext::default()));
+                    if let Ok(mut guard) = cell.lock() {
+                        *guard = ctx;
+                    }
+                    obj.insert("npcapAvailable".to_string(), Value::Bool(npcap_ok));
+                }
                 return v;
             }
         }
-        json!({ "ssid": "", "interfaceName": "", "localIp": "", "gatewayIp": "", "devices": [] })
+        json!({
+            "ssid": "",
+            "interfaceName": "",
+            "localIp": "",
+            "gatewayIp": "",
+            "npcapAvailable": npcap_ok,
+            "devices": []
+        })
     }
 
     pub fn open_external_url(url: &str) -> bool {
@@ -1400,7 +1981,7 @@ if ($bt) {{
 
     pub fn apply_device_network_control(
         ip: &str,
-        _mac: &str,
+        mac: &str,
         blocked: bool,
         speed_limit_percent: u8,
     ) -> Value {
@@ -1409,14 +1990,60 @@ if ($bt) {{
             .filter(|c| c.is_ascii_digit() || *c == '.')
             .collect();
         if safe_ip.is_empty() {
-            return json!({ "ok": false, "enforced": "none" });
+            return json!({ "ok": false, "enforced": "none", "npcapAvailable": is_npcap_present() });
         }
+        let clean_mac = mac.trim().to_ascii_uppercase();
+        let pct = if blocked { 0 } else { speed_limit_percent.min(100) };
+        let is_cut = blocked || pct == 0;
+        let key = if !clean_mac.is_empty() {
+            clean_mac.clone()
+        } else {
+            safe_ip.clone()
+        };
+
+        // Ensure network adapter context (GUID + gateway MAC) is populated for ARP engine
+        let needs_ctx = NET_CTX
+            .get_or_init(|| Mutex::new(NetContext::default()))
+            .lock()
+            .map(|g| g.interface_guid.is_empty() || g.gateway_mac.is_empty())
+            .unwrap_or(true);
+        if needs_ctx {
+            let _ = scan_wifi_network();
+        }
+
+        // Update active ARP rule table + persist to disk so rules survive restarts
+        {
+            let rules_cell = NET_RULES.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+            if let Ok(mut guard) = rules_cell.lock() {
+                if is_cut || pct < 100 {
+                    guard.insert(
+                        key.clone(),
+                        DeviceNetRule {
+                            ip: safe_ip.clone(),
+                            mac: clean_mac.clone(),
+                            blocked: is_cut,
+                            speed_limit_percent: pct,
+                            restored_bursts_left: 0,
+                        },
+                    );
+                } else if let Some(existing) = guard.get_mut(&key) {
+                    existing.blocked = false;
+                    existing.speed_limit_percent = 100;
+                    existing.restored_bursts_left = 4;
+                }
+            }
+        }
+        persist_network_rules();
+
+        let npcap_ok = is_npcap_present();
+        if npcap_ok {
+            ensure_arp_worker_running();
+        }
+
+        // Defense-in-depth: also apply Windows Firewall block + NetQosPolicy for PC <-> target traffic
         let rule_in = format!("AD-Rusty-Cut-In-{}", safe_ip);
         let rule_out = format!("AD-Rusty-Cut-Out-{}", safe_ip);
         let qos_name = format!("AD-Rusty-Limit-{}", safe_ip);
-        let pct = if blocked { 0 } else { speed_limit_percent.min(100) };
-
-        // Map 1..99% to a clean Windows NetQosPolicy bit rate (500 Kbps .. 120 Mbps)
         let throttle_bps: u64 = if pct > 0 && pct < 100 {
             ((pct as u64) * 1_200_000).max(500_000)
         } else {
@@ -1445,22 +2072,36 @@ Write-Output $enforced
             rule_in = rule_in,
             rule_out = rule_out,
             qos_name = qos_name,
-            is_cut = if blocked || pct == 0 { "$true" } else { "$false" },
+            is_cut = if is_cut { "$true" } else { "$false" },
             ip = safe_ip,
             bps = throttle_bps
         );
 
-        let mode = run_powershell_silent(&script)
+        let fw_mode = run_powershell_silent(&script)
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "synced".to_string());
-        json!({ "ok": true, "enforced": mode })
+
+        let enforced = if npcap_ok {
+            if is_cut {
+                "arp_cut"
+            } else if pct < 100 {
+                "arp_throttle"
+            } else {
+                "restored"
+            }
+        } else {
+            fw_mode.as_str()
+        };
+
+        json!({ "ok": true, "enforced": enforced, "npcapAvailable": npcap_ok })
     }
 }
 
 #[cfg(not(target_os = "windows"))]
 mod win {
     use super::*;
+    use std::path::PathBuf;
 
     pub fn move_mouse_relative(_dx: i32, _dy: i32) {}
     pub fn move_mouse_absolute(_x_ratio: f64, _y_ratio: f64) {}
@@ -1489,8 +2130,14 @@ mod win {
     pub fn launch_scrcpy() -> bool {
         false
     }
+    pub fn web_ota_dir() -> PathBuf {
+        std::env::temp_dir().join("ad-rusty-web-ota")
+    }
+    pub fn load_saved_network_controls() -> Value {
+        json!({})
+    }
     pub fn scan_wifi_network() -> Value {
-        json!({ "ssid": "", "interfaceName": "", "localIp": "", "gatewayIp": "", "devices": [] })
+        json!({ "ssid": "", "interfaceName": "", "localIp": "", "gatewayIp": "", "npcapAvailable": false, "devices": [] })
     }
     pub fn open_external_url(_url: &str) -> bool {
         false
@@ -1507,7 +2154,7 @@ mod win {
         _blocked: bool,
         _speed_limit_percent: u8,
     ) -> Value {
-        json!({ "ok": true, "enforced": "synced" })
+        json!({ "ok": true, "enforced": "synced", "npcapAvailable": false })
     }
     pub fn try_acquire_single_instance() -> bool {
         true
@@ -1524,6 +2171,16 @@ mod win {
     pub fn https_get_string(_url: &str) -> Result<String, String> {
         Err("Native Windows updater is only available on Windows".to_string())
     }
+    pub fn download_and_apply_web_ota(
+        _url: String,
+        _target_version: String,
+        status_arc: Arc<RwLock<UpdateInstallStatus>>,
+    ) {
+        if let Ok(mut guard) = status_arc.write() {
+            guard.status = "error".to_string();
+            guard.error = Some("Live desktop OTA runs on Windows".to_string());
+        }
+    }
     pub fn download_and_install_update(
         _url: String,
         status_arc: Arc<RwLock<UpdateInstallStatus>>,
@@ -1536,13 +2193,14 @@ mod win {
 }
 
 pub use win::{
-    apply_device_network_control, download_and_install_update, focus_app_window,
-    get_audio_and_brightness_snapshot, get_bluetooth_enabled, get_system_metrics,
-    https_get_string, kill_process, launch_app, launch_scrcpy, list_running_processes,
-    lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
-    open_external_url, read_clipboard_text, scan_installed_apps, scan_wifi_network, send_hotkey,
-    send_media_key, set_app_channel_volume, set_bluetooth_enabled, set_brightness,
-    set_default_audio_device, set_master_volume, set_mic_mute, try_acquire_single_instance,
+    apply_device_network_control, download_and_apply_web_ota, download_and_install_update,
+    focus_app_window, get_audio_and_brightness_snapshot, get_bluetooth_enabled,
+    get_system_metrics, https_get_string, kill_process, launch_app, launch_scrcpy,
+    list_running_processes, load_saved_network_controls, lock_workstation, mouse_click,
+    mouse_scroll, move_mouse_absolute, move_mouse_relative, open_external_url,
+    read_clipboard_text, scan_installed_apps, scan_wifi_network, send_hotkey, send_media_key,
+    set_app_channel_volume, set_bluetooth_enabled, set_brightness, set_default_audio_device,
+    set_master_volume, set_mic_mute, try_acquire_single_instance, web_ota_dir,
     write_clipboard_text,
 };
 

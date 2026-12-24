@@ -240,7 +240,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     .filter((k) => permissions.statuses[k] === 'granted').length;
   const totalPermCount = isMobile ? 4 : 3;
 
-  const isUpdating = updater.phase === 'downloading' || updater.phase === 'installing';
+  const isUpdating =
+    updater.phase === 'downloading' ||
+    updater.phase === 'installing' ||
+    updater.phase === 'applied';
 
   return (
     <div className="max-w-2xl mx-auto space-y-3 pb-6 select-none">

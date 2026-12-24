@@ -65,7 +65,6 @@ const DESKTOP_VALID_TABS: WorkspaceTabId[] = VALID_TABS.filter(
 );
 
 const NATIVE_DESKTOP_SESSION_KEY = 'ad_rusty_native_desktop_v1';
-const WEB_WORKSPACE_ENTERED_KEY = 'ad_rusty_web_entered_v1';
 
 function detectNativeDesktopApp(): boolean {
   if (typeof window === 'undefined') return false;
@@ -221,14 +220,6 @@ function AppRoot() {
   const isOnline = useOnlineStatus();
   const [replayTutorial, setReplayTutorial] = useState(false);
   const [landingScannerOpen, setLandingScannerOpen] = useState(false);
-  const [webWorkspaceEntered, setWebWorkspaceEntered] = useState<boolean>(() => {
-    if (isNativeApp || (launch.roomId && launch.token)) return true;
-    try {
-      return sessionStorage.getItem(WEB_WORKSPACE_ENTERED_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
 
   const [mobilePair, setMobilePair] = useState<{
     roomId: string;
@@ -325,22 +316,15 @@ function AppRoot() {
 
   const shouldUseMobileFlow = isNativeMobile || launch.explicitMobile || (!isNativeDesktop && isMobileViewport);
 
-  const showPublicLanding =
-    !isNativeApp && !webWorkspaceEntered && !mobilePair && !(launch.roomId && launch.token);
+  // Public website shows Landing Page directing visitors to install the Windows (.exe) or Android (.apk) native app.
+  // Desktop dashboard is strictly exclusive to the native Desktop app; mobile web only enters if explicitly paired via QR.
+  const hasExplicitMobilePair = Boolean(isMobileViewport && (mobilePair || (launch.roomId && launch.token)));
+  const showPublicLanding = !isNativeApp && !hasExplicitMobilePair;
 
   useEffect(() => {
     if (showPublicLanding) return;
     void primeStartupPermissions(shouldUseMobileFlow ? 'mobile' : 'pc');
   }, [shouldUseMobileFlow, showPublicLanding]);
-
-  const enterWebWorkspace = () => {
-    setWebWorkspaceEntered(true);
-    try {
-      sessionStorage.setItem(WEB_WORKSPACE_ENTERED_KEY, '1');
-    } catch {
-      // Ignore
-    }
-  };
 
   const initialDesktopTab: WorkspaceTabId =
     launch.tab && DESKTOP_VALID_TABS.includes(launch.tab) ? launch.tab : readSavedDesktopTab();
@@ -362,18 +346,16 @@ function AppRoot() {
       <>
         <LandingPage
           isMobileViewport={isMobileViewport}
-          onGetStarted={enterWebWorkspace}
           onScanQr={() => setLandingScannerOpen(true)}
         />
         {landingScannerOpen && (
           <MobileQrScanner
             onPaired={(creds) => {
               setLandingScannerOpen(false);
-              enterWebWorkspace();
               handleMobilePaired(creds);
             }}
             onClose={() => setLandingScannerOpen(false)}
-            promptHint="Scan your PC's AD Rusty QR code to enter"
+            promptHint="Scan your PC's AD Rusty QR code to pair"
           />
         )}
       </>

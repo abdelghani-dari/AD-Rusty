@@ -17,7 +17,6 @@ import { RustButton } from './RustButton';
 
 interface LandingPageProps {
   isMobileViewport: boolean;
-  onGetStarted: () => void;
   onScanQr: () => void;
 }
 
@@ -37,7 +36,6 @@ const DEFAULT_RELEASES: ReleaseDownloadState = {
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   isMobileViewport,
-  onGetStarted,
   onScanQr,
 }) => {
   const [release, setRelease] = useState<ReleaseDownloadState>(DEFAULT_RELEASES);
@@ -61,7 +59,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     };
   }, []);
 
-  const primaryAction = isMobileViewport ? onScanQr : onGetStarted;
+  const scrollToDownloads = () => {
+    document.getElementById('downloads')?.scrollIntoView({ behavior: 'smooth' });
+  };
+  const primaryAction = isMobileViewport ? onScanQr : scrollToDownloads;
 
   return (
     <div className="min-h-dvh w-full bg-[#08080C] text-[#F4F4F6] overflow-x-hidden selection:bg-[#EA580C]/30 selection:text-white">
@@ -112,8 +113,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </>
               ) : (
                 <>
-                  Get Started
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <Download className="w-3.5 h-3.5" />
+                  Install App
                 </>
               )}
             </RustButton>
@@ -141,26 +142,34 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
-                <RustButton variant="primary" size="lg" onClick={primaryAction}>
-                  {isMobileViewport ? (
-                    <>
-                      <QrCode className="w-4 h-4" />
-                      Get Started · Scan PC QR
-                    </>
-                  ) : (
-                    <>
-                      Get Started
-                      <ArrowRight className="w-4 h-4" />
-                    </>
-                  )}
-                </RustButton>
+                {isMobileViewport ? (
+                  <a
+                    href={release.androidApkUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-12 px-5 rounded-xl btn-rust-primary text-sm font-semibold inline-flex items-center gap-2"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download Android App
+                  </a>
+                ) : (
+                  <a
+                    href={release.windowsExeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-12 px-5 rounded-xl btn-rust-primary text-sm font-semibold inline-flex items-center gap-2"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download for Windows (.exe)
+                  </a>
+                )}
 
                 <a
                   href="#downloads"
                   className="h-12 px-5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] text-sm font-semibold text-white inline-flex items-center gap-2 transition-colors"
                 >
-                  <Download className="w-4 h-4 text-[#FB923C]" />
-                  Get Desktop & Android
+                  <ArrowRight className="w-4 h-4 text-[#FB923C]" />
+                  Desktop &amp; Android Apps
                 </a>
               </div>
 
@@ -427,15 +436,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <Download className="w-4 h-4" />
                   Download .exe
                 </a>
-                {!isMobileViewport && (
-                  <button
-                    type="button"
-                    onClick={onGetStarted}
-                    className="h-11 px-4 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] text-xs font-semibold text-zinc-200 transition-colors"
-                  >
-                    Open Web App
-                  </button>
-                )}
+                <span className="text-[11.5px] text-zinc-500">
+                  Required for PC dashboard &amp; LAN host
+                </span>
               </div>
             </div>
 
@@ -486,10 +489,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="flex items-center gap-5">
             <button
               type="button"
-              onClick={primaryAction}
+              onClick={scrollToDownloads}
               className="text-zinc-300 hover:text-white font-medium transition-colors"
             >
-              Get Started
+              Download Apps
             </button>
             <a
               href={release.releasesPageUrl}

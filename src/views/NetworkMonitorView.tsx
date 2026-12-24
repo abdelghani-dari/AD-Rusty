@@ -38,6 +38,7 @@ interface NetworkScanResult {
   localIp: string;
   gatewayIp: string;
   callerIp?: string;
+  npcapAvailable?: boolean;
   devices: NetworkDevice[];
 }
 
@@ -203,6 +204,9 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
 
   const [selectedDevice, setSelectedDevice] = useState<NetworkDevice | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [draftBlocked, setDraftBlocked] = useState(false);
+  const [draftSpeedPct, setDraftSpeedPct] = useState(100);
+  const [draftTrusted, setDraftTrusted] = useState(false);
   const [networkInfoOpen, setNetworkInfoOpen] = useState(false);
 
   const deviceControls = useMemo<Record<string, NetworkDeviceControl>>(() => {
@@ -303,6 +307,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
           localIp: data.localIp || '',
           gatewayIp: data.gatewayIp || '',
           callerIp: data.callerIp || '',
+          npcapAvailable: typeof data.npcapAvailable === 'boolean' ? data.npcapAvailable : undefined,
           devices: devs.sort((a, b) => {
             if (a.isGateway !== b.isGateway) return a.isGateway ? -1 : 1;
             if (a.isSelf !== b.isSelf) return a.isSelf ? -1 : 1;
@@ -556,16 +561,56 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   // Build subtle tick lines: major ticks at labeled numbers + minor ticks between them
   const subDivisions = (GAUGE_TICKS.length - 1) * 4;
 
+  const openDeviceModal = useCallback(
+    (dev: NetworkDevice) => {
+      const ctrl = getControlForDevice(dev);
+      setSelectedDevice(dev);
+      setRenameDraft(dev.mac ? deviceNames[dev.mac] || '' : '');
+      setDraftBlocked(ctrl.blocked || ctrl.speedLimitPercent <= 0);
+      setDraftSpeedPct(ctrl.blocked ? 0 : ctrl.speedLimitPercent);
+      setDraftTrusted(Boolean(dev.isSelf || dev.isGateway || (dev.mac && trustedMacs.has(dev.mac))));
+    },
+    [deviceNames, getControlForDevice, trustedMacs]
+  );
+
+  const commitDeviceModal = useCallback(() => {
+    if (!selectedDevice) return;
+    if (selectedDevice.mac) {
+      saveDeviceName(selectedDevice.mac, renameDraft);
+      if (!selectedDevice.isSelf && !selectedDevice.isGateway) {
+        setTrustedMacs((prev) => {
+          const next = new Set(prev);
+          if (draftTrusted) next.add(selectedDevice.mac);
+          else next.delete(selectedDevice.mac);
+          try {
+            localStorage.setItem(TRUSTED_MACS_KEY, JSON.stringify(Array.from(next)));
+          } catch {
+            // Ignore
+          }
+          return next;
+        });
+      }
+    }
+    if (!selectedDevice.isGateway) {
+      applyDeviceControl(selectedDevice, draftBlocked, draftBlocked ? 0 : draftSpeedPct);
+    }
+    setSelectedDevice(null);
+  }, [applyDeviceControl, draftBlocked, draftSpeedPct, draftTrusted, renameDraft, selectedDevice]);
+
   const deviceModalContent = selectedDevice ? (() => {
-    const ctrl = getControlForDevice(selectedDevice);
-    const internetOn = !ctrl.blocked && ctrl.speedLimitPercent > 0;
+    const internetOn = !draftBlocked && draftSpeedPct > 0;
     const estBaseMbps = downloadMbps && downloadMbps > 5 ? downloadMbps : 100;
-    const estLimitMbps = Math.max(0.5, (estBaseMbps * ctrl.speedLimitPercent) / 100);
+    const estLimitMbps = Math.max(0.5, (estBaseMbps * draftSpeedPct) / 100);
     const canControlInternet = !selectedDevice.isGateway;
+    const needsNpcapHint =
+      scan.npcapAvailable === false &&
+      !selectedDevice.isSelf &&
+      !selectedDevice.isGateway &&
+      (draftBlocked || draftSpeedPct < 100);
 
     return (
       <div className="space-y-4">
-        {/* Wi-Fi Internet ON/OFF & Vertical Speed Slider Control */}
+        {/* Wi-Fi Internet ON/OFF & Vertical Speed Slider Control (saved on bottom Save button) */}
         {canControlInternet && (
           <div className="rounded-2xl bg-[var(--bg-subtle)] p-4 flex items-stretch gap-3.5">
             <div className="flex-1 min-w-0 flex flex-col justify-between gap-3">
@@ -583,13 +628,15 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                   role="switch"
                   aria-checked={internetOn}
                   aria-label="Toggle internet access for device"
-                  onClick={() =>
-                    applyDeviceControl(
-                      selectedDevice,
-                      internetOn,
-                      internetOn ? 0 : ctrl.speedLimitPercent > 0 ? ctrl.speedLimitPercent : 100
-                    )
-                  }
+                  onClick={() => {
+                    if (internetOn) {
+                      setDraftBlocked(true);
+                      setDraftSpeedPct(0);
+                    } else {
+                      setDraftBlocked(false);
+                      setDraftSpeedPct((prev) => (prev > 0 ? prev : 100));
+                    }
+                  }}
                   className={`relative inline-flex h-[24px] w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
                     internetOn ? 'bg-[#EA580C]' : 'bg-zinc-500/35'
                   }`}
@@ -607,21 +654,21 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                   className={`font-display text-lg font-bold tabular-nums leading-tight ${
                     !internetOn
                       ? 'text-red-400'
-                      : ctrl.speedLimitPercent >= 100
+                      : draftSpeedPct >= 100
                         ? 'text-[var(--text-primary)]'
                         : 'text-[#FF9442]'
                   }`}
                 >
                   {!internetOn
                     ? 'Internet Cut'
-                    : ctrl.speedLimitPercent >= 100
+                    : draftSpeedPct >= 100
                       ? 'Unlimited'
-                      : `${ctrl.speedLimitPercent}% Speed`}
+                      : `${draftSpeedPct}% Speed`}
                 </p>
                 <p className="text-[11px] text-[var(--text-muted)]">
                   {!internetOn
                     ? 'Wi-Fi traffic paused for this device'
-                    : ctrl.speedLimitPercent >= 100
+                    : draftSpeedPct >= 100
                       ? 'Full Wi-Fi bandwidth allowed'
                       : `Capped around ~${estLimitMbps.toFixed(estLimitMbps < 10 ? 1 : 0)} Mbps`}
                 </p>
@@ -637,14 +684,15 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                 ].map((preset) => {
                   const active =
                     (preset.pct === 0 && !internetOn) ||
-                    (preset.pct > 0 && internetOn && ctrl.speedLimitPercent === preset.pct);
+                    (preset.pct > 0 && internetOn && draftSpeedPct === preset.pct);
                   return (
                     <button
                       key={preset.label}
                       type="button"
-                      onClick={() =>
-                        applyDeviceControl(selectedDevice, preset.pct === 0, preset.pct)
-                      }
+                      onClick={() => {
+                        setDraftBlocked(preset.pct === 0);
+                        setDraftSpeedPct(preset.pct);
+                      }}
                       className={`h-7 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                         active
                           ? preset.pct === 0
@@ -662,8 +710,11 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
 
             {/* Vertical Speed Control Pill (matches Latency / Volume / Brightness) */}
             <VerticalControlPill
-              value={internetOn ? ctrl.speedLimitPercent : 0}
-              onChange={(pct) => applyDeviceControl(selectedDevice, pct <= 0, pct)}
+              value={internetOn ? draftSpeedPct : 0}
+              onChange={(pct) => {
+                setDraftBlocked(pct <= 0);
+                setDraftSpeedPct(pct);
+              }}
               formatValue={formatSpeedPill}
               icon={
                 internetOn ? (
@@ -672,33 +723,37 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                   <WifiOff className="w-[16px] h-[16px]" strokeWidth={2} />
                 )
               }
-              label={`Wi-Fi speed ${internetOn ? `${ctrl.speedLimitPercent}%` : 'Cut'}`}
+              label={`Wi-Fi speed ${internetOn ? `${draftSpeedPct}%` : 'Cut'}`}
               heightClass="h-[146px] shrink-0"
             />
           </div>
         )}
 
+        {needsNpcapHint && (
+          <div className="rounded-xl bg-[#EA580C]/10 px-3.5 py-2.5 flex items-center justify-between gap-3 text-[11.5px]">
+            <span className="text-[var(--text-secondary)]">
+              Install Npcap driver on PC for full router-level Wi-Fi cut &amp; throttling.
+            </span>
+            <a
+              href="https://npcap.com/#download"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 font-semibold text-[#FF9442] hover:underline"
+            >
+              Get Npcap
+            </a>
+          </div>
+        )}
+
         <div className="space-y-1.5">
           <label className="text-[11px] font-medium text-[var(--text-muted)]">Device Name</label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={renameDraft}
-              onChange={(e) => setRenameDraft(e.target.value)}
-              placeholder={getDeviceDisplayName(selectedDevice)}
-              className="flex-1 h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[#EA580C]/60 focus:bg-[#EA580C]/10 transition-colors"
-            />
-            <RustButton
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                saveDeviceName(selectedDevice.mac, renameDraft);
-                setSelectedDevice(null);
-              }}
-            >
-              Save
-            </RustButton>
-          </div>
+          <input
+            type="text"
+            value={renameDraft}
+            onChange={(e) => setRenameDraft(e.target.value)}
+            placeholder={getDeviceDisplayName(selectedDevice)}
+            className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[#EA580C]/60 focus:bg-[#EA580C]/10 transition-colors"
+          />
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 text-xs">
@@ -725,17 +780,24 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         {!selectedDevice.isSelf && !selectedDevice.isGateway && selectedDevice.mac && (
           <button
             type="button"
-            onClick={() => toggleTrust(selectedDevice.mac)}
+            onClick={() => setDraftTrusted((v) => !v)}
             className="w-full h-10 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer"
           >
             <ShieldCheck
-              className={`w-4 h-4 ${
-                trustedMacs.has(selectedDevice.mac) ? 'text-emerald-400' : 'text-[#FF9442]'
-              }`}
+              className={`w-4 h-4 ${draftTrusted ? 'text-emerald-400' : 'text-[#FF9442]'}`}
             />
-            {trustedMacs.has(selectedDevice.mac) ? 'Trusted Device (Tap to Untrust)' : 'Mark as Trusted'}
+            {draftTrusted ? 'Trusted Device (Tap to Untrust)' : 'Mark as Trusted'}
           </button>
         )}
+
+        <RustButton
+          variant="primary"
+          size="md"
+          onClick={commitDeviceModal}
+          className="w-full"
+        >
+          Save
+        </RustButton>
       </div>
     );
   })() : null;
@@ -816,26 +878,36 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         <div className="relative flex flex-col items-center justify-center pt-1">
           <svg viewBox="0 0 260 215" className="w-[250px] sm:w-[275px] overflow-visible">
             <defs>
-              {/* Darker orange at 0 (startAngle) -> lighter glowing orange right at the needle head */}
+              {/* Computed in the rotated circle's local coordinate space: 0° = 0 Mbps (darker orange) -> sweep end (lighter glowing orange) */}
               {(() => {
-                const startRad = (startAngle * Math.PI) / 180;
-                const effAngle = Math.abs(needleAngle - startAngle) < 2 ? startAngle + 12 : needleAngle;
-                const headRad = (effAngle * Math.PI) / 180;
+                const localHeadDeg = Math.max(18, progress * sweepAngle);
+                const headRad = (localHeadDeg * Math.PI) / 180;
                 return (
                   <linearGradient
                     id="speed-orange-grad"
                     gradientUnits="userSpaceOnUse"
-                    x1={130 + Math.cos(startRad) * 102}
-                    y1={125 + Math.sin(startRad) * 102}
+                    x1={232}
+                    y1={125}
                     x2={130 + Math.cos(headRad) * 102}
                     y2={125 + Math.sin(headRad) * 102}
                   >
                     <stop offset="0%" stopColor="#7C2D12" />
-                    <stop offset="48%" stopColor="#EA580C" />
-                    <stop offset="100%" stopColor="#FFA366" />
+                    <stop offset="46%" stopColor="#EA580C" />
+                    <stop offset="100%" stopColor="#FDBA74" />
                   </linearGradient>
                 );
               })()}
+              <linearGradient
+                id="speed-needle-grad"
+                gradientUnits="userSpaceOnUse"
+                x1="130"
+                y1="125"
+                x2="130"
+                y2="50"
+              >
+                <stop offset="0%" stopColor="#C2410C" />
+                <stop offset="100%" stopColor="#FDBA74" />
+              </linearGradient>
             </defs>
 
             {/* Track Arc */}
@@ -917,13 +989,13 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
             >
               <polygon
                 points="127.5,125 132.5,125 130,50"
-                fill={speedPhase === 'idle' ? 'currentColor' : 'url(#speed-orange-grad)'}
+                fill={speedPhase === 'idle' ? 'currentColor' : 'url(#speed-needle-grad)'}
               />
               <circle
                 cx="130"
                 cy="125"
                 r="6.5"
-                fill={speedPhase === 'idle' ? 'currentColor' : '#EA580C'}
+                fill={speedPhase === 'idle' ? 'currentColor' : '#C2410C'}
               />
             </g>
 
@@ -1022,10 +1094,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               return (
                 <div
                   key={`${dev.ip}-${dev.mac}`}
-                  onClick={() => {
-                    setSelectedDevice(dev);
-                    setRenameDraft(deviceNames[dev.mac] || '');
-                  }}
+                  onClick={() => openDeviceModal(dev)}
                   className="w-full rounded-[16px] surface-card px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer hover:brightness-105 active:scale-[0.995] transition-all"
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -1099,11 +1168,14 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
           </div>
           <div
             onClick={() => setSelectedDevice(null)}
-            className="hidden md:flex fixed inset-0 z-50 bg-black/60 backdrop-blur-sm items-center justify-center p-4"
+            className="hidden md:flex fixed inset-0 z-50 bg-black/60 backdrop-blur-sm items-center justify-center p-4 animate-backdrop"
           >
             <div
+              data-snow-modal="device-info"
+              role="dialog"
+              aria-modal="true"
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-[22px] surface-elevated p-5 space-y-4 shadow-2xl"
+              className="w-full max-w-md rounded-[22px] surface-elevated p-5 space-y-4 shadow-2xl animate-popover-pop"
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-[15px] font-semibold">
@@ -1137,11 +1209,14 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
           </div>
           <div
             onClick={() => setNetworkInfoOpen(false)}
-            className="hidden md:flex fixed inset-0 z-50 bg-black/60 backdrop-blur-sm items-center justify-center p-4"
+            className="hidden md:flex fixed inset-0 z-50 bg-black/60 backdrop-blur-sm items-center justify-center p-4 animate-backdrop"
           >
             <div
+              data-snow-modal="network-info"
+              role="dialog"
+              aria-modal="true"
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-[22px] surface-elevated p-5 space-y-4 shadow-2xl"
+              className="w-full max-w-md rounded-[22px] surface-elevated p-5 space-y-4 shadow-2xl animate-popover-pop"
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-[15px] font-semibold flex items-center gap-2">

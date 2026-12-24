@@ -16,7 +16,10 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
   updater,
   positionClass = 'fixed bottom-5 right-5 z-40',
 }) => {
-  const isBusy = updater.phase === 'downloading' || updater.phase === 'installing';
+  const isBusy =
+    updater.phase === 'downloading' ||
+    updater.phase === 'installing' ||
+    updater.phase === 'applied';
   if (!updater.info?.updateAvailable && !isBusy) return null;
   if (updater.bannerDismissed && !isBusy) return null;
 
@@ -54,7 +57,11 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
               />
             </svg>
             <span className="font-mono tabular-nums">
-              {updater.phase === 'installing' ? 'Installing...' : `${updater.percent}%`}
+              {updater.phase === 'applied'
+                ? 'Applying...'
+                : updater.phase === 'installing'
+                ? 'Installing...'
+                : `${updater.percent}%`}
             </span>
           </>
         ) : (

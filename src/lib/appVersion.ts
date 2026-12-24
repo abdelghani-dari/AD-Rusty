@@ -27,6 +27,7 @@ export type UpdateInstallPhase =
   | 'checking'
   | 'downloading'
   | 'installing'
+  | 'applied'
   | 'permission_required'
   | 'error';
 
@@ -81,7 +82,7 @@ export function useAppUpdater(
   selfRole: 'pc' | 'mobile' | 'bridge',
   disabled = false
 ): AppUpdaterApi {
-  const [currentVersion] = useState<string>(() => getInstalledAppVersion());
+  const [currentVersion, setCurrentVersion] = useState<string>(() => getInstalledAppVersion());
   const [info, setInfo] = useState<UpdateCheckInfo | null>(null);
   const [phase, setPhase] = useState<UpdateInstallPhase>('idle');
   const [percent, setPercent] = useState<number>(0);
@@ -181,11 +182,17 @@ export function useAppUpdater(
             supportsDirectInstall?: boolean;
           };
           if (data.ok) {
-            const latest = (data.latestVersion || currentVersion).replace(/^v/i, '');
+            const serverVer = (data.currentVersion || currentVersion).replace(/^v/i, '');
+            const effectiveCurrent =
+              compareSemver(serverVer, currentVersion) > 0 ? serverVer : currentVersion;
+            if (effectiveCurrent !== currentVersion) {
+              setCurrentVersion(effectiveCurrent);
+            }
+            const latest = (data.latestVersion || effectiveCurrent).replace(/^v/i, '');
             const result: UpdateCheckInfo = {
-              currentVersion,
+              currentVersion: effectiveCurrent,
               latestVersion: latest,
-              updateAvailable: compareSemver(latest, currentVersion) > 0,
+              updateAvailable: compareSemver(latest, effectiveCurrent) > 0,
               releaseNotes: data.releaseNotes || '',
               publishedAt: data.publishedAt,
               releaseUrl: data.releaseUrl,
@@ -303,13 +310,19 @@ export function useAppUpdater(
     if (selfRole === 'pc' && targetInfo.supportsDirectInstall) {
       setPhase('downloading');
       setPercent(2);
-      setStatusMessage('Downloading update...');
+      setStatusMessage(
+        targetInfo.webZipUrl ? 'Downloading live update...' : 'Downloading update...'
+      );
       setErrorMessage(null);
       try {
         const res = await fetch('/api/updates/install', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: targetInfo.windowsExeUrl }),
+          body: JSON.stringify({
+            url: targetInfo.windowsExeUrl,
+            webZipUrl: targetInfo.webZipUrl,
+            latestVersion: targetInfo.latestVersion,
+          }),
         });
         if (!res.ok) {
           throw new Error('Updater could not start');
@@ -329,6 +342,17 @@ export function useAppUpdater(
             setPercent(st.percent);
             setStatusMessage(st.message);
             if (st.error) setErrorMessage(st.error);
+            if (st.status === 'applied') {
+              if (pollTimerRef.current) {
+                window.clearInterval(pollTimerRef.current);
+                pollTimerRef.current = null;
+              }
+              setCurrentVersion(targetInfo.latestVersion);
+              window.setTimeout(() => {
+                window.location.reload();
+              }, 450);
+              return;
+            }
             if (st.status === 'error' || st.status === 'idle') {
               if (pollTimerRef.current) {
                 window.clearInterval(pollTimerRef.current);

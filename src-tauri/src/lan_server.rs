@@ -40,6 +40,47 @@ static LAST_AUDIO_WRITE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 #[folder = "../dist"]
 struct DistAssets;
 
+fn parse_semver_triple(v: &str) -> (u32, u32, u32) {
+    let clean = v.trim().trim_start_matches(['v', 'V']);
+    let mut parts = clean.split('.').map(|s| {
+        s.chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u32>()
+            .unwrap_or(0)
+    });
+    let major = parts.next().unwrap_or(0);
+    let minor = parts.next().unwrap_or(0);
+    let patch = parts.next().unwrap_or(0);
+    (major, minor, patch)
+}
+
+fn is_semver_newer(candidate: &str, base: &str) -> bool {
+    parse_semver_triple(candidate) > parse_semver_triple(base)
+}
+
+fn active_web_ota_version() -> Option<String> {
+    let dir = windows_host::web_ota_dir();
+    if !dir.join("index.html").is_file() {
+        return None;
+    }
+    let raw = std::fs::read_to_string(dir.join("version.txt")).ok()?;
+    let ver = raw.trim().trim_start_matches(['v', 'V']).to_string();
+    if !ver.is_empty() && is_semver_newer(&ver, APP_VERSION) {
+        Some(ver)
+    } else {
+        None
+    }
+}
+
+fn effective_app_version() -> String {
+    active_web_ota_version().unwrap_or_else(|| APP_VERSION.to_string())
+}
+
+fn saved_network_controls_json() -> Value {
+    windows_host::load_saved_network_controls()
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -456,6 +497,7 @@ impl AppState {
                 "macros": rec.macros,
                 "gallery": [],
                 "proximity": rec.proximity,
+                "networkControls": saved_network_controls_json(),
             });
             guard.insert(
                 rec.room_id.clone(),
@@ -752,7 +794,7 @@ async fn api_host_info(State(state): State<Arc<AppState>>) -> Json<Value> {
         "lanOrigin": format!("http://{}:{}", lan_ip, state.port),
         "localOrigin": state.local_origin(),
         "isNativeHost": true,
-        "appVersion": APP_VERSION,
+        "appVersion": effective_app_version(),
         "builtinBridge": windows_host::is_supported_platform()
     }))
 }
@@ -807,6 +849,7 @@ async fn api_create_room(
         "macros": default_macros(),
         "gallery": [],
         "proximity": default_proximity(now),
+        "networkControls": saved_network_controls_json(),
     });
 
     let room = ActiveRoom {
@@ -1027,13 +1070,14 @@ async fn api_join_code(
 async fn api_releases_info() -> Json<Value> {
     Json(json!({
         "githubRepo": DEFAULT_GITHUB_REPO,
-        "currentVersion": APP_VERSION,
+        "currentVersion": effective_app_version(),
         "windowsExeUrl": format!("https://github.com/{}/releases/latest/download/AD-Rusty-Setup.exe", DEFAULT_GITHUB_REPO),
         "androidApkUrl": format!("https://github.com/{}/releases/latest/download/AD-Rusty.apk", DEFAULT_GITHUB_REPO)
     }))
 }
 
 async fn api_updates_check() -> Response {
+    let current_ver = effective_app_version();
     let api_url = format!("https://api.github.com/repos/{}/releases/latest", DEFAULT_GITHUB_REPO);
     let fallback_exe = format!(
         "https://github.com/{}/releases/latest/download/AD-Rusty-Setup.exe",
@@ -1054,8 +1098,8 @@ async fn api_updates_check() -> Response {
             let tag = parsed
                 .get("tag_name")
                 .and_then(|v| v.as_str())
-                .unwrap_or(APP_VERSION)
-                .trim_start_matches('v')
+                .unwrap_or(current_ver.as_str())
+                .trim_start_matches(['v', 'V'])
                 .to_string();
             let notes = parsed
                 .get("body")
@@ -1097,7 +1141,7 @@ async fn api_updates_check() -> Response {
 
             return Json(json!({
                 "ok": true,
-                "currentVersion": APP_VERSION,
+                "currentVersion": current_ver,
                 "latestVersion": tag,
                 "releaseNotes": notes,
                 "publishedAt": published_at,
@@ -1113,8 +1157,8 @@ async fn api_updates_check() -> Response {
 
     Json(json!({
         "ok": false,
-        "currentVersion": APP_VERSION,
-        "latestVersion": APP_VERSION,
+        "currentVersion": current_ver,
+        "latestVersion": current_ver,
         "releaseNotes": "",
         "windowsExeUrl": fallback_exe,
         "androidApkUrl": fallback_apk,
@@ -1127,6 +1171,17 @@ async fn api_updates_check() -> Response {
 #[derive(Deserialize)]
 struct InstallUpdateBody {
     url: Option<String>,
+    #[serde(rename = "webZipUrl")]
+    web_zip_url: Option<String>,
+    #[serde(rename = "latestVersion")]
+    latest_version: Option<String>,
+    mode: Option<String>,
+}
+
+fn is_allowed_update_url(url: &str) -> bool {
+    url.starts_with(&format!("https://github.com/{}/", DEFAULT_GITHUB_REPO))
+        || url.starts_with("https://objects.githubusercontent.com/")
+        || url.starts_with("https://release-assets.githubusercontent.com/")
 }
 
 async fn api_updates_install(
@@ -1140,17 +1195,21 @@ async fn api_updates_install(
         )
     });
 
-    let allowed = url.starts_with(&format!("https://github.com/{}/", DEFAULT_GITHUB_REPO))
-        || url.starts_with("https://objects.githubusercontent.com/")
-        || url.starts_with("https://release-assets.githubusercontent.com/");
-
-    if !allowed {
+    if !is_allowed_update_url(&url) {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "Untrusted update download URL" })),
         )
             .into_response();
     }
+
+    let prefer_live_ota = body.mode.as_deref() != Some("native");
+    let valid_web_zip = body
+        .web_zip_url
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && is_allowed_update_url(s))
+        .map(|s| s.to_string());
 
     if let Ok(guard) = state.update_status.read() {
         if guard.status == "downloading" || guard.status == "installing" {
@@ -1159,11 +1218,26 @@ async fn api_updates_install(
     }
 
     let status_arc = state.update_status.clone();
+    if prefer_live_ota {
+        if let Some(zip_url) = valid_web_zip {
+            let target_ver = body
+                .latest_version
+                .unwrap_or_else(effective_app_version)
+                .trim()
+                .trim_start_matches(['v', 'V'])
+                .to_string();
+            std::thread::spawn(move || {
+                windows_host::download_and_apply_web_ota(zip_url, target_ver, status_arc);
+            });
+            return Json(json!({ "ok": true, "mode": "live" })).into_response();
+        }
+    }
+
     std::thread::spawn(move || {
         windows_host::download_and_install_update(url, status_arc);
     });
 
-    Json(json!({ "ok": true })).into_response()
+    Json(json!({ "ok": true, "mode": "native" })).into_response()
 }
 
 async fn api_updates_status(State(state): State<Arc<AppState>>) -> Json<UpdateInstallStatus> {
@@ -2807,15 +2881,71 @@ fn handle_ws_message(
     persist
 }
 
+fn safe_ota_file_path(rel_path: &str) -> Option<PathBuf> {
+    if rel_path.contains("..") || rel_path.contains('\\') || rel_path.contains(':') {
+        return None;
+    }
+    let mut full = windows_host::web_ota_dir();
+    for seg in rel_path.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            continue;
+        }
+        full.push(seg);
+    }
+    Some(full)
+}
+
 async fn static_embed_handler(uri: Uri) -> Response {
     let raw = uri.path().trim_start_matches('/');
     let path = if raw.is_empty() { "index.html" } else { raw };
 
+    // 1. Prefer live in-app OTA web bundle when it is semver-newer than compiled DistAssets
+    if active_web_ota_version().is_some() {
+        if let Some(candidate) = safe_ota_file_path(path) {
+            if candidate.is_file() {
+                if let Ok(bytes) = std::fs::read(&candidate) {
+                    let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
+                    let cache = if path == "index.html" {
+                        "no-cache, no-store, must-revalidate"
+                    } else {
+                        "public, max-age=31536000, immutable"
+                    };
+                    return (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache.to_string())],
+                        bytes,
+                    )
+                        .into_response();
+                }
+            }
+        }
+        if !path.starts_with("api/") {
+            let ota_index = windows_host::web_ota_dir().join("index.html");
+            if let Ok(bytes) = std::fs::read(&ota_index) {
+                return (
+                    StatusCode::OK,
+                    [
+                        (header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+                        (header::CACHE_CONTROL, "no-cache, no-store, must-revalidate".to_string()),
+                    ],
+                    bytes,
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    // 2. Compiled embedded assets fallback
     if let Some(content) = DistAssets::get(path) {
         let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
+        let cache = if path == "index.html" {
+            "no-cache, no-store, must-revalidate"
+        } else {
+            "public, max-age=3600"
+        };
         return (
             StatusCode::OK,
-            [(header::CONTENT_TYPE, mime)],
+            [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache.to_string())],
             content.data.into_owned(),
         )
             .into_response();
@@ -2826,7 +2956,10 @@ async fn static_embed_handler(uri: Uri) -> Response {
         if let Some(index) = DistAssets::get("index.html") {
             return (
                 StatusCode::OK,
-                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                [
+                    (header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+                    (header::CACHE_CONTROL, "no-cache, no-store, must-revalidate".to_string()),
+                ],
                 index.data.into_owned(),
             )
                 .into_response();
@@ -2860,6 +2993,12 @@ pub async fn run_lan_server(
 
     // Background built-in Windows Native Host worker (installed apps scan, live clipboard sync, live processes)
     if windows_host::is_supported_platform() {
+        // Re-enforce persisted Wi-Fi cut/throttle rules on PC app startup
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            let _ = windows_host::load_saved_network_controls();
+        });
+
         let st_apps = state.clone();
         std::thread::spawn(move || {
             let scanned = windows_host::scan_installed_apps();
