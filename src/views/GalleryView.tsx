@@ -184,12 +184,6 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
-    const next = mediaEntries[(lightboxIndex + delta + mediaEntries.length) % mediaEntries.length];
-    setLightboxEntry(next);
-    if (!fullCache[next.path]) {
-      requestRemoteFile(next, false, false);
-    }
-  };
 
   const breadcrumbs = useMemo(() => {
     if (!remoteDirPath) return [];
