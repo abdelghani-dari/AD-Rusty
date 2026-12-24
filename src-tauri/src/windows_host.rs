@@ -464,7 +464,7 @@ mod win {
                 }
                 _ => {
                     let mut buf = [0u16; 2];
-                    for &unit in ch.encode_utf16(&mut buf) {
+                    for unit in ch.encode_utf16(&mut buf).iter().copied() {
                         events.push(make_unicode_event(unit, false));
                         events.push(make_unicode_event(unit, true));
                     }
