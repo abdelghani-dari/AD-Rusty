@@ -59,6 +59,22 @@ if (!g.includes('androidx.biometric:biometric')) {
   );
 }
 fs.writeFileSync(gradlePath, g, 'utf8');
+
+const proguardPath = 'android/app/proguard-rules.pro';
+const keepRules = `
+# Keep AD Rusty WebView JavascriptInterface bridge & native classes intact under R8
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.adrusty.companion.** { *; }
+-keepclassmembers class com.adrusty.companion.** { *; }
+`;
+let existingProguard = fs.existsSync(proguardPath) ? fs.readFileSync(proguardPath, 'utf8') : '';
+if (!existingProguard.includes('com.adrusty.companion')) {
+  fs.writeFileSync(proguardPath, existingProguard + '\n' + keepRules, 'utf8');
+}
+
 console.log(
-  `Patched android/app/build.gradle with v${appVersion} (code ${appVersionCode}), BiometricPrompt, R8 release signing & shrinking`
+  \`Patched android/app/build.gradle with v\${appVersion} (code \${appVersionCode}), BiometricPrompt, R8 release signing & shrinking\`
 );

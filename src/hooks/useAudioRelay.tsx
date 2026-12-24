@@ -331,7 +331,11 @@ export const AudioRelayProvider: React.FC<{
           }
           setRelayStatus('Error');
           setRelayOn(false);
-          setRelayHint('Phone System Audio requires Android 10+ in the AD Rusty app');
+          setRelayHint(
+            bridge
+              ? 'Reinstall the latest AD Rusty APK so native System Audio capture is included'
+              : 'Phone System Audio requires the AD Rusty Android app (Android 10+)'
+          );
           return;
         }
 
