@@ -827,6 +827,23 @@ async function startServer() {
     res.json({ ok: true, controls });
   });
 
+  app.post('/api/network/install-engine', (_req, res) => {
+    res.json({
+      ok: false,
+      status: 'error',
+      npcapAvailable: false,
+      message: 'Run AD Rusty Windows desktop app on your PC to auto-install Npcap.',
+    });
+  });
+
+  app.get('/api/network/engine-status', (_req, res) => {
+    res.json({
+      status: 'idle',
+      message: 'Install Npcap on Windows PC for router-level Wi-Fi cutoff.',
+      npcapAvailable: false,
+    });
+  });
+
   app.get('/api/unlock/status', (_req, res) => {
     res.json({ supported: false, helperInstalled: false, passwordConfigured: false });
   });

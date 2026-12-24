@@ -446,12 +446,54 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
     return dev.ip;
   };
 
+  const openNpcapDownloadOnPc = useCallback(async () => {
+    const url = 'https://npcap.com/#download';
+    try {
+      const res = await fetch(`${apiBase}/api/handoff/open`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      if (res.ok) {
+        setEngineInstallState({
+          status: 'idle',
+          message: 'Opened npcap.com on PC — install Npcap, then tap Refresh.',
+        });
+        return;
+      }
+    } catch {
+      // Fallback to browser link below
+    }
+    window.location.href = url;
+  }, [apiBase]);
+
   const triggerEngineInstall = useCallback(async () => {
     if (engineInstallState.status === 'installing') return;
-    setEngineInstallState({ status: 'installing', message: 'Starting Wi-Fi Cut Engine setup...' });
+    setEngineInstallState({ status: 'installing', message: 'Starting Npcap installer on PC...' });
     try {
       const res = await fetch(`${apiBase}/api/network/install-engine`, { method: 'POST' });
-      if (!res.ok) throw new Error('Install endpoint unavailable');
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        status?: 'idle' | 'installing' | 'ready' | 'error';
+        message?: string;
+        npcapAvailable?: boolean;
+      };
+      if (data.npcapAvailable || data.status === 'ready') {
+        setEngineInstallState({ status: 'ready', message: 'Wi-Fi Cut Engine active' });
+        setScan((prev) => ({ ...prev, npcapAvailable: true }));
+        void runWifiScan();
+        return;
+      }
+      if (!res.ok || data.ok === false || data.status === 'error') {
+        setEngineInstallState({
+          status: 'error',
+          message:
+            data.message ||
+            'Update AD Rusty Desktop on PC or open npcap.com to install the driver.',
+        });
+        return;
+      }
+
       if (enginePollRef.current) window.clearInterval(enginePollRef.current);
       enginePollRef.current = window.setInterval(async () => {
         try {
@@ -484,7 +526,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
     } catch {
       setEngineInstallState({
         status: 'error',
-        message: 'Could not start automatic install. Install Npcap on PC.',
+        message: 'PC host unreachable — open npcap.com on PC to install Npcap.',
       });
     }
   }, [apiBase, engineInstallState.status, runWifiScan]);
@@ -870,28 +912,35 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         )}
 
         {needsNpcapHint && (
-          <div className="rounded-xl bg-[#EA580C]/12 px-3.5 py-2.5 flex items-center justify-between gap-3 text-[11.5px]">
-            <div className="min-w-0">
-              <p className="font-medium text-[var(--text-primary)]">
-                {engineInstallState.status === 'installing'
-                  ? engineInstallState.message
-                  : engineInstallState.status === 'error'
-                    ? engineInstallState.message
-                    : 'Wi-Fi Cut Engine needs Npcap driver on PC'}
+          <div className="rounded-xl bg-[#EA580C]/12 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[11.5px]">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium text-[var(--text-primary)] leading-snug">
+                {engineInstallState.message || 'Wi-Fi Cut Engine needs Npcap driver on PC'}
               </p>
-              <p className="text-[10.5px] text-[var(--text-muted)]">
+              <p className="text-[10.5px] text-[var(--text-muted)] mt-0.5">
                 One-click install enables real NetCut-level phone &amp; Wi-Fi cutoff
               </p>
             </div>
-            <button
-              type="button"
-              disabled={engineInstallState.status === 'installing'}
-              onClick={() => void triggerEngineInstall()}
-              className="shrink-0 h-8 px-3 rounded-lg bg-[#EA580C] hover:bg-[#FF7A33] text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-70"
-            >
-              {engineInstallState.status === 'installing' && <ArcSpinner size={12} />}
-              <span>{engineInstallState.status === 'installing' ? 'Installing...' : 'Enable Now'}</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {engineInstallState.status === 'error' && (
+                <button
+                  type="button"
+                  onClick={() => void openNpcapDownloadOnPc()}
+                  className="h-8 px-2.5 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-primary)] text-[11px] font-medium transition-colors"
+                >
+                  Open npcap.com
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={engineInstallState.status === 'installing'}
+                onClick={() => void triggerEngineInstall()}
+                className="shrink-0 h-8 px-3 rounded-lg bg-[#EA580C] hover:bg-[#FF7A33] text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-70"
+              >
+                {engineInstallState.status === 'installing' && <ArcSpinner size={12} />}
+                <span>{engineInstallState.status === 'installing' ? 'Installing...' : 'Enable Now'}</span>
+              </button>
+            </div>
           </div>
         )}
 

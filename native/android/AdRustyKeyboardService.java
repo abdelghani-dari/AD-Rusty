@@ -115,6 +115,13 @@ public class AdRustyKeyboardService extends InputMethodService {
         if (svc == null) {
             return false;
         }
+        try {
+            if (svc.getCurrentInputConnection() == null) {
+                return false;
+            }
+        } catch (Exception e) {
+            return false;
+        }
         MAIN_HANDLER.post(() -> svc.applyInput(action, text, keyName, deleteCount));
         return true;
     }

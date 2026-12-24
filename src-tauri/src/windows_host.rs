@@ -219,6 +219,20 @@ mod win {
         fn InternetCloseHandle(h_internet: *mut c_void) -> i32;
     }
 
+    const SW_SHOWNORMAL: i32 = 1;
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
     #[link(name = "kernel32")]
     extern "system" {
         fn CreateMutexW(
@@ -400,50 +414,55 @@ mod win {
     }
 
     fn make_vk_event(vk: u16, flags: u32) -> InputEvent {
-        InputEvent {
-            r#type: INPUT_KEYBOARD,
-            u: InputUnion {
-                ki: KeybdInput {
-                    w_vk: vk,
-                    w_scan: 0,
-                    dw_flags: flags,
-                    time: 0,
-                    dw_extra_info: 0,
-                },
+        let mut ev: InputEvent = unsafe { std::mem::zeroed() };
+        ev.r#type = INPUT_KEYBOARD;
+        ev.u = InputUnion {
+            ki: KeybdInput {
+                w_vk: vk,
+                w_scan: 0,
+                dw_flags: flags,
+                time: 0,
+                dw_extra_info: 0,
             },
-        }
+        };
+        ev
     }
 
     fn make_unicode_event(code_unit: u16, up: bool) -> InputEvent {
-        InputEvent {
-            r#type: INPUT_KEYBOARD,
-            u: InputUnion {
-                ki: KeybdInput {
-                    w_vk: 0,
-                    w_scan: code_unit,
-                    dw_flags: if up {
-                        KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
-                    } else {
-                        KEYEVENTF_UNICODE
-                    },
-                    time: 0,
-                    dw_extra_info: 0,
+        let mut ev: InputEvent = unsafe { std::mem::zeroed() };
+        ev.r#type = INPUT_KEYBOARD;
+        ev.u = InputUnion {
+            ki: KeybdInput {
+                w_vk: 0,
+                w_scan: code_unit,
+                dw_flags: if up {
+                    KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+                } else {
+                    KEYEVENTF_UNICODE
                 },
+                time: 0,
+                dw_extra_info: 0,
             },
-        }
+        };
+        ev
     }
 
-    fn dispatch_inputs(events: &[InputEvent]) {
+    fn dispatch_inputs(events: &[InputEvent]) -> u32 {
         if events.is_empty() {
-            return;
+            return 0;
         }
-        unsafe {
-            SendInput(
-                events.len() as u32,
-                events.as_ptr(),
-                std::mem::size_of::<InputEvent>() as i32,
-            );
+        let mut sent_total: u32 = 0;
+        for chunk in events.chunks(64) {
+            let sent = unsafe {
+                SendInput(
+                    chunk.len() as u32,
+                    chunk.as_ptr(),
+                    std::mem::size_of::<InputEvent>() as i32,
+                )
+            };
+            sent_total = sent_total.saturating_add(sent);
         }
+        sent_total
     }
 
     pub fn send_unicode_text(text: &str) {
@@ -471,7 +490,7 @@ mod win {
                 }
             }
         }
-        dispatch_inputs(&events);
+        let _ = dispatch_inputs(&events);
     }
 
     pub fn send_keyboard_key(
@@ -532,7 +551,21 @@ mod win {
         for &m in mods.iter().rev() {
             events.push(make_vk_event(m, KEYEVENTF_KEYUP));
         }
-        dispatch_inputs(&events);
+        let sent = dispatch_inputs(&events);
+        if sent == 0 {
+            unsafe {
+                for &m in &mods {
+                    keybd_event(m as u8, 0, 0, 0);
+                }
+                for _ in 0..count {
+                    keybd_event(vk as u8, 0, ext_flag, 0);
+                    keybd_event(vk as u8, 0, ext_flag | KEYEVENTF_KEYUP, 0);
+                }
+                for &m in mods.iter().rev() {
+                    keybd_event(m as u8, 0, KEYEVENTF_KEYUP, 0);
+                }
+            }
+        }
     }
 
     fn dpapi_protect_machine(plain: &[u8]) -> Option<Vec<u8>> {
@@ -2127,6 +2160,51 @@ public class AdRustyAudio {
         load_npcap_fns().is_some()
     }
 
+    fn is_valid_windows_exe(path: &std::path::Path) -> bool {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return false;
+        };
+        if meta.len() < 150_000 {
+            return false;
+        }
+        let Ok(mut f) = std::fs::File::open(path) else {
+            return false;
+        };
+        let mut magic = [0u8; 2];
+        use std::io::Read;
+        f.read_exact(&mut magic).is_ok() && magic == *b"MZ"
+    }
+
+    fn shell_execute_elevated(path: &std::path::Path) -> bool {
+        let verb_runas = to_wide_null("runas");
+        let verb_open = to_wide_null("open");
+        let file_w = to_wide_null(&path.to_string_lossy());
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb_runas.as_ptr(),
+                file_w.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if rc > 32 {
+            return true;
+        }
+        let rc_open = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb_open.as_ptr(),
+                file_w.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        rc_open > 32
+    }
+
     pub fn install_npcap_engine(status_arc: Arc<RwLock<EngineInstallStatus>>) {
         let set_st = |st: &str, msg: &str, ok: bool| {
             if let Ok(mut g) = status_arc.write() {
@@ -2142,73 +2220,126 @@ public class AdRustyAudio {
             return;
         }
 
-        set_st("installing", "Installing Npcap packet engine...", false);
+        set_st("installing", "Finding latest official Npcap installer...", false);
 
-        // 1. Try Windows built-in winget first (fast, official Insecure.Npcap package)
-        let _ = Command::new("winget")
-            .args([
-                "install",
-                "--id",
-                "Insecure.Npcap",
-                "-e",
-                "--accept-package-agreements",
-                "--accept-source-agreements",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
-
-        if load_npcap_fns().is_some() {
-            let _ = scan_wifi_network();
-            ensure_arp_worker_running();
-            set_st("ready", "Wi-Fi Cut Engine installed & active", true);
-            return;
-        }
-
-        // 2. Fallback: fetch official Npcap installer directly from npcap.com & run elevated
-        set_st("installing", "Downloading official Npcap setup...", false);
-        let mut dl_url = "https://npcap.com/dist/npcap-1.80.exe".to_string();
+        // Build candidate URLs (latest scraped from npcap.com first, then known releases)
+        let mut candidates: Vec<String> = Vec::new();
         if let Ok(html) = https_get_string("https://npcap.com/#download") {
-            if let Some(pos) = html.find("dist/npcap-") {
-                let tail = &html[pos..];
+            let mut search_from = 0usize;
+            while let Some(rel) = html[search_from..].find("dist/npcap-") {
+                let start = search_from + rel;
+                let tail = &html[start..];
                 if let Some(end) = tail.find(".exe") {
                     let candidate = &tail[..end + 4];
-                    if candidate.len() < 48 && candidate.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '.' | '_')) {
-                        dl_url = format!("https://npcap.com/{}", candidate);
+                    if candidate.len() < 48
+                        && candidate
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '.' | '_'))
+                    {
+                        let url = format!("https://npcap.com/{}", candidate);
+                        if !candidates.contains(&url) {
+                            candidates.push(url);
+                        }
                     }
+                    search_from = start + end + 4;
+                } else {
+                    break;
                 }
+            }
+        }
+        for fallback in [
+            "https://npcap.com/dist/npcap-1.81.exe",
+            "https://npcap.com/dist/npcap-1.80.exe",
+            "https://npcap.com/dist/npcap-1.79.exe",
+        ] {
+            let u = fallback.to_string();
+            if !candidates.contains(&u) {
+                candidates.push(u);
             }
         }
 
         let setup_path = std::env::temp_dir().join("ad-rusty-npcap-setup.exe");
+        let _ = std::fs::remove_file(&setup_path);
         let dummy_status = Arc::new(RwLock::new(UpdateInstallStatus::default()));
-        if download_file_with_progress(
-            &dl_url,
-            &setup_path,
-            100_000,
-            "Downloading Npcap...",
-            &dummy_status,
-        )
-        .is_err()
-        {
+        let mut downloaded = false;
+
+        set_st("installing", "Downloading official Npcap setup...", false);
+        for url in &candidates {
+            let _ = std::fs::remove_file(&setup_path);
+            let wininet_ok = download_file_with_progress(
+                url,
+                &setup_path,
+                150_000,
+                "Downloading Npcap...",
+                &dummy_status,
+            )
+            .is_ok();
+            if wininet_ok && is_valid_windows_exe(&setup_path) {
+                downloaded = true;
+                break;
+            }
+            // Fallback to built-in Windows curl.exe (modern Schannel TLS 1.3 + redirect handling)
+            let _ = std::fs::remove_file(&setup_path);
+            let curl_ok = Command::new("curl.exe")
+                .args([
+                    "-fsSL",
+                    "--max-time",
+                    "45",
+                    "-o",
+                    &setup_path.to_string_lossy(),
+                    url,
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if curl_ok && is_valid_windows_exe(&setup_path) {
+                downloaded = true;
+                break;
+            }
+        }
+
+        if !downloaded {
+            let _ = std::fs::remove_file(&setup_path);
+            let _ = open_external_url("https://npcap.com/#download");
             set_st(
                 "error",
-                "Could not download Npcap. Please install from npcap.com",
+                "Opened npcap.com on PC — install Npcap, then tap Refresh.",
                 false,
             );
             return;
         }
 
-        set_st("installing", "Approve Npcap setup prompt on PC...", false);
-        let setup_esc = setup_path.to_string_lossy().replace('\'', "''");
-        let run_script = format!(
-            "$ErrorActionPreference='SilentlyContinue'; \
-             $p = Start-Process -FilePath '{path}' -Verb RunAs -PassThru -Wait; \
-             if ($p) {{ Write-Output 'DONE' }}",
-            path = setup_esc
+        set_st(
+            "installing",
+            "Approve & complete the Npcap setup window on your PC...",
+            false,
         );
-        let _ = run_powershell_silent(&run_script);
-        let _ = std::fs::remove_file(&setup_path);
 
+        let launched = shell_execute_elevated(&setup_path);
+        if !launched {
+            let _ = open_external_url("https://npcap.com/#download");
+            set_st(
+                "error",
+                "Could not launch Npcap setup. Opened npcap.com on PC.",
+                false,
+            );
+            return;
+        }
+
+        // Wait up to 120 seconds for the user to finish clicking Next/Install in the Npcap wizard
+        for _ in 0..120 {
+            if load_npcap_fns().is_some() {
+                let _ = scan_wifi_network();
+                ensure_arp_worker_running();
+                let _ = std::fs::remove_file(&setup_path);
+                set_st("ready", "Wi-Fi Cut Engine installed & active", true);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+
+        let _ = std::fs::remove_file(&setup_path);
         if load_npcap_fns().is_some() {
             let _ = scan_wifi_network();
             ensure_arp_worker_running();
@@ -2216,7 +2347,7 @@ public class AdRustyAudio {
         } else {
             set_st(
                 "error",
-                "Npcap setup did not complete. Please finish install and tap Refresh.",
+                "Finish the Npcap setup window on PC, then tap Refresh.",
                 false,
             );
         }

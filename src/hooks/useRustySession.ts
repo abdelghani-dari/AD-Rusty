@@ -58,6 +58,238 @@ const SESSION_STORAGE_KEY = 'ad_rusty_host_room_v2';
 const PIN_GRANT_STORAGE_PREFIX = 'ad_rusty_pin_grant_v2_';
 const CHUNK_SIZE_CHARS = 48 * 1024;
 
+function isNativeTauriRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as Record<string, unknown>;
+  return Boolean(w.__TAURI_INTERNALS__ || w.__TAURI__);
+}
+
+function setNativeInputValue(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  nextValue: string
+): void {
+  const proto =
+    el instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  if (setter) {
+    setter.call(el, nextValue);
+  } else {
+    el.value = nextValue;
+  }
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function applyKeyboardEventToFocusedElement(payload: KeyboardEventPayload): boolean {
+  if (typeof document === 'undefined') return false;
+  const active = document.activeElement as HTMLElement | null;
+  if (!active || active === document.body || active === document.documentElement) {
+    return false;
+  }
+  // Skip the KeyboardView receiver mirror textarea since subscribeKeyboard updates it directly
+  if (active.dataset?.remoteKeyboardPad === 'true') {
+    return false;
+  }
+
+  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+    if (active.disabled || active.readOnly) return false;
+    const unsupportedTypes = new Set([
+      'button',
+      'checkbox',
+      'color',
+      'file',
+      'hidden',
+      'image',
+      'radio',
+      'range',
+      'reset',
+      'submit',
+    ]);
+    if (active instanceof HTMLInputElement && unsupportedTypes.has(active.type)) {
+      return false;
+    }
+
+    const val = active.value;
+    const start = active.selectionStart ?? val.length;
+    const end = active.selectionEnd ?? val.length;
+
+    const replaceRange = (from: number, to: number, insert: string) => {
+      const safeFrom = Math.max(0, Math.min(val.length, from));
+      const safeTo = Math.max(safeFrom, Math.min(val.length, to));
+      const next = val.slice(0, safeFrom) + insert + val.slice(safeTo);
+      setNativeInputValue(active, next);
+      const caret = safeFrom + insert.length;
+      try {
+        active.setSelectionRange(caret, caret);
+      } catch {
+        // Some input types (e.g. number/email) disallow setSelectionRange
+      }
+    };
+
+    if (payload.action === 'backspace') {
+      const count = Math.max(1, Math.min(64, payload.deleteCount ?? 1));
+      if (end > start) {
+        replaceRange(start, end, '');
+      } else {
+        replaceRange(Math.max(0, start - count), start, '');
+      }
+      return true;
+    }
+
+    if (payload.action === 'text') {
+      const del = Math.max(0, Math.min(64, payload.deleteCount ?? 0));
+      const from = end > start ? start : Math.max(0, start - del);
+      replaceRange(from, end, payload.text || '');
+      return true;
+    }
+
+    if (payload.action === 'combo') {
+      const key = (payload.key || '').toLowerCase();
+      if (key === 'select_all') {
+        active.select();
+        return true;
+      }
+      if (key === 'copy') {
+        const selected = val.slice(start, end);
+        if (selected) void navigator.clipboard?.writeText(selected).catch(() => {});
+        return true;
+      }
+      if (key === 'cut') {
+        const selected = val.slice(start, end);
+        if (selected) {
+          void navigator.clipboard?.writeText(selected).catch(() => {});
+          replaceRange(start, end, '');
+        }
+        return true;
+      }
+      if (key === 'paste') {
+        void navigator.clipboard
+          ?.readText()
+          .then((clip) => {
+            if (clip) replaceRange(start, end, clip);
+          })
+          .catch(() => {});
+        return true;
+      }
+      if (key === 'undo') {
+        try {
+          document.execCommand('undo');
+        } catch {
+          // Ignore
+        }
+        return true;
+      }
+      return false;
+    }
+
+    if (payload.action === 'key') {
+      const k = payload.key || '';
+      if (k === 'Backspace') {
+        if (end > start) replaceRange(start, end, '');
+        else replaceRange(Math.max(0, start - 1), start, '');
+        return true;
+      }
+      if (k === 'Delete') {
+        if (end > start) replaceRange(start, end, '');
+        else replaceRange(start, Math.min(val.length, start + 1), '');
+        return true;
+      }
+      if (k === 'Enter') {
+        if (active instanceof HTMLTextAreaElement) {
+          replaceRange(start, end, '\n');
+        } else {
+          active.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true })
+          );
+          active.dispatchEvent(
+            new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true })
+          );
+          active.form?.requestSubmit?.();
+        }
+        return true;
+      }
+      if (k === 'ArrowLeft') {
+        try {
+          const nextPos = Math.max(0, start - 1);
+          active.setSelectionRange(nextPos, nextPos);
+        } catch {
+          // Ignore
+        }
+        return true;
+      }
+      if (k === 'ArrowRight') {
+        try {
+          const nextPos = Math.min(val.length, end + 1);
+          active.setSelectionRange(nextPos, nextPos);
+        } catch {
+          // Ignore
+        }
+        return true;
+      }
+      if (k === 'Home') {
+        try {
+          active.setSelectionRange(0, 0);
+        } catch {
+          // Ignore
+        }
+        return true;
+      }
+      if (k === 'End') {
+        try {
+          active.setSelectionRange(val.length, val.length);
+        } catch {
+          // Ignore
+        }
+        return true;
+      }
+      if (k === 'Escape') {
+        active.blur();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (active.isContentEditable) {
+    try {
+      if (payload.action === 'backspace') {
+        const count = Math.max(1, Math.min(64, payload.deleteCount ?? 1));
+        for (let i = 0; i < count; i += 1) {
+          document.execCommand('delete');
+        }
+        return true;
+      }
+      if (payload.action === 'text') {
+        const del = Math.max(0, Math.min(64, payload.deleteCount ?? 0));
+        for (let i = 0; i < del; i += 1) {
+          document.execCommand('delete');
+        }
+        if (payload.text) {
+          document.execCommand('insertText', false, payload.text);
+        }
+        return true;
+      }
+      if (payload.action === 'key' && payload.key === 'Enter') {
+        document.execCommand('insertLineBreak');
+        return true;
+      }
+      if (payload.action === 'combo') {
+        const key = (payload.key || '').toLowerCase();
+        if (key === 'select_all') document.execCommand('selectAll');
+        else if (key === 'undo') document.execCommand('undo');
+        else if (key === 'copy') document.execCommand('copy');
+        else if (key === 'cut') document.execCommand('cut');
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
 function readSavedHostRoom(): StoredRoomCreds | null {
   try {
     const raw = localStorage.getItem(SESSION_STORAGE_KEY) || sessionStorage.getItem(SESSION_STORAGE_KEY);
@@ -1280,7 +1512,16 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 const payload = msg.payload as KeyboardEventPayload;
                 if (payload) {
                   if (role === 'mobile' && payload.direction === 'to-phone') {
-                    commitRemoteKeyboardToAndroid(payload);
+                    const handledByIme = commitRemoteKeyboardToAndroid(payload);
+                    if (!handledByIme) {
+                      applyKeyboardEventToFocusedElement(payload);
+                    }
+                  } else if (
+                    role === 'pc' &&
+                    payload.direction === 'to-pc' &&
+                    !isNativeTauriRuntime()
+                  ) {
+                    applyKeyboardEventToFocusedElement(payload);
                   }
                   keyboardListenersRef.current.forEach((fn) => fn(payload));
                 }
