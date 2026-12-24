@@ -2783,6 +2783,13 @@ async fn api_clipboard_write(Json(body): Json<Value>) -> Response {
     Json(json!({ "ok": ok })).into_response()
 }
 
+async fn api_system_metrics() -> Response {
+    let result = tokio::task::spawn_blocking(windows_host::get_system_metrics)
+        .await
+        .unwrap_or_else(|_| json!({ "cpuPercent": 0, "gpuPercent": 0, "ramPercent": 0, "netKbps": 0, "sshConnections": 0 }));
+    Json(result).into_response()
+}
+
 async fn api_network_scan(ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
     let mut result = tokio::task::spawn_blocking(windows_host::scan_wifi_network)
         .await
@@ -2833,6 +2840,7 @@ async fn api_window_action(
         .route("/api/window/:action", post(api_window_action))
         .route("/api/clipboard/write", post(api_clipboard_write))
         .route("/api/network/scan", get(api_network_scan))
+        .route("/api/system/metrics", get(api_system_metrics))
         .route("/api/network/speedtest/download", get(api_network_speedtest_download))
         .route("/api/network/speedtest/upload", post(api_network_speedtest_upload))
         .route("/api/rooms", post(api_create_room))

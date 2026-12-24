@@ -245,7 +245,7 @@ export interface ActivityToast {
   tone: 'accent' | 'neutral' | 'warning';
 }
 
-export type WebRtcChannel = 'pip' | 'mirror';
+export type WebRtcChannel = 'pip' | 'mirror' | 'audio_relay';
 
 export interface WebRtcSignalPayload {
   channel: WebRtcChannel;

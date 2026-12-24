@@ -259,6 +259,7 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     >
       <div
         ref={sheetRef}
+        data-snow-modal="sheet"
         onClick={(e) => e.stopPropagation()}
         onClickCapture={(e) => {
           if (didDragRef.current) {

@@ -20,6 +20,8 @@ type CornerRadii = [number, number, number, number]; // TL, TR, BR, BL
 
 interface SurfaceTracker {
   key: string;
+  el: HTMLElement;
+  visualEl: HTMLElement;
   seed: number;
   left: number;
   top: number;
@@ -34,6 +36,7 @@ interface SurfaceTracker {
   isOrangeBtn: boolean;
   isHeader: boolean;
   isSwitch: boolean;
+  isModal: boolean;
   rowRank: number;
   locked: boolean;
   opacity: number;
@@ -177,11 +180,12 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     const syncSurfaces = () => {
       const els = document.querySelectorAll<HTMLElement>(
-        '[data-tool-tile], [data-snow-surface], .surface-card, .app-header, .btn-primary-rust, .btn-specular, [data-snow-frost], [role="switch"]'
+        '[data-tool-tile], [data-snow-surface], [data-snow-modal], .surface-card, .app-header, .btn-primary-rust, .btn-specular, [data-snow-frost], [role="switch"]'
       );
       const activeKeys = new Set<string>();
       const collected: Array<{
         el: HTMLElement;
+        visualEl: HTMLElement;
         rect: DOMRect;
         key: string;
         radii: CornerRadii;
@@ -192,11 +196,13 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         isOrangeBtn: boolean;
         isHeader: boolean;
         isSwitch: boolean;
+        isModal: boolean;
       }> = [];
 
       circleExcludeSpan = null;
       contentTop = 0;
       contentBottom = height;
+      let anyModalOpen = false;
 
       els.forEach((el, idx) => {
         // For [data-tool-tile] wrappers, measure the inner GlassToolCard if present so rounded corners & bounds match 1:1
@@ -210,6 +216,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         }
         const isCircle = el.dataset.snowSurface === 'circle';
         const isBar = el.dataset.snowSurface === 'bar';
+        const isModal = Boolean(el.dataset.snowModal);
         const isHomeTile = Boolean(el.dataset.toolTile);
         const isHeader = el.classList.contains('app-header') && !isBar;
         const isSwitch = el.getAttribute('role') === 'switch';
@@ -220,6 +227,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           el.dataset.snowFrost === 'btn' ||
           el.dataset.snowFrost === 'tab';
 
+        if (isModal) anyModalOpen = true;
         if (isHeader && rect.bottom > contentTop && rect.top < height * 0.3) {
           contentTop = rect.bottom;
         }
@@ -233,6 +241,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         const key = getSurfaceKey(el, idx, rect, isButton, isHeader, isSwitch);
         collected.push({
           el,
+          visualEl,
           rect,
           key,
           radii: getRadii(visualEl),
@@ -243,8 +252,14 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           isOrangeBtn,
           isHeader,
           isSwitch,
+          isModal,
         });
       });
+
+      const targetZ = anyModalOpen ? '55' : snow3dDepthEnabled ? '35' : '5';
+      if (canvas.style.zIndex !== targetZ) {
+        canvas.style.zIndex = targetZ;
+      }
 
       const cardTops = collected
         .filter((c) => !c.isCircle && !c.isBar && !c.isButton && !c.isHeader && !c.isSwitch)
@@ -261,6 +276,8 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
       for (const item of collected) {
         const {
+          el,
+          visualEl,
           rect,
           key,
           radii,
@@ -271,12 +288,13 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           isOrangeBtn,
           isHeader,
           isSwitch,
+          isModal,
         } = item;
         const radius = Math.max(radii[0], radii[1], radii[2], radii[3]);
         activeKeys.add(key);
 
         let rowRank = 0;
-        if (!isCircle && !isBar && !isButton && !isHeader && !isSwitch) {
+        if (!isCircle && !isBar && !isButton && !isHeader && !isSwitch && !isModal) {
           rowRank = rowAnchors.findIndex((anchor) => Math.abs(rect.top - anchor) <= 38);
           if (rowRank < 0) rowRank = 0;
         }
@@ -292,10 +310,9 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           const displayBins = validSaved ? saved.displayBins : new Float32Array(binCount);
           const locked = validSaved ? saved.locked : false;
           const opacity = validSaved ? saved.opacity : 1;
-          // Default resting frost level immediately on secondary pages, headers & home cards
           const initialFrost = isHomeTile
             ? 0.82
-            : isHeader
+            : isHeader || isModal
               ? 0.78
               : isButton
                 ? 0.82
@@ -313,6 +330,8 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           });
           surfaceMap.set(key, {
             key,
+            el,
+            visualEl,
             seed: hashKey(key),
             left: rect.left,
             top: rect.top,
@@ -327,6 +346,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
             isOrangeBtn,
             isHeader,
             isSwitch,
+            isModal,
             rowRank,
             locked,
             opacity,
@@ -348,6 +368,8 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
             bins: fresh,
             displayBins: freshDisplay,
           });
+          existing.el = el;
+          existing.visualEl = visualEl;
           existing.left = rect.left;
           existing.top = rect.top;
           existing.width = rect.width;
@@ -357,12 +379,15 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           existing.isHeader = isHeader;
           existing.isOrangeBtn = isOrangeBtn;
           existing.isSwitch = isSwitch;
+          existing.isModal = isModal;
           existing.rowRank = rowRank;
           existing.locked = false;
           existing.opacity = 1;
           existing.bins = fresh;
           existing.displayBins = freshDisplay;
         } else {
+          existing.el = el;
+          existing.visualEl = visualEl;
           existing.left = rect.left;
           existing.top = rect.top;
           existing.height = rect.height;
@@ -371,6 +396,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           existing.isHeader = isHeader;
           existing.isOrangeBtn = isOrangeBtn;
           existing.isSwitch = isSwitch;
+          existing.isModal = isModal;
           existing.rowRank = rowRank;
         }
       }
@@ -563,7 +589,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       if (!octx) return null;
       octx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const iceRgb = isLight ? '106, 146, 198' : '225, 240, 255';
+      const iceRgb = isLight ? '86, 130, 188' : '225, 240, 255';
       const rand = seededRand(s.seed);
 
       octx.beginPath();
@@ -639,23 +665,25 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     const drawOrganicFrost = (s: SurfaceTracker, isLight: boolean) => {
       if (!snowFrostEnabled || s.isCircle) return;
 
-      const lightBoost = isLight ? 1.32 : 1.0;
+      const lightBoost = isLight ? 1.62 : 1.0;
       let masterAlpha: number;
       if (s.isHomeTile) {
         const rowFactor = maxRowRank > 0 ? Math.max(0.52, 1 - (s.rowRank / maxRowRank) * 0.48) : 1;
-        masterAlpha = Math.min(0.76, 0.58 * rowFactor * s.frostLevel * lightBoost);
+        masterAlpha = Math.min(isLight ? 0.88 : 0.76, 0.58 * rowFactor * s.frostLevel * lightBoost);
+      } else if (s.isModal) {
+        masterAlpha = Math.min(isLight ? 0.58 : 0.44, 0.34 * s.frostLevel * lightBoost);
       } else if (s.isBar) {
-        masterAlpha = Math.min(0.46, 0.34 * s.frostLevel * lightBoost);
+        masterAlpha = Math.min(isLight ? 0.58 : 0.46, 0.34 * s.frostLevel * lightBoost);
       } else if (s.isHeader) {
-        masterAlpha = Math.min(0.36, 0.26 * s.frostLevel * lightBoost);
+        masterAlpha = Math.min(isLight ? 0.48 : 0.36, 0.26 * s.frostLevel * lightBoost);
       } else if (s.isOrangeBtn) {
-        masterAlpha = Math.min(0.64, 0.5 * s.frostLevel * lightBoost);
+        masterAlpha = Math.min(isLight ? 0.72 : 0.64, 0.5 * s.frostLevel * lightBoost);
       } else if (s.isSwitch) {
-        masterAlpha = Math.min(0.3, 0.22 * s.frostLevel * lightBoost);
+        masterAlpha = Math.min(isLight ? 0.4 : 0.3, 0.22 * s.frostLevel * lightBoost);
       } else if (s.isButton) {
-        masterAlpha = Math.min(0.42, 0.32 * s.frostLevel * lightBoost);
+        masterAlpha = Math.min(isLight ? 0.52 : 0.42, 0.32 * s.frostLevel * lightBoost);
       } else {
-        masterAlpha = Math.min(0.56, 0.42 * s.frostLevel * lightBoost);
+        masterAlpha = Math.min(isLight ? 0.72 : 0.56, 0.42 * s.frostLevel * lightBoost);
       }
       if (masterAlpha <= 0.015) return;
 
@@ -684,6 +712,18 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       const flakeRgb = isLight ? '116, 152, 198' : '255, 255, 255';
 
       const surfaces = Array.from(surfaceMap.values()).sort((a, b) => a.top - b.top);
+      // Sync live rect.top/left every frame for already-tracked elements -> 0ms scroll decalage!
+      let modalActive = false;
+      for (const s of surfaces) {
+        if (s.visualEl.isConnected) {
+          const r = s.visualEl.getBoundingClientRect();
+          s.left = r.left;
+          s.top = r.top;
+          if (s.isModal && r.height > 10 && r.top < height) {
+            modalActive = true;
+          }
+        }
+      }
       const binSmoothRate = 1 - Math.exp(-3.4 * dt);
       const frostSmoothRate = 1 - Math.exp(-2.2 * dt);
 
@@ -835,12 +875,18 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         }
       };
 
-      // Draw scrollable content first (clipped to [contentTop, contentBottom]), then header & bottom nav above
-      for (const s of surfaces) {
-        if (!s.isHeader && !s.isBar) drawSurface(s);
-      }
-      for (const s of surfaces) {
-        if (s.isHeader || s.isBar) drawSurface(s);
+      // Draw scrollable content first (clipped to [contentTop, contentBottom]), then header & bottom nav, or ONLY modal frost when modal is open
+      if (modalActive) {
+        for (const s of surfaces) {
+          if (s.isModal) drawSurface(s);
+        }
+      } else {
+        for (const s of surfaces) {
+          if (!s.isHeader && !s.isBar && !s.isModal) drawSurface(s);
+        }
+        for (const s of surfaces) {
+          if (s.isHeader || s.isBar) drawSurface(s);
+        }
       }
 
       // Shake-scattered particles

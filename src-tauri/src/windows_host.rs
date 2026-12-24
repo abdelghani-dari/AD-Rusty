@@ -478,6 +478,55 @@ $procs | ConvertTo-Json -Compress
         }
     }
 
+    pub fn get_system_metrics() -> Value {
+        let script = r#"
+$ErrorActionPreference='SilentlyContinue'
+$cpu = 0
+try {
+  $c = (Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 1 -MaxSamples 1).CounterSamples[0].CookedValue
+  $cpu = [Math]::Min(100, [Math]::Max(0, [Math]::Round($c, 1)))
+} catch {
+  $w = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
+  if ($null -ne $w) { $cpu = [Math]::Round($w, 1) }
+}
+$gpu = 0
+try {
+  $g = ((Get-Counter '\GPU Engine(*engtype_3D)\Utilization Percentage').CounterSamples | Measure-Object -Property CookedValue -Sum).Sum
+  if ($null -ne $g) { $gpu = [Math]::Min(100, [Math]::Max(0, [Math]::Round($g, 1))) }
+} catch {}
+$ram = 0
+try {
+  $os = Get-CimInstance Win32_OperatingSystem
+  if ($os -and $os.TotalVisibleMemorySize -gt 0) {
+    $used = $os.TotalVisibleMemorySize - $os.FreePhysicalMemory
+    $ram = [Math]::Min(100, [Math]::Max(0, [Math]::Round(($used / $os.TotalVisibleMemorySize) * 100, 1)))
+  }
+} catch {}
+$netKbps = 0
+try {
+  $n = ((Get-Counter '\Network Interface(*)\Bytes Total/sec').CounterSamples | Measure-Object -Property CookedValue -Sum).Sum
+  if ($null -ne $n) { $netKbps = [Math]::Round($n / 1024, 1) }
+} catch {}
+$ssh = 0
+try {
+  $ssh = @(Get-NetTCPConnection -State Established | Where-Object { $_.RemotePort -eq 22 -or $_.LocalPort -eq 22 }).Count
+} catch {}
+[PSCustomObject]@{
+  cpuPercent = $cpu
+  gpuPercent = $gpu
+  ramPercent = $ram
+  netKbps = $netKbps
+  sshConnections = $ssh
+} | ConvertTo-Json -Compress
+"#;
+        let Some(raw) = run_powershell_silent(script) else {
+            return json!({ "cpuPercent": 0, "gpuPercent": 0, "ramPercent": 0, "netKbps": 0, "sshConnections": 0 });
+        };
+        serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| {
+            json!({ "cpuPercent": 0, "gpuPercent": 0, "ramPercent": 0, "netKbps": 0, "sshConnections": 0 })
+        })
+    }
+
     pub fn kill_process(pid: u64) {
         if pid <= 4 {
             return;
@@ -1304,6 +1353,9 @@ mod win {
     pub fn list_running_processes() -> Vec<Value> {
         Vec::new()
     }
+    pub fn get_system_metrics() -> Value {
+        json!({ "cpuPercent": 0, "gpuPercent": 0, "ramPercent": 0, "netKbps": 0, "sshConnections": 0 })
+    }
     pub fn kill_process(_pid: u64) {}
     pub fn launch_scrcpy() -> bool {
         false
@@ -1339,7 +1391,8 @@ mod win {
 
 pub use win::{
     download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
-    https_get_string, kill_process, launch_app, launch_scrcpy, list_running_processes,
+    get_system_metrics, https_get_string, kill_process, launch_app, launch_scrcpy,
+    list_running_processes,
     lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
     read_clipboard_text, scan_installed_apps, scan_wifi_network, send_hotkey, send_media_key,
     set_app_channel_volume, set_brightness, set_default_audio_device, set_master_volume,
