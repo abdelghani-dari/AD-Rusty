@@ -76,5 +76,5 @@ if (!existingProguard.includes('com.adrusty.companion')) {
 }
 
 console.log(
-  \`Patched android/app/build.gradle with v\${appVersion} (code \${appVersionCode}), BiometricPrompt, R8 release signing & shrinking\`
+  `Patched android/app/build.gradle with v${appVersion} (code ${appVersionCode}), BiometricPrompt, R8 release signing & shrinking`
 );
