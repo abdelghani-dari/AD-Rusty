@@ -10,8 +10,8 @@ import {
   PictureInPicture2,
   QrCode,
   Settings,
-  SlidersHorizontal,
   Smartphone,
+  Volume2,
   Wifi,
   Zap,
 } from 'lucide-react';
@@ -35,7 +35,7 @@ export const WORKSPACE_TABS: NavTabDefinition[] = [
   { id: 'handoff', label: 'Handoff', icon: Zap },
   { id: 'otp', label: 'OTP & 2FA', icon: KeyRound },
   { id: 'keyboard', label: 'Keyboard', icon: Keyboard },
-  { id: 'audio', label: 'Audio', icon: SlidersHorizontal },
+  { id: 'audio', label: 'Audio', icon: Volume2 },
   { id: 'apps', label: 'Apps', icon: LayoutGrid },
   { id: 'pip', label: 'Video PiP', icon: PictureInPicture2 },
   { id: 'mirror', label: 'Mirror', icon: Smartphone },

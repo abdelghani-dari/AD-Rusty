@@ -10,8 +10,8 @@ import {
   PictureInPicture2,
   Pointer,
   Settings,
-  SlidersHorizontal,
   Smartphone,
+  Volume2,
   Wifi,
   Zap,
 } from 'lucide-react';
@@ -92,7 +92,7 @@ export const TOOL_CARD_SPECS: Record<ToolCardId, ToolCardSpec> = {
     artworkPosition: 'object-right',
     glassGradient: 'from-[#059669]/24 via-[#0D2E28]/72 to-[#0E1416]/94',
     ambientOrb: 'bg-[#10B981]/22',
-    icon: SlidersHorizontal,
+    icon: Volume2,
   },
   gallery: {
     id: 'gallery',

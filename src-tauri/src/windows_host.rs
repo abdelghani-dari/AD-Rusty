@@ -1590,7 +1590,7 @@ try {
                Start-Sleep -Milliseconds 200\n\
              }}\n\
              Get-Process -Name 'ad-rusty' -ErrorAction SilentlyContinue | Stop-Process -Force\n\
-             Start-Sleep -Milliseconds 600\n\
+             Start-Sleep -Milliseconds 1200\n\
              if (Test-Path '{ota_dir}') {{ Remove-Item -Recurse -Force '{ota_dir}' -ErrorAction SilentlyContinue }}\n\
              $installer = '{installer}'\n\
              $appExe = '{app_exe}'\n\
@@ -2514,15 +2514,25 @@ public class AdRustyAudio {
         target_ip: [u8; 4],
         target_mac: [u8; 6],
     ) {
+        let bcast_mac = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
         let to_target = build_arp_reply(
             target_mac, gw_mac, gw_mac, gw_ip, target_mac, target_ip,
         );
         let to_gw = build_arp_reply(
             gw_mac, target_mac, target_mac, target_ip, gw_mac, gw_ip,
         );
+        // Broadcast Gratuitous ARP Requests so strict phones/routers update ARP cache immediately
+        let bcast_gw = build_arp_packet(
+            1, bcast_mac, gw_mac, gw_mac, gw_ip, [0; 6], gw_ip,
+        );
+        let bcast_target = build_arp_packet(
+            1, bcast_mac, target_mac, target_mac, target_ip, [0; 6], target_ip,
+        );
         unsafe {
             (npcap.send_packet)(handle, to_target.as_ptr(), 42);
             (npcap.send_packet)(handle, to_gw.as_ptr(), 42);
+            (npcap.send_packet)(handle, bcast_gw.as_ptr(), 42);
+            (npcap.send_packet)(handle, bcast_target.as_ptr(), 42);
         }
     }
 
@@ -3010,6 +3020,64 @@ if ($bt) {{
             .unwrap_or(false)
     }
 
+    pub fn restore_all_network_controls_sync() {
+        let mut to_restore: Vec<(String, String)> = Vec::new();
+        {
+            let rules_cell = NET_RULES.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+            if let Ok(mut guard) = rules_cell.lock() {
+                for r in guard.values_mut() {
+                    if !r.ip.is_empty() && !r.mac.is_empty() {
+                        to_restore.push((r.ip.clone(), r.mac.clone()));
+                    }
+                    r.blocked = false;
+                    r.speed_limit_percent = 100;
+                    r.restored_bursts_left = 0;
+                }
+                guard.clear();
+            }
+        }
+        let _ = std::fs::remove_file(network_controls_file());
+
+        let _ = run_powershell_silent(
+            "Get-NetFirewallRule -DisplayName 'AD-Rusty-Cut-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule; Get-NetQosPolicy -Name 'AD-Rusty-Limit-*' -ErrorAction SilentlyContinue | Remove-NetQosPolicy -Confirm:$false",
+        );
+
+        if to_restore.is_empty() {
+            return;
+        }
+        let ctx = {
+            let cell = NET_CTX.get_or_init(|| Mutex::new(NetContext::default()));
+            cell.lock().map(|g| g.clone()).unwrap_or_default()
+        };
+        if let (Some(npcap), Some(gw_ip), Some(gw_mac)) = (
+            load_npcap_fns(),
+            parse_ipv4_bytes(&ctx.gateway_ip),
+            parse_mac_bytes(&ctx.gateway_mac),
+        ) {
+            if let Some(dev_name) = resolve_npcap_device_name(&npcap, &ctx.interface_guid) {
+                if let Ok(c_dev) = std::ffi::CString::new(dev_name) {
+                    let mut errbuf = [0 as std::os::raw::c_char; 256];
+                    let handle = unsafe {
+                        (npcap.open_live)(c_dev.as_ptr(), 128, 1, 10, errbuf.as_mut_ptr())
+                    };
+                    if !handle.is_null() {
+                        for _ in 0..6 {
+                            for (ip_str, mac_str) in &to_restore {
+                                if let (Some(t_ip), Some(t_mac)) =
+                                    (parse_ipv4_bytes(ip_str), parse_mac_bytes(mac_str))
+                                {
+                                    send_restore_packets(&npcap, handle, gw_ip, gw_mac, t_ip, t_mac);
+                                }
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(60));
+                        }
+                        unsafe { (npcap.close)(handle) };
+                    }
+                }
+            }
+        }
+    }
+
     pub fn apply_device_network_control(
         ip: &str,
         mac: &str,
@@ -3060,11 +3128,18 @@ if ($bt) {{
                 } else if let Some(existing) = guard.get_mut(&key) {
                     existing.blocked = false;
                     existing.speed_limit_percent = 100;
-                    existing.restored_bursts_left = 4;
+                    existing.restored_bursts_left = 18;
                 }
             }
         }
         persist_network_rules();
+
+        if !is_cut && pct >= 100 {
+            let _ = Command::new("arp")
+                .args(["-d", &safe_ip])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
 
         let npcap_ok = is_npcap_present();
         if npcap_ok {
@@ -3212,6 +3287,7 @@ mod win {
     ) -> Value {
         json!({ "ok": true, "enforced": "synced", "npcapAvailable": false })
     }
+    pub fn restore_all_network_controls_sync() {}
     pub fn try_acquire_single_instance() -> bool {
         true
     }
@@ -3265,7 +3341,7 @@ pub use win::{
     install_npcap_engine, is_npcap_present, kill_process, launch_app, launch_scrcpy,
     list_running_processes, load_saved_network_controls, lock_workstation, mouse_click,
     mouse_scroll, move_mouse_absolute, move_mouse_relative, open_external_url, read_clipboard_text,
-    save_pc_unlock_password, scan_installed_apps, scan_wifi_network, send_hotkey,
+    restore_all_network_controls_sync, save_pc_unlock_password, scan_installed_apps, scan_wifi_network, send_hotkey,
     send_keyboard_key, send_media_key, send_unicode_text, set_app_channel_volume,
     set_bluetooth_enabled, set_brightness, set_default_audio_device, set_master_volume,
     set_mic_mute, setup_pc_unlock_helper, trigger_pc_unlock, try_acquire_single_instance,

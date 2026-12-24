@@ -552,12 +552,21 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           Math.abs(existing.width - rect.width) > 4 ||
           Math.abs(existing.left - rect.left) > 10
         ) {
+          // Resample/spread stacked snow proportionally across the new width instead of wiping it
           const fresh = new Float32Array(binCount);
           const freshDisplay = new Float32Array(binCount);
+          const oldLen = existing.bins.length;
+          if (oldLen > 0) {
+            for (let i = 0; i < binCount; i++) {
+              const srcIdx = Math.min(oldLen - 1, Math.floor((i / binCount) * oldLen));
+              fresh[i] = existing.bins[srcIdx];
+              freshDisplay[i] = existing.displayBins[srcIdx];
+            }
+          }
           persistedPiles.set(key, {
             width: rect.width,
-            locked: false,
-            opacity: 1,
+            locked: existing.locked,
+            opacity: existing.opacity,
             frostLevel: existing.frostLevel,
             bins: fresh,
             displayBins: freshDisplay,
@@ -576,8 +585,6 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           existing.isModal = isModal;
           existing.isInput = isInput;
           existing.rowRank = rowRank;
-          existing.locked = false;
-          existing.opacity = 1;
           existing.lastCapSig = -1;
           existing.bins = fresh;
           existing.displayBins = freshDisplay;
@@ -682,6 +689,8 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     let lastMoveCheck = 0;
     let lastMouseX = 0;
+    let lastMouseY = 0;
+    let lastMouseTs = 0;
     let lastMouseDir = 0;
     let shakeReversals = 0;
     let shakeWindowStart = 0;
@@ -703,6 +712,44 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     const onPointerMove = (e: PointerEvent) => {
       const now = performance.now();
       if (allowShake && e.pointerType === 'mouse') {
+        const dtMs = Math.max(8, now - lastMouseTs);
+        const vx = (e.clientX - lastMouseX) / dtMs;
+        const vy = (e.clientY - lastMouseY) / dtMs;
+        const speed = Math.hypot(vx, vy);
+        if (speed > 0.75) {
+          for (const s of sortedSurfaces) {
+            if (
+              !s.isCircle &&
+              e.clientX >= s.left &&
+              e.clientX <= s.left + s.width &&
+              e.clientY >= s.top - 12 &&
+              e.clientY <= s.top + s.height
+            ) {
+              const centerBin = Math.floor((e.clientX - s.left) / BIN_PX);
+              for (let off = -6; off <= 6; off++) {
+                const bi = centerBin + off;
+                if (bi >= 0 && bi < s.bins.length && s.bins[bi] > 0.12) {
+                  const shed = s.bins[bi] * 0.45;
+                  s.bins[bi] = Math.max(0, s.bins[bi] - shed);
+                  if (scatterFlakes.length < 70 && Math.random() < 0.4) {
+                    scatterFlakes.push({
+                      x: s.left + bi * BIN_PX,
+                      y: s.top - s.bins[bi],
+                      vx: vx * 2.1 + (Math.random() - 0.5) * 1.4,
+                      vy: -0.5 + Math.random() * 1.6,
+                      r: 0.8 + Math.random() * 1.1,
+                      alpha: 0.5 + Math.random() * 0.35,
+                      phase: Math.random() * Math.PI * 2,
+                      fromShake: true,
+                    });
+                  }
+                }
+              }
+              break;
+            }
+          }
+        }
+        lastMouseTs = now;
         const dx = e.clientX - lastMouseX;
         if (Math.abs(dx) > 28) {
           const dir = dx > 0 ? 1 : -1;
@@ -720,6 +767,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           }
           lastMouseDir = dir;
           lastMouseX = e.clientX;
+          lastMouseY = e.clientY;
         }
       }
       if (now - lastMoveCheck < 260) return;

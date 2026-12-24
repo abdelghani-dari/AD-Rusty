@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  CornerDownLeft,
   Delete,
   Eraser,
   Laptop,
@@ -88,12 +87,11 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
     }
   }, []);
 
-  // Auto-focus on desktop so opening Keyboard lets you start typing immediately
+  // Auto-focus on open so typing works immediately by default on both Mobile and Desktop
   useEffect(() => {
-    if (isMobile) return;
-    const t = window.setTimeout(() => focusInput(), 35);
+    const t = window.setTimeout(() => focusInput(), 60);
     return () => window.clearTimeout(t);
-  }, [isMobile, focusInput]);
+  }, [focusInput]);
 
   // Desktop: if user starts pressing keys while Keyboard tab is open, capture immediately
   useEffect(() => {
@@ -245,6 +243,12 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
   };
 
   const toggleMod = (key: 'ctrl' | 'alt' | 'shift' | 'meta') => {
+    if (key === 'meta' && mods.meta) {
+      setMods((prev) => ({ ...prev, meta: false }));
+      emitKey({ action: 'key', key: 'Meta', modifiers: { ctrl: false, alt: false, shift: false, meta: true } });
+      focusInput();
+      return;
+    }
     setMods((prev) => ({ ...prev, [key]: !prev[key] }));
     focusInput();
   };
@@ -372,7 +376,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           </button>
         </div>
 
-        <div className="grid grid-cols-6 gap-1.5">
+        <div className="grid grid-cols-5 gap-1.5">
           <button
             type="button"
             aria-label="Arrow Left"
@@ -417,19 +421,6 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             className="min-h-[44px] h-11 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
           >
             <Delete className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            aria-label="Enter"
-            onClick={() => {
-              emitKey({ action: 'key', key: 'Enter' });
-              const next = (prevValueRef.current + '\n').slice(-MAX_BUFFER_LEN);
-              prevValueRef.current = next;
-              setDraftText(next);
-            }}
-            className="min-h-[44px] h-11 rounded-[11px] bg-[#EA580C] text-white flex items-center justify-center active:scale-95 transition-transform"
-          >
-            <CornerDownLeft className="w-4 h-4" />
           </button>
         </div>
       </div>

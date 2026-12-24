@@ -370,7 +370,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
         canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
         onInstallPwa={() => void pwa.install()}
       />
-      {!scannerOpen && (
+      {!scannerOpen && !unpairedSettingsOpen && (
         <FloatingUpdateBadge
           updater={updater}
           positionClass="fixed bottom-[78px] right-3.5 z-40"
@@ -724,7 +724,7 @@ const PairedMobileWorkspaceInner: React.FC<
           </ActionSheet>
         )}
         {liveMirrorPill}
-        {activeTool !== 'mirror' && (
+        {activeTool !== 'mirror' && activeTool !== 'settings' && (
           <FloatingUpdateBadge
             updater={updater}
             positionClass={

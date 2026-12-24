@@ -746,8 +746,10 @@ const DesktopWorkspaceInner: React.FC<{
         )}
       </div>
 
-      {/* Quiet Floating In-App Update Button when a newer GitHub Release exists */}
-      <FloatingUpdateBadge updater={updater} positionClass="fixed bottom-6 right-6 z-40" />
+      {/* Quiet Floating In-App Update Button when a newer GitHub Release exists (hidden inside Settings) */}
+      {activeTab !== 'settings' && (
+        <FloatingUpdateBadge updater={updater} positionClass="fixed bottom-6 right-6 z-40" />
+      )}
 
       {/* Floating Desktop Prompt when Phone starts Screen Sharing (Accept / Decline from ANY tab) */}
       {mirror.incomingShareRequest && (

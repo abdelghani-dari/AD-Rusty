@@ -1697,12 +1697,8 @@ public class MainActivity extends BridgeActivity {
                                 public void onAuthenticationError(
                                         int errorCode, @NonNull CharSequence errString) {
                                     super.onAuthenticationError(errorCode, errString);
-                                    // On OEM ROMs where BiometricPrompt rejects hardware or user picks fallback, drop cleanly to system screen lock
-                                    if (errorCode == BiometricPrompt.ERROR_HW_UNAVAILABLE
-                                            || errorCode == BiometricPrompt.ERROR_HW_NOT_PRESENT
-                                            || errorCode == BiometricPrompt.ERROR_NO_BIOMETRICS
-                                            || errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL
-                                            || errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED
+                                            && errorCode != BiometricPrompt.ERROR_CANCELED) {
                                         if (launchDeviceCredentialFallback(requestId, safeTitle, safeSubtitle)) {
                                             return;
                                         }

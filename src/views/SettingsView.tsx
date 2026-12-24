@@ -1117,15 +1117,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {updater.info?.updateAvailable && !isUpdating && (
-          <RustButton
-            variant="primary"
-            size="sm"
-            fullWidth
-            onClick={() => void updater.installUpdateNow()}
-          >
-            <Download className="w-3.5 h-3.5" />
-            Update to v{updater.info.latestVersion}
-          </RustButton>
+          <div className="flex justify-end">
+            <RustButton
+              variant="primary"
+              size="sm"
+              onClick={() => void updater.installUpdateNow()}
+            >
+              <Download className="w-3.5 h-3.5" />
+              Update to v{updater.info.latestVersion}
+            </RustButton>
+          </div>
         )}
 
         <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">

@@ -1040,11 +1040,26 @@ html[data-snow-frost-mode="on"] [data-snow-modal]::before {
   --ad-frost-op: 0.34;
 }
 
-/* Desktop floating sidebar frost */
+/* Desktop floating sidebar frost: subtle unified top & bottom band, very low side intensity */
 html[data-snow-frost-mode="on"] .floating-sidebar::before,
 html[data-snow-frost-mode="on"] [data-snow-frost="sidebar"]::before {
-  --ad-frost-sz: 66px;
-  --ad-frost-op: 0.54;
+  background-image: linear-gradient(
+    180deg,
+    rgba(225, 240, 255, 0.24) 0%,
+    rgba(225, 240, 255, 0.04) 14%,
+    transparent 24%,
+    transparent 76%,
+    rgba(225, 240, 255, 0.04) 86%,
+    rgba(225, 240, 255, 0.24) 100%
+  );
+  background-size: 100% 100%;
+  background-position: 0 0;
+  --ad-frost-op: 0.36;
+}
+
+html[data-snow-frost-mode="on"] [data-snow-frost="danger"]::before {
+  --ad-frost-sz: 36px;
+  --ad-frost-op: 0.78;
 }
 
 html[data-snow-frost-mode="on"] [data-snow-frost="row"]::before,
@@ -1082,7 +1097,6 @@ html[data-snow-frost-mode="on"] [data-snow-surface="circle"]::before {
 html[data-theme="light"][data-snow-frost-mode="on"] :is(
   .surface-card,
   .glass-bento-card,
-  .floating-sidebar,
   [data-snow-frost="card"],
   [data-snow-modal],
   [data-snow-frost="input"]

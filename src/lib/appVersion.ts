@@ -73,7 +73,7 @@ export interface AppUpdaterApi {
   bannerDismissed: boolean;
   dismissBanner: () => void;
   setAutoCheck: (next: boolean) => void;
-  checkForUpdates: (repoOverride?: string) => Promise<UpdateCheckInfo | null>;
+  checkForUpdates: (repoOverride?: string, quiet?: boolean) => Promise<UpdateCheckInfo | null>;
   installUpdateNow: () => Promise<void>;
   isDirectCapable: boolean;
 }
@@ -153,8 +153,8 @@ export function useAppUpdater(
     };
   }, []);
 
-  const checkForUpdates = useCallback(async (repoOverride?: string): Promise<UpdateCheckInfo | null> => {
-    setPhase('checking');
+  const checkForUpdates = useCallback(async (repoOverride?: string, quiet = false): Promise<UpdateCheckInfo | null> => {
+    if (!quiet) setPhase('checking');
     setErrorMessage(null);
     const repo =
       repoOverride && /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repoOverride.trim())
@@ -263,8 +263,17 @@ export function useAppUpdater(
       setPhase('idle');
       return result;
     } catch (err) {
+      if (quiet) {
+        setPhase('idle');
+        return null;
+      }
+      const rawMsg = err instanceof Error ? err.message : '';
+      const friendly =
+        !rawMsg || /failed to fetch|networkerror|load failed|aborted/i.test(rawMsg)
+          ? 'Offline or unable to reach update server'
+          : rawMsg;
       setPhase('error');
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to check for updates');
+      setErrorMessage(friendly);
       return null;
     }
   }, [currentVersion]);
@@ -274,7 +283,7 @@ export function useAppUpdater(
     if (disabled || !autoCheck || initialCheckedRef.current) return;
     initialCheckedRef.current = true;
     const timer = window.setTimeout(() => {
-      void checkForUpdates();
+      void checkForUpdates(undefined, true);
     }, 1800);
     return () => window.clearTimeout(timer);
   }, [disabled, autoCheck, checkForUpdates]);
@@ -322,6 +331,7 @@ export function useAppUpdater(
             url: targetInfo.windowsExeUrl,
             webZipUrl: targetInfo.webZipUrl,
             latestVersion: targetInfo.latestVersion,
+            ...(selfRole === 'pc' ? { mode: 'native' } : {}),
           }),
         });
         if (!res.ok) {

@@ -26,7 +26,7 @@ export const RustButton: React.FC<RustButtonProps> = ({
     variant === 'primary'
       ? 'btn-primary-rust text-white font-semibold'
       : variant === 'danger'
-        ? 'bg-[#DC2626] hover:bg-[#EF4444] text-white font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_6px_18px_-6px_rgba(220,38,38,0.55)]'
+        ? 'bg-[#991B1B]/90 hover:bg-[#B91C1C] text-white font-semibold border border-red-300/20'
         : variant === 'ghost'
           ? 'bg-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium'
           : 'btn-specular font-medium';
@@ -34,6 +34,7 @@ export const RustButton: React.FC<RustButtonProps> = ({
   return (
     <button
       type={type}
+      data-snow-frost={variant === 'danger' ? 'danger' : undefined}
       className={`inline-flex items-center justify-center gap-2 whitespace-nowrap overflow-hidden max-w-full shrink-0 select-none active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]/70 ${sizeClass} ${variantClass} ${
         fullWidth ? 'w-full' : ''
       } ${className}`}

@@ -69,11 +69,11 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   const [sensitivity, setSensitivityState] = useState(() => {
     try {
       const saved = Number(localStorage.getItem('ad_rusty_touchpad_speed_v1'));
-      if (Number.isFinite(saved) && saved >= 0.5 && saved <= 3.5) return saved;
+      if (Number.isFinite(saved) && saved >= 0.6 && saved <= 4.0) return saved;
     } catch {
       // Ignore
     }
-    return 1.65;
+    return 2.05;
   });
   const setSensitivity = (val: number) => {
     setSensitivityState(val);
@@ -725,8 +725,8 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             </div>
             <input
               type="range"
-              min="0.5"
-              max="3.5"
+              min="0.6"
+              max="4.0"
               step="0.05"
               value={sensitivity}
               onChange={(e) => setSensitivity(Number(e.target.value))}

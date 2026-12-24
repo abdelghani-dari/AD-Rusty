@@ -50,7 +50,9 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
       ? 'phone'
       : 'pc';
 
-  const [host, setHost] = useState<'pc' | 'phone'>('pc');
+  const [host, setHost] = useState<'pc' | 'phone'>(() =>
+    resolvedRole === 'pc' ? 'phone' : 'pc'
+  );
   const [scanningDevices, setScanningDevices] = useState(false);
   const [needsLabelPermission, setNeedsLabelPermission] = useState(false);
 
