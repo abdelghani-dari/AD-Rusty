@@ -1570,7 +1570,7 @@ public class MainActivity extends BridgeActivity {
                 ActivityCompat.requestPermissions(
                         MainActivity.this,
                         new String[]{Manifest.permission.RECORD_AUDIO},
-                        REQ_PERMISSION_AUDIO
+                        REQ_JS_PERMISSIONS
                 );
                 notifySystemAudioState(false, "Allow Microphone permission, then toggle Relay again");
                 return;
