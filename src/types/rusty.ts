@@ -249,9 +249,10 @@ export type WebRtcChannel = 'pip' | 'mirror' | 'audio_relay';
 
 export interface WebRtcSignalPayload {
   channel: WebRtcChannel;
-  signalType: 'offer' | 'answer' | 'ice' | 'stop' | 'request';
+  signalType: 'offer' | 'answer' | 'ice' | 'stop' | 'request' | 'frame' | 'request-phone-mirror';
   sdp?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
+  frame?: string;
   senderRole: PeerRole;
   mediaTitle?: string;
   appName?: string;

@@ -912,7 +912,47 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
             if (topPts.length >= 3) {
               const growthFactor = Math.min(1, peakInSeg / 1.6);
+              const depthRatio = Math.min(1, peakInSeg / MAX_PILE_PX);
               const patchAlpha = snowAlpha * (0.08 + 0.92 * growthFactor);
+              const segTop = s.top - Math.max(1.8, peakInSeg);
+
+              // 1. Soft contact drop-shadow cast onto the card edge beneath the snow lip
+              const shadowDepth = 1.6 + depthRatio * 2.6;
+              ctx.beginPath();
+              ctx.moveTo(botPts[0][0], botPts[0][1] - 0.15);
+              for (let k = 1; k < botPts.length; k++) {
+                ctx.lineTo(botPts[k][0], botPts[k][1] - 0.15);
+              }
+              for (let k = botPts.length - 1; k >= 0; k--) {
+                const edgeFade = k === 0 || k === botPts.length - 1 ? 0.25 : 1;
+                ctx.lineTo(botPts[k][0], botPts[k][1] + shadowDepth * edgeFade);
+              }
+              ctx.closePath();
+              const castGrad = ctx.createLinearGradient(0, s.top, 0, s.top + shadowDepth + 0.8);
+              const castAlpha = patchAlpha * (0.18 + depthRatio * 0.26);
+              if (isLight) {
+                castGrad.addColorStop(0, `rgba(28, 56, 98, ${Math.min(0.42, castAlpha * 1.15).toFixed(2)})`);
+                castGrad.addColorStop(0.55, `rgba(42, 74, 120, ${Math.min(0.18, castAlpha * 0.45).toFixed(2)})`);
+                castGrad.addColorStop(1, 'rgba(42, 74, 120, 0)');
+              } else {
+                castGrad.addColorStop(0, `rgba(4, 10, 22, ${Math.min(0.56, castAlpha * 1.35).toFixed(2)})`);
+                castGrad.addColorStop(0.55, `rgba(10, 20, 40, ${Math.min(0.24, castAlpha * 0.5).toFixed(2)})`);
+                castGrad.addColorStop(1, 'rgba(10, 20, 40, 0)');
+              }
+              ctx.fillStyle = castGrad;
+              ctx.fill();
+
+              // 2. Main 3D volumetric snow drift body
+              const traceDriftTop = () => {
+                ctx.moveTo(topPts[0][0], topPts[0][1]);
+                for (let k = 1; k < topPts.length - 1; k++) {
+                  const mx = (topPts[k][0] + topPts[k + 1][0]) * 0.5;
+                  const my = (topPts[k][1] + topPts[k + 1][1]) * 0.5;
+                  ctx.quadraticCurveTo(topPts[k][0], topPts[k][1], mx, my);
+                }
+                const lastTop = topPts[topPts.length - 1];
+                ctx.lineTo(lastTop[0], lastTop[1]);
+              };
 
               ctx.beginPath();
               ctx.moveTo(botPts[0][0], botPts[0][1]);
@@ -929,16 +969,42 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
               }
               ctx.closePath();
 
-              const snowGrad = ctx.createLinearGradient(0, s.top - MAX_PILE_PX, 0, s.top + 1.5);
+              const snowGrad = ctx.createLinearGradient(0, segTop, 0, s.top + 1.1);
               if (isLight) {
-                snowGrad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.96, patchAlpha * 1.08).toFixed(2)})`);
-                snowGrad.addColorStop(1, `rgba(128, 166, 212, ${Math.min(0.92, patchAlpha * 0.96).toFixed(2)})`);
+                snowGrad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.98, patchAlpha * 1.08).toFixed(2)})`);
+                snowGrad.addColorStop(0.42, `rgba(232, 243, 255, ${Math.min(0.96, patchAlpha * 1.02).toFixed(2)})`);
+                snowGrad.addColorStop(0.78, `rgba(154, 188, 226, ${Math.min(0.94, patchAlpha * 0.96).toFixed(2)})`);
+                snowGrad.addColorStop(1, `rgba(94, 134, 184, ${Math.min(0.92, patchAlpha * 0.94).toFixed(2)})`);
               } else {
-                snowGrad.addColorStop(0, `rgba(255, 255, 255, ${patchAlpha.toFixed(2)})`);
-                snowGrad.addColorStop(1, `rgba(186, 208, 234, ${(patchAlpha * 0.84).toFixed(2)})`);
+                snowGrad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.98, patchAlpha * 1.04).toFixed(2)})`);
+                snowGrad.addColorStop(0.4, `rgba(234, 244, 255, ${(patchAlpha * 0.96).toFixed(2)})`);
+                snowGrad.addColorStop(0.76, `rgba(164, 194, 228, ${(patchAlpha * 0.9).toFixed(2)})`);
+                snowGrad.addColorStop(1, `rgba(104, 138, 182, ${(patchAlpha * 0.88).toFixed(2)})`);
               }
               ctx.fillStyle = snowGrad;
               ctx.fill();
+
+              // 3. Subtle underside occlusion rim + crisp sunlit 3D crest highlight
+              if (peakInSeg >= 0.75) {
+                ctx.beginPath();
+                ctx.moveTo(botPts[0][0], botPts[0][1] - 0.1);
+                for (let k = 1; k < botPts.length; k++) {
+                  ctx.lineTo(botPts[k][0], botPts[k][1] - 0.1);
+                }
+                ctx.lineWidth = 0.85 + depthRatio * 0.45;
+                ctx.lineCap = 'round';
+                ctx.strokeStyle = isLight
+                  ? `rgba(74, 114, 166, ${(patchAlpha * (0.28 + depthRatio * 0.24)).toFixed(2)})`
+                  : `rgba(76, 110, 156, ${(patchAlpha * (0.34 + depthRatio * 0.26)).toFixed(2)})`;
+                ctx.stroke();
+
+                ctx.beginPath();
+                traceDriftTop();
+                ctx.lineWidth = 0.85;
+                ctx.lineCap = 'round';
+                ctx.strokeStyle = `rgba(255, 255, 255, ${Math.min(0.92, patchAlpha * (0.52 + depthRatio * 0.36)).toFixed(2)})`;
+                ctx.stroke();
+              }
             }
           }
         }

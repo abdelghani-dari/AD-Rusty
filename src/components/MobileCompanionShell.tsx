@@ -109,6 +109,7 @@ const TOOL_TITLES: Record<MobileToolId, string> = {
   pip: 'Video PiP',
   mirror: 'Mirror',
   gallery: 'Files & Gallery',
+  network: 'Network',
   lock: 'Lock',
   settings: 'Settings',
 };
