@@ -954,6 +954,21 @@ input[type="range"].rusty-audio-slider::-moz-range-thumb {
   animation: logoSnowBurst 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Zero-lag GPU-composited card/button/header/modal frost (scrolls 1:1 with element) */
+[data-ad-frost="1"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 4;
+  background-image: var(--ad-frost-img);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  opacity: var(--ad-frost-opacity, 0);
+  transition: opacity 280ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

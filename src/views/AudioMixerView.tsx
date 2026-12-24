@@ -180,7 +180,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   );
 
   useEffect(() => {
-    const unsub = session.onWebRtcSignal(async (sig) => {
+    const unsub = session.subscribeWebRtc(async (sig) => {
       if (sig.channel !== 'audio_relay') return;
       const mySenderRole = resolvedRole === 'phone' ? 'mobile' : 'pc';
       if (sig.senderRole === mySenderRole) return;
