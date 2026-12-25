@@ -24,6 +24,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+use crate::audio_bridge;
 use crate::windows_host::{self, EngineInstallStatus, UpdateInstallStatus};
 
 const APP_VERSION: &str = "1.2.0";
@@ -3963,6 +3964,120 @@ async fn api_window_action(
     (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response()
 }
 
+async fn api_audio_bridge_qr() -> Response {
+    let data = tokio::task::spawn_blocking(audio_bridge::get_qr_data)
+        .await
+        .unwrap_or_else(|_| audio_bridge::get_qr_data());
+    Json(data).into_response()
+}
+
+async fn api_audio_bridge_regenerate_token() -> Response {
+    match tokio::task::spawn_blocking(audio_bridge::regenerate_session_token).await {
+        Ok(Ok(data)) => Json(json!({ "ok": true, "data": data })).into_response(),
+        Ok(Err(err)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "Failed to regenerate token" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_audio_bridge_devices() -> Response {
+    match tokio::task::spawn_blocking(audio_bridge::list_devices).await {
+        Ok(Ok(devices)) => Json(json!({ "ok": true, "devices": devices })).into_response(),
+        Ok(Err(err)) => Json(json!({ "ok": false, "devices": [], "error": err })).into_response(),
+        Err(_) => Json(json!({ "ok": false, "devices": [], "error": "Device scan failed" }))
+            .into_response(),
+    }
+}
+
+async fn api_audio_bridge_start() -> Response {
+    match tokio::task::spawn_blocking(audio_bridge::start_receiver).await {
+        Ok(Ok(data)) => Json(json!({ "ok": true, "data": data })).into_response(),
+        Ok(Err(err)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "Failed to start UDP audio receiver" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_audio_bridge_stop() -> Response {
+    let _ = tokio::task::spawn_blocking(audio_bridge::stop_receiver).await;
+    let stats = audio_bridge::get_stats();
+    Json(json!({ "ok": true, "stats": stats })).into_response()
+}
+
+async fn api_audio_bridge_set_device(Json(body): Json<Value>) -> Response {
+    let device_id = body
+        .get("deviceId")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    match tokio::task::spawn_blocking(move || audio_bridge::set_output_device(device_id)).await {
+        Ok(Ok(stats)) => Json(json!({ "ok": true, "stats": stats })).into_response(),
+        Ok(Err(err)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "Failed to switch output device" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_audio_bridge_set_channels(Json(body): Json<Value>) -> Response {
+    let ch = body.get("channels").and_then(|v| v.as_u64()).unwrap_or(2) as u8;
+    match tokio::task::spawn_blocking(move || audio_bridge::set_channel_mode(ch)).await {
+        Ok(Ok(data)) => Json(json!({ "ok": true, "data": data })).into_response(),
+        Ok(Err(err)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "Failed to set channel mode" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_audio_bridge_set_buffer(Json(body): Json<Value>) -> Response {
+    let ms = body.get("bufferMs").and_then(|v| v.as_u64()).unwrap_or(50) as u32;
+    let stats = audio_bridge::set_buffer_ms(ms);
+    Json(json!({ "ok": true, "stats": stats })).into_response()
+}
+
+async fn api_audio_bridge_set_volume(Json(body): Json<Value>) -> Response {
+    let vol = body.get("volume").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
+    let stats = audio_bridge::set_volume(vol);
+    Json(json!({ "ok": true, "stats": stats })).into_response()
+}
+
+async fn api_audio_bridge_set_muted(Json(body): Json<Value>) -> Response {
+    let muted = body.get("muted").and_then(|v| v.as_bool()).unwrap_or(false);
+    let stats = audio_bridge::set_muted(muted);
+    Json(json!({ "ok": true, "stats": stats })).into_response()
+}
+
+async fn api_audio_bridge_stats() -> Response {
+    let stats = audio_bridge::get_stats();
+    Json(stats).into_response()
+}
+
     let app = Router::new()
         .route("/api/host/info", get(api_host_info))
         .route("/api/window/mirror-frame", post(api_window_mirror_frame))
@@ -3975,6 +4090,17 @@ async fn api_window_action(
         .route("/api/keyboard/poll", get(api_keyboard_poll))
         .route("/api/audio/relay/start", post(api_audio_relay_start))
         .route("/api/audio/relay/stop", post(api_audio_relay_stop))
+        .route("/api/audio-bridge/qr", get(api_audio_bridge_qr))
+        .route("/api/audio-bridge/token/regenerate", post(api_audio_bridge_regenerate_token))
+        .route("/api/audio-bridge/devices", get(api_audio_bridge_devices))
+        .route("/api/audio-bridge/start", post(api_audio_bridge_start))
+        .route("/api/audio-bridge/stop", post(api_audio_bridge_stop))
+        .route("/api/audio-bridge/device", post(api_audio_bridge_set_device))
+        .route("/api/audio-bridge/channels", post(api_audio_bridge_set_channels))
+        .route("/api/audio-bridge/buffer", post(api_audio_bridge_set_buffer))
+        .route("/api/audio-bridge/volume", post(api_audio_bridge_set_volume))
+        .route("/api/audio-bridge/muted", post(api_audio_bridge_set_muted))
+        .route("/api/audio-bridge/stats", get(api_audio_bridge_stats))
         .route("/api/bluetooth/state", get(api_bluetooth_state))
         .route("/api/bluetooth/set", post(api_bluetooth_set))
         .route("/api/unlock/status", get(api_unlock_status))

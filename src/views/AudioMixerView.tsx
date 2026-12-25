@@ -1,28 +1,29 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import jsQR from 'jsqr';
 import {
-  ArrowRightLeft,
-  Bluetooth,
-  BluetoothOff,
   Download,
-  Gauge,
   Laptop,
   Mic,
   MicOff,
+  QrCode,
   Radio,
+  RotateCw,
+  ScanLine,
   SlidersHorizontal,
   Smartphone,
   Speaker,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import { useAudioRelay } from '../hooks/useAudioRelay';
-import { getAndroidNativeBridge, needsNativeApkUpgrade } from '../lib/nativePermissions';
+import { needsNativeApkUpgrade } from '../lib/nativePermissions';
 import { useSharedUpdater } from '../lib/appVersion';
 import type { AudioDevice, PeerRole } from '../types/rusty';
 import { OrangeCheckCircle, RefreshArcIcon } from '../components/CustomIcons';
 import { RustButton } from '../components/RustButton';
-import { VerticalControlPill } from '../components/VerticalControlPill';
+import { ViewportModal } from '../components/ViewportModal';
 
 interface AudioMixerViewProps {
   session: RustySessionApi;
@@ -38,12 +39,126 @@ function sliderFillStyle(value: number): React.CSSProperties {
 
 function inferTransport(label: string): AudioDevice['transport'] {
   const l = label.toLowerCase();
-  if (/bluetooth|hands-free|airpods|buds|bose|wh-1000|jbl|headset/.test(l)) return 'Bluetooth';
   if (/usb|dac|focusrite|scarlett|shure|rode|blue yeti|webcam|brio/.test(l)) return 'USB';
   if (/hdmi|displayport|monitor|nvidia|amd high def|lg |samsung |dell |asus /.test(l)) return 'HDMI';
   if (/virtual|vb-audio|voicemeeter|cable|obs/.test(l)) return 'Virtual';
   return 'Internal';
 }
+
+const AudioQrScannerModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  onScanned: (rawJson: string) => void;
+}> = ({ open, onClose, onScanned }) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [camError, setCamError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    let rafId = 0;
+    let stream: MediaStream | null = null;
+
+    const start = async () => {
+      setCamError(null);
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+        if (!active) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        const video = videoRef.current;
+        if (!video) return;
+        video.srcObject = stream;
+        await video.play();
+
+        const tick = () => {
+          if (!active) return;
+          const v = videoRef.current;
+          const c = canvasRef.current;
+          if (v && c && v.readyState >= 2 && v.videoWidth > 0) {
+            c.width = v.videoWidth;
+            c.height = v.videoHeight;
+            const ctx = c.getContext('2d', { willReadFrequently: true });
+            if (ctx) {
+              ctx.drawImage(v, 0, 0, c.width, c.height);
+              const img = ctx.getImageData(0, 0, c.width, c.height);
+              const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+              if (code?.data) {
+                try {
+                  const parsed = JSON.parse(code.data) as {
+                    ip?: string;
+                    port?: number;
+                    token?: string;
+                  };
+                  if (parsed.ip && parsed.port && parsed.token) {
+                    active = false;
+                    onScanned(code.data);
+                    onClose();
+                    return;
+                  }
+                } catch {
+                  // Keep scanning until valid RFA1 JSON QR is seen
+                }
+              }
+            }
+          }
+          rafId = window.requestAnimationFrame(tick);
+        };
+        rafId = window.requestAnimationFrame(tick);
+      } catch {
+        if (active) setCamError('Allow camera access to scan the PC Audio QR code.');
+      }
+    };
+
+    void start();
+    return () => {
+      active = false;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+    };
+  }, [open, onClose, onScanned]);
+
+  return (
+    <ViewportModal open={open} onClose={onClose} maxWidthClass="max-w-sm">
+      <div className="p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-semibold">Scan PC Audio QR</span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close scanner"
+            className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {camError ? (
+          <p className="text-xs text-red-400 py-6 text-center">{camError}</p>
+        ) : (
+          <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-black">
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              className="w-full h-full object-cover"
+            />
+            <canvas ref={canvasRef} className="hidden" />
+            <div className="pointer-events-none absolute inset-6 rounded-2xl border-2 border-[#EA580C]/80" />
+          </div>
+        )}
+        <p className="text-[11px] text-[var(--text-muted)] text-center">
+          Point at the Audio QR on your Windows PC
+        </p>
+      </div>
+    </ViewportModal>
+  );
+};
 
 export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRole }) => {
   const resolvedRole: 'pc' | 'phone' =
@@ -57,33 +172,34 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   );
   const [scanningDevices, setScanningDevices] = useState(false);
   const [needsLabelPermission, setNeedsLabelPermission] = useState(false);
+  const [showQrPanel, setShowQrPanel] = useState(false);
+  const [qrScanOpen, setQrScanOpen] = useState(false);
+
   const updater = useSharedUpdater(resolvedRole === 'phone' ? 'mobile' : 'pc');
   const apkUpgradeNeeded = resolvedRole === 'phone' && needsNativeApkUpgrade();
 
   const {
-    relayOn,
-    receivingFrom,
-    relayCaptureMode,
-    setRelayCaptureMode,
-    relayLatencyMs,
-    setRelayLatencyMs,
-    relayRawStudio,
-    setRelayRawStudio,
-    relayStatus,
-    relayHint,
-    toggleRelay,
+    captureMode,
+    setCaptureMode,
+    devices: wasapiDevices,
+    qrData,
+    stats,
+    mobileStreaming,
+    busy,
+    errorMsg,
+    hasNativeUdpBridge,
+    refreshDevices,
+    regenerateToken,
+    togglePcReceiver,
+    startMobileStream,
+    toggleMobileStream,
+    selectOutputDevice,
+    setChannelMode,
+    setBufferMs,
+    setVolume,
+    setMuted,
   } = useAudioRelay();
 
-  const handleLatencyPctChange = useCallback(
-    (pct: number) => {
-      setRelayLatencyMs(Math.round(10 + (pct / 100) * 150));
-    },
-    [setRelayLatencyMs]
-  );
-
-  const formatLatencyMs = useCallback((pct: number) => `${Math.round(10 + (pct / 100) * 150)}ms`, []);
-
-  // Keep sync callback in a ref so useEffect NEVER loops infinitely when session state updates
   const syncBrowserAudioRef = useRef(session.syncBrowserAudioDevices);
   syncBrowserAudioRef.current = session.syncBrowserAudioDevices;
   const didInitialScanRef = useRef(false);
@@ -143,27 +259,11 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
     [resolvedRole]
   );
 
-  // Run device scan ONCE on mount — manual refresh triggers spin cleanly on click
   useEffect(() => {
     if (didInitialScanRef.current) return;
     didInitialScanRef.current = true;
     void scanLocalBrowserDevices(false);
-    if (resolvedRole === 'pc') {
-      fetch(`${session.serverOrigin || ''}/api/bluetooth/state`, { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { ok?: boolean; enabled?: boolean } | null) => {
-          if (d?.ok && typeof d.enabled === 'boolean') {
-            session.toggleBluetooth('pc', d.enabled);
-          }
-        })
-        .catch(() => {});
-    } else {
-      const bridge = getAndroidNativeBridge();
-      if (bridge?.isBluetoothEnabled) {
-        session.toggleBluetooth('phone', Boolean(bridge.isBluetoothEnabled()));
-      }
-    }
-  }, [resolvedRole, scanLocalBrowserDevices, session]);
+  }, [scanLocalBrowserDevices]);
 
   if (!audio) return null;
 
@@ -173,8 +273,24 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   const activeIn = host === 'pc' ? audio.activePcInputId : audio.activePhoneInputId;
   const masterVal = audio.masterMuted ? 0 : audio.masterVolume;
   const micMuted = Boolean(audio.micMuted);
-  const bluetoothEnabled =
-    host === 'pc' ? (audio.pcBluetoothEnabled ?? true) : (audio.phoneBluetoothEnabled ?? true);
+
+  const relayActive = resolvedRole === 'phone' ? mobileStreaming : stats.running;
+  const relayVolumePct = Math.round((stats.muted ? 0 : stats.volume) * 100);
+  const bufferSliderPct = Math.round(((stats.targetBufferMs - 10) / 110) * 100);
+  const statusSummary =
+    resolvedRole === 'phone'
+      ? mobileStreaming
+        ? captureMode === 'mic'
+          ? 'Live · Microphone'
+          : 'Live · System Audio'
+        : stats.connected
+          ? `Live · ${stats.source}`
+          : 'Off'
+      : stats.connected
+        ? `Live · ${stats.source}`
+        : stats.running
+          ? `Listening · UDP ${stats.port}`
+          : 'Off';
 
   return (
     <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-start select-none">
@@ -304,144 +420,271 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
         )}
       </section>
 
-      {/* Right Column: Real Detected PC / Phone Hardware Outputs & Microphones */}
+      {/* Right Column: Minimal Zero-Lag Wi-Fi UDP Audio Relay + Hardware Devices */}
       <div className="lg:col-span-5 grid grid-cols-1 gap-4">
-        {/* Wi-Fi Low-Latency Direct Audio Relay (App-wide persistent stream, System + Mic) */}
         <section className="surface-card rounded-2xl p-5 space-y-4">
+          {/* Header Row: Title + Clean Status + QR trigger + Master ON/OFF switch */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <Radio className={`w-4 h-4 shrink-0 ${relayOn ? 'text-[#EA580C]' : 'text-[var(--text-muted)]'}`} />
-              <span className="text-xs font-semibold">Audio Relay</span>
-              <span className="text-[11px] text-[var(--text-muted)] truncate">
-                · {relayStatus}
+              <Radio
+                className={`w-4 h-4 shrink-0 ${
+                  relayActive || stats.connected ? 'text-[#EA580C]' : 'text-[var(--text-muted)]'
+                }`}
+              />
+              <span className="text-sm font-semibold whitespace-nowrap">Audio Relay</span>
+              <span className="text-xs text-[var(--text-muted)] truncate">
+                · {statusSummary}
               </span>
             </div>
 
-            <button
-              type="button"
-              role="switch"
-              aria-checked={relayOn}
-              aria-label="Toggle audio relay"
-              onClick={toggleRelay}
-              className={`relative inline-flex h-[24px] w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
-                relayOn ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
-              }`}
-            >
-              <span
-                className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform mt-0.5 ${
-                  relayOn ? 'translate-x-[22px]' : 'translate-x-0.5'
+            <div className="flex items-center gap-2 shrink-0">
+              {resolvedRole === 'pc' ? (
+                <button
+                  type="button"
+                  onClick={() => setShowQrPanel((v) => !v)}
+                  aria-label="Toggle Audio QR code"
+                  title="Show Audio QR"
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                    showQrPanel
+                      ? 'bg-[#EA580C]/16 text-[#EA580C]'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
+                  }`}
+                >
+                  <QrCode className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setQrScanOpen(true)}
+                  aria-label="Scan PC Audio QR"
+                  title="Scan PC Audio QR"
+                  className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110 flex items-center justify-center transition-colors"
+                >
+                  <ScanLine className="w-4 h-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                role="switch"
+                disabled={busy}
+                aria-checked={relayActive}
+                aria-label={resolvedRole === 'phone' ? 'Toggle Phone audio stream' : 'Toggle PC audio receiver'}
+                onClick={() =>
+                  void (resolvedRole === 'phone' ? toggleMobileStream() : togglePcReceiver())
+                }
+                className={`relative inline-flex h-[26px] w-12 shrink-0 rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                  relayActive ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
                 }`}
-              />
-            </button>
+              >
+                <span
+                  className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform mt-[3px] ${
+                    relayActive ? 'translate-x-[25px]' : 'translate-x-[3px]'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-stretch gap-3">
-            <div className="flex-1 space-y-2.5 min-w-0">
-              {/* Single-Direction Native Route Badge (PC shows PC → Phone, Phone shows Phone → PC) */}
-              <div className="h-9 px-3 rounded-xl bg-[var(--bg-input)] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-[11.5px] font-semibold text-[var(--text-primary)] truncate">
-                  {receivingFrom ? (
-                    receivingFrom === 'phone' ? (
-                      <>
-                        <Smartphone className="w-3.5 h-3.5 text-[#FF9442] shrink-0" />
-                        <span className="truncate">Receiving Phone → PC</span>
-                      </>
-                    ) : (
-                      <>
-                        <Laptop className="w-3.5 h-3.5 text-[#FF9442] shrink-0" />
-                        <span className="truncate">Receiving PC → Phone</span>
-                      </>
-                    )
-                  ) : resolvedRole === 'pc' ? (
-                    <>
-                      <Laptop className="w-3.5 h-3.5 text-[#FF9442] shrink-0" />
-                      <span className="truncate">Share PC → Phone</span>
-                    </>
-                  ) : (
-                    <>
-                      <Smartphone className="w-3.5 h-3.5 text-[#FF9442] shrink-0" />
-                      <span className="truncate">Share Phone → PC</span>
-                    </>
-                  )}
-                </div>
-                <span className="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
-                  {relayStatus === 'Live' ? 'LIVE' : 'LAN PCM'}
-                </span>
-              </div>
+          {/* Mobile 1-Tap Source Picker: System Audio (flags=0) or Microphone (flags=1) */}
+          {resolvedRole === 'phone' && (
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-input)]">
+              <button
+                type="button"
+                onClick={() => setCaptureMode('system')}
+                className={`h-9 px-3 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                  captureMode === 'system'
+                    ? 'bg-[#EA580C] text-white'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                System Audio
+              </button>
+              <button
+                type="button"
+                onClick={() => setCaptureMode('mic')}
+                className={`h-9 px-3 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                  captureMode === 'mic'
+                    ? 'bg-[#EA580C] text-white'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Mic className="w-3.5 h-3.5 shrink-0" />
+                Microphone
+              </button>
+            </div>
+          )}
 
-              {/* Audio Source Mode: System Audio Output (default) or Microphone */}
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-input)]">
-                <button
-                  type="button"
-                  onClick={() => setRelayCaptureMode('system')}
-                  className={`h-7 px-2 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                    relayCaptureMode === 'system'
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-muted)]'
-                  }`}
-                >
-                  <Volume2 className="w-3.5 h-3.5" />
-                  System Audio
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRelayCaptureMode('mic')}
-                  className={`h-7 px-2 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                    relayCaptureMode === 'mic'
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-muted)]'
-                  }`}
-                >
-                  <Mic className="w-3.5 h-3.5" />
-                  Microphone
-                </button>
-              </div>
-
-              {/* Quality & Live Info */}
-              <div className="rounded-xl bg-[var(--bg-subtle)] p-2.5 space-y-2">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-[var(--text-secondary)] font-medium">48 kHz Stereo LAN</span>
-                  <span className="font-mono text-[#FF9442] tabular-nums">{relayLatencyMs} ms</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setRelayRawStudio(!relayRawStudio)}
-                  className="w-full flex items-center justify-between gap-2 text-[11px] text-[var(--text-primary)] pt-1 border-t border-[var(--border-hairline)] cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5 text-[var(--text-muted)] truncate">
-                    <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">
-                      {relayRawStudio ? 'Studio Raw (Music / Low DSP)' : 'Voice Clean (Echo Cancel)'}
-                    </span>
-                  </span>
-                  <span className="text-[10px] font-semibold text-[#FF9442] shrink-0">
-                    {relayRawStudio ? 'RAW' : 'VOICE'}
-                  </span>
-                </button>
-              </div>
+          {/* Windows WASAPI Output Device + Stereo/Mono Switch */}
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <select
+                aria-label="PC Audio Output Device"
+                value={stats.selectedDeviceId || ''}
+                onChange={(e) => void selectOutputDevice(e.target.value)}
+                onFocus={() => void refreshDevices()}
+                className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:border-[#EA580C] truncate"
+              >
+                <option value="">Default PC Output</option>
+                {wasapiDevices.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                    {d.is_default ? ' (Default)' : ''}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            {/* Vertical Latency Slider (40ms default, 10–160ms, zero-lag pointer drag) */}
-            <VerticalControlPill
-              value={Math.round(((relayLatencyMs - 10) / 150) * 100)}
-              onChange={handleLatencyPctChange}
-              formatValue={formatLatencyMs}
-              icon={<Gauge className="w-[17px] h-[17px]" strokeWidth={2} />}
-              label={`Relay latency ${relayLatencyMs}ms`}
-              heightClass="h-[154px] shrink-0"
+            <div className="inline-flex p-0.5 rounded-xl bg-[var(--bg-input)] shrink-0">
+              <button
+                type="button"
+                onClick={() => void setChannelMode(2)}
+                className={`h-9 px-2.5 rounded-[10px] text-xs font-medium transition-colors whitespace-nowrap ${
+                  stats.channels === 2
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              >
+                Stereo
+              </button>
+              <button
+                type="button"
+                onClick={() => void setChannelMode(1)}
+                className={`h-9 px-2.5 rounded-[10px] text-xs font-medium transition-colors whitespace-nowrap ${
+                  stats.channels === 1
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              >
+                Mono
+              </button>
+            </div>
+          </div>
+
+          {/* Relay Volume (default 50%) + Mute */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void setMuted(!stats.muted)}
+              aria-label={stats.muted ? 'Unmute relay' : 'Mute relay'}
+              className={`w-9 h-9 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 interactive-card ${
+                stats.muted ? 'text-[#EA580C]' : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              {stats.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+            <div className="flex-1 min-w-0 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[var(--text-secondary)] font-medium">Volume</span>
+                <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                  {relayVolumePct}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={relayVolumePct}
+                onChange={(e) => void setVolume(Number(e.target.value) / 100)}
+                aria-label="Relay volume"
+                style={sliderFillStyle(relayVolumePct)}
+                className="w-full rusty-audio-slider"
+              />
+            </div>
+          </div>
+
+          {/* Jitter Buffer (default 50 ms, range 10–120 ms) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[var(--text-secondary)] font-medium">Jitter Buffer</span>
+              <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                {stats.targetBufferMs} ms
+              </span>
+            </div>
+            <input
+              type="range"
+              min="10"
+              max="120"
+              step="5"
+              value={stats.targetBufferMs}
+              onChange={(e) => void setBufferMs(Number(e.target.value))}
+              aria-label="Jitter buffer milliseconds"
+              style={sliderFillStyle(bufferSliderPct)}
+              className="w-full rusty-audio-slider"
             />
           </div>
 
-          {relayHint && (
+          {/* Steady Live Numbers (500ms poll, paused when hidden, zero jumping progress bars) */}
+          {(stats.running || mobileStreaming) && (
+            <div className="grid grid-cols-4 gap-2 pt-3 border-t border-[var(--border-hairline)] text-center">
+              <div>
+                <p className="text-[11px] text-[var(--text-muted)]">Latency</p>
+                <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                  {stats.connected ? `${stats.latencyMs.toFixed(0)} ms` : '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[var(--text-muted)]">Jitter</p>
+                <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                  {stats.connected ? `${stats.jitterMs.toFixed(1)} ms` : '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[var(--text-muted)]">Loss</p>
+                <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                  {stats.connected ? `${stats.lossPercent.toFixed(1)}%` : '0.0%'}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[var(--text-muted)]">Buffer</p>
+                <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                  {stats.connected
+                    ? `${Math.round(stats.bufferFillMs)}/${stats.targetBufferMs}ms`
+                    : `0/${stats.targetBufferMs}ms`}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Collapsible Clean QR Panel on PC (optional standalone scan) */}
+          {resolvedRole === 'pc' && showQrPanel && qrData && (
+            <div className="pt-3 border-t border-[var(--border-hairline)] flex items-center gap-4">
+              {qrData.svg && (
+                <div className="w-28 h-28 rounded-xl bg-white p-1.5 shrink-0 overflow-hidden">
+                  <img
+                    src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrData.svg)}`}
+                    alt="Wi-Fi Audio QR Code"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              )}
+              <div className="min-w-0 flex-1 space-y-2">
+                <div>
+                  <p className="text-xs font-semibold">Wi-Fi UDP Pair</p>
+                  <p className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] truncate mt-0.5">
+                    {qrData.ip}:{qrData.port} · 48 kHz {qrData.ch === 1 ? 'Mono' : 'Stereo'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void regenerateToken()}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#EA580C] hover:underline"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  New Token
+                </button>
+                <p className="text-[10.5px] text-[var(--text-muted)] leading-snug">
+                  Allow inbound UDP {qrData.port} in Windows Firewall if blocked.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {errorMsg && (
             <div className="space-y-2">
-              <p
-                className={`text-[11px] leading-snug ${
-                  relayStatus === 'Error' ? 'text-red-400 font-medium' : 'text-[var(--text-muted)]'
-                }`}
-              >
-                {relayHint}
-              </p>
-              {relayStatus === 'Error' && apkUpgradeNeeded && (
+              <p className="text-xs text-red-400 leading-snug">{errorMsg}</p>
+              {resolvedRole === 'phone' && (!hasNativeUdpBridge || apkUpgradeNeeded) && (
                 <RustButton
                   variant="primary"
                   size="sm"
@@ -450,13 +693,14 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                   <Download className="w-3.5 h-3.5" />
                   {updater.phase === 'downloading'
                     ? `Downloading APK ${updater.percent}%`
-                    : 'Update Android APK Now'}
+                    : 'Update Android APK'}
                 </RustButton>
               )}
             </div>
           )}
         </section>
 
+        {/* Detected PC / Phone Hardware Outputs */}
         <section className="surface-card rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold">Output Devices</span>
@@ -498,49 +742,6 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             </div>
           </div>
 
-          {/* Real PC / Phone Bluetooth Radio ON/OFF Control */}
-          <div className="rounded-xl bg-[var(--bg-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                  bluetoothEnabled
-                    ? 'bg-[#EA580C]/16 text-[#FF9442]'
-                    : 'bg-white/[0.05] text-[var(--text-muted)]'
-                }`}
-              >
-                {bluetoothEnabled ? (
-                  <Bluetooth className="w-4 h-4" />
-                ) : (
-                  <BluetoothOff className="w-4 h-4" />
-                )}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-semibold truncate">
-                  {host === 'pc' ? 'PC Bluetooth' : 'Phone Bluetooth'}
-                </p>
-                <p className="text-[10.5px] text-[var(--text-muted)]">
-                  {bluetoothEnabled ? 'On · Ready for wireless audio' : 'Off'}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={bluetoothEnabled}
-              aria-label={`Toggle ${host === 'pc' ? 'PC' : 'Phone'} Bluetooth`}
-              onClick={() => session.toggleBluetooth(host, !bluetoothEnabled)}
-              className={`relative inline-flex h-[24px] w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
-                bluetoothEnabled ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
-              }`}
-            >
-              <span
-                className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform mt-0.5 ${
-                  bluetoothEnabled ? 'translate-x-[22px]' : 'translate-x-0.5'
-                }`}
-              />
-            </button>
-          </div>
-
           {needsLabelPermission && host === resolvedRole && (
             <div className="rounded-xl bg-[var(--bg-subtle)] p-3 flex items-center justify-between gap-3">
               <p className="text-[11px] text-[var(--text-muted)] leading-snug">
@@ -578,11 +779,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      {dev.transport === 'Bluetooth' ? (
-                        <Bluetooth className="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
-                      ) : (
-                        <Speaker className="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
-                      )}
+                      <Speaker className="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
                       <div className="min-w-0">
                         <p className="text-xs font-medium truncate">{dev.name}</p>
                         <p className="text-[10.5px] text-[var(--text-muted)]">{dev.transport}</p>
@@ -631,6 +828,13 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
           )}
         </section>
       </div>
+
+      {/* Optional Mobile QR Scanner Modal for standalone RFA1 pairing */}
+      <AudioQrScannerModal
+        open={qrScanOpen}
+        onClose={() => setQrScanOpen(false)}
+        onScanned={(rawJson) => void startMobileStream(rawJson)}
+      />
     </div>
   );
 };

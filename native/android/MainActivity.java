@@ -79,6 +79,8 @@ public class MainActivity extends BridgeActivity {
     private static final int REQ_SCREEN_CAST = 4106;
     private static final int REQ_AUDIO_CAPTURE = 4107;
     private static final int REQ_DEVICE_CREDENTIAL = 4108;
+    private static final int REQ_UDP_AUDIO_BRIDGE = 4112;
+    private static final int REQ_UDP_AUDIO_MIC_PERM = 4113;
     private static final String PREFS_NAME = "ad_rusty_perm_prefs";
 
     private PermissionRequest pendingWebViewRequest = null;
@@ -116,6 +118,8 @@ public class MainActivity extends BridgeActivity {
     private volatile long mirrorMinIntervalMs = 17L;
     private volatile String mirrorQualityPreset = "smooth";
     private volatile boolean audioProjectionOwned = false;
+    private PacketBuilder.PairingConfig pendingUdpAudioConfig = null;
+    private boolean pendingUdpAudioUseMic = false;
     private static final String KEY_APP_LOCK_ENABLED = "biometric_app_lock_enabled";
     private static final String KEY_APP_LOCK_MODE = "biometric_app_lock_mode";
 
@@ -576,6 +580,18 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        if (requestCode == REQ_UDP_AUDIO_MIC_PERM) {
+            PacketBuilder.PairingConfig cfg = pendingUdpAudioConfig;
+            boolean useMic = pendingUdpAudioUseMic;
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED && cfg != null) {
+                beginUdpAudioBridgeFlow(cfg, useMic);
+            } else {
+                pendingUdpAudioConfig = null;
+                notifyUdpAudioBridgeState(false, useMic, "Allow Microphone permission to stream audio");
+            }
+        }
+
         notifyWebPermissionsChanged();
     }
 
@@ -634,6 +650,19 @@ public class MainActivity extends BridgeActivity {
             } else {
                 notifySystemAudioState(false, "System audio capture cancelled");
             }
+        } else if (requestCode == REQ_UDP_AUDIO_BRIDGE) {
+            systemDialogActive = false;
+            PacketBuilder.PairingConfig cfg = pendingUdpAudioConfig;
+            pendingUdpAudioConfig = null;
+            if (resultCode == Activity.RESULT_OK && data != null && cfg != null) {
+                final int rc = resultCode;
+                final Intent projIntent = data;
+                getWindow().getDecorView().postDelayed(() -> {
+                    launchUdpAudioService(cfg, false, rc, projIntent);
+                }, 80);
+            } else {
+                notifyUdpAudioBridgeState(false, false, "Audio capture permission cancelled");
+            }
         } else if (requestCode == REQ_DEVICE_CREDENTIAL) {
             String reqId = pendingCredentialRequestId;
             pendingCredentialRequestId = null;
@@ -646,6 +675,73 @@ public class MainActivity extends BridgeActivity {
                 );
             }
         }
+    }
+
+    private void notifyUdpAudioBridgeState(boolean active, boolean useMic, String error) {
+        final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-udp-audio-state',{detail:{active:"
+            + active
+            + ",useMic:" + useMic
+            + ",error:" + (error == null ? "null" : "\"" + escapeJsString(error) + "\"")
+            + "}}));";
+        runOnUiThread(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    private void launchUdpAudioService(
+            PacketBuilder.PairingConfig cfg,
+            boolean useMic,
+            int projCode,
+            Intent projData
+    ) {
+        try {
+            Intent svc = new Intent(this, AudioBridgeService.class);
+            svc.setAction(AudioBridgeService.ACTION_START);
+            svc.putExtra(AudioBridgeService.EXTRA_CONFIG, cfg);
+            svc.putExtra(AudioBridgeService.EXTRA_USE_MIC, useMic);
+            if (!useMic && projData != null) {
+                svc.putExtra(AudioBridgeService.EXTRA_PROJECTION_RESULT_CODE, projCode);
+                svc.putExtra(AudioBridgeService.EXTRA_PROJECTION_DATA, projData);
+            }
+            ContextCompat.startForegroundService(this, svc);
+            notifyUdpAudioBridgeState(true, useMic, null);
+        } catch (Throwable e) {
+            notifyUdpAudioBridgeState(false, useMic, e.getMessage());
+        }
+    }
+
+    private void beginUdpAudioBridgeFlow(PacketBuilder.PairingConfig cfg, boolean useMic) {
+        runOnUiThread(() -> {
+            if (useMic) {
+                pendingUdpAudioConfig = null;
+                launchUdpAudioService(cfg, true, Activity.RESULT_CANCELED, null);
+                return;
+            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                pendingUdpAudioConfig = null;
+                notifyUdpAudioBridgeState(false, false, "System audio requires Android 10 or newer");
+                return;
+            }
+            try {
+                MediaProjectionManager mpm =
+                        (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                if (mpm == null) {
+                    pendingUdpAudioConfig = null;
+                    notifyUdpAudioBridgeState(false, false, "MediaProjection unavailable");
+                    return;
+                }
+                pendingUdpAudioConfig = cfg;
+                pendingUdpAudioUseMic = false;
+                systemDialogActive = true;
+                startActivityForResult(mpm.createScreenCaptureIntent(), REQ_UDP_AUDIO_BRIDGE);
+            } catch (Throwable e) {
+                systemDialogActive = false;
+                pendingUdpAudioConfig = null;
+                notifyUdpAudioBridgeState(false, false, e.getMessage());
+            }
+        });
     }
 
     private void launchSystemAudioCapturePrompt() {
@@ -1969,6 +2065,58 @@ public class MainActivity extends BridgeActivity {
             runOnUiThread(() -> {
                 stopSystemAudioProjection(true);
                 notifySystemAudioState(false, null);
+            });
+        }
+
+        @JavascriptInterface
+        public boolean supportsUdpAudioBridge() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean isUdpAudioBridgeStreaming() {
+            return AudioBridgeService.isStreaming;
+        }
+
+        @JavascriptInterface
+        public boolean isUdpAudioBridgeMic() {
+            return AudioBridgeService.isUsingMic;
+        }
+
+        @JavascriptInterface
+        public void startUdpAudioBridge(String configJson, boolean useMic) {
+            runOnUiThread(() -> {
+                PacketBuilder.PairingConfig cfg = PacketBuilder.PairingConfig.fromQrJson(configJson);
+                if (cfg == null) {
+                    notifyUdpAudioBridgeState(false, useMic, "Invalid audio pairing configuration");
+                    return;
+                }
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    pendingUdpAudioConfig = cfg;
+                    pendingUdpAudioUseMic = useMic;
+                    ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            new String[]{ Manifest.permission.RECORD_AUDIO },
+                            REQ_UDP_AUDIO_MIC_PERM
+                    );
+                    return;
+                }
+                beginUdpAudioBridgeFlow(cfg, useMic);
+            });
+        }
+
+        @JavascriptInterface
+        public void stopUdpAudioBridge() {
+            runOnUiThread(() -> {
+                pendingUdpAudioConfig = null;
+                try {
+                    Intent svc = new Intent(MainActivity.this, AudioBridgeService.class);
+                    svc.setAction(AudioBridgeService.ACTION_STOP);
+                    startService(svc);
+                } catch (Throwable ignored) {
+                }
+                notifyUdpAudioBridgeState(false, false, null);
             });
         }
 

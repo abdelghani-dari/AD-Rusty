@@ -158,6 +158,8 @@ jobs:
           cp native/android/ime_method.xml android/app/src/main/res/xml/ime_method.xml
           cp native/android/accessibility_service_config.xml android/app/src/main/res/xml/accessibility_service_config.xml
           cp native/android/MainActivity.java android/app/src/main/java/com/adrusty/companion/MainActivity.java
+          cp native/android/PacketBuilder.java android/app/src/main/java/com/adrusty/companion/PacketBuilder.java
+          cp native/android/AudioBridgeService.java android/app/src/main/java/com/adrusty/companion/AudioBridgeService.java
           cp native/android/AdRustyKeyboardService.java android/app/src/main/java/com/adrusty/companion/AdRustyKeyboardService.java
           cp native/android/AdRustyAccessibilityService.java android/app/src/main/java/com/adrusty/companion/AdRustyAccessibilityService.java
           cp native/android/proguard-rules.pro android/app/proguard-rules.pro

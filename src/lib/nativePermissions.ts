@@ -28,6 +28,11 @@ export interface AndroidNativeBridge {
   supportsSystemAudioCapture?: () => boolean;
   startSystemAudioCapture?: () => void;
   stopSystemAudioCapture?: () => void;
+  supportsUdpAudioBridge?: () => boolean;
+  isUdpAudioBridgeStreaming?: () => boolean;
+  isUdpAudioBridgeMic?: () => boolean;
+  startUdpAudioBridge?: (configJson: string, useMic: boolean) => void;
+  stopUdpAudioBridge?: () => void;
   openExternalUrl?: (url: string) => boolean;
   isBluetoothEnabled?: () => boolean;
   setBluetoothEnabled?: (enabled: boolean) => boolean;

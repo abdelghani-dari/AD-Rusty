@@ -1,6 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
+mod audio_bridge;
 mod lan_server;
+mod network;
+mod protocol;
 mod windows_host;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -236,6 +240,7 @@ fn main() {
                         if let Some(mwin) = app.get_webview_window("phone-mirror") {
                             let _ = mwin.close();
                         }
+                        audio_bridge::stop_receiver();
                         windows_host::stop_wasapi_loopback_relay();
                         windows_host::restore_all_network_controls_sync();
                         std::process::exit(0);

@@ -1,0 +1,789 @@
+Integrate this exact, production-tested zero-lag LAN Wi-Fi Audio & Microphone bridge engine into the **Audio** page of this app (**ad rusty**).
+
+### STRICT NON-NEGOTIABLE RULES
+1. **NO Bluetooth, NO TCP audio, NO WebSocket PCM, NO cloud relay.** Use raw local Wi-Fi **UDP** (default port `48720`) with a fixed 20-byte big-endian binary header (`RFA1`) and uncompressed **48 kHz, 16-bit little-endian PCM** in **5 ms frames** (240 frames/packet: 480 B mono / 960 B stereo).
+2. **Preserve the rest of this app's existing pages/features.** First inspect my current project structure, Rust backend (`Cargo.toml` / `src-tauri` or Rust crate), Android project (if present), and existing Audio page UI, then wire these exact modules into the Audio page cleanly.
+3. **Support BOTH Audio Sources properly:**
+   - **System Audio** (`flags = 0`): Android `AudioPlaybackCaptureConfiguration` (MediaProjection, Android 10+) capturing media/video/game playback.
+   - **Microphone** (`flags = 1`): Android `AudioRecord` (`MediaRecorder.AudioSource.MIC`) streaming live phone mic audio over Wi-Fi to the selected Windows WASAPI output device (speakers, headphones, or a virtual cable like VB-Cable so Windows apps can use the phone as a wireless mic).
+4. **Exact performance & anti-stutter defaults:**
+   - Default jitter buffer: **50 ms** (configurable **10–120 ms**), default volume **50%**.
+   - Lock-free SPSC `ringbuf` (500 ms pre-allocated capacity, zero heap allocations on both UDP receive and WASAPI playback threads).
+   - WASAPI playback uses per-block atomic reads, +35 ms Wi-Fi burst headroom, stereo-frame-aligned drift trimming, 75% re-prime threshold, and soft exponential decay (`*= 0.985`) on underrun to prevent clicks/pops.
+   - Android uses `WIFI_MODE_FULL_LOW_LATENCY`, `PARTIAL_WAKE_LOCK`, `THREAD_PRIORITY_URGENT_AUDIO`, DSCP EF (`trafficClass = 0xB8`), `sendBufferSize = 131_072`, larger capture buffer (`maxOf(minBuf * 2, pcmChunkBytes * 8)`), and a silent `IMPORTANCE_MIN` channel with `setShowBadge(false)` so no notification dot appears.
+   - QR pairing payload JSON: `{"ip":"<LAN_IP>","port":48720,"token":"<12-char-token>","sr":48000,"ch":2}` validated per packet using FNV-1a 32-bit `token_hash`.
+   - Keep UI lightweight: poll stats at 500 ms (paused when window hidden) and display Buffer as steady `tabular-nums` numbers (no constantly jumping progress bar).
+
+---
+
+### 1. REQUIRED RUST DEPENDENCIES (`Cargo.toml`)
+Add these crates to the Rust backend (keep any existing crates):
+```toml
+cpal = "0.15"
+ringbuf = "0.4"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+local-ip-address = "0.6"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+```
+
+---
+
+### 2. EXACT RUST ENGINE MODULE: `protocol.rs`
+```rust
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+
+pub const PACKET_MAGIC: [u8; 4] = *b"RFA1";
+pub const HEADER_SIZE: usize = 20;
+pub const MAX_UDP_PACKET_BYTES: usize = 1472;
+pub const SAMPLE_RATE: u32 = 48_000;
+pub const DEFAULT_UDP_PORT: u16 = 48720;
+
+#[inline]
+pub fn fnv1a_32(bytes: &[u8]) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for &b in bytes {
+        hash ^= b as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct PacketHeader {
+    pub token_hash: u32,
+    pub seq: u32,
+    pub timestamp_us: u32,
+    pub channels: u8,
+    pub flags: u8,
+    pub payload_len: u16,
+}
+
+impl PacketHeader {
+    #[inline]
+    pub fn parse(buf: &[u8]) -> Option<Self> {
+        if buf.len() < HEADER_SIZE || buf[0..4] != PACKET_MAGIC {
+            return None;
+        }
+        let token_hash = u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]);
+        let seq = u32::from_be_bytes([buf[8], buf[9], buf[10], buf[11]]);
+        let timestamp_us = u32::from_be_bytes([buf[12], buf[13], buf[14], buf[15]]);
+        let channels = buf[16];
+        let flags = buf[17];
+        let payload_len = u16::from_be_bytes([buf[18], buf[19]]);
+
+        if (channels != 1 && channels != 2)
+            || payload_len == 0
+            || (payload_len as usize) % (2 * channels as usize) != 0
+            || HEADER_SIZE + (payload_len as usize) > buf.len()
+        {
+            return None;
+        }
+
+        Some(Self {
+            token_hash,
+            seq,
+            timestamp_us,
+            channels,
+            flags,
+            payload_len,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QrPairingPayload {
+    pub ip: String,
+    pub port: u16,
+    pub token: String,
+    pub sr: u32,
+    pub ch: u8,
+}
+
+pub struct SharedBridgeState {
+    pub stop_flag: AtomicBool,
+    pub target_buffer_ms: AtomicU32,
+    pub volume_bits: AtomicU32,
+    pub muted: AtomicBool,
+    pub output_channels: AtomicU8,
+    pub active_source_flags: AtomicU8,
+    pub packets_received: AtomicU64,
+    pub packets_lost: AtomicU64,
+    pub packets_late: AtomicU64,
+    pub underruns: AtomicU64,
+    pub jitter_us: AtomicU32,
+    pub buffer_fill_frames: AtomicU32,
+    pub last_packet_epoch_ms: AtomicU64,
+}
+
+impl SharedBridgeState {
+    pub fn new(target_buffer_ms: u32, volume: f32, muted: bool, output_channels: u8) -> Self {
+        Self {
+            stop_flag: AtomicBool::new(false),
+            target_buffer_ms: AtomicU32::new(target_buffer_ms.clamp(10, 120)),
+            volume_bits: AtomicU32::new(volume.clamp(0.0, 1.0).to_bits()),
+            muted: AtomicBool::new(muted),
+            output_channels: AtomicU8::new(output_channels),
+            active_source_flags: AtomicU8::new(0),
+            packets_received: AtomicU64::new(0),
+            packets_lost: AtomicU64::new(0),
+            packets_late: AtomicU64::new(0),
+            underruns: AtomicU64::new(0),
+            jitter_us: AtomicU32::new(0),
+            buffer_fill_frames: AtomicU32::new(0),
+            last_packet_epoch_ms: AtomicU64::new(0),
+        }
+    }
+
+    #[inline]
+    pub fn set_volume(&self, v: f32) {
+        self.volume_bits
+            .store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn volume(&self) -> f32 {
+        f32::from_bits(self.volume_bits.load(Ordering::Relaxed))
+    }
+}
+```
+
+---
+
+### 3. EXACT RUST ENGINE MODULE: `audio.rs` (Zero-Alloc WASAPI Playback)
+```rust
+use crate::protocol::{SharedBridgeState, SAMPLE_RATE};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{BufferSize, Device, SampleFormat, SampleRate, Stream, StreamConfig};
+use ringbuf::traits::{Consumer, Observer};
+use ringbuf::HeapCons;
+use serde::Serialize;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+pub const RING_BUFFER_CAPACITY_SAMPLES: usize = (SAMPLE_RATE as usize / 2) * 2;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AudioDeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+pub fn list_output_devices() -> Result<Vec<AudioDeviceInfo>, String> {
+    let host = cpal::default_host();
+    let default_name = host
+        .default_output_device()
+        .and_then(|d| d.name().ok())
+        .unwrap_or_default();
+
+    let devices = host
+        .output_devices()
+        .map_err(|e| format!("Failed to enumerate WASAPI output devices: {e}"))?;
+
+    let mut result = Vec::new();
+    for (idx, dev) in devices.enumerate() {
+        let name = dev
+            .name()
+            .unwrap_or_else(|_| format!("Output Device {}", idx + 1));
+        let is_default = !default_name.is_empty() && name == default_name;
+        result.push(AudioDeviceInfo {
+            id: name.clone(),
+            name,
+            is_default,
+        });
+    }
+
+    if result.is_empty() {
+        return Err("No audio output devices found on this PC.".into());
+    }
+
+    result.sort_by(|a, b| b.is_default.cmp(&a.is_default).then(a.name.cmp(&b.name)));
+    Ok(result)
+}
+
+fn find_device(device_id: Option<&str>) -> Result<Device, String> {
+    let host = cpal::default_host();
+    if let Some(target) = device_id {
+        if let Ok(devices) = host.output_devices() {
+            for dev in devices {
+                if dev.name().ok().as_deref() == Some(target) {
+                    return Ok(dev);
+                }
+            }
+        }
+    }
+    host.default_output_device()
+        .ok_or_else(|| "No default WASAPI output device available.".to_string())
+}
+
+struct PlaybackCursor {
+    cons: HeapCons<i16>,
+    state: Arc<SharedBridgeState>,
+    channels: usize,
+    priming: bool,
+    smoothed_gain: f32,
+    last_frame: [f32; 2],
+}
+
+impl PlaybackCursor {
+    #[inline]
+    fn prepare_block(&mut self) -> f32 {
+        let target_ms = self
+            .state
+            .target_buffer_ms
+            .load(Ordering::Relaxed)
+            .clamp(10, 120) as usize;
+        let target_samples = (SAMPLE_RATE as usize * target_ms / 1000) * self.channels;
+        let max_samples = target_samples + ((SAMPLE_RATE as usize * 35 / 1000) * self.channels);
+        let available = self.cons.occupied_len();
+
+        if self.priming {
+            let prime_threshold = ((target_samples * 3) / 4).max(self.channels * 240);
+            if available >= prime_threshold {
+                self.priming = false;
+            }
+        } else if available > max_samples {
+            let excess_frames = ((available - target_samples) / self.channels) / 2;
+            if excess_frames > 0 {
+                let _ = self.cons.skip(excess_frames * self.channels);
+            }
+        }
+
+        if self.state.muted.load(Ordering::Relaxed) {
+            0.0
+        } else {
+            self.state.volume()
+        }
+    }
+
+    #[inline]
+    fn pull_frame(&mut self, target_gain: f32, out: &mut [f32; 2]) {
+        self.smoothed_gain += (target_gain - self.smoothed_gain) * 0.015;
+
+        if self.priming {
+            for ch in 0..self.channels {
+                self.last_frame[ch] *= 0.985;
+                out[ch] = self.last_frame[ch];
+            }
+            return;
+        }
+
+        if self.cons.occupied_len() < self.channels {
+            self.priming = true;
+            self.state.underruns.fetch_add(1, Ordering::Relaxed);
+            for ch in 0..self.channels {
+                self.last_frame[ch] *= 0.985;
+                out[ch] = self.last_frame[ch];
+            }
+            return;
+        }
+
+        for ch in 0..self.channels {
+            let raw = self.cons.try_pop().unwrap_or(0) as f32 / 32768.0;
+            let sample = (raw * self.smoothed_gain).clamp(-1.0, 1.0);
+            self.last_frame[ch] = sample;
+            out[ch] = sample;
+        }
+    }
+
+    #[inline]
+    fn publish_fill(&self) {
+        let frames = (self.cons.occupied_len() / self.channels) as u32;
+        self.state.buffer_fill_frames.store(frames, Ordering::Relaxed);
+    }
+}
+
+pub fn start_output_stream_resilient(
+    device_id: Option<&str>,
+    cons: HeapCons<i16>,
+    state: Arc<SharedBridgeState>,
+) -> Result<(Stream, u8), String> {
+    let device = find_device(device_id)?;
+    let default_cfg = device
+        .default_output_config()
+        .map_err(|e| format!("Failed to query default output config: {e}"))?;
+
+    let sample_format = default_cfg.sample_format();
+    let channels = default_cfg.channels().clamp(1, 2);
+    state.output_channels.store(channels as u8, Ordering::Relaxed);
+
+    let config = StreamConfig {
+        channels,
+        sample_rate: SampleRate(SAMPLE_RATE),
+        buffer_size: BufferSize::Default,
+    };
+
+    let ch_usize = channels as usize;
+    let mut cursor = PlaybackCursor {
+        cons,
+        state: Arc::clone(&state),
+        channels: ch_usize,
+        priming: true,
+        smoothed_gain: if state.muted.load(Ordering::Relaxed) { 0.0 } else { state.volume() },
+        last_frame: [0.0; 2],
+    };
+
+    let err_fn = |err| eprintln!("[audio-bridge] WASAPI stream error: {err}");
+
+    let stream = match sample_format {
+        SampleFormat::F32 => device
+            .build_output_stream(
+                &config,
+                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                    let target_gain = cursor.prepare_block();
+                    let mut frame_buf = [0.0f32; 2];
+                    for chunk in data.chunks_exact_mut(ch_usize) {
+                        cursor.pull_frame(target_gain, &mut frame_buf);
+                        for ch in 0..ch_usize {
+                            chunk[ch] = frame_buf[ch];
+                        }
+                    }
+                    cursor.publish_fill();
+                },
+                err_fn,
+                None,
+            )
+            .map_err(|e| format!("Failed to build F32 WASAPI stream: {e}"))?,
+        SampleFormat::I16 => device
+            .build_output_stream(
+                &config,
+                move |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
+                    let target_gain = cursor.prepare_block();
+                    let mut frame_buf = [0.0f32; 2];
+                    for chunk in data.chunks_exact_mut(ch_usize) {
+                        cursor.pull_frame(target_gain, &mut frame_buf);
+                        for ch in 0..ch_usize {
+                            chunk[ch] = (frame_buf[ch] * 32767.0) as i16;
+                        }
+                    }
+                    cursor.publish_fill();
+                },
+                err_fn,
+                None,
+            )
+            .map_err(|e| format!("Failed to build I16 WASAPI stream: {e}"))?,
+        SampleFormat::U16 => device
+            .build_output_stream(
+                &config,
+                move |data: &mut [u16], _: &cpal::OutputCallbackInfo| {
+                    let target_gain = cursor.prepare_block();
+                    let mut frame_buf = [0.0f32; 2];
+                    for chunk in data.chunks_exact_mut(ch_usize) {
+                        cursor.pull_frame(target_gain, &mut frame_buf);
+                        for ch in 0..ch_usize {
+                            let norm = (frame_buf[ch] * 0.5 + 0.5).clamp(0.0, 1.0);
+                            chunk[ch] = (norm * u16::MAX as f32) as u16;
+                        }
+                    }
+                    cursor.publish_fill();
+                },
+                err_fn,
+                None,
+            )
+            .map_err(|e| format!("Failed to build U16 WASAPI stream: {e}"))?,
+        other => return Err(format!("Unsupported WASAPI sample format: {other:?}")),
+    };
+
+    stream.play().map_err(|e| format!("Failed to start WASAPI playback stream: {e}"))?;
+    Ok((stream, channels as u8))
+}
+```
+
+---
+
+### 4. EXACT RUST ENGINE MODULE: `network.rs` (Zero-Alloc UDP Receiver)
+```rust
+use crate::protocol::{
+    fnv1a_32, PacketHeader, SharedBridgeState, HEADER_SIZE, MAX_UDP_PACKET_BYTES,
+};
+use ringbuf::traits::Producer;
+use ringbuf::HeapProd;
+use std::io::ErrorKind;
+use std::net::{SocketAddr, UdpSocket};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const MAX_PCM_SCRATCH_SAMPLES: usize = 1452;
+
+pub fn spawn_udp_receiver(
+    port: u16,
+    session_token: String,
+    mut prod: HeapProd<i16>,
+    state: Arc<SharedBridgeState>,
+) -> Result<JoinHandle<()>, String> {
+    let bind_addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let socket = UdpSocket::bind(bind_addr).map_err(|e| {
+        format!("Failed to bind UDP port {port}: {e}. Allow inbound UDP {port} in Windows Firewall.")
+    })?;
+    socket
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .map_err(|e| format!("Failed to set UDP read timeout: {e}"))?;
+
+    let expected_token_hash = fnv1a_32(session_token.as_bytes());
+
+    thread::Builder::new()
+        .name("audio-udp-rx".into())
+        .spawn(move || {
+            let mut raw_buf = [0u8; MAX_UDP_PACKET_BYTES + 64];
+            let mut pcm_scratch = [0i16; MAX_PCM_SCRATCH_SAMPLES];
+            let silence_frame = [0i16; 480];
+
+            let mut expected_seq: Option<u32> = None;
+            let mut prev_arrival: Option<Instant> = None;
+            let mut prev_sender_ts: u32 = 0;
+            let mut jitter_ewma_us: f64 = 0.0;
+
+            while !state.stop_flag.load(Ordering::Acquire) {
+                let n = match socket.recv(&mut raw_buf) {
+                    Ok(bytes) => bytes,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => continue,
+                    Err(_) => continue,
+                };
+
+                let Some(header) = PacketHeader::parse(&raw_buf[..n]) else { continue };
+                if header.token_hash != expected_token_hash {
+                    continue;
+                }
+
+                let now = Instant::now();
+                let epoch_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                state.last_packet_epoch_ms.store(epoch_ms, Ordering::Relaxed);
+                state.active_source_flags.store(header.flags, Ordering::Relaxed);
+
+                if let Some(last_rx) = prev_arrival {
+                    let arrival_delta_us = now.duration_since(last_rx).as_micros() as i64;
+                    let sender_delta_us = header.timestamp_us.wrapping_sub(prev_sender_ts) as i64;
+                    let transit_diff = (arrival_delta_us - sender_delta_us).abs() as f64;
+                    jitter_ewma_us += (transit_diff - jitter_ewma_us) / 16.0;
+                    state.jitter_us.store(jitter_ewma_us.clamp(0.0, 500_000.0) as u32, Ordering::Relaxed);
+                }
+                prev_arrival = Some(now);
+                prev_sender_ts = header.timestamp_us;
+
+                if let Some(exp) = expected_seq {
+                    let diff = header.seq.wrapping_sub(exp) as i32;
+                    if diff < 0 {
+                        state.packets_late.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    if diff > 0 {
+                        let lost = diff as u64;
+                        state.packets_lost.fetch_add(lost, Ordering::Relaxed);
+                        if lost <= 2 {
+                            let out_ch = state.output_channels.load(Ordering::Relaxed).max(1) as usize;
+                            let pad_len = (240 * out_ch).min(silence_frame.len());
+                            for _ in 0..lost {
+                                let _ = prod.push_slice(&silence_frame[..pad_len]);
+                            }
+                        }
+                    }
+                }
+                expected_seq = Some(header.seq.wrapping_add(1));
+                state.packets_received.fetch_add(1, Ordering::Relaxed);
+
+                let payload = &raw_buf[HEADER_SIZE..HEADER_SIZE + header.payload_len as usize];
+                let out_ch = state.output_channels.load(Ordering::Relaxed).clamp(1, 2);
+                let mut written = 0usize;
+
+                match (header.channels, out_ch) {
+                    (in_c, out_c) if in_c == out_c => {
+                        for chunk in payload.chunks_exact(2) {
+                            if written >= MAX_PCM_SCRATCH_SAMPLES { break; }
+                            pcm_scratch[written] = i16::from_le_bytes([chunk[0], chunk[1]]);
+                            written += 1;
+                        }
+                    }
+                    (1, 2) => {
+                        for chunk in payload.chunks_exact(2) {
+                            if written + 2 > MAX_PCM_SCRATCH_SAMPLES { break; }
+                            let s = i16::from_le_bytes([chunk[0], chunk[1]]);
+                            pcm_scratch[written] = s;
+                            pcm_scratch[written + 1] = s;
+                            written += 2;
+                        }
+                    }
+                    (2, 1) => {
+                        for frame in payload.chunks_exact(4) {
+                            if written >= MAX_PCM_SCRATCH_SAMPLES { break; }
+                            let l = i16::from_le_bytes([frame[0], frame[1]]) as i32;
+                            let r = i16::from_le_bytes([frame[2], frame[3]]) as i32;
+                            pcm_scratch[written] = ((l + r) >> 1) as i16;
+                            written += 1;
+                        }
+                    }
+                    _ => continue,
+                }
+
+                let _ = prod.push_slice(&pcm_scratch[..written]);
+            }
+        })
+        .map_err(|e| format!("Failed to spawn UDP receiver thread: {e}"))
+}
+```
+
+### 5. WIRING THE RUST SESSION (in `lib.rs` / Tauri commands)
+- Create `HeapRb::<i16>::new(RING_BUFFER_CAPACITY_SAMPLES)`, call `let (prod, cons) = rb.split();`.
+- Create `SharedBridgeState::new(target_buffer_ms /* default 50 */, volume /* default 0.50 */, muted, channels /* default 2 */)`.
+- Call `start_output_stream_resilient(selected_device_id, cons, Arc::clone(&shared))` and `spawn_udp_receiver(port, token, prod, Arc::clone(&shared))`.
+- Expose commands to the Audio page UI: `get_qr_data` (returns JSON + QR SVG using `local_ip_address::local_ip()`), `regenerate_session_token`, `list_devices`, `start_receiver`, `stop_receiver`, `set_output_device`, `set_channel_mode` (1 or 2), `set_buffer_ms` (clamped `10..=120`), `set_volume` (`0.0..=1.0`), `set_muted`, and `get_stats` (reads `active_source_flags & 0x01 == 1` to show `"Microphone"` vs `"System Playback"`).
+
+---
+
+### 6. EXACT ANDROID KOTLIN SENDER ENGINE (`PacketBuilder.kt` & `AudioBridgeService.kt`)
+Required `AndroidManifest.xml` permissions & service declaration (Android 10+ / `minSdk 29`):
+- Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `WAKE_LOCK`, `CAMERA`, `RECORD_AUDIO`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`.
+- Service tag: `<service android:name=".AudioBridgeService" android:exported="false" android:foregroundServiceType="mediaProjection|microphone" />`
+
+#### `PacketBuilder.kt`
+```kotlin
+import org.json.JSONObject
+import java.io.Serializable
+
+data class PairingConfig(
+    val ip: String,
+    val port: Int,
+    val token: String,
+    val sampleRate: Int,
+    val channels: Int
+) : Serializable {
+    companion object {
+        fun fromQrJson(raw: String): PairingConfig? = try {
+            val obj = JSONObject(raw)
+            val ip = obj.getString("ip").trim()
+            val port = obj.getInt("port")
+            val token = obj.getString("token")
+            val sr = obj.optInt("sr", 48000)
+            val ch = obj.optInt("ch", 2).coerceIn(1, 2)
+            if (ip.isEmpty() || port !in 1..65535 || token.isEmpty() || sr != 48000) null
+            else PairingConfig(ip, port, token, sr, ch)
+        } catch (_: Exception) { null }
+    }
+}
+
+object PacketBuilder {
+    const val HEADER_SIZE = 20
+    const val FLAG_SYSTEM_PLAYBACK: Byte = 0
+    const val FLAG_MICROPHONE: Byte = 1
+    private val MAGIC = byteArrayOf(0x52, 0x46, 0x41, 0x31) // "RFA1"
+
+    fun fnv1a32(token: String): Int {
+        var hash = 0x811c9dc5.toInt()
+        for (b in token.toByteArray(Charsets.UTF_8)) {
+            hash = hash xor (b.toInt() and 0xFF)
+            hash *= 0x01000193
+        }
+        return hash
+    }
+
+    fun writeHeader(
+        packetBuf: ByteArray,
+        tokenHash: Int,
+        seq: Int,
+        timestampUs: Int,
+        channels: Int,
+        flags: Byte,
+        payloadBytes: Int
+    ) {
+        packetBuf[0] = MAGIC[0]; packetBuf[1] = MAGIC[1]
+        packetBuf[2] = MAGIC[2]; packetBuf[3] = MAGIC[3]
+        writeIntBE(packetBuf, 4, tokenHash)
+        writeIntBE(packetBuf, 8, seq)
+        writeIntBE(packetBuf, 12, timestampUs)
+        packetBuf[16] = channels.toByte()
+        packetBuf[17] = flags
+        packetBuf[18] = ((payloadBytes ushr 8) and 0xFF).toByte()
+        packetBuf[19] = (payloadBytes and 0xFF).toByte()
+    }
+
+    private fun writeIntBE(buf: ByteArray, offset: Int, value: Int) {
+        buf[offset] = ((value ushr 24) and 0xFF).toByte()
+        buf[offset + 1] = ((value ushr 16) and 0xFF).toByte()
+        buf[offset + 2] = ((value ushr 8) and 0xFF).toByte()
+        buf[offset + 3] = (value and 0xFF).toByte()
+    }
+}
+```
+
+#### `AudioBridgeService.kt` (System Audio + Mic Capture over Wi-Fi UDP)
+```kotlin
+import android.annotation.SuppressLint
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.*
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.net.wifi.WifiManager
+import android.os.*
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicBoolean
+
+class AudioBridgeService : Service() {
+    companion object {
+        const val ACTION_START = "local.audiobridge.START"
+        const val ACTION_STOP = "local.audiobridge.STOP"
+        const val EXTRA_CONFIG = "extra_config"
+        const val EXTRA_USE_MIC = "extra_use_mic"
+        const val EXTRA_PROJECTION_RESULT_CODE = "extra_proj_code"
+        const val EXTRA_PROJECTION_DATA = "extra_proj_data"
+        private const val CHANNEL_ID = "audio_bridge_silent_v2"
+        private const val NOTIFICATION_ID = 48720
+        @Volatile var isStreaming: Boolean = false
+            private set
+    }
+
+    private val running = AtomicBoolean(false)
+    private var workerThread: Thread? = null
+    private var mediaProjection: MediaProjection? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> { stopPipeline(); stopSelf(); return START_NOT_STICKY }
+            ACTION_START -> {
+                @Suppress("DEPRECATION")
+                val config = intent.getSerializableExtra(EXTRA_CONFIG) as? PairingConfig ?: run {
+                    stopSelf(); return START_NOT_STICKY
+                }
+                val useMic = intent.getBooleanExtra(EXTRA_USE_MIC, false)
+                val projCode = intent.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, Activity.RESULT_CANCELED)
+                @Suppress("DEPRECATION")
+                val projData = intent.getParcelableExtra<Intent>(EXTRA_PROJECTION_DATA)
+                startForegroundCompat(config, useMic)
+                stopPipeline()
+                startPipeline(config, useMic, projCode, projData)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundCompat(config: PairingConfig, useMic: Boolean) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(CHANNEL_ID, "Audio Stream", NotificationManager.IMPORTANCE_MIN).apply {
+            setShowBadge(false); enableLights(false); enableVibration(false)
+            setSound(null, null); lockscreenVisibility = Notification.VISIBILITY_SECRET
+        }
+        nm.createNotificationChannel(channel)
+        val notification = Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("Audio Bridge")
+            .setContentText("${if (useMic) "Mic" else "System"} · ${config.ip}")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setBadgeIconType(Notification.BADGE_ICON_NONE)
+            .setNumber(0).setOnlyAlertOnce(true).setOngoing(true).build()
+        val fgsType = if (useMic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                      else ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(NOTIFICATION_ID, notification, fgsType)
+        else startForeground(NOTIFICATION_ID, notification)
+    }
+
+    private fun acquireLocks() {
+        runCatching {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (wm != null && wifiLock == null) {
+                wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "AudioBridge:LowLatencyWifi")
+                    .apply { setReferenceCounted(false); acquire() }
+            }
+        }
+        runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm != null && wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AudioBridge:Wake")
+                    .apply { setReferenceCounted(false); acquire(4 * 60 * 60 * 1000L) }
+            }
+        }
+    }
+
+    private fun releaseLocks() {
+        runCatching { wifiLock?.let { if (it.isHeld) it.release() } }; wifiLock = null
+        runCatching { wakeLock?.let { if (it.isHeld) it.release() } }; wakeLock = null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startPipeline(config: PairingConfig, useMic: Boolean, projCode: Int, projData: Intent?) {
+        val channelMask = if (config.channels == 1) AudioFormat.CHANNEL_IN_MONO else AudioFormat.CHANNEL_IN_STEREO
+        val audioFormat = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(config.sampleRate)
+            .setChannelMask(channelMask).build()
+
+        val framesPerPacket = config.sampleRate / 200 // 5 ms = 240 frames
+        val pcmChunkBytes = framesPerPacket * config.channels * 2
+        val minBuf = AudioRecord.getMinBufferSize(config.sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+        val recordBufferBytes = maxOf(minBuf * 2, pcmChunkBytes * 8)
+
+        val audioRecord = if (useMic) {
+            AudioRecord.Builder()
+                .setAudioSource(MediaRecorder.AudioSource.MIC)
+                .setAudioFormat(audioFormat)
+                .setBufferSizeInBytes(recordBufferBytes).build()
+        } else {
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val projection = mpm.getMediaProjection(projCode, projData!!)
+            mediaProjection = projection
+            val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build()
+            AudioRecord.Builder()
+                .setAudioFormat(audioFormat)
+                .setBufferSizeInBytes(recordBufferBytes)
+                .setAudioPlaybackCaptureConfig(captureConfig).build()
+        }
+
+        acquireLocks()
+        running.set(true); isStreaming = true
+        workerThread = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            val tokenHash = PacketBuilder.fnv1a32(config.token)
+            val sourceFlag = if (useMic) PacketBuilder.FLAG_MICROPHONE else PacketBuilder.FLAG_SYSTEM_PLAYBACK
+            val packetBuf = ByteArray(PacketBuilder.HEADER_SIZE + pcmChunkBytes)
+            val datagram = DatagramPacket(packetBuf, packetBuf.size, InetAddress.getByName(config.ip), config.port)
+            val socket = DatagramSocket().apply { trafficClass = 0xB8; sendBufferSize = 131_072 }
+            var seq = 0
+            try {
+                audioRecord.startRecording()
+                while (running.get()) {
+                    val bytesRead = audioRecord.read(packetBuf, PacketBuilder.HEADER_SIZE, pcmChunkBytes, AudioRecord.READ_BLOCKING)
+                    if (bytesRead <= 0) continue
+                    val tsUs = (SystemClock.elapsedRealtimeNanos() / 1000L).toInt()
+                    PacketBuilder.writeHeader(packetBuf, tokenHash, seq++, tsUs, config.channels, sourceFlag, bytesRead)
+                    datagram.length = PacketBuilder.HEADER_SIZE + bytesRead
+                    socket.send(datagram)
+                }
+            } catch (_: Exception) {
+            } finally {
+                isStreaming = false
+                runCatching { audioRecord.stop() }; audioRecord.release(); socket.close(); releaseLocks()
+            }
+        }, "audio-udp-tx").apply { start() }
+    }
+
+    private fun stopPipeline() {
+        running.set(false); isStreaming = false
+        workerThread?.join(300); workerThread = null
+        mediaProjection?.stop(); mediaProjection = null
+        releaseLocks()
+    }
+
+    override fun onDestroy() { stopPipeline(); super.onDestroy() }
+}
+```
+
+### 7. INTEGRATION CHECKLIST FOR THIS APP
+1. Wire `protocol.rs`, `audio.rs`, and `network.rs` into this app's Rust backend and expose the commands to the existing **Audio** page.
+2. On the Audio page, let the user pick any Windows WASAPI output device (speakers/headphones or virtual cable for Mic routing), switch Stereo/Mono, adjust Jitter Buffer (default 50 ms, range 10–120 ms), adjust Volume (default 50%) + Mute, scan the QR code from the Android companion (System or Mic mode), and show live steady numbers for Latency, Jitter, Loss, and Buffer.
+3. Make sure inbound UDP port `48720` is noted/allowed in Windows Firewall if needed, and verify everything compiles cleanly with zero Bluetooth dependencies.
