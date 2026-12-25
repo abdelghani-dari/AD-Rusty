@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -108,12 +109,19 @@ public class AudioBridgeService extends Service {
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
+        Intent stopIntent = new Intent(this, AudioBridgeService.class);
+        stopIntent.setAction(ACTION_STOP);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+        PendingIntent stopPi = PendingIntent.getService(this, 48721, stopIntent, piFlags);
+
         builder.setContentTitle("AD Rusty Audio")
                 .setContentText((useMic ? "Mic" : "System") + " · " + config.ip)
                 .setSmallIcon(appIcon)
                 .setNumber(0)
                 .setOnlyAlertOnce(true)
-                .setOngoing(true);
+                .setOngoing(true)
+                .addAction(android.R.drawable.ic_media_pause, "Stop", stopPi);
         try {
             builder.setLargeIcon(BitmapFactory.decodeResource(getResources(), appIcon));
         } catch (Throwable ignored) {
@@ -232,6 +240,7 @@ public class AudioBridgeService extends Service {
                     @Override
                     public void onStop() {
                         stopPipeline();
+                        MainActivity.notifyUdpAudioBridgeStoppedFromService();
                         stopSelf();
                     }
                 }, new Handler(Looper.getMainLooper()));
@@ -335,7 +344,7 @@ public class AudioBridgeService extends Service {
     }
 
     private void stopPipeline() {
-        running.set(false);
+        boolean wasActive = running.getAndSet(false) || isStreaming || mediaProjection != null;
         isStreaming = false;
         Thread wt = workerThread;
         workerThread = null;
@@ -354,11 +363,15 @@ public class AudioBridgeService extends Service {
             }
         }
         releaseLocks();
+        if (wasActive) {
+            MainActivity.notifyUdpAudioBridgeStoppedFromService();
+        }
     }
 
     @Override
     public void onDestroy() {
         stopPipeline();
+        MainActivity.notifyUdpAudioBridgeStoppedFromService();
         super.onDestroy();
     }
 }

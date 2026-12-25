@@ -13,6 +13,7 @@ import android.bluetooth.BluetoothManager;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -41,6 +42,7 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.service.notification.NotificationListenerService;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.DisplayMetrics;
@@ -280,6 +282,9 @@ public class MainActivity extends BridgeActivity {
                 }
             });
 
+            // Auto-heal stale WebView cache and notification listener binding after in-place APK update
+            runAndroidPostUpdateSelfHeal(webView);
+
             // If a live OTA web bundle newer than the bundled APK exists, serve it cleanly in-place
             applyStoredOtaIfNewer();
         }
@@ -412,6 +417,29 @@ public class MainActivity extends BridgeActivity {
             }
         }
         target.delete();
+    }
+
+    private void runAndroidPostUpdateSelfHeal(WebView webView) {
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            String currentVer = getApkVersionName();
+            String lastHealed = prefs.getString("last_healed_apk_version", "");
+            if (!currentVer.equals(lastHealed)) {
+                try {
+                    if (webView != null) {
+                        webView.clearCache(true);
+                    }
+                } catch (Throwable ignored) {}
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    try {
+                        NotificationListenerService.requestRebind(
+                            new ComponentName(this, AdRustyNotificationListenerService.class)
+                        );
+                    } catch (Throwable ignored) {}
+                }
+                prefs.edit().putString("last_healed_apk_version", currentVer).apply();
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void applyStoredOtaIfNewer() {
@@ -692,6 +720,13 @@ public class MainActivity extends BridgeActivity {
                     resultCode == Activity.RESULT_OK ? "" : "Verification cancelled"
                 );
             }
+        }
+    }
+
+    public static void notifyUdpAudioBridgeStoppedFromService() {
+        MainActivity inst = activeInstance;
+        if (inst != null) {
+            inst.notifyUdpAudioBridgeState(false, false, null);
         }
     }
 

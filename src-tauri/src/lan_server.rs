@@ -27,7 +27,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use crate::audio_bridge;
 use crate::windows_host::{self, EngineInstallStatus, UpdateInstallStatus};
 
-const APP_VERSION: &str = "1.2.0";
+pub(crate) const APP_VERSION: &str = "1.2.0";
 const DEFAULT_LAN_PORT: u16 = 47321;
 const MAX_ROOM_MESSAGES: usize = 400;
 const MAX_ROOM_CLIPBOARD: usize = 40;
@@ -601,7 +601,6 @@ fn default_macros() -> Value {
         { "id": "mac-shot", "label": "Screenshot", "shortcut": "Win + Shift + S", "category": "System", "actionType": "hotkey" },
         { "id": "mac-switch", "label": "Switch App", "shortcut": "Alt + Tab", "category": "Window", "actionType": "hotkey" },
         { "id": "mac-desk", "label": "Show Desktop", "shortcut": "Win + D", "category": "Window", "actionType": "hotkey" },
-        { "id": "mac-rec", "label": "Toggle Record", "shortcut": "Ctrl + Alt + R", "category": "Media", "actionType": "hotkey" },
         { "id": "mac-lock", "label": "Lock Screen", "shortcut": "Win + L", "category": "System", "actionType": "hotkey" }
     ])
 }
@@ -1275,6 +1274,32 @@ async fn api_updates_status(State(state): State<Arc<AppState>>) -> Json<UpdateIn
         .map(|g| g.clone())
         .unwrap_or_default();
     Json(st)
+}
+
+#[derive(Deserialize, Default)]
+struct UninstallBody {
+    #[serde(rename = "removeData")]
+    remove_data: Option<bool>,
+}
+
+async fn api_app_uninstall(body: Option<Json<UninstallBody>>) -> Response {
+    let remove_data = body.and_then(|b| b.0.remove_data).unwrap_or(false);
+    let result = tokio::task::spawn_blocking(move || {
+        audio_bridge::stop_receiver();
+        windows_host::stop_wasapi_loopback_relay();
+        windows_host::restore_all_network_controls_sync();
+        windows_host::uninstall_desktop_app(remove_data)
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "ok": false, "error": "Uninstall task failed" }));
+    let ok = result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+    if ok {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(550));
+            std::process::exit(0);
+        });
+    }
+    Json(result).into_response()
 }
 
 #[derive(Deserialize)]
@@ -4127,6 +4152,7 @@ async fn api_audio_bridge_stats() -> Response {
         .route("/api/updates/check", get(api_updates_check))
         .route("/api/updates/install", post(api_updates_install))
         .route("/api/updates/status", get(api_updates_status))
+        .route("/api/app/uninstall", post(api_app_uninstall))
         .route("/ws", get(ws_upgrade_handler))
         .fallback(static_embed_handler)
         .layer(cors)

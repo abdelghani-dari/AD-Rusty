@@ -49,6 +49,8 @@ fn main() {
         return;
     }
 
+    windows_host::run_post_update_self_heal(lan_server::APP_VERSION);
+
     let (port_tx, port_rx) = std::sync::mpsc::channel::<u16>();
     let (win_tx, win_rx) = std::sync::mpsc::channel::<String>();
 
@@ -71,7 +73,9 @@ fn main() {
 
     let local_url = format!("http://127.0.0.1:{port}/?native_app=desktop");
 
-    let start_in_tray = std::env::args().any(|a| a == "--tray" || a == "--background");
+    let force_visible = std::env::args().any(|a| a == "--updated");
+    let start_in_tray =
+        !force_visible && std::env::args().any(|a| a == "--tray" || a == "--background");
     if start_in_tray {
         NEEDS_FIRST_MAXIMIZE.store(true, Ordering::Relaxed);
     }

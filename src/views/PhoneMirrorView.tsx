@@ -9,6 +9,7 @@ import {
   GripHorizontal,
   Maximize2,
   Minimize2,
+  MonitorSmartphone,
   MousePointerClick,
   PictureInPicture2,
   Radio,
@@ -477,7 +478,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             className="relative z-10 w-full flex flex-col items-center justify-center gap-4 px-6 py-8 text-center"
           >
             <div className="w-11 h-11 rounded-2xl bg-white/[0.06] border border-white/10 text-zinc-200 flex items-center justify-center">
-              <Radio className="w-5 h-5" />
+              <MonitorSmartphone className="w-5 h-5" />
             </div>
             <div className="space-y-1 max-w-sm">
               <p className="text-sm font-semibold text-zinc-100">Phone is sharing screen</p>
@@ -500,7 +501,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             onClick={(e) => e.stopPropagation()}
             className="relative z-10 w-full flex flex-col items-center justify-center gap-4 px-6 py-8 text-center"
           >
-            <Radio className="w-8 h-8 text-zinc-400" strokeWidth={1.6} />
+            <MonitorSmartphone className="w-8 h-8 text-zinc-400" strokeWidth={1.6} />
             <div className="space-y-1 max-w-sm">
               <p className="text-sm font-semibold text-zinc-100">
                 {selfRole === 'mobile'
@@ -582,7 +583,8 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
         </div>
       )}
 
-      {/* Role-Smart Neutral Controls Bar with Apple Control Center–style Vertical Volume Pill Popover */}
+      {/* Live Stream Controls Bar — hidden until an active mirror stream is running */}
+      {active && (
       <div className="surface-card rounded-[16px] p-3 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2 flex-wrap">
           {selfRole === 'mobile' && (
@@ -710,14 +712,13 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             </RustButton>
           )}
 
-          {active && (
-            <RustButton variant="danger" size="sm" onClick={stopMirror}>
-              <StopCircle className="w-3.5 h-3.5" />
-              Stop
-            </RustButton>
-          )}
+          <RustButton variant="danger" size="sm" onClick={stopMirror}>
+            <StopCircle className="w-3.5 h-3.5" />
+            Stop
+          </RustButton>
         </div>
       </div>
+      )}
 
       {/* True Fullscreen Interactive Overlay */}
       {isFullscreen && (

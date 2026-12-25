@@ -121,14 +121,17 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   const brightness = audio?.brightness ?? 75;
   const apiBase = session.serverOrigin || '';
 
-  // Exclude built-ins and legacy redundant "Mute Mic" macro (Mic Mute lives in the toolbar)
+  // Exclude built-ins and legacy redundant macros ("Mute Mic" and "Toggle Record")
   const customMacros = (session.state?.macros ?? []).filter((m) => {
     const norm = m.shortcut.replace(/\s+/g, '').toLowerCase();
     const lbl = m.label.trim().toLowerCase();
     return (
       m.id !== 'mac-mute' &&
+      m.id !== 'mac-rec' &&
       lbl !== 'mute mic' &&
+      lbl !== 'toggle record' &&
       norm !== 'ctrl+shift+m' &&
+      norm !== 'ctrl+alt+r' &&
       norm !== 'win+l' &&
       norm !== 'win+shift+s' &&
       norm !== 'win+d'
@@ -731,7 +734,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
         </div>
       </div>
 
-      {/* Touchpad Sensitivity Bottom Sheet — Vertical Active-Orange Slider */}
+      {/* Touchpad Sensitivity Bottom Sheet — Tall Horizontal Active-Orange Slider (zero sheet-swipe conflict) */}
       <ActionSheet
         open={sensitivitySheetOpen}
         onClose={() => setSensitivitySheetOpen(false)}
@@ -747,16 +750,30 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             </p>
           </div>
 
-          <VerticalControlPill
-            value={Math.round(((sensitivity - 0.6) / 3.4) * 100)}
-            tone="accent"
-            onChange={(pct) => setSensitivity(Number((0.6 + (pct / 100) * 3.4).toFixed(2)))}
-            formatValue={(pct) => `${(0.6 + (pct / 100) * 3.4).toFixed(1)}×`}
-            icon={<Gauge className="w-5 h-5" strokeWidth={2} />}
-            label="Touchpad Sensitivity"
-            heightClass="h-48"
-            className="w-[72px]"
-          />
+          {(() => {
+            const pct = Math.max(0, Math.min(100, ((sensitivity - 0.6) / 3.4) * 100));
+            return (
+              <div className="w-full px-1 py-2">
+                <input
+                  type="range"
+                  min={0.6}
+                  max={4.0}
+                  step={0.05}
+                  value={sensitivity}
+                  onChange={(e) => setSensitivity(Number(e.target.value))}
+                  aria-label="Touchpad Sensitivity"
+                  style={{
+                    background: `linear-gradient(90deg, #C2410C 0%, #EA580C ${Math.max(12, pct * 0.7)}%, #FB923C ${pct}%, rgba(148,163,184,0.2) ${pct}%)`,
+                  }}
+                  className="w-full rusty-audio-slider"
+                />
+                <div className="flex justify-between text-[10.5px] font-mono text-[var(--text-muted)] mt-2 px-0.5">
+                  <span>0.6×</span>
+                  <span>4.0×</span>
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="w-full grid grid-cols-3 gap-2">
             {[
@@ -972,9 +989,11 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
                 type="button"
                 disabled={settingUpHelper}
                 onClick={() => void handleSetupUnlockHelper()}
-                className="text-[11px] font-medium text-[var(--text-primary)] hover:underline whitespace-nowrap shrink-0"
+                className="text-[11px] font-medium text-[var(--text-primary)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {settingUpHelper ? 'Enabling…' : 'Enable'}
+                <LoadingButtonLabel loading={settingUpHelper} spinnerSize={12}>
+                  Enable
+                </LoadingButtonLabel>
               </button>
             </div>
           )}

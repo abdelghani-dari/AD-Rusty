@@ -236,27 +236,51 @@ export const RefreshArcIcon: React.FC<{
 
 /**
  * Clean action button label: shows text-only at rest (no cluttered static spinner icon),
- * then hides text while preserving exact button width and centers a smooth spinning indicator.
+ * then hides text while preserving exact button width and centers a smooth spinning indicator
+ * for at least 600ms so fast actions always provide tactile visual feedback.
  */
 export const LoadingButtonLabel: React.FC<{
   loading: boolean;
   spinnerSize?: number;
+  minDurationMs?: number;
   children: React.ReactNode;
-}> = ({ loading, spinnerSize = 15, children }) => (
-  <span className="relative inline-flex items-center justify-center min-w-0">
-    <span
-      className={`inline-flex items-center justify-center gap-1.5 transition-opacity duration-150 ${
-        loading ? 'opacity-0 select-none' : 'opacity-100'
-      }`}
-    >
-      {children}
-    </span>
-    {loading && (
-      <span className="absolute inset-0 flex items-center justify-center">
-        <ArcSpinner size={spinnerSize} spinning />
+}> = ({ loading, spinnerSize = 15, minDurationMs = 600, children }) => {
+  const [visibleLoading, setVisibleLoading] = React.useState(loading);
+  const startedAtRef = React.useRef<number>(loading ? Date.now() : 0);
+
+  React.useEffect(() => {
+    if (loading) {
+      startedAtRef.current = Date.now();
+      setVisibleLoading(true);
+      return;
+    }
+    if (!visibleLoading) return;
+    const elapsed = Date.now() - startedAtRef.current;
+    const remaining = Math.max(0, minDurationMs - elapsed);
+    if (remaining === 0) {
+      setVisibleLoading(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setVisibleLoading(false);
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [loading, minDurationMs, visibleLoading]);
+
+  return (
+    <span className="relative inline-flex items-center justify-center min-w-0">
+      <span
+        className={`inline-flex items-center justify-center gap-1.5 transition-opacity duration-150 ${
+          visibleLoading ? 'opacity-0 select-none' : 'opacity-100'
+        }`}
+      >
+        {children}
       </span>
-    )}
-  </span>
-);
-
-
+      {visibleLoading && (
+        <span className="absolute inset-0 flex items-center justify-center">
+          <ArcSpinner size={spinnerSize} spinning />
+        </span>
+      )}
+    </span>
+  );
+};

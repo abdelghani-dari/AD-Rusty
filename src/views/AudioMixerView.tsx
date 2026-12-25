@@ -187,9 +187,41 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   const [scanningDevices, setScanningDevices] = useState(false);
   const [needsLabelPermission, setNeedsLabelPermission] = useState(false);
   const [qrScanOpen, setQrScanOpen] = useState(false);
-  const [appsOpen, setAppsOpen] = useState(false);
   const [relayStatsOpen, setRelayStatsOpen] = useState(false);
-  const [devicesOpen, setDevicesOpen] = useState<'outputs' | 'inputs' | null>('outputs');
+
+  const [sectionOpen, setSectionOpen] = useState<{
+    outputs: boolean;
+    inputs: boolean;
+    relay: boolean;
+    apps: boolean;
+  }>(() => {
+    const defaults = { outputs: true, inputs: true, relay: false, apps: false };
+    try {
+      const raw = localStorage.getItem('ad_rusty_audio_sections_v1');
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw) as Partial<typeof defaults>;
+      return {
+        outputs: typeof parsed.outputs === 'boolean' ? parsed.outputs : defaults.outputs,
+        inputs: typeof parsed.inputs === 'boolean' ? parsed.inputs : defaults.inputs,
+        relay: typeof parsed.relay === 'boolean' ? parsed.relay : defaults.relay,
+        apps: typeof parsed.apps === 'boolean' ? parsed.apps : defaults.apps,
+      };
+    } catch {
+      return defaults;
+    }
+  });
+
+  const toggleSection = (key: 'outputs' | 'inputs' | 'relay' | 'apps') => {
+    setSectionOpen((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem('ad_rusty_audio_sections_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
 
   const updater = useSharedUpdater(resolvedRole === 'phone' ? 'mobile' : 'pc');
   const apkUpgradeNeeded = resolvedRole === 'phone' && needsNativeApkUpgrade();
@@ -288,7 +320,6 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   const micMuted = Boolean(audio.micMuted);
 
   const relayActive = resolvedRole === 'phone' ? mobileStreaming : stats.running;
-  const relayConnected = stats.connected || mobileStreaming;
   const relayVolumePct = Math.round((stats.muted ? 0 : stats.volume) * 100);
   const bufferSliderPct = Math.max(0, Math.min(100, Math.round(((stats.targetBufferMs - 10) / 110) * 100)));
 
@@ -316,7 +347,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
 
             <div className="flex-1 min-w-0">
               <div className="flex justify-between items-baseline mb-2.5">
-                <span className="text-sm font-semibold">PC Master Volume</span>
+                <span className="text-sm font-semibold">PC Volume</span>
                 <span className="text-xs font-mono font-semibold tabular-nums text-[var(--text-secondary)]">
                   {controlsReady ? `${masterVal}%` : '—'}
                 </span>
@@ -330,7 +361,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                 onChange={(e) =>
                   session.updateMasterAudio({ volume: Number(e.target.value), muted: false })
                 }
-                aria-label="Master Volume"
+                aria-label="PC Volume"
                 style={masterSliderFillStyle(controlsReady ? masterVal : 0, masterActive)}
                 className={`w-full rusty-audio-slider disabled:opacity-45 ${
                   masterActive ? '' : 'rusty-audio-slider-muted'
@@ -353,21 +384,15 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
           </div>
         </section>
 
-        {/* Collapsible Other Apps Audio Accordion (Collapsed by default, vertical orange sliders) */}
+        {/* Collapsible Apps Audio Accordion (closed by default, state persisted independently) */}
         <section className="surface-card rounded-2xl overflow-hidden">
           <button
             type="button"
-            onClick={() => setAppsOpen((v) => !v)}
+            onClick={() => toggleSection('apps')}
             className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <SlidersHorizontal
-                className={`w-4 h-4 shrink-0 transition-colors ${
-                  controlsReady && audio.channels.length > 0
-                    ? 'text-emerald-400'
-                    : 'text-[var(--text-muted)]'
-                }`}
-              />
+              <SlidersHorizontal className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
               <span className="text-xs font-semibold truncate">Apps Audio</span>
               {controlsReady && audio.channels.length > 0 && (
                 <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
@@ -377,12 +402,12 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             </div>
             <ChevronDown
               className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${
-                appsOpen ? 'rotate-180' : ''
+                sectionOpen.apps ? 'rotate-180' : ''
               }`}
             />
           </button>
 
-          {appsOpen && (
+          {sectionOpen.apps && (
             <div className="px-5 pb-5 pt-3 border-t border-[var(--border-hairline)]">
               {!controlsReady ? (
                 <p className="text-xs text-[var(--text-muted)] py-4 text-center">
@@ -439,276 +464,291 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
         </section>
       </div>
 
-      {/* Right Column: Minimal Audio Relay + Collapsible Output & Input Accordions */}
+      {/* Right Column: Collapsible Audio Relay + Independent Output & Input Accordions */}
       <div className="lg:col-span-5 grid grid-cols-1 gap-4">
-        <section className="surface-card rounded-2xl p-5 space-y-4">
-          {/* Header: Icon turns green when live (no green dot), Title, Single Toggle */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Radio
-                className={`w-4 h-4 shrink-0 transition-colors ${
-                  relayConnected ? 'text-emerald-400' : 'text-[var(--text-secondary)]'
-                }`}
-              />
-              <span className="text-sm font-semibold truncate">Audio Relay</span>
-            </div>
-
+        <section className="surface-card rounded-2xl overflow-hidden">
+          <div className="px-5 py-3.5 flex items-center justify-between gap-3">
             <button
               type="button"
-              role="switch"
-              disabled={busy}
-              aria-checked={relayActive}
-              aria-label={resolvedRole === 'phone' ? 'Toggle Phone audio stream' : 'Toggle PC audio receiver'}
-              onClick={() =>
-                void (resolvedRole === 'phone' ? toggleMobileStream() : togglePcReceiver())
-              }
-              className={`relative inline-flex h-[26px] w-12 shrink-0 rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-                relayActive ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
-              }`}
+              onClick={() => toggleSection('relay')}
+              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
             >
-              <span
-                className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform mt-[3px] ${
-                  relayActive ? 'translate-x-[25px]' : 'translate-x-[3px]'
-                }`}
-              />
+              <Radio className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              <span className="text-xs font-semibold truncate">Audio Relay</span>
             </button>
-          </div>
 
-          {/* Mobile Source Picker (no icons inside tabs; subtle translucent active surface) */}
-          {resolvedRole === 'phone' && (
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-input)]">
+            <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setCaptureMode('system')}
-                className={`h-9 px-2.5 rounded-lg text-xs transition-colors whitespace-nowrap ${
-                  captureMode === 'system'
-                    ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
-                    : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                }`}
-              >
-                System
-              </button>
-              <button
-                type="button"
-                onClick={() => setCaptureMode('mic')}
-                className={`h-9 px-2.5 rounded-lg text-xs transition-colors whitespace-nowrap ${
-                  captureMode === 'mic'
-                    ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
-                    : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                }`}
-              >
-                Mic
-              </button>
-            </div>
-          )}
-
-          {/* Vertical Sliders: Active orange when Relay ON, calm neutral gray when Relay OFF */}
-          <div className="flex items-center justify-center gap-6 py-1">
-            <div className="flex flex-col items-center gap-1.5">
-              <VerticalControlPill
-                value={relayVolumePct}
-                muted={stats.muted}
-                tone={relayActive && !stats.muted && relayVolumePct > 0 ? 'accent' : 'neutral'}
-                heightClass="h-[150px]"
-                label="Relay Volume"
-                onChange={(next) => void setVolume(next / 100)}
-                onIconClick={() => void setMuted(!stats.muted)}
-                icon={
-                  stats.muted || relayVolumePct === 0 ? (
-                    <VolumeX className="w-[18px] h-[18px]" />
-                  ) : (
-                    <Volume2 className="w-[18px] h-[18px]" />
-                  )
-                }
-              />
-              <span className="text-[10.5px] font-medium text-[var(--text-muted)]">Volume</span>
-            </div>
-
-            <div className="flex flex-col items-center gap-1.5">
-              <VerticalControlPill
-                value={bufferSliderPct}
-                tone={relayActive ? 'accent' : 'neutral'}
-                heightClass="h-[150px]"
-                label="Jitter Buffer"
-                formatValue={(pct) => `${Math.round((10 + (pct / 100) * 110) / 5) * 5}ms`}
-                onChange={(nextPct) => {
-                  const ms = Math.max(10, Math.min(120, Math.round((10 + (nextPct / 100) * 110) / 5) * 5));
-                  void setBufferMs(ms);
+                role="switch"
+                disabled={busy}
+                aria-checked={relayActive}
+                aria-label={resolvedRole === 'phone' ? 'Toggle Phone audio stream' : 'Toggle PC audio receiver'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void (resolvedRole === 'phone' ? toggleMobileStream() : togglePcReceiver());
                 }}
-                icon={<Gauge className="w-[18px] h-[18px]" />}
-              />
-              <span className="text-[10.5px] font-medium text-[var(--text-muted)]">Buffer</span>
-            </div>
-          </div>
-
-          {/* Collapsible Stream Details Accordion (tucks telemetry + tiny Stereo/Mono option) */}
-          <div className="pt-2 border-t border-[var(--border-hairline)]">
-            <button
-              type="button"
-              onClick={() => setRelayStatsOpen((v) => !v)}
-              className="w-full py-1 flex items-center justify-between text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            >
-              <span className="font-medium">Stream Details</span>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-[11px] tabular-nums">
-                  {stats.connected
-                    ? `${stats.latencyMs.toFixed(0)} ms`
-                    : relayActive
-                      ? `UDP ${stats.port}`
-                      : stats.channels === 2
-                        ? 'Stereo'
-                        : 'Mono'}
-                </span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                    relayStatsOpen ? 'rotate-180' : ''
+                className={`relative inline-flex h-[24px] w-11 shrink-0 rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                  relayActive ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
+                }`}
+              >
+                <span
+                  className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow transform transition-transform mt-[3px] ${
+                    relayActive ? 'translate-x-[23px]' : 'translate-x-[3px]'
                   }`}
                 />
-              </div>
-            </button>
+              </button>
 
-            {relayStatsOpen && (
-              <div className="pt-3 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[var(--text-muted)]">Channels</span>
-                  <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-input)]">
-                    <button
-                      type="button"
-                      onClick={() => void setChannelMode(2)}
-                      className={`h-6 px-2.5 rounded-md text-[11px] transition-colors ${
-                        stats.channels === 2
-                          ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
-                          : 'text-[var(--text-muted)] font-medium'
-                      }`}
-                    >
-                      Stereo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void setChannelMode(1)}
-                      className={`h-6 px-2.5 rounded-md text-[11px] transition-colors ${
-                        stats.channels === 1
-                          ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
-                          : 'text-[var(--text-muted)] font-medium'
-                      }`}
-                    >
-                      Mono
-                    </button>
-                  </div>
+              <button
+                type="button"
+                onClick={() => toggleSection('relay')}
+                aria-label={sectionOpen.relay ? 'Collapse Audio Relay' : 'Expand Audio Relay'}
+                className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    sectionOpen.relay ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {sectionOpen.relay && (
+            <div className="px-5 pb-5 pt-3.5 border-t border-[var(--border-hairline)] space-y-4">
+              {/* Mobile Source Picker */}
+              {resolvedRole === 'phone' && (
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-input)]">
+                  <button
+                    type="button"
+                    onClick={() => setCaptureMode('system')}
+                    className={`h-9 px-2.5 rounded-lg text-xs transition-colors whitespace-nowrap ${
+                      captureMode === 'system'
+                        ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    System
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCaptureMode('mic')}
+                    className={`h-9 px-2.5 rounded-lg text-xs transition-colors whitespace-nowrap ${
+                      captureMode === 'mic'
+                        ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Mic
+                  </button>
+                </div>
+              )}
+
+              {/* Vertical Sliders: Active orange when Relay ON, calm neutral gray when Relay OFF */}
+              <div className="flex items-center justify-center gap-6 py-1">
+                <div className="flex flex-col items-center gap-1.5">
+                  <VerticalControlPill
+                    value={relayVolumePct}
+                    muted={stats.muted}
+                    tone={relayActive && !stats.muted && relayVolumePct > 0 ? 'accent' : 'neutral'}
+                    heightClass="h-[150px]"
+                    label="Relay Volume"
+                    onChange={(next) => void setVolume(next / 100)}
+                    onIconClick={() => void setMuted(!stats.muted)}
+                    icon={
+                      stats.muted || relayVolumePct === 0 ? (
+                        <VolumeX className="w-[18px] h-[18px]" />
+                      ) : (
+                        <Volume2 className="w-[18px] h-[18px]" />
+                      )
+                    }
+                  />
+                  <span className="text-[10.5px] font-medium text-[var(--text-muted)]">Volume</span>
                 </div>
 
-                {(stats.running || mobileStreaming) && (
-                  <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[var(--border-hairline)] text-center">
-                    <div>
-                      <p className="text-[10.5px] text-[var(--text-muted)]">Latency</p>
-                      <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
-                        {stats.connected ? `${stats.latencyMs.toFixed(0)} ms` : '—'}
-                      </p>
+                <div className="flex flex-col items-center gap-1.5">
+                  <VerticalControlPill
+                    value={bufferSliderPct}
+                    tone={relayActive ? 'accent' : 'neutral'}
+                    heightClass="h-[150px]"
+                    label="Jitter Buffer"
+                    formatValue={(pct) => `${Math.round((10 + (pct / 100) * 110) / 5) * 5}ms`}
+                    onChange={(nextPct) => {
+                      const ms = Math.max(10, Math.min(120, Math.round((10 + (nextPct / 100) * 110) / 5) * 5));
+                      void setBufferMs(ms);
+                    }}
+                    icon={<Gauge className="w-[18px] h-[18px]" />}
+                  />
+                  <span className="text-[10.5px] font-medium text-[var(--text-muted)]">Buffer</span>
+                </div>
+              </div>
+
+              {/* Collapsible Stream Details Accordion */}
+              <div className="pt-2 border-t border-[var(--border-hairline)]">
+                <button
+                  type="button"
+                  onClick={() => setRelayStatsOpen((v) => !v)}
+                  className="w-full py-1 flex items-center justify-between text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                >
+                  <span className="font-medium">Stream Details</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] tabular-nums">
+                      {stats.connected
+                        ? `${stats.latencyMs.toFixed(0)} ms`
+                        : relayActive
+                          ? `UDP ${stats.port}`
+                          : stats.channels === 2
+                            ? 'Stereo'
+                            : 'Mono'}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                        relayStatsOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                {relayStatsOpen && (
+                  <div className="pt-3 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[var(--text-muted)]">Channels</span>
+                      <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-input)]">
+                        <button
+                          type="button"
+                          onClick={() => void setChannelMode(2)}
+                          className={`h-6 px-2.5 rounded-md text-[11px] transition-colors ${
+                            stats.channels === 2
+                              ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                              : 'text-[var(--text-muted)] font-medium'
+                          }`}
+                        >
+                          Stereo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void setChannelMode(1)}
+                          className={`h-6 px-2.5 rounded-md text-[11px] transition-colors ${
+                            stats.channels === 1
+                              ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                              : 'text-[var(--text-muted)] font-medium'
+                          }`}
+                        >
+                          Mono
+                        </button>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-[10.5px] text-[var(--text-muted)]">Jitter</p>
-                      <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
-                        {stats.connected ? `${stats.jitterMs.toFixed(1)} ms` : '—'}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[10.5px] text-[var(--text-muted)]">Loss</p>
-                      <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
-                        {stats.connected ? `${stats.lossPercent.toFixed(1)}%` : '0.0%'}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[10.5px] text-[var(--text-muted)]">Buffer</p>
-                      <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
-                        {stats.connected
-                          ? `${Math.round(stats.bufferFillMs)}/${stats.targetBufferMs}ms`
-                          : `0/${stats.targetBufferMs}ms`}
-                      </p>
-                    </div>
+
+                    {(stats.running || mobileStreaming) && (
+                      <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[var(--border-hairline)] text-center">
+                        <div>
+                          <p className="text-[10.5px] text-[var(--text-muted)]">Latency</p>
+                          <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                            {stats.connected ? `${stats.latencyMs.toFixed(0)} ms` : '—'}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10.5px] text-[var(--text-muted)]">Jitter</p>
+                          <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                            {stats.connected ? `${stats.jitterMs.toFixed(1)} ms` : '—'}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10.5px] text-[var(--text-muted)]">Loss</p>
+                          <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                            {stats.connected ? `${stats.lossPercent.toFixed(1)}%` : '0.0%'}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10.5px] text-[var(--text-muted)]">Buffer</p>
+                          <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                            {stats.connected
+                              ? `${Math.round(stats.bufferFillMs)}/${stats.targetBufferMs}ms`
+                              : `0/${stats.targetBufferMs}ms`}
+                          </p>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            )}
-          </div>
 
-          {errorMsg && (
-            <div className="space-y-2">
-              <p className="text-xs text-red-400 leading-snug">{errorMsg}</p>
-              {resolvedRole === 'phone' && (!hasNativeUdpBridge || apkUpgradeNeeded) && (
-                <RustButton
-                  variant="primary"
-                  size="sm"
-                  onClick={() => void updater.installUpdateNow()}
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {updater.phase === 'downloading'
-                    ? `Downloading APK ${updater.percent}%`
-                    : 'Update Android APK'}
-                </RustButton>
+              {errorMsg && (
+                <div className="space-y-2">
+                  <p className="text-xs text-red-400 leading-snug">{errorMsg}</p>
+                  {resolvedRole === 'phone' && (!hasNativeUdpBridge || apkUpgradeNeeded) && (
+                    <RustButton
+                      variant="primary"
+                      size="sm"
+                      onClick={() => void updater.installUpdateNow()}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {updater.phase === 'downloading'
+                        ? `Downloading APK ${updater.percent}%`
+                        : 'Update Android APK'}
+                    </RustButton>
+                  )}
+                </div>
               )}
             </div>
           )}
         </section>
 
-        {/* Collapsible Hardware Outputs Accordion */}
+        {/* Collapsible Output Devices Accordion — chevron on far right, PC/Phone & Refresh inside */}
         <section className="surface-card rounded-2xl overflow-hidden">
-          <div className="px-5 py-3.5 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setDevicesOpen((cur) => (cur === 'outputs' ? null : 'outputs'))}
-              className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer"
-            >
-              <Speaker
-                className={`w-4 h-4 shrink-0 transition-colors ${
-                  activeOut ? 'text-emerald-400' : 'text-[var(--text-muted)]'
-                }`}
-              />
+          <button
+            type="button"
+            onClick={() => toggleSection('outputs')}
+            className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Speaker className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
               <span className="text-xs font-semibold truncate">Output Devices</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${
-                  devicesOpen === 'outputs' ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
+            </div>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${
+                sectionOpen.outputs ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <div className="inline-flex p-0.5 rounded-xl bg-[var(--bg-input)]">
+          {sectionOpen.outputs && (
+            <div className="px-5 pb-4 pt-3 border-t border-[var(--border-hairline)] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex p-0.5 rounded-xl bg-[var(--bg-input)]">
+                  <button
+                    type="button"
+                    onClick={() => setHost('pc')}
+                    className={`h-7 px-3 rounded-lg text-[11px] transition-colors whitespace-nowrap ${
+                      host === 'pc'
+                        ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    PC
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHost('phone')}
+                    className={`h-7 px-3 rounded-lg text-[11px] transition-colors whitespace-nowrap ${
+                      host === 'phone'
+                        ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Phone
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setHost('pc')}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] transition-colors whitespace-nowrap ${
-                    host === 'pc'
-                      ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
-                      : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                  }`}
+                  onClick={() => void scanLocalBrowserDevices(needsLabelPermission)}
+                  aria-label="Rescan audio devices"
+                  className="w-7 h-7 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-secondary)] active:scale-95 transition-all"
                 >
-                  PC
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHost('phone')}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] transition-colors whitespace-nowrap ${
-                    host === 'phone'
-                      ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
-                      : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  Phone
+                  <RefreshArcIcon size={13} spinning={scanningDevices} />
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() => void scanLocalBrowserDevices(needsLabelPermission)}
-                aria-label="Rescan audio devices"
-                className="w-7 h-7 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-secondary)] active:scale-95 transition-all"
-              >
-                <RefreshArcIcon size={13} spinning={scanningDevices} />
-              </button>
-            </div>
-          </div>
 
-          {devicesOpen === 'outputs' && (
-            <div className="px-5 pb-4 pt-1 border-t border-[var(--border-hairline)] space-y-2.5">
               {needsLabelPermission && host === resolvedRole && (
                 <div className="rounded-xl bg-[var(--bg-subtle)] p-3 flex items-center justify-between gap-3">
                   <p className="text-[11px] text-[var(--text-muted)] leading-snug">
@@ -731,7 +771,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                     : `Open Audio on your ${host === 'pc' ? 'PC' : 'Phone'} once to sync devices.`}
                 </p>
               ) : (
-                <div className="space-y-2 pt-1.5">
+                <div className="space-y-2">
                   {outputs.map((dev) => {
                     const active = dev.id === activeOut;
                     return (
@@ -763,29 +803,25 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
           )}
         </section>
 
-        {/* Collapsible Input Microphones Accordion */}
+        {/* Collapsible Input Microphones Accordion — independent state */}
         <section className="surface-card rounded-2xl overflow-hidden">
           <button
             type="button"
-            onClick={() => setDevicesOpen((cur) => (cur === 'inputs' ? null : 'inputs'))}
+            onClick={() => toggleSection('inputs')}
             className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <Mic
-                className={`w-4 h-4 shrink-0 transition-colors ${
-                  activeIn ? 'text-emerald-400' : 'text-[var(--text-muted)]'
-                }`}
-              />
+              <Mic className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
               <span className="text-xs font-semibold truncate">Input Microphones</span>
             </div>
             <ChevronDown
               className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${
-                devicesOpen === 'inputs' ? 'rotate-180' : ''
+                sectionOpen.inputs ? 'rotate-180' : ''
               }`}
             />
           </button>
 
-          {devicesOpen === 'inputs' && (
+          {sectionOpen.inputs && (
             <div className="px-5 pb-4 pt-1 border-t border-[var(--border-hairline)]">
               {inputs.length === 0 ? (
                 <p className="text-xs text-[var(--text-muted)] py-3 text-center">

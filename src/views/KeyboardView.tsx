@@ -48,7 +48,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
   const peerLocked = Boolean(session.remoteKeyboardActive);
 
   const [focused, setFocused] = useState(false);
-  const [draftText, setDraftText] = useState('');
+  const [hasDraft, setHasDraft] = useState(false);
   const [mods, setMods] = useState({ ctrl: false, alt: false, shift: false, meta: false });
   const [imeStatus, setImeStatus] = useState(() => getAndroidRemoteKeyboardStatus());
   const [a11yAvailable, setA11yAvailable] = useState(() => hasAndroidAccessibilityBridge());
@@ -59,6 +59,12 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const prevValueRef = useRef<string>('');
+  const isComposingRef = useRef<boolean>(false);
+  const lastBeforeInputRef = useRef<{ inputType: string; selectionLen: number; ts: number }>({
+    inputType: '',
+    selectionLen: 0,
+    ts: 0,
+  });
   const sendKeyboardFocusRef = useRef(session.sendKeyboardFocus);
   sendKeyboardFocusRef.current = session.sendKeyboardFocus;
 
@@ -163,20 +169,60 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
     return () => window.removeEventListener('keydown', onWindowKeyDown);
   }, [isMobile, peerLocked, focusInput]);
 
-  // Live keypress & IME diff sync — streams English, Arabic, French, accents, symbols & emojis in real time (0ms delay)
+  // Live keypress & IME diff sync — streams English, Arabic, French, accents, symbols & emojis in real time
+  // Uses uncontrolled DOM textarea + codepoint-safe diff so Android IME never corrupts Arabic composing spans on Backspace
   const syncLiveDiff = useCallback(
-    (nextVal: string) => {
+    (nextVal: string, el?: HTMLTextAreaElement | null) => {
       const prevVal = prevValueRef.current;
       if (nextVal === prevVal) return;
 
+      const prevChars = Array.from(prevVal);
+      const nextChars = Array.from(nextVal);
+
       let prefix = 0;
-      const maxLen = Math.min(prevVal.length, nextVal.length);
-      while (prefix < maxLen && prevVal[prefix] === nextVal[prefix]) {
+      const maxPrefix = Math.min(prevChars.length, nextChars.length);
+      while (prefix < maxPrefix && prevChars[prefix] === nextChars[prefix]) {
         prefix += 1;
       }
 
-      const deleteCount = prevVal.length - prefix;
-      const added = nextVal.slice(prefix);
+      // Compute suffix match too so edits/ligature updates don't over-delete
+      let suffix = 0;
+      while (
+        suffix < prevChars.length - prefix &&
+        suffix < nextChars.length - prefix &&
+        prevChars[prevChars.length - 1 - suffix] === nextChars[nextChars.length - 1 - suffix]
+      ) {
+        suffix += 1;
+      }
+
+      const deleteCount = prevChars.length - prefix - suffix;
+      const addedChars = nextChars.slice(prefix, nextChars.length - suffix);
+      const added = addedChars.join('');
+
+      // Guard against Android Gboard/Honor/Samsung IME wiping an entire Arabic composing sentence on a single Backspace tap
+      const recentBefore = lastBeforeInputRef.current;
+      const isSingleBackspaceTap =
+        recentBefore.inputType === 'deleteContentBackward' &&
+        recentBefore.selectionLen === 0 &&
+        Date.now() - recentBefore.ts < 180;
+
+      if (isSingleBackspaceTap && added.length === 0 && deleteCount > 1 && suffix === 0) {
+        const safeNextChars = prevChars.slice(0, Math.max(0, prevChars.length - 1));
+        const safeNext = safeNextChars.join('');
+        emitKey({ action: 'backspace', deleteCount: 1 });
+        prevValueRef.current = safeNext;
+        setHasDraft(safeNext.length > 0);
+        const targetEl = el ?? inputRef.current;
+        if (targetEl && targetEl.value !== safeNext) {
+          targetEl.value = safeNext;
+          try {
+            targetEl.setSelectionRange(safeNext.length, safeNext.length);
+          } catch {
+            // Ignore
+          }
+        }
+        return;
+      }
 
       if (deleteCount > 0 && added.length === 0) {
         emitKey({ action: 'backspace', deleteCount });
@@ -192,16 +238,38 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         }
       }
 
-      const trimmed = nextVal.length > MAX_BUFFER_LEN ? nextVal.slice(-MAX_BUFFER_LEN) : nextVal;
-      prevValueRef.current = trimmed;
-      setDraftText(trimmed);
+      // Only trim oversized local buffer cleanly on whitespace when not composing (never mid-Arabic-word!)
+      if (!isComposingRef.current && nextVal.length > MAX_BUFFER_LEN && (nextVal.endsWith(' ') || nextVal.endsWith('\n'))) {
+        const trimmed = nextVal.slice(-Math.floor(MAX_BUFFER_LEN * 0.6));
+        prevValueRef.current = trimmed;
+        setHasDraft(trimmed.length > 0);
+        const targetEl = el ?? inputRef.current;
+        if (targetEl) {
+          targetEl.value = trimmed;
+          try {
+            targetEl.setSelectionRange(trimmed.length, trimmed.length);
+          } catch {
+            // Ignore
+          }
+        }
+      } else {
+        prevValueRef.current = nextVal;
+        setHasDraft(nextVal.length > 0);
+      }
     },
     [emitKey]
   );
 
   const handleBeforeInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
     const native = e.nativeEvent as InputEvent | undefined;
+    const el = e.currentTarget;
     if (!native) return;
+    const selectionLen = Math.abs((el.selectionEnd ?? 0) - (el.selectionStart ?? 0));
+    lastBeforeInputRef.current = {
+      inputType: native.inputType || '',
+      selectionLen,
+      ts: Date.now(),
+    };
     if (native.inputType === 'deleteContentBackward' && prevValueRef.current.length === 0) {
       e.preventDefault();
       emitKey({ action: 'backspace', deleteCount: 1 });
@@ -225,7 +293,10 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
               emitKey({ action: 'text', text });
               const next = (prevValueRef.current + text).slice(-MAX_BUFFER_LEN);
               prevValueRef.current = next;
-              setDraftText(next);
+              setHasDraft(next.length > 0);
+              if (inputRef.current) {
+                inputRef.current.value = next;
+              }
             })
             .catch(() => emitKey({ action: 'combo', key: 'paste' }));
           return;
@@ -241,18 +312,34 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
       }
     }
 
-    if (e.key === 'Backspace' && prevValueRef.current.length === 0) {
-      e.preventDefault();
-      emitKey({ action: 'backspace', deleteCount: 1 });
-      return;
+    if (e.key === 'Backspace') {
+      const el = e.currentTarget;
+      lastBeforeInputRef.current = {
+        inputType: 'deleteContentBackward',
+        selectionLen: Math.abs((el.selectionEnd ?? 0) - (el.selectionStart ?? 0)),
+        ts: Date.now(),
+      };
+      if (prevValueRef.current.length === 0) {
+        e.preventDefault();
+        emitKey({ action: 'backspace', deleteCount: 1 });
+        return;
+      }
     }
 
     if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
       emitKey({ action: 'key', key: 'Enter' });
-      const next = (prevValueRef.current + '\n').slice(-MAX_BUFFER_LEN);
+      const next = prevValueRef.current + '\n';
       prevValueRef.current = next;
-      setDraftText(next);
+      setHasDraft(next.length > 0);
+      if (inputRef.current) {
+        inputRef.current.value = next;
+        try {
+          inputRef.current.setSelectionRange(next.length, next.length);
+        } catch {
+          // Ignore
+        }
+      }
       return;
     }
 
@@ -284,7 +371,10 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
 
   const handleClear = () => {
     prevValueRef.current = '';
-    setDraftText('');
+    setHasDraft(false);
+    if (inputRef.current) {
+      inputRef.current.value = '';
+    }
     focusInput(isMobile);
   };
 
@@ -337,7 +427,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             </div>
           </div>
 
-          {draftText && !peerLocked && (
+          {hasDraft && !peerLocked && (
             <button
               type="button"
               onClick={handleClear}
@@ -349,15 +439,16 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           )}
         </div>
 
-        {/* Direct visible typing input — marked remote-keyboard-pad so incoming events NEVER loop back */}
+        {/* Uncontrolled visible typing input — never fights Android Arabic/French IME composition spans */}
         <div className="relative">
           <textarea
             ref={inputRef}
             data-remote-keyboard-pad="true"
+            data-gramm="false"
             dir="auto"
+            defaultValue=""
             inputMode={isMobile && !mobileKbUnlocked ? 'none' : 'text'}
             disabled={peerLocked}
-            value={draftText}
             onPointerDown={() => {
               if (isMobile && !mobileKbUnlocked && inputRef.current) {
                 inputRef.current.inputMode = 'text';
@@ -370,12 +461,15 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
                 setMobileKbUnlocked(true);
               }
             }}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
             onCompositionEnd={(e) => {
-              syncLiveDiff(e.currentTarget.value);
+              isComposingRef.current = false;
+              syncLiveDiff(e.currentTarget.value, e.currentTarget);
             }}
             onChange={(e) => {
-              // Always diff immediately (including during Arabic/French IME composition) for 0ms real-time typing
-              syncLiveDiff(e.target.value);
+              syncLiveDiff(e.currentTarget.value, e.currentTarget);
             }}
             onBeforeInput={handleBeforeInput}
             onKeyDown={handleKeyDown}
@@ -388,10 +482,11 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             }}
             onBlur={() => {
               setFocused(false);
+              isComposingRef.current = false;
               if (isMobile) setMobileKbUnlocked(false);
               session.sendKeyboardFocus(false);
             }}
-            autoCapitalize="none"
+            autoCapitalize="off"
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
@@ -516,9 +611,14 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             aria-label="Backspace"
             onClick={() => {
               emitKey({ action: 'backspace', deleteCount: 1 });
-              const next = prevValueRef.current.slice(0, -1);
+              const chars = Array.from(prevValueRef.current);
+              chars.pop();
+              const next = chars.join('');
               prevValueRef.current = next;
-              setDraftText(next);
+              setHasDraft(next.length > 0);
+              if (inputRef.current) {
+                inputRef.current.value = next;
+              }
             }}
             className="min-h-[44px] h-11 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
           >

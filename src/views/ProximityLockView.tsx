@@ -4,13 +4,7 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
-  Fingerprint,
-  Laptop,
-  Lock,
-  ShieldCheck,
-  Smartphone,
   Trash2,
-  Unlock,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { PcUnlockStatus, PeerRole } from '../types/rusty';
@@ -47,6 +41,7 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
     supported: false,
   });
   const [busy, setBusy] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
   const [settingUpHelper, setSettingUpHelper] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [passwordDraft, setPasswordDraft] = useState('');
@@ -103,12 +98,12 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
       if (res.ok) {
         const data = (await res.json()) as { ok?: boolean; message?: string };
         session.pushToast(
-          data.ok ? 'PC Unlock Sent' : 'Unlock Setup Needed',
-          data.message || (data.ok ? 'Typing password on Windows PC' : 'Enable Unlock Helper on PC'),
+          data.ok ? 'Unlock Sent' : 'Helper Required',
+          data.message || (data.ok ? 'Unlocking Windows PC' : 'Enable Lock-Screen Helper first'),
           data.ok ? 'accent' : 'warning'
         );
       } else {
-        session.pushToast('PC Unlock Sent', 'Unlock command sent', 'accent');
+        session.pushToast('Unlock Sent', undefined, 'accent');
       }
       setPasswordDraft('');
       setNeedInlinePassword(false);
@@ -181,8 +176,8 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
 
   const handleSavePasswordOnly = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!passwordDraft.trim() || busy) return;
-    setBusy(true);
+    if (!passwordDraft.trim() || savingPassword) return;
+    setSavingPassword(true);
     try {
       const res = await fetch(`${apiBase}/api/unlock/password`, {
         method: 'POST',
@@ -191,15 +186,15 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
       });
       if (res.ok) {
         setPasswordDraft('');
-        session.pushToast('PC Password Saved', 'Encrypted locally on your PC', 'accent');
+        session.pushToast('Password Saved', 'Encrypted locally on PC', 'accent');
         await refreshUnlockStatus();
       } else {
-        session.pushToast('Save Failed', 'Connect to your Windows PC first', 'warning');
+        session.pushToast('Save Failed', 'Connect to your PC first', 'warning');
       }
     } catch {
-      session.pushToast('Save Failed', 'Connect to your Windows PC first', 'warning');
+      session.pushToast('Save Failed', 'Connect to your PC first', 'warning');
     } finally {
-      setBusy(false);
+      setSavingPassword(false);
     }
   };
 
@@ -221,14 +216,14 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
       if (res.ok) {
         const data = (await res.json()) as { ok?: boolean; message?: string };
         session.pushToast(
-          data.ok ? 'Unlock Helper Active' : 'Approve Prompt on PC',
-          data.message || 'Approve the Windows admin prompt to finish setup',
+          data.ok ? 'Helper Active' : 'Approve on PC',
+          data.message || 'Accept the Windows admin prompt to finish',
           data.ok ? 'accent' : 'neutral'
         );
         await refreshUnlockStatus();
       }
     } catch {
-      session.pushToast('Setup Unavailable', 'Connect to your Windows PC first', 'warning');
+      session.pushToast('Setup Unavailable', 'Connect to your PC first', 'warning');
     } finally {
       setSettingUpHelper(false);
     }
@@ -236,43 +231,29 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
 
   return (
     <div className="max-w-md mx-auto space-y-3.5 py-2 pb-6 select-none">
-      {/* Main Minimal Lock / Unlock Control Card */}
-      <section className="rounded-[22px] surface-card p-6 flex flex-col items-center text-center space-y-5">
-        <div className="relative w-16 h-16 rounded-2xl bg-[var(--bg-subtle)] flex items-center justify-center">
-          {targetLocked ? (
-            <Lock className="w-7 h-7 text-[#EA580C]" strokeWidth={1.9} />
-          ) : (
-            <Unlock className="w-7 h-7 text-emerald-400" strokeWidth={1.9} />
-          )}
-          <span className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-secondary)]">
-            {isControllingPhone ? (
-              <Smartphone className="w-3.5 h-3.5" />
-            ) : (
-              <Laptop className="w-3.5 h-3.5" />
-            )}
+      {/* Ultra-Minimal Lock / Unlock Card */}
+      <section className="rounded-[20px] surface-card p-5 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="font-display text-[16px] font-semibold text-[var(--text-primary)]">
+              {targetLabel} Lock
+            </h2>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              {targetLocked ? `${targetLabel} is locked` : `${targetLabel} is unlocked`}
+            </p>
+          </div>
+          <span
+            className={`text-[11px] font-semibold ${
+              targetLocked ? 'text-[#EA580C]' : 'text-emerald-400'
+            }`}
+          >
+            {targetLocked ? 'Locked' : 'Ready'}
           </span>
         </div>
 
-        <div className="space-y-1">
-          <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-            {targetLocked ? `${targetLabel} Locked` : `${targetLabel} Ready`}
-          </h2>
-          <p className="text-xs text-[var(--text-muted)]">
-            {isControllingPhone
-              ? 'Lock or unlock your connected phone screen remotely.'
-              : unlockStatus.helperInstalled && unlockStatus.passwordConfigured
-                ? '1-tap fingerprint unlock is ready for Windows Lock Screen.'
-                : unlockStatus.passwordConfigured
-                  ? 'Password saved · enable Unlock Helper once for full Win+L screen.'
-                  : 'Lock your Windows PC or enter your PIN/password to unlock automatically.'}
-          </p>
-        </div>
-
-        {/* Direct Lock & Unlock Actions */}
-        <div className="w-full grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-2.5">
           <RustButton variant="secondary" size="lg" fullWidth onClick={handleLock}>
-            <Lock className="w-4 h-4" />
-            <span>Lock {targetLabel}</span>
+            Lock {targetLabel}
           </RustButton>
 
           <RustButton
@@ -283,17 +264,12 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
             onClick={() => void handleUnlock()}
           >
             <LoadingButtonLabel loading={busy} spinnerSize={16}>
-              {!isControllingPhone && unlockStatus.passwordConfigured && checkBiometricAvailable() ? (
-                <Fingerprint className="w-4 h-4" />
-              ) : (
-                <Unlock className="w-4 h-4" />
-              )}
-              <span>Unlock {targetLabel}</span>
+              Unlock {targetLabel}
             </LoadingButtonLabel>
           </RustButton>
         </div>
 
-        {/* Clean Inline Password Entry (shown when unlocking without a saved password) */}
+        {/* Inline Password Entry when unlocking without a saved password */}
         {!isControllingPhone && needInlinePassword && (
           <form
             onSubmit={(e) => {
@@ -305,7 +281,7 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
                 save: rememberPassword,
               });
             }}
-            className="w-full pt-4 border-t border-[var(--border-hairline)] space-y-3 text-left"
+            className="pt-3.5 border-t border-[var(--border-hairline)] space-y-3"
           >
             <div className="relative">
               <input
@@ -321,7 +297,7 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -330,7 +306,7 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
             <button
               type="button"
               onClick={() => setRememberPassword((v) => !v)}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[var(--bg-subtle)] text-left"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[var(--bg-subtle)] text-left cursor-pointer"
             >
               <span className="text-xs text-[var(--text-secondary)]">
                 Save on PC for 1-tap unlock
@@ -353,29 +329,23 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
               fullWidth
               disabled={!passwordDraft.trim() || busy}
             >
-              <Unlock className="w-4 h-4" />
-              <span>Type Password &amp; Unlock</span>
+              <LoadingButtonLabel loading={busy} spinnerSize={15}>
+                Unlock Now
+              </LoadingButtonLabel>
             </RustButton>
           </form>
         )}
       </section>
 
-      {/* Collapsible Windows Unlock Setup Accordion (Phone controlling PC only) */}
+      {/* Collapsible Setup Accordion (Phone controlling PC only) */}
       {!isControllingPhone && (
-        <section className="rounded-[20px] surface-card overflow-hidden">
+        <section className="rounded-[18px] surface-card overflow-hidden">
           <button
             type="button"
             onClick={() => setSettingsOpen((v) => !v)}
             className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <ShieldCheck
-                className={`w-4 h-4 shrink-0 transition-colors ${
-                  unlockStatus.helperInstalled ? 'text-emerald-400' : 'text-[var(--text-muted)]'
-                }`}
-              />
-              <span className="text-xs font-semibold truncate">Windows Lock-Screen Setup</span>
-            </div>
+            <span className="text-xs font-semibold truncate">Windows Lock-Screen Setup</span>
             <ChevronDown
               className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${
                 settingsOpen ? 'rotate-180' : ''
@@ -385,16 +355,15 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
 
           {settingsOpen && (
             <div className="px-5 pb-4 pt-3 border-t border-[var(--border-hairline)] space-y-3.5">
-              {/* 1-Time Admin Helper for real Win+L Lock Screen */}
               <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-3">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-[var(--text-primary)]">
                     Lock-Screen Helper
                   </p>
-                  <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
+                  <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
                     {unlockStatus.helperInstalled
-                      ? 'Installed · unlocks full Windows Lock Screen'
-                      : 'Required once so AD Rusty can type into the Windows Lock Screen'}
+                      ? 'Active for Win+L lock screen'
+                      : 'Enable once to unlock from Win+L'}
                   </p>
                 </div>
                 {unlockStatus.helperInstalled ? (
@@ -415,10 +384,9 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
                 )}
               </div>
 
-              {/* Encrypted PC Password Vault */}
               <form onSubmit={(e) => void handleSavePasswordOnly(e)} className="space-y-2">
                 <p className="text-[11px] font-medium text-[var(--text-muted)]">
-                  Windows PIN or Password (stored encrypted on your PC)
+                  Windows PIN or Password
                 </p>
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1 min-w-0">
@@ -438,7 +406,7 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
@@ -447,16 +415,18 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
                     type="submit"
                     variant="secondary"
                     size="sm"
-                    disabled={!passwordDraft.trim() || busy}
+                    disabled={!passwordDraft.trim() || savingPassword}
                   >
-                    Save
+                    <LoadingButtonLabel loading={savingPassword} spinnerSize={13}>
+                      Save
+                    </LoadingButtonLabel>
                   </RustButton>
                   {unlockStatus.passwordConfigured && (
                     <button
                       type="button"
                       onClick={() => void handleClearPassword()}
                       aria-label="Clear saved password"
-                      className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-red-400 flex items-center justify-center shrink-0 transition-colors"
+                      className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-red-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

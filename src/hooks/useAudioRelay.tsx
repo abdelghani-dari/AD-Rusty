@@ -120,6 +120,11 @@ export const AudioRelayProvider: React.FC<{
   const lastMobileConfigRef = useRef<string | null>(null);
   const captureModeRef = useRef<RelayCaptureMode>(captureMode);
   captureModeRef.current = captureMode;
+  const mobileStreamingRef = useRef<boolean>(mobileStreaming);
+  mobileStreamingRef.current = mobileStreaming;
+  const hadLiveStreamRef = useRef<boolean>(false);
+  const disconnectedSinceRef = useRef<number | null>(null);
+  const autoStoppingPcRef = useRef<boolean>(false);
 
   const hasNativeUdpBridge = Boolean(getAndroidNativeBridge()?.startUdpAudioBridge);
 
@@ -157,10 +162,51 @@ export const AudioRelayProvider: React.FC<{
       if (!res.ok) return;
       const data = (await res.json()) as AudioBridgeStats;
       setStats(data);
+
+      // If a live audio stream was previously receiving packets on PC and Android stopped sharing
+      // from OS settings / cast pill / notification shade, auto-turn off the PC receiver cleanly.
+      if (data.running && data.connected) {
+        hadLiveStreamRef.current = true;
+        disconnectedSinceRef.current = null;
+      } else if (!data.running) {
+        hadLiveStreamRef.current = false;
+        disconnectedSinceRef.current = null;
+        autoStoppingPcRef.current = false;
+      } else if (
+        resolvedRole === 'pc' &&
+        hadLiveStreamRef.current &&
+        data.running &&
+        !data.connected &&
+        !autoStoppingPcRef.current
+      ) {
+        const now = Date.now();
+        if (disconnectedSinceRef.current === null) {
+          disconnectedSinceRef.current = now;
+        } else if (now - disconnectedSinceRef.current >= 3500) {
+          autoStoppingPcRef.current = true;
+          hadLiveStreamRef.current = false;
+          disconnectedSinceRef.current = null;
+          void fetch(`${apiBase}/api/audio-bridge/stop`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          })
+            .then(async (r) => {
+              if (r.ok) {
+                const json = (await r.json()) as { stats?: AudioBridgeStats };
+                if (json.stats) setStats(json.stats);
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              autoStoppingPcRef.current = false;
+            });
+        }
+      }
     } catch {
       // Offline or browser preview
     }
-  }, [apiBase]);
+  }, [apiBase, resolvedRole]);
 
   // Initial load of WASAPI outputs, QR payload, and current receiver state
   useEffect(() => {
@@ -207,33 +253,10 @@ export const AudioRelayProvider: React.FC<{
     };
   }, [pollStats]);
 
-  // Listen to native Android AudioBridgeService state changes
-  useEffect(() => {
-    if (resolvedRole !== 'phone') return;
-    const onNativeState = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ active?: boolean; useMic?: boolean; error?: string | null }>)
-        .detail;
-      setBusy(false);
-      if (detail?.active) {
-        setMobileStreaming(true);
-        setErrorMsg(null);
-        if (typeof detail.useMic === 'boolean') {
-          const nextMode: RelayCaptureMode = detail.useMic ? 'mic' : 'system';
-          setCaptureModeState(nextMode);
-          captureModeRef.current = nextMode;
-        }
-      } else {
-        setMobileStreaming(false);
-        if (detail?.error) {
-          setErrorMsg(detail.error);
-        }
-      }
-    };
-    window.addEventListener('ad-rusty-udp-audio-state', onNativeState);
-    return () => window.removeEventListener('ad-rusty-udp-audio-state', onNativeState);
-  }, [resolvedRole]);
-
   const startPcReceiver = useCallback(async (): Promise<AudioBridgeQrData | null> => {
+    hadLiveStreamRef.current = false;
+    disconnectedSinceRef.current = null;
+    autoStoppingPcRef.current = false;
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -265,6 +288,9 @@ export const AudioRelayProvider: React.FC<{
   }, [apiBase, pollStats]);
 
   const stopPcReceiver = useCallback(async () => {
+    hadLiveStreamRef.current = false;
+    disconnectedSinceRef.current = null;
+    autoStoppingPcRef.current = false;
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -284,6 +310,66 @@ export const AudioRelayProvider: React.FC<{
       setBusy(false);
     }
   }, [apiBase, refreshQrData]);
+
+  // Listen to native Android AudioBridgeService state changes + verify true native streaming state
+  useEffect(() => {
+    if (resolvedRole !== 'phone') return;
+
+    const syncNativeStreamingState = () => {
+      try {
+        const bridge = getAndroidNativeBridge();
+        if (!bridge?.isUdpAudioBridgeStreaming) return;
+        const actuallyStreaming = Boolean(bridge.isUdpAudioBridgeStreaming());
+        if (mobileStreamingRef.current && !actuallyStreaming) {
+          setMobileStreaming(false);
+          setBusy(false);
+          void stopPcReceiver();
+        } else if (!mobileStreamingRef.current && actuallyStreaming) {
+          setMobileStreaming(true);
+        }
+      } catch {
+        // Ignore bridge check failure
+      }
+    };
+
+    const onNativeState = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ active?: boolean; useMic?: boolean; error?: string | null }>)
+        .detail;
+      setBusy(false);
+      if (detail?.active) {
+        setMobileStreaming(true);
+        setErrorMsg(null);
+        if (typeof detail.useMic === 'boolean') {
+          const nextMode: RelayCaptureMode = detail.useMic ? 'mic' : 'system';
+          setCaptureModeState(nextMode);
+          captureModeRef.current = nextMode;
+        }
+      } else {
+        setMobileStreaming(false);
+        if (detail?.error) {
+          setErrorMsg(detail.error);
+        }
+        void stopPcReceiver();
+      }
+    };
+
+    const onVisibilityOrFocus = () => {
+      if (!document.hidden) {
+        syncNativeStreamingState();
+      }
+    };
+
+    window.addEventListener('ad-rusty-udp-audio-state', onNativeState);
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    const nativeCheckTimer = window.setInterval(syncNativeStreamingState, 1000);
+    return () => {
+      window.removeEventListener('ad-rusty-udp-audio-state', onNativeState);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.clearInterval(nativeCheckTimer);
+    };
+  }, [resolvedRole, stopPcReceiver]);
 
   const togglePcReceiver = useCallback(async () => {
     if (stats.running) {
@@ -368,7 +454,8 @@ export const AudioRelayProvider: React.FC<{
     setMobileStreaming(false);
     setBusy(false);
     setErrorMsg(null);
-  }, []);
+    void stopPcReceiver();
+  }, [stopPcReceiver]);
 
   const toggleMobileStream = useCallback(async () => {
     if (mobileStreaming) {

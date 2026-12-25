@@ -1926,7 +1926,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               <SheetOptionRow
                 icon={<Download className="w-[18px] h-[18px]" />}
                 label="Download"
-                description={`${contextMsg.attachment.name} · ${formatBytes(contextMsg.attachment.sizeBytes)}`}
                 href={contextMsg.attachment.dataUrl}
                 download={contextMsg.attachment.name}
                 onClick={() => setContextMsg(null)}

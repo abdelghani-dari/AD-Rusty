@@ -248,9 +248,8 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
             </p>
             <p className="text-[10.5px] font-mono text-[var(--text-muted)] tabular-nums mt-0.5 truncate">
               {latest.ramTotalGb
-                ? `RAM ${latest.ramUsedGb?.toFixed(1)} / ${latest.ramTotalGb.toFixed(0)} GB · `
-                : ''}
-              CPU {latest.cpuPercent.toFixed(0)}% · SSH {latest.sshConnections}
+                ? `RAM ${latest.ramUsedGb?.toFixed(1)} / ${latest.ramTotalGb.toFixed(0)} GB`
+                : `RAM ${latest.ramPercent.toFixed(0)}%`}
             </p>
           </div>
           <ChevronDown

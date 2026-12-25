@@ -206,8 +206,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [openCategory, setOpenCategory] = useState<SettingsCategoryId | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
+  const [uninstallOpen, setUninstallOpen] = useState(false);
+  const [uninstallRemoveData, setUninstallRemoveData] = useState(false);
+  const [uninstallBusy, setUninstallBusy] = useState(false);
+  const [uninstallFeedback, setUninstallFeedback] = useState<string | null>(null);
 
   useBackHandler(aboutOpen, () => setAboutOpen(false));
+  useBackHandler(uninstallOpen, () => {
+    if (!uninstallBusy) setUninstallOpen(false);
+  });
   const [showPin, setShowPin] = useState(true);
   const [pinDraft, setPinDraft] = useState('');
   const [copiedPin, setCopiedPin] = useState(false);
@@ -1305,6 +1312,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </div>
 
+        {selfRole === 'pc' && (
+          <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <span className="text-[12.5px] text-[var(--text-secondary)] block">Uninstall AD Rusty</span>
+              <span className="text-[11px] text-[var(--text-muted)] block">
+                Remove app, tray autostart, and helper
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setUninstallFeedback(null);
+                setUninstallRemoveData(false);
+                setUninstallOpen(true);
+              }}
+              className="h-8 px-3 rounded-lg bg-red-500/10 hover:bg-red-500/18 border border-red-500/20 text-[12px] font-semibold text-red-400 transition-colors shrink-0 cursor-pointer"
+            >
+              Uninstall
+            </button>
+          </div>
+        )}
+
         {pwa.isInstallable && !pwa.isInstalled && (
           <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center gap-2">
             <RustButton
@@ -1428,6 +1457,89 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </>
         );
       })()}
+      {selfRole === 'pc' && (
+        <ViewportModal
+          open={uninstallOpen}
+          onClose={() => {
+            if (!uninstallBusy) setUninstallOpen(false);
+          }}
+          snowModalId="uninstall"
+          title="Uninstall AD Rusty"
+        >
+          <div className="space-y-4">
+            <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+              This removes AD Rusty from Windows, restores any active network rules, and cleans up startup entries and the unlock helper.
+            </p>
+
+            <div className="rounded-xl bg-[var(--bg-subtle)] px-3.5 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                  Delete saved settings &amp; app data
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Remove local pairing rooms, saved credentials, and preferences
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={uninstallRemoveData}
+                onChange={setUninstallRemoveData}
+                label="Delete saved settings and app data"
+              />
+            </div>
+
+            {uninstallFeedback && (
+              <p className="text-[12px] text-amber-400">{uninstallFeedback}</p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <RustButton
+                variant="secondary"
+                size="sm"
+                disabled={uninstallBusy}
+                onClick={() => setUninstallOpen(false)}
+              >
+                Cancel
+              </RustButton>
+              <button
+                type="button"
+                disabled={uninstallBusy}
+                onClick={async () => {
+                  setUninstallBusy(true);
+                  setUninstallFeedback(null);
+                  try {
+                    const res = await fetch(`${apiOrigin}/api/app/uninstall`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ removeData: uninstallRemoveData }),
+                    });
+                    const data = (await res.json().catch(() => ({}))) as {
+                      ok?: boolean;
+                      error?: string;
+                      message?: string;
+                    };
+                    if (!res.ok || data.ok === false) {
+                      setUninstallFeedback(
+                        data.error || 'Could not launch uninstaller. Try uninstalling from Windows Apps.'
+                      );
+                      setUninstallBusy(false);
+                    } else {
+                      setUninstallFeedback(data.message || 'Uninstalling AD Rusty...');
+                    }
+                  } catch {
+                    setUninstallFeedback('Could not reach desktop service to uninstall.');
+                    setUninstallBusy(false);
+                  }
+                }}
+                className="h-9 px-4 rounded-[11px] bg-red-500/18 hover:bg-red-500/26 border border-red-500/28 text-[12.5px] font-semibold text-red-300 flex items-center justify-center min-w-[116px] transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                <LoadingButtonLabel loading={uninstallBusy} spinnerSize={14}>
+                  Uninstall
+                </LoadingButtonLabel>
+              </button>
+            </div>
+          </div>
+        </ViewportModal>
+      )}
       {session && (
         <DisconnectConfirmDialog
           open={disconnectConfirmOpen}

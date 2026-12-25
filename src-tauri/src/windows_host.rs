@@ -580,17 +580,69 @@ mod win {
             return;
         }
 
-        // Direct Win32 SendInput with KEYEVENTF_UNICODE delivers exact UTF-16 codepoints (WM_CHAR)
-        // completely independent of the active Windows keyboard layout (English / French / Arabic).
-        // Works at 0ms latency in Chrome, Edge, Windows Search, WhatsApp, Word, Notepad & VS Code
-        // without clipboard race conditions or Ctrl+V failures.
+        let has_non_ascii = cleaned.chars().any(|c| !c.is_ascii());
+
+        // For Arabic, French accented letters (é, è, à, ç, ê, ô, ù, œ), and emojis:
+        // Dispatch each character's KEYEVENTF_UNICODE pair individually with a tiny yield so Chromium,
+        // Electron, WhatsApp, Edge, Word & Windows Search TSF never coalesce or drop VK_PACKET events.
+        if has_non_ascii {
+            let chars: Vec<char> = cleaned.chars().collect();
+            for (idx, &ch) in chars.iter().enumerate() {
+                let ok = match ch {
+                    '\n' => {
+                        let evs = [make_vk_event(0x0D, 0), make_vk_event(0x0D, KEYEVENTF_KEYUP)];
+                        dispatch_inputs(&evs) == 2
+                    }
+                    '\t' => {
+                        let evs = [make_vk_event(0x09, 0), make_vk_event(0x09, KEYEVENTF_KEYUP)];
+                        dispatch_inputs(&evs) == 2
+                    }
+                    ' ' => {
+                        let evs = [make_vk_event(0x20, 0), make_vk_event(0x20, KEYEVENTF_KEYUP)];
+                        dispatch_inputs(&evs) == 2
+                    }
+                    _ => {
+                        let mut buf = [0u16; 2];
+                        let units = ch.encode_utf16(&mut buf);
+                        if units.len() == 2 {
+                            let evs = [
+                                make_unicode_event(units[0], false),
+                                make_unicode_event(units[1], false),
+                                make_unicode_event(units[0], true),
+                                make_unicode_event(units[1], true),
+                            ];
+                            dispatch_inputs(&evs) == 4
+                        } else {
+                            let evs = [
+                                make_unicode_event(units[0], false),
+                                make_unicode_event(units[0], true),
+                            ];
+                            dispatch_inputs(&evs) == 2
+                        }
+                    }
+                };
+                if !ok {
+                    // Fallback to atomic clipboard paste for remaining characters if SendInput was blocked (e.g. UIPI)
+                    let rem: String = chars[idx..].iter().collect();
+                    let _ = paste_text_atomically(&rem);
+                    return;
+                }
+                if chars.len() > 1 && idx + 1 < chars.len() {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+            return;
+        }
+
+        // Fast-path for pure ASCII: direct batched KEYEVENTF_UNICODE / VK injection (0ms latency)
         let mut batch: Vec<InputEvent> = Vec::with_capacity(cleaned.len() * 2);
         let mut flush_batch = |events: &mut Vec<InputEvent>| -> bool {
             if events.is_empty() {
                 return true;
             }
+            let expected = events.len() as u32;
             let sent = dispatch_inputs(events);
-            let ok = sent > 0;
+            let ok = sent >= expected;
             events.clear();
             ok
         };
@@ -610,36 +662,19 @@ mod win {
                     batch.push(make_vk_event(0x20, KEYEVENTF_KEYUP));
                 }
                 _ => {
-                    let mut buf = [0u16; 2];
-                    let units = ch.encode_utf16(&mut buf);
-                    if units.len() == 2 {
-                        // Surrogate pair (emoji / supplementary plane): keep all 4 events together
-                        if batch.len() + 4 > 64 {
-                            if !flush_batch(&mut batch) {
-                                let _ = paste_text_atomically(&cleaned);
-                                return;
-                            }
+                    if batch.len() + 2 > 64 {
+                        if !flush_batch(&mut batch) {
+                            let _ = paste_text_atomically(&cleaned);
+                            return;
                         }
-                        batch.push(make_unicode_event(units[0], false));
-                        batch.push(make_unicode_event(units[1], false));
-                        batch.push(make_unicode_event(units[0], true));
-                        batch.push(make_unicode_event(units[1], true));
-                    } else {
-                        if batch.len() + 2 > 64 {
-                            if !flush_batch(&mut batch) {
-                                let _ = paste_text_atomically(&cleaned);
-                                return;
-                            }
-                        }
-                        batch.push(make_unicode_event(units[0], false));
-                        batch.push(make_unicode_event(units[0], true));
                     }
+                    batch.push(make_unicode_event(ch as u16, false));
+                    batch.push(make_unicode_event(ch as u16, true));
                 }
             }
         }
 
         if !flush_batch(&mut batch) {
-            // Only fall back to clipboard paste if SendInput itself was blocked (e.g. UIPI)
             let _ = paste_text_atomically(&cleaned);
         }
     }
@@ -732,7 +767,7 @@ mod win {
             cb_data: 0,
             pb_data: std::ptr::null_mut(),
         };
-        let mut ok = unsafe {
+        let ok = unsafe {
             CryptProtectData(
                 &in_blob,
                 std::ptr::null(),
@@ -743,19 +778,6 @@ mod win {
                 &mut out_blob,
             )
         };
-        if ok == 0 || out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
-            ok = unsafe {
-                CryptProtectData(
-                    &in_blob,
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    CRYPTPROTECT_UI_FORBIDDEN,
-                    &mut out_blob,
-                )
-            };
-        }
         if ok == 0 || out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
             return None;
         }
@@ -804,16 +826,44 @@ mod win {
         Some(text)
     }
 
+    fn unlock_shared_dir() -> PathBuf {
+        if let Ok(pd) = std::env::var("ProgramData") {
+            let dir = PathBuf::from(pd).join("AD Rusty");
+            if std::fs::create_dir_all(&dir).is_ok() {
+                return dir;
+            }
+        }
+        app_local_data_dir()
+    }
+
     fn unlock_vault_path() -> PathBuf {
-        app_local_data_dir().join("unlock_vault.bin")
+        let shared = unlock_shared_dir().join("unlock_vault.bin");
+        if shared.is_file() {
+            return shared;
+        }
+        let legacy = app_local_data_dir().join("unlock_vault.bin");
+        if legacy.is_file() {
+            if let Ok(bytes) = std::fs::read(&legacy) {
+                if std::fs::write(&shared, bytes).is_ok() {
+                    let _ = std::fs::remove_file(&legacy);
+                    return shared;
+                }
+            }
+            return legacy;
+        }
+        shared
     }
 
     fn unlock_once_path() -> PathBuf {
-        app_local_data_dir().join("unlock_once.bin")
+        unlock_shared_dir().join("unlock_once.bin")
     }
 
     fn unlock_helper_script_path() -> PathBuf {
-        app_local_data_dir().join("unlock_helper.ps1")
+        unlock_shared_dir().join("unlock_helper.ps1")
+    }
+
+    fn unlock_helper_log_path() -> PathBuf {
+        unlock_shared_dir().join("unlock_helper.log")
     }
 
     fn is_unlock_helper_installed() -> bool {
@@ -826,10 +876,14 @@ mod win {
     }
 
     pub fn get_pc_unlock_status() -> Value {
+        let last_msg = std::fs::read_to_string(unlock_helper_log_path())
+            .ok()
+            .and_then(|s| s.lines().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string()));
         json!({
             "supported": true,
             "helperInstalled": is_unlock_helper_installed(),
-            "passwordConfigured": unlock_vault_path().is_file()
+            "passwordConfigured": unlock_vault_path().is_file(),
+            "lastMessage": last_msg
         })
     }
 
@@ -841,16 +895,26 @@ mod win {
         let Some(cipher) = dpapi_protect_machine(trimmed.as_bytes()) else {
             return false;
         };
-        let path = unlock_vault_path();
+        let path = unlock_shared_dir().join("unlock_vault.bin");
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        std::fs::write(&path, cipher).is_ok()
+        let ok = std::fs::write(&path, cipher).is_ok();
+        // Clean legacy location if different
+        let legacy = app_local_data_dir().join("unlock_vault.bin");
+        if ok && legacy != path && legacy.exists() {
+            let _ = std::fs::remove_file(&legacy);
+        }
+        ok
     }
 
     pub fn clear_pc_unlock_password() -> bool {
         let _ = std::fs::remove_file(unlock_once_path());
-        let p = unlock_vault_path();
+        let legacy = app_local_data_dir().join("unlock_vault.bin");
+        if legacy.exists() {
+            let _ = std::fs::remove_file(&legacy);
+        }
+        let p = unlock_shared_dir().join("unlock_vault.bin");
         if p.exists() {
             std::fs::remove_file(&p).is_ok()
         } else {
@@ -859,17 +923,33 @@ mod win {
     }
 
     fn write_unlock_helper_script() -> Result<PathBuf, String> {
-        let vault_str = unlock_vault_path().to_string_lossy().replace('\'', "''");
+        let vault_str = unlock_shared_dir()
+            .join("unlock_vault.bin")
+            .to_string_lossy()
+            .replace('\'', "''");
+        let legacy_vault_str = app_local_data_dir()
+            .join("unlock_vault.bin")
+            .to_string_lossy()
+            .replace('\'', "''");
         let once_str = unlock_once_path().to_string_lossy().replace('\'', "''");
         let helper_str = unlock_helper_script_path().to_string_lossy().replace('\'', "''");
+        let log_str = unlock_helper_log_path().to_string_lossy().replace('\'', "''");
         let script = format!(
             r#"
 param([switch]$InConsoleSession)
 $ErrorActionPreference = 'SilentlyContinue'
+$LogFile = '{log}'
+function Write-Log([string]$msg) {{
+    try {{
+        $line = "[$(Get-Date -Format 'HH:mm:ss')] $msg"
+        Add-Content -Path $LogFile -Value $line -ErrorAction SilentlyContinue
+    }} catch {{}}
+}}
 Add-Type -AssemblyName System.Security
 
 $cs = @"
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -882,6 +962,9 @@ public static class WinlogonUnlocker {{
 
     [DllImport("kernel32.dll")]
     static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool ProcessIdToSessionId(uint dwProcessId, out uint pSessionId);
@@ -982,39 +1065,74 @@ public static class WinlogonUnlocker {{
     const uint KEYEVENTF_KEYUP = 0x0002;
     const uint KEYEVENTF_UNICODE = 0x0004;
 
-    public static bool RelaunchInActiveConsoleIfNeeded(string scriptPath) {{
-        uint activeSession = WTSGetActiveConsoleSessionId();
-        if (activeSession == 0xFFFFFFFF) return false;
-        uint mySession = 0;
-        if (!ProcessIdToSessionId(GetCurrentProcessId(), out mySession)) return false;
-        if (mySession == activeSession) return false;
+    static bool TryLaunchWithToken(IntPtr hDup, string scriptPath) {{
+        string psExe = Environment.GetFolderPath(Environment.SpecialFolder.System) + "\\WindowsPowerShell\\v1.0\\powershell.exe";
+        STARTUPINFO si = new STARTUPINFO();
+        si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+        si.lpDesktop = "winsta0\\Winlogon";
+        si.dwFlags = 1;
+        si.wShowWindow = 0;
 
-        IntPtr hToken = IntPtr.Zero;
-        IntPtr hDup = IntPtr.Zero;
-        try {{
-            if (!OpenProcessToken(GetCurrentProcess(), 0x02000000, out hToken)) return false;
-            if (!DuplicateTokenEx(hToken, 0x02000000, IntPtr.Zero, 2, 1, out hDup)) return false;
-            if (!SetTokenInformation(hDup, 12, ref activeSession, 4)) return false;
-
-            STARTUPINFO si = new STARTUPINFO();
-            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-            si.lpDesktop = "winsta0\\Winlogon";
-            si.dwFlags = 1;
-            si.wShowWindow = 0;
-
-            PROCESS_INFORMATION pi;
-            string cmd = "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -InConsoleSession";
-            bool ok = CreateProcessAsUserW(hDup, null, cmd, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref si, out pi);
-            if (ok) {{
-                CloseHandle(pi.hThread);
-                CloseHandle(pi.hProcess);
-                return true;
-            }}
-        }} finally {{
-            if (hDup != IntPtr.Zero) CloseHandle(hDup);
-            if (hToken != IntPtr.Zero) CloseHandle(hToken);
+        PROCESS_INFORMATION pi;
+        string cmd = "\"" + psExe + "\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -InConsoleSession";
+        bool ok = CreateProcessAsUserW(hDup, psExe, cmd, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref si, out pi);
+        if (ok) {{
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return true;
         }}
         return false;
+    }}
+
+    public static string RelaunchInActiveConsoleIfNeeded(string scriptPath) {{
+        uint activeSession = WTSGetActiveConsoleSessionId();
+        if (activeSession == 0xFFFFFFFF) return "no_console_session";
+        uint mySession = 0;
+        if (!ProcessIdToSessionId(GetCurrentProcessId(), out mySession)) return "no_my_session";
+        if (mySession == activeSession) return "already_console";
+
+        // Strategy 1 (Most reliable on Win10/11): Clone winlogon.exe's primary token in active console session
+        try {{
+            foreach (Process p in Process.GetProcessesByName("winlogon")) {{
+                uint pSess = 0;
+                if (ProcessIdToSessionId((uint)p.Id, out pSess) && pSess == activeSession) {{
+                    IntPtr hProc = OpenProcess(0x0400, false, (uint)p.Id); // PROCESS_QUERY_INFORMATION
+                    if (hProc != IntPtr.Zero) {{
+                        IntPtr hTok = IntPtr.Zero;
+                        IntPtr hDup = IntPtr.Zero;
+                        try {{
+                            if (OpenProcessToken(hProc, 0x02000000, out hTok) &&
+                                DuplicateTokenEx(hTok, 0x02000000, IntPtr.Zero, 2, 1, out hDup)) {{
+                                if (TryLaunchWithToken(hDup, scriptPath)) {{
+                                    return "launched_winlogon";
+                                }}
+                            }}
+                        }} finally {{
+                            if (hDup != IntPtr.Zero) CloseHandle(hDup);
+                            if (hTok != IntPtr.Zero) CloseHandle(hTok);
+                            CloseHandle(hProc);
+                        }}
+                    }}
+                }}
+            }}
+        }} catch {{}}
+
+        // Strategy 2: Duplicate SYSTEM token and reassign TokenSessionId to activeSession
+        IntPtr hToken = IntPtr.Zero;
+        IntPtr hSysDup = IntPtr.Zero;
+        try {{
+            if (OpenProcessToken(GetCurrentProcess(), 0x02000000, out hToken) &&
+                DuplicateTokenEx(hToken, 0x02000000, IntPtr.Zero, 2, 1, out hSysDup) &&
+                SetTokenInformation(hSysDup, 12, ref activeSession, 4)) {{
+                if (TryLaunchWithToken(hSysDup, scriptPath)) {{
+                    return "launched_system";
+                }}
+            }}
+        }} finally {{
+            if (hSysDup != IntPtr.Zero) CloseHandle(hSysDup);
+            if (hToken != IntPtr.Zero) CloseHandle(hToken);
+        }}
+        return "relaunch_failed_" + Marshal.GetLastWin32Error();
     }}
 
     static void SendVk(ushort vk) {{
@@ -1086,32 +1204,36 @@ public static class WinlogonUnlocker {{
         mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_LEFTUP, 32768, 10000, 0, UIntPtr.Zero);
     }}
 
-    public static void Unlock(string password) {{
-        // Wake monitor & keep active
+    public static string Unlock(string password) {{
+        // Wake monitor & keep display active
         SetThreadExecutionState(0x80000003);
         mouse_event(0x0001, 6, 0, 0, UIntPtr.Zero);
         Thread.Sleep(240);
         IntPtr hDesk = OpenDesktop("Winlogon", 0, false, 0x01FF);
+        bool attachedWinlogon = false;
         if (hDesk != IntPtr.Zero) {{
-            SetThreadDesktop(hDesk);
+            attachedWinlogon = SetThreadDesktop(hDesk);
         }}
         try {{
-            // Lift lock screen wallpaper curtain & focus Windows Hello PIN/Password box
+            // Dismiss lock screen curtain cleanly & focus Windows Hello PIN / Password input box
             SlideLockCurtainUp();
-            Thread.Sleep(260);
-            SendVk(0x20); // Space lifts lock screen curtain if still shown
-            Thread.Sleep(720);
-            // Clear any stray space/character in the PIN/Password field
+            Thread.Sleep(240);
+            SendVk(0x1B); // Escape dismisses clock/notifications if focused
+            Thread.Sleep(120);
+            SendVk(0x20); // Space lifts lock curtain cleanly
+            Thread.Sleep(680);
+            // Clear any stray character in the PIN/Password field
             SendCombo(0x11, 0x41); // Ctrl+A
             Thread.Sleep(45);
             SendVk(0x08); // Backspace
             Thread.Sleep(90);
             foreach (char c in password) {{
                 SendCharReliably(c);
-                Thread.Sleep(30);
+                Thread.Sleep(32);
             }}
-            Thread.Sleep(180);
-            SendVk(0x0D); // Enter
+            Thread.Sleep(220);
+            SendVk(0x0D); // Enter (submits password; harmless if Windows Hello PIN already auto-submitted)
+            return attachedWinlogon ? "typed_winlogon" : "typed_default_desktop";
         }} finally {{
             if (hDesk != IntPtr.Zero) {{
                 CloseDesktop(hDesk);
@@ -1123,32 +1245,49 @@ public static class WinlogonUnlocker {{
 Add-Type -TypeDefinition $cs -ErrorAction SilentlyContinue
 
 if (-not $InConsoleSession) {{
-    if ([WinlogonUnlocker]::RelaunchInActiveConsoleIfNeeded('{helper}')) {{
+    $relaunch = [WinlogonUnlocker]::RelaunchInActiveConsoleIfNeeded('{helper}')
+    Write-Log "Session0 handoff: $relaunch"
+    if ($relaunch -eq 'launched_winlogon' -or $relaunch -eq 'launched_system') {{
         exit 0
     }}
 }}
 
 $onceFile = '{once}'
 $vaultFile = '{vault}'
+$legacyVaultFile = '{legacy_vault}'
 $cipherBytes = $null
 if (Test-Path $onceFile) {{
     $cipherBytes = [System.IO.File]::ReadAllBytes($onceFile)
     Remove-Item -Force $onceFile -ErrorAction SilentlyContinue
 }} elseif (Test-Path $vaultFile) {{
     $cipherBytes = [System.IO.File]::ReadAllBytes($vaultFile)
+}} elseif (Test-Path $legacyVaultFile) {{
+    $cipherBytes = [System.IO.File]::ReadAllBytes($legacyVaultFile)
 }}
-if ($null -eq $cipherBytes -or $cipherBytes.Length -eq 0) {{ exit 0 }}
-$plainBytes = [System.Security.Cryptography.ProtectedData]::Unprotect($cipherBytes, $null, [System.Security.Cryptography.DataProtectionScope]::LocalMachine)
-$pw = [System.Text.Encoding]::UTF8.GetString($plainBytes)
-[Array]::Clear($plainBytes, 0, $plainBytes.Length)
-if ([string]::IsNullOrEmpty($pw)) {{ exit 0 }}
-
-[WinlogonUnlocker]::Unlock($pw)
-$pw = $null
+if ($null -eq $cipherBytes -or $cipherBytes.Length -eq 0) {{
+    Write-Log "No vault password found"
+    exit 0
+}}
+try {{
+    $plainBytes = [System.Security.Cryptography.ProtectedData]::Unprotect($cipherBytes, $null, [System.Security.Cryptography.DataProtectionScope]::LocalMachine)
+    $pw = [System.Text.Encoding]::UTF8.GetString($plainBytes)
+    [Array]::Clear($plainBytes, 0, $plainBytes.Length)
+    if ([string]::IsNullOrEmpty($pw)) {{
+        Write-Log "Empty decrypted password"
+        exit 0
+    }}
+    $res = [WinlogonUnlocker]::Unlock($pw)
+    Write-Log "Unlock completed: $res"
+    $pw = $null
+}} catch {{
+    Write-Log "Decrypt/Unlock error: $($_.Exception.Message)"
+}}
 "#,
             once = once_str,
             vault = vault_str,
-            helper = helper_str
+            legacy_vault = legacy_vault_str,
+            helper = helper_str,
+            log = log_str
         );
         let path = unlock_helper_script_path();
         if let Some(parent) = path.parent() {
@@ -1163,10 +1302,15 @@ $pw = $null
             return json!({ "ok": false, "helperInstalled": false, "message": "Could not write unlock helper script" });
         };
         let sp = script_path.to_string_lossy().replace('\'', "''");
+        let dir_sp = unlock_shared_dir().to_string_lossy().replace('\'', "''");
         let setup_ps = format!(
             "$ErrorActionPreference='SilentlyContinue'\n\
+             $helperDir = '{dir}'\n\
              $helperPath = '{path}'\n\
-             $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (\"-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `\"$helperPath`\"\")\n\
+             if (-not (Test-Path $helperDir)) {{ New-Item -ItemType Directory -Path $helperDir -Force | Out-Null }}\n\
+             & icacls $helperDir /grant '*S-1-5-32-545:(OI)(CI)M' /T /Q | Out-Null\n\
+             $psExe = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'\n\
+             $action = New-ScheduledTaskAction -Execute $psExe -Argument (\"-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `\"$helperPath`\"\")\n\
              $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest\n\
              $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 1)\n\
              Register-ScheduledTask -TaskName 'AD-Rusty-Unlock-Helper' -Action $action -Principal $principal -Settings $settings -Force | Out-Null\n\
@@ -1175,10 +1319,11 @@ $pw = $null
                $svc.Connect()\n\
                $task = $svc.GetFolder('\\').GetTask('AD-Rusty-Unlock-Helper')\n\
                $sddl = $task.GetSecurityDescriptor(0xF)\n\
-               if ($sddl -and ($sddl -notmatch 'GRGX;;;AU')) {{\n\
-                 $task.SetSecurityDescriptor($sddl + '(A;;GRGX;;;AU)', 0)\n\
+               if ($sddl -and ($sddl -notmatch 'FRFX;;;AU') -and ($sddl -notmatch 'FA;;;AU')) {{\n\
+                 $task.SetSecurityDescriptor($sddl + '(A;;FRFX;;;AU)', 0)\n\
                }}\n\
              }} catch {{}}\n",
+            dir = dir_sp,
             path = sp
         );
         let reg_script = std::env::temp_dir().join("ad-rusty-register-unlock-helper.ps1");
@@ -1230,23 +1375,42 @@ $pw = $null
         if let Some(pw) = one_time_password {
             if !pw.is_empty() && pw.len() <= 256 {
                 if let Some(cipher) = dpapi_protect_machine(pw.as_bytes()) {
-                    let _ = std::fs::write(unlock_once_path(), cipher);
+                    let once = unlock_once_path();
+                    if let Some(parent) = once.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(once, cipher);
                 }
             }
         }
 
         if is_unlock_helper_installed() {
             let _ = write_unlock_helper_script();
-            let ok = Command::new("schtasks")
+            let mut ok = Command::new("schtasks")
                 .args(["/Run", "/TN", "AD-Rusty-Unlock-Helper"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .status()
                 .map(|s| s.success())
                 .unwrap_or(false);
+            if !ok {
+                ok = Command::new("powershell.exe")
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-Command",
+                        "Start-ScheduledTask -TaskName 'AD-Rusty-Unlock-Helper'",
+                    ])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+            }
             return json!({
                 "ok": ok,
                 "helperInstalled": true,
-                "message": if ok { "Windows Lock Screen unlock triggered" } else { "Failed to start unlock helper" }
+                "message": if ok { "Windows Lock Screen unlock triggered" } else { "Re-enable Unlock Helper once in Settings to refresh permissions" }
             });
         }
 
@@ -2008,12 +2172,17 @@ Write-Output "$gpu|$net|$ssh"
 
         set_status("installing", 100, "Installing latest AD Rusty...", None);
 
-        // Single-shot clean NSIS in-place upgrade (NO separate uninstall.exe race!):
-        // 1. Wait cleanly for current process to exit completely
-        // 2. Clear any old web_ota overlay so the fresh .exe loads its exact bundled version
-        // 3. Run NSIS /S ONCE to overwrite in-place, then launch the updated binary ONCE.
+        // Fast, zero-manual-tray-close NSIS upgrade:
+        // 1. Cleanly release audio/network locks and force-close any background/tray instance immediately
+        // 2. Wipe stale web_ota overlay so the fresh .exe boots its exact new bundle
+        // 3. Run silent NSIS /S upgrade and immediately relaunch visibly (maximized) without manual tray exit
         let current_exe = std::env::current_exe().ok();
         let current_pid = std::process::id();
+        let exe_stem = current_exe
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().replace('\'', "''"))
+            .unwrap_or_else(|| "ad-rusty".to_string());
         let script_path = std::env::temp_dir().join(format!("ad-rusty-apply-update-{}.ps1", stamp));
         let installer_escaped = dest_path.to_string_lossy().replace('\'', "''");
         let exe_escaped = current_exe
@@ -2025,31 +2194,35 @@ Write-Output "$gpu|$net|$ssh"
         let script_body = format!(
             "$ErrorActionPreference = 'SilentlyContinue'\n\
              $pidToWait = {pid}\n\
-             for ($i = 0; $i -lt 40; $i++) {{\n\
+             for ($i = 0; $i -lt 20; $i++) {{\n\
                if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}\n\
-               Start-Sleep -Milliseconds 200\n\
+               Start-Sleep -Milliseconds 120\n\
              }}\n\
-             Get-Process -Name 'ad-rusty' -ErrorAction SilentlyContinue | Stop-Process -Force\n\
-             Start-Sleep -Milliseconds 1200\n\
+             foreach ($procName in @('ad-rusty', 'AD Rusty', '{exe_stem}')) {{\n\
+               if ($procName) {{ Get-Process -Name $procName -ErrorAction SilentlyContinue | Stop-Process -Force }}\n\
+             }}\n\
+             Start-Sleep -Milliseconds 450\n\
              if (Test-Path '{ota_dir}') {{ Remove-Item -Recurse -Force '{ota_dir}' -ErrorAction SilentlyContinue }}\n\
              $installer = '{installer}'\n\
              $appExe = '{app_exe}'\n\
-             $proc = Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait\n\
-             Start-Sleep -Milliseconds 900\n\
+             Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait | Out-Null\n\
+             Start-Sleep -Milliseconds 450\n\
              $launchCandidates = @(\n\
                $appExe,\n\
                (Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'),\n\
-               (Join-Path $env:LOCALAPPDATA 'Programs\\AD Rusty\\ad-rusty.exe')\n\
+               (Join-Path $env:LOCALAPPDATA 'Programs\\AD Rusty\\ad-rusty.exe'),\n\
+               (Join-Path $env:ProgramFiles 'AD Rusty\\ad-rusty.exe')\n\
              )\n\
              foreach ($cand in ($launchCandidates | Select-Object -Unique)) {{\n\
                if ($cand -and (Test-Path $cand)) {{\n\
-                 Start-Process -FilePath $cand\n\
+                 Start-Process -FilePath $cand -ArgumentList '--updated'\n\
                  break\n\
                }}\n\
              }}\n\
              Remove-Item -Force $installer -ErrorAction SilentlyContinue\n\
              Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n",
             pid = current_pid,
+            exe_stem = exe_stem,
             ota_dir = ota_escaped,
             installer = installer_escaped,
             app_exe = exe_escaped
@@ -2079,8 +2252,172 @@ Write-Output "$gpu|$net|$ssh"
             return;
         }
 
-        std::thread::sleep(std::time::Duration::from_millis(450));
+        restore_all_network_controls_sync();
+        stop_wasapi_loopback_relay();
+        std::thread::sleep(std::time::Duration::from_millis(220));
         std::process::exit(0);
+    }
+
+    /// Automatic post-update self-healing on startup:
+    /// Whenever a new version launches, refreshes helper scripts, Startup registry path,
+    /// migrates legacy vault, and clears obsolete OTA / temp artifacts so users NEVER need manual reinstall.
+    pub fn run_post_update_self_heal(current_version: &str) {
+        let marker = app_local_data_dir().join("last_healed_version.txt");
+        let prev = std::fs::read_to_string(&marker).unwrap_or_default();
+        if prev.trim() == current_version.trim() {
+            return;
+        }
+        let _ = std::fs::create_dir_all(app_local_data_dir());
+        let _ = std::fs::write(&marker, current_version.trim());
+
+        // 1. Auto-migrate legacy unlock vault & refresh helper script if installed
+        let _ = unlock_vault_path();
+        if is_unlock_helper_installed() {
+            let _ = write_unlock_helper_script();
+        }
+
+        // 2. Refresh Startup tray registry path if user has Launch in Tray enabled
+        if get_startup_tray_enabled() {
+            let _ = set_startup_tray_enabled(true);
+        }
+
+        // 3. Remove stale temp installers from previous updates
+        if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    if name.starts_with("AD-Rusty-Setup-")
+                        || name.starts_with("ad-rusty-apply-update-")
+                    {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Clean in-app Windows uninstaller triggered from Desktop Settings.
+    /// Terminates running tray/app process, runs the installed NSIS/MSI uninstaller silently,
+    /// cleans startup entries & unlock helper task, and optionally deletes app data.
+    pub fn uninstall_desktop_app(remove_data: bool) -> Value {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let current_exe = std::env::current_exe().ok();
+        let current_pid = std::process::id();
+        let exe_dir = current_exe
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(|p| p.to_string_lossy().replace('\'', "''"))
+            .unwrap_or_default();
+        let exe_stem = current_exe
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().replace('\'', "''"))
+            .unwrap_or_else(|| "ad-rusty".to_string());
+        let local_data = app_local_data_dir().to_string_lossy().replace('\'', "''");
+        let prog_data = unlock_shared_dir().to_string_lossy().replace('\'', "''");
+        let script_path = std::env::temp_dir().join(format!("ad-rusty-uninstall-{}.ps1", stamp));
+
+        let script_body = format!(
+            "$ErrorActionPreference = 'SilentlyContinue'\n\
+             $pidToWait = {pid}\n\
+             for ($i = 0; $i -lt 20; $i++) {{\n\
+               if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}\n\
+               Start-Sleep -Milliseconds 120\n\
+             }}\n\
+             foreach ($procName in @('ad-rusty', 'AD Rusty', '{exe_stem}')) {{\n\
+               if ($procName) {{ Get-Process -Name $procName -ErrorAction SilentlyContinue | Stop-Process -Force }}\n\
+             }}\n\
+             Start-Sleep -Milliseconds 350\n\
+             Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'ADRusty' -ErrorAction SilentlyContinue\n\
+             & schtasks /Delete /TN 'AD-Rusty-Unlock-Helper' /F 2>$null | Out-Null\n\
+             $uninstalled = $false\n\
+             $exeDir = '{exe_dir}'\n\
+             $directCandidates = @(\n\
+               (Join-Path $exeDir 'uninstall.exe'),\n\
+               (Join-Path $env:LOCALAPPDATA 'AD Rusty\\uninstall.exe'),\n\
+               (Join-Path $env:LOCALAPPDATA 'Programs\\AD Rusty\\uninstall.exe')\n\
+             )\n\
+             foreach ($u in ($directCandidates | Select-Object -Unique)) {{\n\
+               if ($u -and (Test-Path $u)) {{\n\
+                 Start-Process -FilePath $u -ArgumentList '/S' -Wait\n\
+                 $uninstalled = $true\n\
+                 break\n\
+               }}\n\
+             }}\n\
+             if (-not $uninstalled) {{\n\
+               $regPaths = @(\n\
+                 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',\n\
+                 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',\n\
+                 'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'\n\
+               )\n\
+               $entry = Get-ItemProperty $regPaths -ErrorAction SilentlyContinue | Where-Object {{ $_.DisplayName -like '*AD Rusty*' }} | Select-Object -First 1\n\
+               if ($entry) {{\n\
+                 $cmd = if ($entry.QuietUninstallString) {{ $entry.QuietUninstallString }} else {{ $entry.UninstallString }}\n\
+                 if ($cmd) {{\n\
+                   if ($cmd -match 'msiexec') {{\n\
+                     $args = ($cmd -replace '^.*?msiexec(\\.exe)?\\s*', '') -replace '/I', '/X'\n\
+                     if ($args -notmatch '/qn') {{ $args = \"$args /qn\" }}\n\
+                     Start-Process -FilePath 'msiexec.exe' -ArgumentList $args -Wait\n\
+                   }} else {{\n\
+                     $cleanExe = $cmd.Trim('\"')\n\
+                     if (Test-Path $cleanExe) {{\n\
+                       Start-Process -FilePath $cleanExe -ArgumentList '/S' -Wait\n\
+                     }} else {{\n\
+                       cmd.exe /c \"$cmd /S\"\n\
+                     }}\n\
+                   }}\n\
+                   $uninstalled = $true\n\
+                 }}\n\
+               }}\n\
+             }}\n\
+             if ({remove_data}) {{\n\
+               Start-Sleep -Milliseconds 350\n\
+               if (Test-Path '{local_data}') {{ Remove-Item -Recurse -Force '{local_data}' -ErrorAction SilentlyContinue }}\n\
+               if (Test-Path '{prog_data}') {{ Remove-Item -Recurse -Force '{prog_data}' -ErrorAction SilentlyContinue }}\n\
+             }}\n\
+             Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n",
+            pid = current_pid,
+            exe_stem = exe_stem,
+            exe_dir = exe_dir,
+            local_data = local_data,
+            prog_data = prog_data,
+            remove_data = if remove_data { "$true" } else { "$false" }
+        );
+
+        if std::fs::write(&script_path, script_body).is_err() {
+            return json!({ "ok": false, "error": "Could not prepare uninstaller" });
+        }
+
+        let spawned = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &script_path.to_string_lossy(),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .is_ok();
+
+        if !spawned {
+            let _ = std::fs::remove_file(&script_path);
+            return json!({ "ok": false, "error": "Could not launch uninstaller" });
+        }
+
+        std::thread::spawn(|| {
+            restore_all_network_controls_sync();
+            stop_wasapi_loopback_relay();
+            std::thread::sleep(std::time::Duration::from_millis(320));
+            std::process::exit(0);
+        });
+
+        json!({ "ok": true, "message": "Uninstalling AD Rusty..." })
     }
 
     const CORE_AUDIO_CS: &str = r#"
@@ -4084,6 +4421,10 @@ mod win {
         false
     }
     pub fn stop_wasapi_loopback_relay() {}
+    pub fn run_post_update_self_heal(_current_version: &str) {}
+    pub fn uninstall_desktop_app(_remove_data: bool) -> Value {
+        json!({ "ok": false, "error": "Desktop uninstall is only available on Windows" })
+    }
 }
 
 pub use win::{
@@ -4094,12 +4435,12 @@ pub use win::{
     kill_process, launch_app, launch_scrcpy, list_running_processes, load_saved_network_controls,
     lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
     open_external_url, read_clipboard_text, restore_all_network_controls_sync,
-    save_pc_unlock_password, scan_installed_apps, scan_wifi_network, send_hotkey,
-    send_keyboard_key, send_media_key, send_unicode_text, set_app_channel_volume,
+    run_post_update_self_heal, save_pc_unlock_password, scan_installed_apps, scan_wifi_network,
+    send_hotkey, send_keyboard_key, send_media_key, send_unicode_text, set_app_channel_volume,
     set_bluetooth_enabled, set_brightness, set_default_audio_device, set_master_volume,
     set_mic_mute, set_startup_tray_enabled, setup_pc_unlock_helper, start_wasapi_loopback_relay,
-    stop_wasapi_loopback_relay, trigger_pc_unlock, try_acquire_single_instance, web_ota_dir,
-    write_clipboard_text,
+    stop_wasapi_loopback_relay, trigger_pc_unlock, try_acquire_single_instance,
+    uninstall_desktop_app, web_ota_dir, write_clipboard_text,
 };
 
 pub fn handle_keyboard_payload(payload: &Value) {
@@ -4129,7 +4470,7 @@ pub fn handle_keyboard_payload(payload: &Value) {
         "text" => {
             if delete_count > 0 {
                 send_keyboard_key("Backspace", false, false, false, false, delete_count);
-                std::thread::sleep(std::time::Duration::from_millis(12));
+                std::thread::sleep(std::time::Duration::from_millis(18));
             }
             if !text.is_empty() {
                 if (ctrl || alt || meta) && text.chars().count() == 1 {

@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Lock,
+  MonitorSmartphone,
   MoreVertical,
   PictureInPicture2,
   Pointer,
@@ -23,7 +24,6 @@ import {
   ScanLine,
   Settings,
   SlidersHorizontal,
-  Smartphone,
   Unlink2,
 } from 'lucide-react';
 import { useRustySession, type RustySessionApi } from '../hooks/useRustySession';
@@ -2228,7 +2228,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           className="group h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <Smartphone className="w-5 h-5 group-active:fill-white/[0.14]" strokeWidth={1.85} />
+            <MonitorSmartphone className="w-5 h-5 group-active:fill-white/[0.14]" strokeWidth={1.85} />
             <TabDotBadge show={Boolean(badges?.dots.mirror)} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Mirror</span>

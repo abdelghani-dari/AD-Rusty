@@ -1,8 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  rectSortingStrategy,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import {
   AppWindow,
   ArrowUpDown,
-  Check,
   ExternalLink,
   GripVertical,
   LayoutGrid,
@@ -19,7 +37,7 @@ import type { DesktopAppItem, PeerRole } from '../types/rusty';
 import { DesktopAppIcon } from '../components/DesktopAppIcon';
 import { RustButton } from '../components/RustButton';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
-import { ArcSpinner, RefreshArcIcon } from '../components/CustomIcons';
+import { ArcSpinner, ModernMenuIcon, RefreshArcIcon } from '../components/CustomIcons';
 
 interface AppsLauncherViewProps {
   session: RustySessionApi;
@@ -34,34 +52,12 @@ type AppsLayoutMode = 'grid' | 'list';
 const APPS_LAYOUT_KEY = 'ad_rusty_apps_layout_v1';
 const APPS_ORDER_KEY = 'ad_rusty_apps_order_v1';
 
-const APP_CARD_TINTS = [
-  'rgba(234, 88, 12, 0.14)',
-  'rgba(59, 130, 246, 0.14)',
-  'rgba(16, 185, 129, 0.13)',
-  'rgba(139, 92, 246, 0.14)',
-  'rgba(245, 158, 11, 0.13)',
-  'rgba(6, 182, 212, 0.14)',
-  'rgba(244, 63, 94, 0.13)',
-];
-
-function getAppCardPatternStyle(seedKey: string): React.CSSProperties {
-  let hash = 0;
-  for (let i = 0; i < seedKey.length; i++) {
-    hash = (hash * 31 + seedKey.charCodeAt(i)) >>> 0;
-  }
-  const tint = APP_CARD_TINTS[hash % APP_CARD_TINTS.length];
-  const patternKind = hash % 3;
-  const patternLayer =
-    patternKind === 0
-      ? 'radial-gradient(rgba(255,255,255,0.065) 1px, transparent 1px)'
-      : patternKind === 1
-        ? 'linear-gradient(135deg, rgba(255,255,255,0.04) 25%, transparent 25%, transparent 50%, rgba(255,255,255,0.04) 50%, rgba(255,255,255,0.04) 75%, transparent 75%, transparent)'
-        : 'radial-gradient(circle at 86% 22%, rgba(255,255,255,0.06) 0%, transparent 46%), radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px)';
-  return {
-    backgroundImage: `radial-gradient(circle at 14% 16%, ${tint}, transparent 66%), ${patternLayer}`,
-    backgroundSize: patternKind === 1 ? '100% 100%, 16px 16px' : '100% 100%, 14px 14px',
-  };
-}
+/** Single unified low-opacity geometric dot pattern & cohesive subtle surface tint for every app card */
+const UNIFIED_CARD_PATTERN_STYLE: React.CSSProperties = {
+  backgroundImage:
+    'radial-gradient(circle at 12% 14%, rgba(255, 255, 255, 0.035), transparent 58%), radial-gradient(rgba(255, 255, 255, 0.048) 1px, transparent 1px)',
+  backgroundSize: '100% 100%, 16px 16px',
+};
 
 function readSavedLayout(): AppsLayoutMode {
   try {
@@ -82,6 +78,182 @@ function readSavedOrder(): string[] {
   }
 }
 
+interface SortableGridCardProps {
+  app: DesktopAppItem;
+  isOpening: boolean;
+  reorderMode: boolean;
+  onActivate: (app: DesktopAppItem) => void;
+  onContextMenu: (app: DesktopAppItem, e: React.MouseEvent) => void;
+  onLongPressStart: (app: DesktopAppItem, e: React.PointerEvent) => void;
+  onLongPressCancel: () => void;
+}
+
+const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
+  app,
+  isOpening,
+  reorderMode,
+  onActivate,
+  onContextMenu,
+  onLongPressStart,
+  onLongPressCancel,
+}) => {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: app.id,
+  });
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.35 : 1,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className="group relative rounded-[18px]"
+      {...(reorderMode ? { ...attributes, ...listeners } : {})}
+    >
+      <button
+        type="button"
+        onClick={() => onActivate(app)}
+        onContextMenu={(e) => onContextMenu(app, e)}
+        onPointerDown={(e) => {
+          if (!reorderMode) onLongPressStart(app, e);
+        }}
+        onPointerUp={onLongPressCancel}
+        onPointerLeave={onLongPressCancel}
+        onPointerCancel={onLongPressCancel}
+        className={`surface-card relative w-full h-28 rounded-[18px] p-4 flex flex-col items-start justify-between text-left border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)]/75 active:scale-[0.985] transition-all overflow-hidden ${
+          reorderMode ? 'touch-none cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          style={UNIFIED_CARD_PATTERN_STYLE}
+          className="pointer-events-none absolute inset-0 rounded-[18px] opacity-80 group-hover:opacity-100 transition-opacity duration-200"
+        />
+        <div className="relative z-10 w-full flex items-center justify-between h-8">
+          {isOpening ? (
+            <ArcSpinner size={24} className="text-[var(--text-primary)]" />
+          ) : (
+            <DesktopAppIcon
+              executable={app.executable}
+              name={app.name}
+              size={28}
+              isRunning={app.isRunning}
+            />
+          )}
+        </div>
+        <div className="relative z-10 w-full min-w-0">
+          <p className="text-sm font-medium truncate text-[var(--text-primary)]">{app.name}</p>
+          <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{app.executable}</p>
+        </div>
+      </button>
+
+      {/* Drag handle — always visible in reorder mode, subtle hover on desktop */}
+      <button
+        type="button"
+        {...(!reorderMode ? { ...attributes, ...listeners } : {})}
+        onClick={(e) => e.stopPropagation()}
+        aria-label={`Drag to reorder ${app.name}`}
+        className={`absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-lg hover:bg-white/[0.08] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] touch-none cursor-grab active:cursor-grabbing transition-opacity ${
+          reorderMode
+            ? 'opacity-100 bg-black/30 pointer-events-none'
+            : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+        }`}
+      >
+        <GripVertical className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+};
+
+interface SortableListRowProps {
+  app: DesktopAppItem;
+  isOpening: boolean;
+  reorderMode: boolean;
+  onActivate: (app: DesktopAppItem) => void;
+  onContextMenu: (app: DesktopAppItem, e: React.MouseEvent) => void;
+  onLongPressStart: (app: DesktopAppItem, e: React.PointerEvent) => void;
+  onLongPressCancel: () => void;
+}
+
+const SortableAppListRow: React.FC<SortableListRowProps> = ({
+  app,
+  isOpening,
+  reorderMode,
+  onActivate,
+  onContextMenu,
+  onLongPressStart,
+  onLongPressCancel,
+}) => {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: app.id,
+  });
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.35 : 1,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      onContextMenu={(e) => onContextMenu(app, e)}
+      onPointerDown={(e) => {
+        if (!reorderMode) onLongPressStart(app, e);
+      }}
+      onPointerUp={onLongPressCancel}
+      onPointerLeave={onLongPressCancel}
+      onPointerCancel={onLongPressCancel}
+      {...(reorderMode ? { ...attributes, ...listeners } : {})}
+      className={`px-3.5 py-3 flex items-center justify-between gap-3 transition-colors ${
+        reorderMode
+          ? 'touch-none cursor-grab active:cursor-grabbing'
+          : 'hover:bg-[var(--bg-subtle)]/50'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => onActivate(app)}
+        className="flex-1 min-w-0 text-left flex items-center gap-3.5 cursor-pointer"
+      >
+        <div className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
+          {isOpening ? (
+            <ArcSpinner size={20} className="text-[var(--text-primary)]" />
+          ) : (
+            <DesktopAppIcon
+              executable={app.executable}
+              name={app.name}
+              size={24}
+              isRunning={app.isRunning}
+            />
+          )}
+        </div>
+        <div className="min-w-0">
+          <p className="text-sm font-medium truncate text-[var(--text-primary)]">{app.name}</p>
+          <p className="text-[11px] text-[var(--text-muted)] truncate">{app.executable}</p>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        {...(!reorderMode ? { ...attributes, ...listeners } : {})}
+        onClick={(e) => e.stopPropagation()}
+        aria-label={`Drag to reorder ${app.name}`}
+        className={`w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] touch-none cursor-grab active:cursor-grabbing shrink-0 ${
+          reorderMode ? 'pointer-events-none text-[var(--text-primary)]' : ''
+        }`}
+      >
+        <GripVertical className="w-4 h-4" />
+      </button>
+    </div>
+  );
+};
+
 export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   session,
   selfRole = 'pc',
@@ -93,8 +265,8 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   const [layoutMode, setLayoutMode] = useState<AppsLayoutMode>(() => readSavedLayout());
   const [customOrder, setCustomOrder] = useState<string[]>(() => readSavedOrder());
   const [reorderMode, setReorderMode] = useState(false);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -114,12 +286,16 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   const longPressTimerRef = useRef<number | null>(null);
   const longPressFiredRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
-  const pointerDragRef = useRef<{
-    sourceId: string;
-    startX: number;
-    startY: number;
-    active: boolean;
-  } | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 160, tolerance: 6 },
+    })
+  );
 
   const apps = session.state?.apps ?? [];
   const processes = session.state?.processes ?? [];
@@ -154,13 +330,24 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   }, [desktopMenu]);
 
   useEffect(() => {
+    if (!optionsMenuOpen || selfRole !== 'pc') return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOptionsMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [optionsMenuOpen, selfRole]);
+
+  useEffect(() => {
     return () => {
       if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     };
   }, []);
 
-  // Cross-reference running status cleanly on client as well for instant UI feedback
+  // Cross-reference running status cleanly on client for instant UI feedback
   const enrichedApps = useMemo(() => {
     const runningSet = new Set(
       processes.map((p) => p.name.toLowerCase().replace(/\.exe$/i, ''))
@@ -185,6 +372,13 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     });
   }, [enrichedApps, customOrder]);
 
+  const pinnedIds = useMemo(() => pinned.map((a) => a.id), [pinned]);
+
+  const activeDragApp = useMemo(
+    () => (activeDragId ? pinned.find((a) => a.id === activeDragId) ?? null : null),
+    [activeDragId, pinned]
+  );
+
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
@@ -196,62 +390,20 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     );
   }, [enrichedApps, query]);
 
-  const moveAppInOrder = (sourceId: string, targetId: string) => {
-    if (!sourceId || !targetId || sourceId === targetId) return;
-    const ids = pinned.map((a) => a.id);
-    const fromIdx = ids.indexOf(sourceId);
-    const toIdx = ids.indexOf(targetId);
-    if (fromIdx === -1 || toIdx === -1) return;
-    ids.splice(fromIdx, 1);
-    ids.splice(toIdx, 0, sourceId);
-    persistOrder(ids);
+  const handleDragStart = (event: DragStartEvent) => {
+    setActiveDragId(String(event.active.id));
+    if (navigator.vibrate) navigator.vibrate(10);
   };
 
-  // Universal touch + mouse pointer drag reordering (works natively on Android & Desktop!)
-  useEffect(() => {
-    if (!draggingId) return;
-    const onMove = (e: PointerEvent) => {
-      const drag = pointerDragRef.current;
-      if (!drag) return;
-      if (!drag.active && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) >= 6) {
-        drag.active = true;
-      }
-      if (!drag.active) return;
-      const hit = document
-        .elementsFromPoint(e.clientX, e.clientY)
-        .find((el) => el instanceof HTMLElement && el.dataset.appCardId) as HTMLElement | undefined;
-      const overId = hit?.dataset.appCardId || null;
-      if (overId && overId !== drag.sourceId) {
-        setDragOverId(overId);
-        moveAppInOrder(drag.sourceId, overId);
-      }
-    };
-    const onUp = () => {
-      pointerDragRef.current = null;
-      setDraggingId(null);
-      setDragOverId(null);
-    };
-    window.addEventListener('pointermove', onMove, { passive: true });
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-    };
-  });
-
-  const startPointerReorder = (appId: string, e: React.PointerEvent) => {
-    e.stopPropagation();
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (navigator.vibrate) navigator.vibrate(10);
-    pointerDragRef.current = {
-      sourceId: appId,
-      startX: e.clientX,
-      startY: e.clientY,
-      active: true,
-    };
-    setDraggingId(appId);
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    setActiveDragId(null);
+    if (!over || active.id === over.id) return;
+    const oldIndex = pinnedIds.indexOf(String(active.id));
+    const newIndex = pinnedIds.indexOf(String(over.id));
+    if (oldIndex === -1 || newIndex === -1) return;
+    const nextOrder = arrayMove(pinnedIds, oldIndex, newIndex);
+    persistOrder(nextOrder);
   };
 
   const findRunningProcessForApp = (app: DesktopAppItem) => {
@@ -260,7 +412,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   };
 
   const handleActivateApp = (app: DesktopAppItem) => {
-    if (reorderMode || draggingId) return;
+    if (reorderMode || activeDragId) return;
     if (longPressFiredRef.current) {
       longPressFiredRef.current = false;
       return;
@@ -283,11 +435,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     }, 1150);
   };
 
-  const handlePointerDownApp = (app: DesktopAppItem, e: React.PointerEvent) => {
-    if (reorderMode) {
-      startPointerReorder(app.id, e);
-      return;
-    }
+  const handleLongPressStart = (app: DesktopAppItem, e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     longPressFiredRef.current = false;
     if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
@@ -329,7 +477,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   const handleRefreshApps = () => {
     setRefreshing(true);
     session.refreshNativeApps();
-    window.setTimeout(() => setRefreshing(false), 900);
+    window.setTimeout(() => setRefreshing(false), 750);
   };
 
   const handleAdd = (e: React.FormEvent) => {
@@ -343,10 +491,16 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
 
   const activeMenuProc = contextApp ? findRunningProcessForApp(contextApp) : undefined;
   const desktopMenuProc = desktopMenu ? findRunningProcessForApp(desktopMenu.app) : undefined;
+  const mobileOptionsOpen = sheetOpen || (selfRole !== 'pc' && optionsMenuOpen);
+
+  const closeMobileOptions = () => {
+    setOptionsMenuOpen(false);
+    onCloseSheet?.();
+  };
 
   return (
     <div className="max-w-5xl mx-auto space-y-4 select-none">
-      {/* Search + Layout Toggle + Reorder + Refresh + Add */}
+      {/* Minimal Search Bar + Clean Menu Trigger (Layout & Reorder live inside Menu) */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1 min-w-0">
           <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -358,54 +512,99 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             className="w-full h-11 pl-10 pr-4 rounded-xl surface-card text-sm placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-white/20"
           />
         </div>
-        <RustButton
-          variant="secondary"
-          size="md"
-          onClick={() => updateLayoutMode(layoutMode === 'grid' ? 'list' : 'grid')}
-          aria-label={layoutMode === 'grid' ? 'Switch to list layout' : 'Switch to grid layout'}
-          title={layoutMode === 'grid' ? 'List view' : 'Grid view'}
-          className="h-11"
-        >
-          {layoutMode === 'grid' ? (
-            <Rows3 className="w-4 h-4" />
-          ) : (
-            <LayoutGrid className="w-4 h-4" />
+
+        <div ref={menuContainerRef} className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setOptionsMenuOpen((v) => !v)}
+            aria-label="Apps menu"
+            aria-expanded={optionsMenuOpen}
+            className="h-11 w-11 rounded-xl surface-card hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+          >
+            <ModernMenuIcon className="w-[18px] h-[18px]" />
+          </button>
+
+          {selfRole === 'pc' && optionsMenuOpen && (
+            <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-[15px] desktop-popover p-1.5 animate-popover">
+              <button
+                type="button"
+                onClick={() => {
+                  updateLayoutMode(layoutMode === 'grid' ? 'list' : 'grid');
+                  setOptionsMenuOpen(false);
+                }}
+                className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                {layoutMode === 'grid' ? (
+                  <Rows3 className="w-4 h-4 text-[var(--text-secondary)]" />
+                ) : (
+                  <LayoutGrid className="w-4 h-4 text-[var(--text-secondary)]" />
+                )}
+                <span>{layoutMode === 'grid' ? 'Switch to List View' : 'Switch to Grid View'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReorderMode((v) => !v);
+                  setOptionsMenuOpen(false);
+                }}
+                className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <ArrowUpDown className="w-4 h-4 text-[var(--text-secondary)]" />
+                <span>{reorderMode ? 'Finish Reordering' : 'Reorder Apps'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  handleRefreshApps();
+                  setOptionsMenuOpen(false);
+                }}
+                className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <RefreshArcIcon size={15} spinning={refreshing} className="text-[var(--text-secondary)]" />
+                <span>Refresh Apps</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOptionsMenuOpen(false);
+                  setAddOpen(true);
+                }}
+                className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-[var(--text-secondary)]" />
+                <span>Add Custom App</span>
+              </button>
+
+              {customOrder.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    persistOrder([]);
+                    setOptionsMenuOpen(false);
+                  }}
+                  className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Reset Order</span>
+                </button>
+              )}
+            </div>
           )}
-        </RustButton>
-        <RustButton
-          variant={reorderMode ? 'primary' : 'secondary'}
-          size="md"
-          onClick={() => setReorderMode((v) => !v)}
-          aria-label={reorderMode ? 'Finish reordering' : 'Reorder apps'}
-          title={reorderMode ? 'Done reordering' : 'Drag to reorder'}
-          className="h-11"
-        >
-          {reorderMode ? <Check className="w-4 h-4" /> : <ArrowUpDown className="w-4 h-4" />}
-        </RustButton>
-        <RustButton
-          variant="secondary"
-          size="md"
-          onClick={handleRefreshApps}
-          aria-label="Refresh installed apps"
-          className="h-11"
-        >
-          <RefreshArcIcon size={16} spinning={refreshing} />
-        </RustButton>
-        <RustButton variant="secondary" size="md" onClick={() => setAddOpen(true)} className="h-11">
-          <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">Add</span>
-        </RustButton>
+        </div>
       </div>
 
       {reorderMode && (
         <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
           <p className="text-xs text-[var(--text-secondary)]">
-            Drag any app card to arrange your order
+            Drag any app to rearrange your order
           </p>
           <button
             type="button"
             onClick={() => setReorderMode(false)}
-            className="text-xs font-semibold text-[#EA580C] shrink-0"
+            className="text-xs font-semibold text-[#EA580C] shrink-0 cursor-pointer"
           >
             Done
           </button>
@@ -427,7 +626,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               <div
                 key={app.id}
                 onContextMenu={(e) => handleContextMenuApp(app, e)}
-                onPointerDown={(e) => handlePointerDownApp(app, e)}
+                onPointerDown={(e) => handleLongPressStart(app, e)}
                 onPointerUp={cancelLongPress}
                 onPointerLeave={cancelLongPress}
                 onPointerCancel={cancelLongPress}
@@ -479,156 +678,103 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             </div>
           )}
         </div>
-      ) : layoutMode === 'list' ? (
-        <div className="rounded-[18px] surface-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-          {pinned.map((app) => {
-            const isOpening = openingId === app.id;
-            const isDragging = draggingId === app.id;
-            const isDragOver = dragOverId === app.id && draggingId !== app.id;
-            return (
-              <div
-                key={app.id}
-                data-app-card-id={app.id}
-                draggable={selfRole === 'pc'}
-                onDragStart={() => setDraggingId(app.id)}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  if (draggingId && draggingId !== app.id) {
-                    setDragOverId(app.id);
-                    moveAppInOrder(draggingId, app.id);
-                  }
-                }}
-                onDragEnd={() => {
-                  setDraggingId(null);
-                  setDragOverId(null);
-                }}
-                onContextMenu={(e) => handleContextMenuApp(app, e)}
-                onPointerDown={(e) => handlePointerDownApp(app, e)}
-                onPointerUp={cancelLongPress}
-                onPointerLeave={cancelLongPress}
-                onPointerCancel={cancelLongPress}
-                className={`px-3.5 py-3 flex items-center justify-between gap-3 transition-all ${
-                  reorderMode ? 'touch-none cursor-grab active:cursor-grabbing' : 'hover:bg-[var(--bg-subtle)]/50'
-                } ${isDragging ? 'opacity-55 scale-[0.99] bg-[var(--bg-subtle)]' : ''} ${
-                  isDragOver ? 'ring-1 ring-[#EA580C]/60' : ''
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => handleActivateApp(app)}
-                  className="flex-1 min-w-0 text-left flex items-center gap-3.5"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
-                    {isOpening ? (
-                      <ArcSpinner size={20} className="text-[var(--text-primary)]" />
-                    ) : (
-                      <DesktopAppIcon
-                        executable={app.executable}
-                        name={app.name}
-                        size={24}
-                        isRunning={app.isRunning}
-                      />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium truncate text-[var(--text-primary)]">
-                      {app.name}
-                    </p>
-                    <p className="text-[11px] text-[var(--text-muted)] truncate">{app.executable}</p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onPointerDown={(e) => startPointerReorder(app.id, e)}
-                  aria-label={`Drag to reorder ${app.name}`}
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] touch-none cursor-grab active:cursor-grabbing shrink-0"
-                >
-                  <GripVertical className="w-4 h-4" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-          {pinned.map((app) => {
-            const isOpening = openingId === app.id;
-            const isDragging = draggingId === app.id;
-            const isDragOver = dragOverId === app.id && draggingId !== app.id;
-            return (
-              <div
-                key={app.id}
-                data-app-card-id={app.id}
-                draggable={selfRole === 'pc'}
-                onDragStart={() => setDraggingId(app.id)}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  if (draggingId && draggingId !== app.id) {
-                    setDragOverId(app.id);
-                    moveAppInOrder(draggingId, app.id);
-                  }
-                }}
-                onDragEnd={() => {
-                  setDraggingId(null);
-                  setDragOverId(null);
-                }}
-                className={`group relative rounded-[18px] transition-all ${
-                  isDragging ? 'opacity-55 scale-[0.97]' : ''
-                } ${isDragOver ? 'ring-2 ring-[#EA580C]/70' : ''}`}
-              >
-                <button
-                  type="button"
-                  onClick={() => handleActivateApp(app)}
-                  onContextMenu={(e) => handleContextMenuApp(app, e)}
-                  onPointerDown={(e) => handlePointerDownApp(app, e)}
-                  onPointerUp={cancelLongPress}
-                  onPointerLeave={cancelLongPress}
-                  onPointerCancel={cancelLongPress}
-                  className={`btn-specular relative w-full h-28 rounded-[18px] p-4 flex flex-col items-start justify-between text-left active:scale-[0.98] transition-all overflow-hidden ${
-                    reorderMode ? 'touch-none cursor-grab active:cursor-grabbing' : ''
-                  }`}
-                >
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          onDragCancel={() => setActiveDragId(null)}
+        >
+          <SortableContext
+            items={pinnedIds}
+            strategy={layoutMode === 'list' ? verticalListSortingStrategy : rectSortingStrategy}
+          >
+            {layoutMode === 'list' ? (
+              <div className="rounded-[18px] surface-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                {pinned.map((app) => (
+                  <SortableAppListRow
+                    key={app.id}
+                    app={app}
+                    isOpening={openingId === app.id}
+                    reorderMode={reorderMode}
+                    onActivate={handleActivateApp}
+                    onContextMenu={handleContextMenuApp}
+                    onLongPressStart={handleLongPressStart}
+                    onLongPressCancel={cancelLongPress}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                {pinned.map((app) => (
+                  <SortableAppGridCard
+                    key={app.id}
+                    app={app}
+                    isOpening={openingId === app.id}
+                    reorderMode={reorderMode}
+                    onActivate={handleActivateApp}
+                    onContextMenu={handleContextMenuApp}
+                    onLongPressStart={handleLongPressStart}
+                    onLongPressCancel={cancelLongPress}
+                  />
+                ))}
+              </div>
+            )}
+          </SortableContext>
+
+          <DragOverlay adjustScale={false} dropAnimation={{ duration: 180, easing: 'ease-out' }}>
+            {activeDragApp ? (
+              layoutMode === 'list' ? (
+                <div className="px-3.5 py-3 rounded-2xl surface-elevated border border-white/15 shadow-2xl flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
+                      <DesktopAppIcon
+                        executable={activeDragApp.executable}
+                        name={activeDragApp.name}
+                        size={24}
+                        isRunning={activeDragApp.isRunning}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate text-[var(--text-primary)]">
+                        {activeDragApp.name}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] truncate">
+                        {activeDragApp.executable}
+                      </p>
+                    </div>
+                  </div>
+                  <GripVertical className="w-4 h-4 text-[var(--text-primary)] shrink-0" />
+                </div>
+              ) : (
+                <div className="relative h-28 rounded-[18px] surface-elevated border border-white/15 p-4 flex flex-col items-start justify-between shadow-2xl scale-[1.03] overflow-hidden">
                   <span
                     aria-hidden="true"
-                    style={getAppCardPatternStyle(`${app.id}:${app.executable}`)}
-                    className="pointer-events-none absolute inset-0 rounded-[18px] opacity-85 group-hover:opacity-100 transition-opacity duration-200"
+                    style={UNIFIED_CARD_PATTERN_STYLE}
+                    className="pointer-events-none absolute inset-0 rounded-[18px]"
                   />
-                  <div className="relative z-10 w-full flex items-center justify-between h-8">
-                    {isOpening ? (
-                      <ArcSpinner size={24} className="text-[var(--text-primary)]" />
-                    ) : (
-                      <DesktopAppIcon
-                        executable={app.executable}
-                        name={app.name}
-                        size={28}
-                        isRunning={app.isRunning}
-                      />
-                    )}
+                  <div className="relative z-10 h-8 flex items-center">
+                    <DesktopAppIcon
+                      executable={activeDragApp.executable}
+                      name={activeDragApp.name}
+                      size={28}
+                      isRunning={activeDragApp.isRunning}
+                    />
                   </div>
                   <div className="relative z-10 w-full min-w-0">
-                    <p className="text-sm font-medium truncate">{app.name}</p>
+                    <p className="text-sm font-medium truncate text-[var(--text-primary)]">
+                      {activeDragApp.name}
+                    </p>
                     <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                      {app.executable}
+                      {activeDragApp.executable}
                     </p>
                   </div>
-                </button>
-
-                {/* Subtle drag handle visible in reorder mode or hover */}
-                <button
-                  type="button"
-                  onPointerDown={(e) => startPointerReorder(app.id, e)}
-                  aria-label={`Drag to reorder ${app.name}`}
-                  className={`absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-lg hover:bg-white/[0.08] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] touch-none cursor-grab active:cursor-grabbing transition-opacity ${
-                    reorderMode ? 'opacity-100 bg-black/35' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
-                  }`}
-                >
-                  <GripVertical className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                </div>
+              )
+            ) : null}
+          </DragOverlay>
+        </DndContext>
       )}
 
       {/* Desktop Right-Click Popover Menu */}
@@ -636,13 +782,13 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
         <div
           onPointerDown={(e) => e.stopPropagation()}
           style={{ left: desktopMenu.x, top: desktopMenu.y }}
-          className="fixed z-50 w-56 rounded-[15px] surface-elevated border border-[var(--border-subtle)] p-1.5 shadow-2xl animate-backdrop"
+          className="fixed z-50 w-56 rounded-[15px] desktop-popover p-1.5 animate-popover"
         >
           {desktopMenu.app.isRunning && (
             <button
               type="button"
               onClick={() => handleStreamWindow(desktopMenu.app)}
-              className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors"
+              className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
             >
               <AppWindow className="w-4 h-4 text-[#EA580C]" />
               <span>View &amp; Control Window</span>
@@ -655,7 +801,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               setDesktopMenu(null);
               handleActivateApp(target);
             }}
-            className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors"
+            className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
           >
             <ExternalLink className="w-4 h-4 text-[var(--text-secondary)]" />
             <span>{desktopMenu.app.isRunning ? 'Focus Window' : 'Open App'}</span>
@@ -666,7 +812,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               session.togglePinApp(desktopMenu.app.id);
               setDesktopMenu(null);
             }}
-            className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors"
+            className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
           >
             {desktopMenu.app.pinned ? (
               <PinOff className="w-4 h-4 text-[var(--text-secondary)]" />
@@ -682,7 +828,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                 session.killProcess(desktopMenuProc.pid);
                 setDesktopMenu(null);
               }}
-              className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/12 text-xs font-medium text-red-400 flex items-center gap-2.5 transition-colors"
+              className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/12 text-xs font-medium text-red-400 flex items-center gap-2.5 transition-colors cursor-pointer"
             >
               <XCircle className="w-4 h-4" />
               <span>Close App</span>
@@ -691,8 +837,8 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
         </div>
       )}
 
-      {/* Mobile Top-Right Options Sheet (Layout Switch + Reorder + Add App, matching Home!) */}
-      <ActionSheet open={sheetOpen} onClose={() => onCloseSheet?.()} title="Apps Options">
+      {/* Mobile Options Sheet (Layout Switch + Reorder + Refresh + Add App) */}
+      <ActionSheet open={mobileOptionsOpen} onClose={closeMobileOptions} title="Apps Options">
         <div className="space-y-2">
           <SheetOptionRow
             icon={
@@ -705,7 +851,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             label={layoutMode === 'grid' ? 'Switch to List View' : 'Switch to Grid View'}
             onClick={() => {
               updateLayoutMode(layoutMode === 'grid' ? 'list' : 'grid');
-              onCloseSheet?.();
+              closeMobileOptions();
             }}
           />
           <SheetOptionRow
@@ -713,14 +859,22 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             label={reorderMode ? 'Finish Reordering' : 'Reorder Apps'}
             onClick={() => {
               setReorderMode((v) => !v);
-              onCloseSheet?.();
+              closeMobileOptions();
+            }}
+          />
+          <SheetOptionRow
+            icon={<RefreshArcIcon size={17} spinning={refreshing} />}
+            label="Refresh Apps"
+            onClick={() => {
+              handleRefreshApps();
+              closeMobileOptions();
             }}
           />
           <SheetOptionRow
             icon={<Plus className="w-[18px] h-[18px]" />}
             label="Add Custom App"
             onClick={() => {
-              onCloseSheet?.();
+              closeMobileOptions();
               setAddOpen(true);
             }}
           />
@@ -730,7 +884,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               label="Reset App Order"
               onClick={() => {
                 persistOrder([]);
-                onCloseSheet?.();
+                closeMobileOptions();
               }}
             />
           )}
