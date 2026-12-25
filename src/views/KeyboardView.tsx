@@ -20,6 +20,7 @@ import {
   hasAndroidAccessibilityBridge,
   isAndroidAccessibilityEnabled,
   openAndroidAccessibilitySettings,
+  openAndroidAppInfoSettings,
   openAndroidKeyboardSettings,
   showAndroidKeyboardPicker,
 } from '../lib/nativePermissions';
@@ -528,40 +529,54 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         </div>
       </div>
 
-      {/* Seamless 1-time Accessibility trigger on Android — types into WhatsApp, Chrome & all apps WITHOUT switching phone keyboard! */}
+      {/* Seamless 1-time Accessibility trigger on Android + Android 13-15 Restricted Settings guide */}
       {isMobile && a11yAvailable && !a11yEnabled && (
-        <div className="rounded-[14px] surface-card px-3.5 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <ShieldCheck className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
-            <span className="text-[11.5px] text-[var(--text-muted)] truncate">
-              Enable seamless PC → Phone typing in all apps (no keyboard switch)
-            </span>
+        <div className="rounded-[14px] surface-card px-3.5 py-3 space-y-2">
+          <div className="flex items-start gap-2 min-w-0">
+            <ShieldCheck className="w-4 h-4 text-[#EA580C] shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-[12px] font-semibold text-[var(--text-primary)]">
+                Type from PC into any phone app
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                On Android 13+, tap <span className="text-[var(--text-secondary)] font-medium">Accessibility</span> once (dismiss &ldquo;Restricted setting&rdquo; if shown) → open <span className="text-[var(--text-secondary)] font-medium">App Info</span> → tap <span className="text-[var(--text-secondary)] font-medium">⋮</span> → <span className="text-[var(--text-secondary)] font-medium">Allow restricted settings</span> → turn on AD Rusty.
+              </p>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={openAndroidAccessibilitySettings}
-            className="shrink-0 text-[11.5px] font-semibold text-[#EA580C] hover:text-[#FF7A33] transition-colors"
-          >
-            Enable
-          </button>
+          <div className="flex flex-wrap items-center gap-2 pl-6">
+            <button
+              type="button"
+              onClick={openAndroidAccessibilitySettings}
+              className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[#EA580C] hover:text-[#FF7A33] transition-colors"
+            >
+              1. Accessibility
+            </button>
+            <button
+              type="button"
+              onClick={openAndroidAppInfoSettings}
+              className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              2. App Info (⋮)
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Fallback IME trigger only if Accessibility bridge isn't available yet on older APK */}
-      {isMobile && !a11yAvailable && imeStatus.available && !imeStatus.selected && (
+      {/* Always-available non-restricted IME option whenever Accessibility isn't enabled yet */}
+      {isMobile && !a11yEnabled && imeStatus.available && !imeStatus.selected && (
         <div className="rounded-[14px] surface-card px-3.5 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <Settings2 className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+            <Settings2 className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
             <span className="text-[11.5px] text-[var(--text-muted)] truncate">
               {imeStatus.enabled
-                ? 'Switch to AD Rusty Keyboard for PC → Phone typing in any app'
-                : 'Enable AD Rusty Keyboard to receive PC typing in any phone app'}
+                ? 'Quick alternative: switch to AD Rusty Keyboard (no restricted setting)'
+                : 'Quick alternative: enable AD Rusty Keyboard (no restricted setting)'}
             </span>
           </div>
           <button
             type="button"
             onClick={imeStatus.enabled ? showAndroidKeyboardPicker : openAndroidKeyboardSettings}
-            className="shrink-0 text-[11.5px] font-semibold text-[#EA580C] hover:text-[#FF7A33] transition-colors"
+            className="shrink-0 text-[11.5px] font-semibold text-[var(--text-primary)] hover:text-[#EA580C] transition-colors"
           >
             {imeStatus.enabled ? 'Switch' : 'Enable'}
           </button>

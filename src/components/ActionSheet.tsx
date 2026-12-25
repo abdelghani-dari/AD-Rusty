@@ -55,16 +55,46 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     if (open) {
       setRendered(true);
       dragYRef.current = 0;
-      const raf = window.requestAnimationFrame(() => {
-        setVisible(true);
+      let raf1 = 0;
+      let raf2 = 0;
+      raf1 = window.requestAnimationFrame(() => {
+        const sheetEl = sheetRef.current;
+        const backdropEl = backdropRef.current;
+        if (sheetEl) {
+          sheetEl.style.transition = 'none';
+          sheetEl.style.transform = 'translate3d(0, 100%, 0)';
+          void sheetEl.offsetHeight;
+          sheetEl.style.transition = 'transform 245ms cubic-bezier(0.22, 1, 0.36, 1)';
+        }
+        if (backdropEl) {
+          backdropEl.style.transition = 'none';
+          backdropEl.style.opacity = '0';
+          backdropEl.style.transition = 'opacity 220ms ease-out';
+        }
+        raf2 = window.requestAnimationFrame(() => {
+          if (sheetRef.current) sheetRef.current.style.transform = '';
+          if (backdropRef.current) backdropRef.current.style.opacity = '';
+          setVisible(true);
+        });
       });
-      return () => window.cancelAnimationFrame(raf);
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+      };
     } else if (rendered) {
+      if (sheetRef.current) {
+        sheetRef.current.style.transition = 'transform 205ms cubic-bezier(0.32, 0.72, 0, 1)';
+        sheetRef.current.style.transform = '';
+      }
+      if (backdropRef.current) {
+        backdropRef.current.style.transition = 'opacity 190ms ease-out';
+        backdropRef.current.style.opacity = '';
+      }
       setVisible(false);
       const timer = window.setTimeout(() => {
         setRendered(false);
         dragYRef.current = 0;
-      }, 190);
+      }, 225);
       return () => window.clearTimeout(timer);
     }
   }, [open, rendered]);

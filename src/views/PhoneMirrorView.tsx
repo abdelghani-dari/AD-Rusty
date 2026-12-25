@@ -536,15 +536,15 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
               Enable PC Touch &amp; Swipe Control
             </p>
             <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-              On Android 13+, first open <span className="text-[var(--text-primary)] font-medium">App Info</span> → tap <span className="text-[var(--text-primary)] font-medium">⋮ (top-right)</span> → <span className="text-[var(--text-primary)] font-medium">Allow restricted settings</span>, then turn on <span className="text-[var(--text-primary)] font-medium">AD Rusty Remote Control</span>.
+              On Android 13+ / Honor MagicOS: 1. Tap <span className="text-[var(--text-primary)] font-medium">Remote Control</span> once (if Android says &ldquo;Restricted setting&rdquo;, tap OK) → 2. Open <span className="text-[var(--text-primary)] font-medium">App Info</span> → tap <span className="text-[var(--text-primary)] font-medium">⋮ (top-right)</span> → <span className="text-[var(--text-primary)] font-medium">Allow restricted settings</span> → 3. Turn on <span className="text-[var(--text-primary)] font-medium">AD Rusty Remote Control</span>.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <RustButton variant="secondary" size="sm" onClick={openAndroidAppInfoSettings}>
-              1. Open App Info
-            </RustButton>
             <RustButton variant="primary" size="sm" onClick={openAndroidAccessibilitySettings}>
-              2. Enable Remote Control
+              1. Remote Control
+            </RustButton>
+            <RustButton variant="secondary" size="sm" onClick={openAndroidAppInfoSettings}>
+              2. App Info (⋮)
             </RustButton>
           </div>
         </div>

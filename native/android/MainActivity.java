@@ -6,6 +6,7 @@ import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
@@ -20,6 +21,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
@@ -82,6 +84,10 @@ public class MainActivity extends BridgeActivity {
     private static final int REQ_UDP_AUDIO_BRIDGE = 4112;
     private static final int REQ_UDP_AUDIO_MIC_PERM = 4113;
     private static final String PREFS_NAME = "ad_rusty_perm_prefs";
+    private static final String MSG_CHANNEL_ID = "ad_rusty_messages";
+    private static final int MSG_NOTIFICATION_ID = 48730;
+    private static volatile MainActivity activeInstance = null;
+    private static final List<String> pendingNativeOtpJs = new ArrayList<>();
 
     private PermissionRequest pendingWebViewRequest = null;
     private Uri sharedTreeUri = null;
@@ -172,24 +178,32 @@ public class MainActivity extends BridgeActivity {
                     "AD Rusty Screen & Audio Share",
                     NotificationManager.IMPORTANCE_LOW
                 );
+                ch.setShowBadge(false);
                 ch.setSound(null, null);
                 NotificationManager nm = getSystemService(NotificationManager.class);
                 if (nm != null) nm.createNotificationChannel(ch);
-                return new Notification.Builder(this, "ad_rusty_cast")
+                Notification.Builder b = new Notification.Builder(this, "ad_rusty_cast")
                     .setContentTitle("AD Rusty Live Share")
                     .setContentText("Streaming live to your connected PC")
                     .setSmallIcon(iconRes)
-                    .setOngoing(true)
-                    .build();
+                    .setNumber(0)
+                    .setBadgeIconType(Notification.BADGE_ICON_NONE)
+                    .setOngoing(true);
+                try {
+                    b.setLargeIcon(BitmapFactory.decodeResource(getResources(), iconRes));
+                } catch (Throwable ignored) {}
+                return b.build();
             }
             @SuppressWarnings("deprecation")
-            Notification legacy = new Notification.Builder(this)
+            Notification.Builder legacy = new Notification.Builder(this)
                 .setContentTitle("AD Rusty Live Share")
                 .setContentText("Streaming live to your connected PC")
                 .setSmallIcon(iconRes)
-                .setOngoing(true)
-                .build();
-            return legacy;
+                .setOngoing(true);
+            try {
+                legacy.setLargeIcon(BitmapFactory.decodeResource(getResources(), iconRes));
+            } catch (Throwable ignored) {}
+            return legacy.build();
         }
 
         @Override
@@ -249,6 +263,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstance = this;
 
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
@@ -289,6 +304,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         if (screenOffReceiver != null) {
             try { unregisterReceiver(screenOffReceiver); } catch (Throwable ignored) {}
             screenOffReceiver = null;
@@ -1366,8 +1384,10 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        activeInstance = this;
         // Refresh permission statuses when returning from Android App Settings
         notifyWebPermissionsChanged();
+        flushPendingNativeOtps();
         if (wentToBackground) {
             wentToBackground = false;
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
@@ -1388,6 +1408,150 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         }
+    }
+
+    public static void dispatchNativeOtp(String code, String sender, String appName, String body) {
+        if (TextUtils.isEmpty(code)) return;
+        final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-native-otp',{detail:{"
+                + "\"code\":\"" + escapeJsString(code) + "\","
+                + "\"sender\":\"" + escapeJsString(sender) + "\","
+                + "\"appName\":\"" + escapeJsString(appName) + "\","
+                + "\"body\":\"" + escapeJsString(body) + "\""
+                + "}}));";
+        MainActivity inst = activeInstance;
+        if (inst != null) {
+            inst.runOnUiThread(() -> {
+                if (inst.getBridge() != null && inst.getBridge().getWebView() != null) {
+                    inst.getBridge().getWebView().evaluateJavascript(js, null);
+                } else {
+                    synchronized (pendingNativeOtpJs) {
+                        if (pendingNativeOtpJs.size() >= 5) pendingNativeOtpJs.remove(0);
+                        pendingNativeOtpJs.add(js);
+                    }
+                }
+            });
+        } else {
+            synchronized (pendingNativeOtpJs) {
+                if (pendingNativeOtpJs.size() >= 5) pendingNativeOtpJs.remove(0);
+                pendingNativeOtpJs.add(js);
+            }
+        }
+    }
+
+    private void flushPendingNativeOtps() {
+        List<String> copy;
+        synchronized (pendingNativeOtpJs) {
+            if (pendingNativeOtpJs.isEmpty()) return;
+            copy = new ArrayList<>(pendingNativeOtpJs);
+            pendingNativeOtpJs.clear();
+        }
+        runOnUiThread(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                WebView wv = getBridge().getWebView();
+                for (String js : copy) {
+                    wv.evaluateJavascript(js, null);
+                }
+            }
+        });
+    }
+
+    private void applyLauncherBadgeNumber(int count) {
+        int safeCount = Math.max(0, count);
+        String pkg = getPackageName();
+        String launcherClass = MainActivity.class.getName();
+
+        // Honor MagicOS launcher badge
+        try {
+            Bundle extra = new Bundle();
+            extra.putString("package", pkg);
+            extra.putString("class", launcherClass);
+            extra.putInt("badgenumber", safeCount);
+            getContentResolver().call(
+                Uri.parse("content://com.hihonor.android.launcher.settings/badge/"),
+                "change_badge",
+                null,
+                extra
+            );
+        } catch (Throwable ignored) {}
+
+        // Huawei EMUI launcher badge
+        try {
+            Bundle extra = new Bundle();
+            extra.putString("package", pkg);
+            extra.putString("class", launcherClass);
+            extra.putInt("badgenumber", safeCount);
+            getContentResolver().call(
+                Uri.parse("content://com.huawei.android.launcher.settings/badge/"),
+                "change_badge",
+                null,
+                extra
+            );
+        } catch (Throwable ignored) {}
+
+        // Samsung OneUI / TouchWiz launcher badge broadcast
+        try {
+            Intent samsung = new Intent("android.intent.action.BADGE_COUNT_UPDATE");
+            samsung.putExtra("badge_count", safeCount);
+            samsung.putExtra("badge_count_package_name", pkg);
+            samsung.putExtra("badge_count_class_name", launcherClass);
+            sendBroadcast(samsung);
+        } catch (Throwable ignored) {}
+    }
+
+    private void postOrClearMessageNotification(String sender, String preview, int unreadCount) {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (unreadCount <= 0) {
+                nm.cancel(MSG_NOTIFICATION_ID);
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel ch = new NotificationChannel(
+                    MSG_CHANNEL_ID,
+                    "AD Rusty Messages",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                );
+                ch.setShowBadge(true);
+                nm.createNotificationChannel(ch);
+            }
+            int iconRes = getApplicationInfo() != null && getApplicationInfo().icon != 0
+                ? getApplicationInfo().icon
+                : android.R.drawable.sym_def_app_icon;
+
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int piFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(this, MSG_NOTIFICATION_ID, openIntent, piFlags);
+
+            String title = TextUtils.isEmpty(sender) ? "AD Rusty" : sender.trim();
+            String body = TextUtils.isEmpty(preview) ? "New message" : preview.trim();
+
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, MSG_CHANNEL_ID)
+                : new Notification.Builder(this);
+            b.setContentTitle(title)
+                .setContentText(body)
+                .setSmallIcon(iconRes)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(false)
+                .setNumber(unreadCount)
+                .setContentIntent(pi);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                b.setBadgeIconType(Notification.BADGE_ICON_SMALL);
+            }
+            try {
+                b.setLargeIcon(BitmapFactory.decodeResource(getResources(), iconRes));
+            } catch (Throwable ignored) {}
+            nm.notify(MSG_NOTIFICATION_ID, b.build());
+        } catch (Throwable ignored) {}
     }
 
     private void dispatchAppLockNeeded() {
@@ -2456,7 +2620,27 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public int getNativeBridgeVersion() {
-            return 3;
+            return 4;
+        }
+
+        @JavascriptInterface
+        public void setAppBadgeCount(int messageCount, boolean hasActionDot) {
+            final int safeCount = Math.max(0, messageCount);
+            runOnUiThread(() -> {
+                applyLauncherBadgeNumber(safeCount);
+                if (safeCount == 0) {
+                    postOrClearMessageNotification("", "", 0);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void showIncomingMessageNotification(String sender, String preview, int unreadCount) {
+            final int safeCount = Math.max(1, unreadCount);
+            runOnUiThread(() -> {
+                applyLauncherBadgeNumber(safeCount);
+                postOrClearMessageNotification(sender, preview, safeCount);
+            });
         }
 
         @JavascriptInterface

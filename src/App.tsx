@@ -40,6 +40,7 @@ import { OtpMirrorView } from './views/OtpMirrorView';
 import { KeyboardView } from './views/KeyboardView';
 import { LiveBridgeToasts } from './components/LiveBridgeToasts';
 import { PhoneFramePopout } from './components/PhoneFramePopout';
+import { DisconnectConfirmDialog } from './components/DisconnectConfirmDialog';
 
 const MOBILE_PAIR_STORAGE_KEY = 'ad_rusty_mobile_pair_v1';
 const DESKTOP_TAB_STORAGE_KEY = 'ad_rusty_desktop_active_tab_v1';
@@ -453,6 +454,7 @@ const DesktopWorkspaceInner: React.FC<{
 }> = ({ initialTab, isOnline, isNativeDesktop = false, onReplayWalkthrough, session, pwa }) => {
   const [activeTab, setActiveTabState] = useState<WorkspaceTabId>(initialTab);
   const [qrOpen, setQrOpen] = useState(false);
+  const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const [toolSheetOpen, setToolSheetOpen] = useState(false);
   const [pipRequestBanner, setPipRequestBanner] = useState(false);
   const [windowStreamReq, setWindowStreamReq] = useState<string | null>(null);
@@ -579,9 +581,17 @@ const DesktopWorkspaceInner: React.FC<{
   }, []);
 
   const peers = session.state?.peers ?? [];
-  const remotePeer = peers.find((p) => p.role === 'mobile');
+  const remotePeer =
+    session.phase === 'disconnected' ? undefined : peers.find((p) => p.role === 'mobile');
   const isFullBleedMessages = activeTab === 'drop';
   const hasToolSheet = activeTab === 'apps' || activeTab === 'gallery';
+
+  const openConnectQr = () => {
+    if (session.phase === 'disconnected' || session.phase === 'error') {
+      session.reconnectSession();
+    }
+    setQrOpen(true);
+  };
 
   return (
     <div className="relative h-screen overflow-hidden app-canvas flex p-3.5 gap-3.5 select-none">
@@ -679,12 +689,15 @@ const DesktopWorkspaceInner: React.FC<{
               )}
 
               {remotePeer && (
-                <div
-                  title={`Connected to ${remotePeer.name}`}
-                  className="w-9 h-9 rounded-xl flex items-center justify-center text-emerald-500"
+                <button
+                  type="button"
+                  onClick={() => setDisconnectConfirmOpen(true)}
+                  title={`Connected to ${remotePeer.name} — click to disconnect`}
+                  aria-label="Disconnect device"
+                  className="w-9 h-9 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center text-emerald-500 transition-colors cursor-pointer"
                 >
                   <Link2 className="w-[18px] h-[18px]" strokeWidth={2.2} />
-                </div>
+                </button>
               )}
 
               {hasToolSheet && (
@@ -698,14 +711,15 @@ const DesktopWorkspaceInner: React.FC<{
                 </button>
               )}
 
-              {!remotePeer && activeTab !== 'connect' && activeTab !== 'settings' && (
+              {!remotePeer && activeTab !== 'connect' && (
                 <button
                   type="button"
-                  onClick={() => setQrOpen((v) => !v)}
-                  aria-label="Show tool QR code"
-                  className="btn-specular w-9 h-9 rounded-xl flex items-center justify-center"
+                  onClick={openConnectQr}
+                  aria-label="Connect via QR code"
+                  className="btn-specular h-9 px-3 rounded-xl flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
                 >
                   <QrCode className="w-4 h-4" />
+                  <span>Connect</span>
                 </button>
               )}
             </div>
@@ -763,6 +777,7 @@ const DesktopWorkspaceInner: React.FC<{
                 selfRole="pc"
                 pwa={pwa}
                 onReplayWalkthrough={onReplayWalkthrough}
+                onOpenConnectQr={openConnectQr}
               />
             )}
             </main>
@@ -886,6 +901,14 @@ const DesktopWorkspaceInner: React.FC<{
         activeTab={activeTab}
         buildPairingUrl={session.buildPairingUrl}
         roomId={session.roomId}
+      />
+
+      {/* Clean Disconnect Confirmation Modal (no PIN / fingerprint) */}
+      <DisconnectConfirmDialog
+        open={disconnectConfirmOpen}
+        onClose={() => setDisconnectConfirmOpen(false)}
+        onConfirm={() => session.disconnectSession()}
+        peerName={remotePeer?.name}
       />
 
       {/* Proximity Lock Overlay */}

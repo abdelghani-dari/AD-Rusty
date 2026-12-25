@@ -9,6 +9,7 @@ interface VerticalControlPillProps {
   formatValue?: (pct: number) => string;
   muted?: boolean;
   disabled?: boolean;
+  tone?: 'accent' | 'neutral';
   className?: string;
   heightClass?: string;
 }
@@ -28,6 +29,7 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   formatValue,
   muted = false,
   disabled = false,
+  tone = 'accent',
   className = '',
   heightClass = 'h-40',
 }) => {
@@ -226,7 +228,7 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
         disabled ? 'opacity-45 cursor-not-allowed' : ''
       } ${className}`}
     >
-      {/* GPU-composited rising translucent orange fill (direct DOM scaleY = zero reflow, zero stutter) */}
+      {/* GPU-composited rising fill (direct DOM scaleY = zero reflow, zero stutter) */}
       <div
         ref={fillRef}
         aria-hidden="true"
@@ -235,11 +237,15 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
           transformOrigin: 'bottom',
           transition: dragging ? 'none' : 'transform 120ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
-        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#C2410C]/80 via-[#EA580C]/72 to-[#FB923C]/65 will-change-transform"
+        className={`pointer-events-none absolute inset-0 will-change-transform ${
+          tone === 'neutral'
+            ? 'bg-gradient-to-t from-zinc-200/85 via-zinc-100/80 to-white/75 dark:from-zinc-300/32 dark:via-zinc-200/26 dark:to-white/22'
+            : 'bg-gradient-to-t from-[#C2410C]/80 via-[#EA580C]/72 to-[#FB923C]/65'
+        }`}
       >
         <div
           aria-hidden="true"
-          className="absolute inset-x-0 top-0 h-3 bg-gradient-to-b from-white/30 to-transparent"
+          className="absolute inset-x-0 top-0 h-3 bg-gradient-to-b from-white/25 to-transparent"
         />
       </div>
 
@@ -247,9 +253,11 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
       <span
         ref={valueTextRef}
         className={`relative z-10 text-[10px] font-mono font-semibold tabular-nums leading-none pointer-events-none select-none transition-colors ${
-          clamped >= 86
-            ? 'text-white/90'
-            : 'text-[var(--text-primary)] opacity-55'
+          tone === 'neutral'
+            ? 'text-[var(--text-primary)] opacity-70'
+            : clamped >= 86
+              ? 'text-white/90'
+              : 'text-[var(--text-primary)] opacity-55'
         }`}
       >
         {displayLabel}
@@ -259,9 +267,11 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
       <span
         aria-hidden="true"
         className={`relative z-10 w-8 h-8 rounded-lg flex items-center justify-center pointer-events-none select-none transition-colors ${
-          clamped >= 22
-            ? 'text-white'
-            : 'text-[var(--text-primary)] opacity-80'
+          tone === 'neutral'
+            ? 'text-[var(--text-primary)] opacity-90'
+            : clamped >= 22
+              ? 'text-white'
+              : 'text-[var(--text-primary)] opacity-80'
         }`}
       >
         {icon}

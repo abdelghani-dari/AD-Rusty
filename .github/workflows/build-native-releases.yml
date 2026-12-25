@@ -162,6 +162,7 @@ jobs:
           cp native/android/AudioBridgeService.java android/app/src/main/java/com/adrusty/companion/AudioBridgeService.java
           cp native/android/AdRustyKeyboardService.java android/app/src/main/java/com/adrusty/companion/AdRustyKeyboardService.java
           cp native/android/AdRustyAccessibilityService.java android/app/src/main/java/com/adrusty/companion/AdRustyAccessibilityService.java
+          cp native/android/AdRustyNotificationListenerService.java android/app/src/main/java/com/adrusty/companion/AdRustyNotificationListenerService.java
           cp native/android/proguard-rules.pro android/app/proguard-rules.pro
           node -e '
             const fs = require("fs");

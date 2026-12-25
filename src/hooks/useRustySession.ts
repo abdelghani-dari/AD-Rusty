@@ -407,6 +407,53 @@ export function detectMediaKind(mimeType: string, name: string): MediaKind {
   return 'file';
 }
 
+async function measureMediaDimensions(
+  file: File,
+  mediaKind: MediaKind
+): Promise<{ width?: number; height?: number }> {
+  if (mediaKind !== 'image' && mediaKind !== 'video') return {};
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return {};
+  const objectUrl = URL.createObjectURL(file);
+  return new Promise<{ width?: number; height?: number }>((resolve) => {
+    let settled = false;
+    const done = (dims: { width?: number; height?: number }) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {
+        // Ignore
+      }
+      resolve(dims);
+    };
+    const timer = window.setTimeout(() => done({}), 1200);
+    if (mediaKind === 'image') {
+      const img = new Image();
+      img.onload = () =>
+        done(
+          img.naturalWidth > 0 && img.naturalHeight > 0
+            ? { width: img.naturalWidth, height: img.naturalHeight }
+            : {}
+        );
+      img.onerror = () => done({});
+      img.src = objectUrl;
+    } else {
+      const video = document.createElement('video');
+      video.preload = 'metadata';
+      video.muted = true;
+      video.onloadedmetadata = () =>
+        done(
+          video.videoWidth > 0 && video.videoHeight > 0
+            ? { width: video.videoWidth, height: video.videoHeight }
+            : {}
+        );
+      video.onerror = () => done({});
+      video.src = objectUrl;
+    }
+  });
+}
+
 async function compressImageIfNeeded(file: File, hdQuality: boolean): Promise<string> {
   const rawDataUrl = await new Promise<string>((resolve) => {
     const reader = new FileReader();
@@ -941,6 +988,19 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           }
         });
 
+        // Serialize media:* frames per socket so media:complete NEVER overtakes async chunk decryption on cold start
+        let mediaQueue: Promise<void> = Promise.resolve();
+        const enqueueMediaTask = (fn: () => Promise<void> | void) => {
+          mediaQueue = mediaQueue.then(async () => {
+            if (disposed) return;
+            try {
+              await fn();
+            } catch {
+              // Keep queue alive
+            }
+          });
+        };
+
         ws.addEventListener('message', async (ev) => {
           if (disposed) return;
           try {
@@ -1055,6 +1115,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                       (incoming.attachment ? `Sent ${incoming.attachment.name}` : 'New message');
                     new Notification(incoming.senderName || 'AD Rusty', {
                       body: body.slice(0, 140),
+                      icon: '/pwa-192x192.png',
+                      badge: '/pwa-192x192.png',
                       tag: 'ad-rusty-message',
                     });
                   } catch {
@@ -1104,180 +1166,194 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
               }
 
               case 'media:start': {
-                const p = msg.payload as {
-                  transferId: string;
-                  name: string;
-                  mimeType: string;
-                  sizeBytes: number;
-                  mediaKind: MediaKind;
-                  totalChunks: number;
-                  replyTo?: ChatReplyPreview;
-                  hdQuality?: boolean;
-                };
-                if (!p?.transferId) break;
-                const meta: MediaTransferProgress = {
-                  transferId: p.transferId,
-                  senderRole: msg.senderRole as PeerRole,
-                  senderName: String(msg.senderName || 'Peer'),
-                  name: p.name,
-                  mimeType: p.mimeType,
-                  sizeBytes: p.sizeBytes,
-                  mediaKind: p.mediaKind,
-                  receivedChunks: 0,
-                  totalChunks: Math.max(1, p.totalChunks),
-                  percent: 2,
-                  direction: 'receiving',
-                  startedAt: Date.now(),
-                  replyTo: p.replyTo,
-                  hdQuality: p.hdQuality,
-                };
-                incomingBuffersRef.current.set(p.transferId, {
-                  meta,
-                  chunks: new Array(meta.totalChunks).fill(''),
+                enqueueMediaTask(() => {
+                  const p = msg.payload as {
+                    transferId: string;
+                    name: string;
+                    mimeType: string;
+                    sizeBytes: number;
+                    mediaKind: MediaKind;
+                    totalChunks: number;
+                    replyTo?: ChatReplyPreview;
+                    hdQuality?: boolean;
+                    width?: number;
+                    height?: number;
+                  };
+                  if (!p?.transferId) return;
+                  const meta: MediaTransferProgress = {
+                    transferId: p.transferId,
+                    senderRole: msg.senderRole as PeerRole,
+                    senderName: String(msg.senderName || 'Peer'),
+                    name: p.name,
+                    mimeType: p.mimeType,
+                    sizeBytes: p.sizeBytes,
+                    mediaKind: p.mediaKind,
+                    receivedChunks: 0,
+                    totalChunks: Math.max(1, p.totalChunks),
+                    percent: 2,
+                    direction: 'receiving',
+                    startedAt: Date.now(),
+                    replyTo: p.replyTo,
+                    hdQuality: p.hdQuality,
+                    width: typeof p.width === 'number' && p.width > 0 ? p.width : undefined,
+                    height: typeof p.height === 'number' && p.height > 0 ? p.height : undefined,
+                  };
+                  incomingBuffersRef.current.set(p.transferId, {
+                    meta,
+                    chunks: new Array(meta.totalChunks).fill(''),
+                  });
+                  setActiveTransfers((prev) => [
+                    ...prev.filter((t) => t.transferId !== p.transferId),
+                    meta,
+                  ]);
                 });
-                setActiveTransfers((prev) => [
-                  ...prev.filter((t) => t.transferId !== p.transferId),
-                  meta,
-                ]);
                 break;
               }
 
               case 'media:chunk': {
-                const p = msg.payload as {
-                  transferId: string;
-                  chunkIndex: number;
-                  envelope?: EncryptedEnvelope;
-                  chunk?: string;
-                };
-                const entry = incomingBuffersRef.current.get(p?.transferId);
-                if (!entry) break;
-                let chunkData = p.chunk || '';
-                if (p.envelope) {
-                  const dec = await decryptEnvelopeAuto<{ chunk: string }>(p.envelope);
-                  if (dec && typeof dec.chunk === 'string') chunkData = dec.chunk;
-                }
-                entry.chunks[p.chunkIndex] = chunkData;
-                entry.meta.receivedChunks = entry.chunks.filter(Boolean).length;
-                entry.meta.percent = Math.min(
-                  99,
-                  Math.max(4, Math.round((entry.meta.receivedChunks / entry.meta.totalChunks) * 100))
-                );
-                const updatedMeta = { ...entry.meta };
-                setActiveTransfers((prev) =>
-                  prev.map((t) => (t.transferId === p.transferId ? updatedMeta : t))
-                );
+                enqueueMediaTask(async () => {
+                  const p = msg.payload as {
+                    transferId: string;
+                    chunkIndex: number;
+                    envelope?: EncryptedEnvelope;
+                    chunk?: string;
+                  };
+                  const entry = incomingBuffersRef.current.get(p?.transferId);
+                  if (!entry) return;
+                  let chunkData = p.chunk || '';
+                  if (p.envelope) {
+                    const dec = await decryptEnvelopeAuto<{ chunk: string }>(p.envelope);
+                    if (dec && typeof dec.chunk === 'string') chunkData = dec.chunk;
+                  }
+                  entry.chunks[p.chunkIndex] = chunkData;
+                  entry.meta.receivedChunks = entry.chunks.filter(Boolean).length;
+                  entry.meta.percent = Math.min(
+                    99,
+                    Math.max(4, Math.round((entry.meta.receivedChunks / entry.meta.totalChunks) * 100))
+                  );
+                  const updatedMeta = { ...entry.meta };
+                  setActiveTransfers((prev) =>
+                    prev.map((t) => (t.transferId === p.transferId ? updatedMeta : t))
+                  );
+                });
                 break;
               }
 
               case 'media:complete': {
-                const p = msg.payload as { transferId: string; messageId: string; createdAt: number };
-                const entry = incomingBuffersRef.current.get(p?.transferId);
-                if (!entry) break;
-                const missingIndices: number[] = [];
-                for (let idx = 0; idx < entry.meta.totalChunks; idx++) {
-                  if (!entry.chunks[idx]) missingIndices.push(idx);
-                }
-                if (missingIndices.length > 0 && ws.readyState === WebSocket.OPEN) {
-                  ws.send(
-                    JSON.stringify({
-                      type: 'media:retry',
-                      payload: {
-                        transferId: p.transferId,
-                        missingIndices: missingIndices.slice(0, 40),
-                        messageId: p.messageId,
-                        createdAt: p.createdAt,
-                      },
-                    })
-                  );
-                  break;
-                }
+                enqueueMediaTask(() => {
+                  const p = msg.payload as { transferId: string; messageId: string; createdAt: number };
+                  const entry = incomingBuffersRef.current.get(p?.transferId);
+                  if (!entry) return;
+                  const missingIndices: number[] = [];
+                  for (let idx = 0; idx < entry.meta.totalChunks; idx++) {
+                    if (!entry.chunks[idx]) missingIndices.push(idx);
+                  }
+                  if (missingIndices.length > 0 && ws.readyState === WebSocket.OPEN) {
+                    ws.send(
+                      JSON.stringify({
+                        type: 'media:retry',
+                        payload: {
+                          transferId: p.transferId,
+                          missingIndices: missingIndices.slice(0, 40),
+                          messageId: p.messageId,
+                          createdAt: p.createdAt,
+                        },
+                      })
+                    );
+                    return;
+                  }
 
-                const fullDataUrl = entry.chunks.join('');
-                incomingBuffersRef.current.delete(p.transferId);
-                setActiveTransfers((prev) => prev.filter((t) => t.transferId !== p.transferId));
-                if (ws.readyState === WebSocket.OPEN) {
-                  ws.send(
-                    JSON.stringify({
-                      type: 'media:ack',
-                      payload: { transferId: p.transferId },
-                    })
-                  );
-                }
-                if (/^data:[a-zA-Z0-9.+/-]+;base64,/i.test(fullDataUrl)) {
-                  const assembled: ChatMessage = {
-                    id: p.messageId || `msg-${p.transferId}`,
-                    senderRole: entry.meta.senderRole,
-                    senderName: entry.meta.senderName,
-                    text: '',
-                    createdAt: p.createdAt || Date.now(),
-                    kind: 'file',
-                    encrypted: true,
-                    replyTo: entry.meta.replyTo,
-                    attachment: {
-                      name: entry.meta.name,
-                      mimeType: entry.meta.mimeType,
-                      sizeBytes: entry.meta.sizeBytes,
-                      dataUrl: fullDataUrl,
-                      mediaKind: entry.meta.mediaKind,
-                      isImage: entry.meta.mediaKind === 'image',
-                      isVideo: entry.meta.mediaKind === 'video',
-                      isAudio: entry.meta.mediaKind === 'audio',
-                      hdQuality: entry.meta.hdQuality,
-                    },
-                  };
-                  void saveLocalMessage(assembled, getVaultScopeId());
-                  setState((prev) => {
-                    if (!prev) return prev;
-                    if (prev.messages.some((m) => m.id === assembled.id)) return prev;
-                    return { ...prev, messages: [...prev.messages, assembled] };
-                  });
-                }
+                  const fullDataUrl = entry.chunks.join('');
+                  incomingBuffersRef.current.delete(p.transferId);
+                  setActiveTransfers((prev) => prev.filter((t) => t.transferId !== p.transferId));
+                  if (ws.readyState === WebSocket.OPEN) {
+                    ws.send(
+                      JSON.stringify({
+                        type: 'media:ack',
+                        payload: { transferId: p.transferId },
+                      })
+                    );
+                  }
+                  if (/^data:[^,]*;base64,/i.test(fullDataUrl)) {
+                    const assembled: ChatMessage = {
+                      id: p.messageId || `msg-${p.transferId}`,
+                      senderRole: entry.meta.senderRole,
+                      senderName: entry.meta.senderName,
+                      text: '',
+                      createdAt: p.createdAt || Date.now(),
+                      kind: 'file',
+                      encrypted: true,
+                      replyTo: entry.meta.replyTo,
+                      attachment: {
+                        name: entry.meta.name,
+                        mimeType: entry.meta.mimeType,
+                        sizeBytes: entry.meta.sizeBytes,
+                        dataUrl: fullDataUrl,
+                        mediaKind: entry.meta.mediaKind,
+                        isImage: entry.meta.mediaKind === 'image',
+                        isVideo: entry.meta.mediaKind === 'video',
+                        isAudio: entry.meta.mediaKind === 'audio',
+                        hdQuality: entry.meta.hdQuality,
+                        width: entry.meta.width,
+                        height: entry.meta.height,
+                      },
+                    };
+                    void saveLocalMessage(assembled, getVaultScopeId());
+                    setState((prev) => {
+                      if (!prev) return prev;
+                      if (prev.messages.some((m) => m.id === assembled.id)) return prev;
+                      return { ...prev, messages: [...prev.messages, assembled] };
+                    });
+                  }
+                });
                 break;
               }
 
               case 'media:retry': {
-                const p = msg.payload as {
-                  transferId: string;
-                  missingIndices: number[];
-                  messageId: string;
-                  createdAt: number;
-                };
-                const cached = outgoingChunksRef.current.get(p?.transferId);
-                if (!cached || !Array.isArray(p.missingIndices)) break;
-                const { key, mode } = await getActiveCryptoKey();
-                for (const idx of p.missingIndices) {
-                  const chunk = cached.chunks[idx];
-                  if (typeof chunk !== 'string') continue;
-                  if (ws.readyState !== WebSocket.OPEN) break;
-                  if (key) {
-                    const envelope = await encryptJsonPayload(key, { chunk }, mode);
+                enqueueMediaTask(async () => {
+                  const p = msg.payload as {
+                    transferId: string;
+                    missingIndices: number[];
+                    messageId: string;
+                    createdAt: number;
+                  };
+                  const cached = outgoingChunksRef.current.get(p?.transferId);
+                  if (!cached || !Array.isArray(p.missingIndices)) return;
+                  const { key, mode } = await getActiveCryptoKey();
+                  for (const idx of p.missingIndices) {
+                    const chunk = cached.chunks[idx];
+                    if (typeof chunk !== 'string') continue;
+                    if (ws.readyState !== WebSocket.OPEN) break;
+                    if (key) {
+                      const envelope = await encryptJsonPayload(key, { chunk }, mode);
+                      ws.send(
+                        JSON.stringify({
+                          type: 'media:chunk',
+                          payload: { transferId: p.transferId, chunkIndex: idx, envelope },
+                        })
+                      );
+                    } else {
+                      ws.send(
+                        JSON.stringify({
+                          type: 'media:chunk',
+                          payload: { transferId: p.transferId, chunkIndex: idx, chunk },
+                        })
+                      );
+                    }
+                  }
+                  if (ws.readyState === WebSocket.OPEN) {
                     ws.send(
                       JSON.stringify({
-                        type: 'media:chunk',
-                        payload: { transferId: p.transferId, chunkIndex: idx, envelope },
-                      })
-                    );
-                  } else {
-                    ws.send(
-                      JSON.stringify({
-                        type: 'media:chunk',
-                        payload: { transferId: p.transferId, chunkIndex: idx, chunk },
+                        type: 'media:complete',
+                        payload: {
+                          transferId: p.transferId,
+                          messageId: cached.messageId,
+                          createdAt: cached.createdAt,
+                        },
                       })
                     );
                   }
-                }
-                if (ws.readyState === WebSocket.OPEN) {
-                  ws.send(
-                    JSON.stringify({
-                      type: 'media:complete',
-                      payload: {
-                        transferId: p.transferId,
-                        messageId: cached.messageId,
-                        createdAt: cached.createdAt,
-                      },
-                    })
-                  );
-                }
+                });
                 break;
               }
 
@@ -1891,6 +1967,9 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       const messageId = `msg-${transferId}`;
       const startedAt = Date.now();
 
+      // Measure real image/video dimensions BEFORE upload so sender & receiver show exact aspect-ratio placeholders
+      const dims = await measureMediaDimensions(file, mediaKind);
+
       const initialTransfer: MediaTransferProgress = {
         transferId,
         senderRole: role,
@@ -1906,6 +1985,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         startedAt,
         replyTo: options?.replyTo,
         hdQuality,
+        width: dims.width,
+        height: dims.height,
       };
       setActiveTransfers((prev) => [...prev, initialTransfer]);
 
@@ -1922,6 +2003,9 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         pushToast('Connection paused — retry sending', file.name, 'warning');
         return;
       }
+
+      // Ensure encryption key & room state are initialized before first media frame on a fresh connection
+      const { key, mode } = await getActiveCryptoKey();
 
       const totalChunks = Math.max(1, Math.ceil(dataUrl.length / CHUNK_SIZE_CHARS));
       const chunkArray: string[] = [];
@@ -1944,10 +2028,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           totalChunks,
           replyTo: options?.replyTo,
           hdQuality,
+          width: dims.width,
+          height: dims.height,
         },
       });
-
-      const { key, mode } = await getActiveCryptoKey();
 
       for (let i = 0; i < totalChunks; i++) {
         const activeWs = await waitForOpenSocket(4000);
@@ -1981,7 +2065,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           )
         );
 
-        await new Promise((r) => window.setTimeout(r, totalChunks <= 3 ? 45 : 14));
+        await new Promise((r) => window.setTimeout(r, totalChunks <= 3 ? 30 : 12));
       }
 
       await waitForOpenSocket(3000);
@@ -2009,6 +2093,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           isVideo: mediaKind === 'video',
           isAudio: mediaKind === 'audio',
           hdQuality,
+          width: dims.width,
+          height: dims.height,
         },
       };
 
@@ -2216,8 +2302,17 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     setPinGrant('');
     sendRaw({ type: 'session:disconnect' });
     setPhase('disconnected');
-    wsRef.current?.close();
-  }, [roomId, sendRaw]);
+    setState((prev) =>
+      prev ? { ...prev, peers: prev.peers.filter((p) => p.role === role) } : prev
+    );
+    const sock = wsRef.current;
+    wsRef.current = null;
+    try {
+      sock?.close(1000, 'User disconnected');
+    } catch {
+      // Ignore
+    }
+  }, [role, roomId, sendRaw]);
 
   /** Non-destructive pull-to-refresh sync: NEVER drops connection or flashes QR! */
   const refreshSession = useCallback(() => {

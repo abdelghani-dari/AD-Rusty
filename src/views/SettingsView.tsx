@@ -20,6 +20,7 @@ import {
   Mic,
   Palette,
   Power,
+  QrCode,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -57,6 +58,7 @@ import { LoadingButtonLabel, OrangeCheckCircle, RefreshArcIcon } from '../compon
 import { useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet } from '../components/ActionSheet';
 import { ViewportModal } from '../components/ViewportModal';
+import { DisconnectConfirmDialog } from '../components/DisconnectConfirmDialog';
 
 interface SettingsViewProps {
   /** Optional so Settings works fully offline / before scanning a QR code */
@@ -69,6 +71,7 @@ interface SettingsViewProps {
     install: () => Promise<boolean>;
   };
   onReplayWalkthrough?: () => void;
+  onOpenConnectQr?: () => void;
 }
 
 type SettingsCategoryId = 'appearance' | 'motion' | 'permissions' | 'security';
@@ -158,6 +161,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   selfRole,
   pwa,
   onReplayWalkthrough,
+  onOpenConnectQr,
 }) => {
   const {
     appTheme,
@@ -201,6 +205,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [openCategory, setOpenCategory] = useState<SettingsCategoryId | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
 
   useBackHandler(aboutOpen, () => setAboutOpen(false));
   const [showPin, setShowPin] = useState(true);
@@ -1145,16 +1150,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <div className="pt-1">
-              {session.phase === 'disconnected' ? (
-                <RustButton variant="primary" size="md" fullWidth onClick={session.reconnectSession}>
-                  <Power className="w-4 h-4" />
-                  Reconnect
+              {session.phase === 'disconnected' ||
+              !session.state?.peers.some((p) => p.role !== selfRole && p.role !== 'bridge') ? (
+                <RustButton
+                  variant="secondary"
+                  size="md"
+                  fullWidth
+                  onClick={() => {
+                    if (onOpenConnectQr) {
+                      onOpenConnectQr();
+                    } else {
+                      session.reconnectSession();
+                    }
+                  }}
+                >
+                  <QrCode className="w-4 h-4" />
+                  Connect
                 </RustButton>
               ) : (
-                <RustButton variant="danger" size="md" fullWidth onClick={session.disconnectSession}>
+                <button
+                  type="button"
+                  onClick={() => setDisconnectConfirmOpen(true)}
+                  className="w-full h-11 px-4 rounded-[13px] bg-red-500/10 hover:bg-red-500/18 border border-red-500/18 text-[13.5px] font-semibold text-red-400 flex items-center justify-center gap-2 transition-colors active:scale-[0.985] cursor-pointer"
+                >
                   <Power className="w-4 h-4" />
                   Disconnect
-                </RustButton>
+                </button>
               )}
             </div>
               </>
@@ -1407,6 +1428,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </>
         );
       })()}
+      {session && (
+        <DisconnectConfirmDialog
+          open={disconnectConfirmOpen}
+          onClose={() => setDisconnectConfirmOpen(false)}
+          onConfirm={() => session.disconnectSession()}
+          isMobile={selfRole === 'mobile'}
+          peerName={
+            session.state?.peers.find((p) => p.role !== selfRole && p.role !== 'bridge')?.name
+          }
+        />
+      )}
     </div>
   );
 };

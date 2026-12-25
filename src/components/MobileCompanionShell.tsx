@@ -87,8 +87,10 @@ import { OtpMirrorView } from '../views/OtpMirrorView';
 import { KeyboardView } from '../views/KeyboardView';
 import { LiveBridgeToasts } from './LiveBridgeToasts';
 import { BiometricLockOverlay } from './BiometricLockOverlay';
+import { DisconnectConfirmDialog } from './DisconnectConfirmDialog';
 import {
   checkBiometricAvailable,
+  getAndroidNativeBridge,
   getBiometricAppLockEnabled,
   promptNativeBiometric,
 } from '../lib/nativePermissions';
@@ -319,6 +321,10 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
             selfRole="mobile"
             pwa={pwa}
             onReplayWalkthrough={onReplayWalkthrough}
+            onOpenConnectQr={() => {
+              setPendingTool(null);
+              setScannerOpen(true);
+            }}
           />
         </main>
 
@@ -447,6 +453,7 @@ const PairedMobileWorkspaceInner: React.FC<
 }) => {
   const [activeTool, setActiveToolState] = useState<MobileToolId | null>(initialTool);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const [exitToast, setExitToast] = useState(false);
 
   const remoteFiles = useRemoteFiles();
@@ -552,6 +559,77 @@ const PairedMobileWorkspaceInner: React.FC<
     updater.info?.updateAvailable,
   ]);
 
+  // Sync WhatsApp-style home-screen app icon badge count (strictly unread messages) + subtle dot for pending actions
+  const prevNotifiedMsgIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const bridge = getAndroidNativeBridge();
+    if (!bridge) return;
+    const hasPendingAction = Boolean(
+      badges.dots.gallery || badges.dots.lock || badges.dots.settings
+    );
+    try {
+      bridge.setAppBadgeCount?.(badges.messagesCount, hasPendingAction);
+    } catch {
+      // Older APK without launcher badge bridge
+    }
+  }, [badges.messagesCount, badges.dots.gallery, badges.dots.lock, badges.dots.settings]);
+
+  // Post native Android notification with AD Rusty app icon when a new PC message arrives outside Messages
+  useEffect(() => {
+    const bridge = getAndroidNativeBridge();
+    if (!bridge?.showIncomingMessageNotification) return;
+    const pcMessages = messages.filter(
+      (m) => m.senderRole === 'pc' && m.createdAt > lastSeenChatTs
+    );
+    if (activeTool === 'drop' || pcMessages.length === 0) return;
+    const latest = pcMessages[pcMessages.length - 1];
+    if (!latest || prevNotifiedMsgIdRef.current === latest.id) return;
+    prevNotifiedMsgIdRef.current = latest.id;
+    const preview =
+      latest.text?.trim() ||
+      (latest.attachment ? `Sent ${latest.attachment.name}` : 'New message');
+    try {
+      bridge.showIncomingMessageNotification(
+        latest.senderName || 'Desktop PC',
+        preview.slice(0, 140),
+        pcMessages.length
+      );
+    } catch {
+      // Ignore notification error
+    }
+  }, [activeTool, lastSeenChatTs, messages]);
+
+  // Listen for live OTP / 2FA codes captured by native Android AdRustyNotificationListenerService
+  const pushOtpRef = useRef(session.pushOtpNotification);
+  pushOtpRef.current = session.pushOtpNotification;
+  useEffect(() => {
+    const onNativeOtp = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        code?: string;
+        sender?: string;
+        appName?: string;
+        body?: string;
+      }>).detail;
+      if (!detail || (!detail.code && !detail.body)) return;
+      let autoCopy = true;
+      try {
+        const raw = localStorage.getItem('ad_rusty_otp_autocopy_v1');
+        autoCopy = raw === null ? true : raw === '1';
+      } catch {
+        // Default true
+      }
+      pushOtpRef.current({
+        code: detail.code || undefined,
+        sender: detail.sender || 'SMS',
+        appName: detail.appName || '2FA',
+        body: detail.body || detail.code || '',
+        autoCopy,
+      });
+    };
+    window.addEventListener('ad-rusty-native-otp', onNativeOtp);
+    return () => window.removeEventListener('ad-rusty-native-otp', onNativeOtp);
+  }, []);
+
   const setActiveTool = useCallback((tool: MobileToolId | null, pushHistory = true) => {
     setActiveToolState(tool);
     try {
@@ -654,10 +732,7 @@ const PairedMobileWorkspaceInner: React.FC<
           onSelectTool={(toolId) => setActiveTool(toolId, true)}
           onOpenScanner={onOpenScanner}
           onRefreshSession={() => session.refreshSession()}
-          onDisconnect={() => {
-            session.disconnectSession();
-            onDisconnect();
-          }}
+          onDisconnect={() => setDisconnectConfirmOpen(true)}
           canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
           onInstallPwa={() => void pwa.install()}
         />
@@ -680,7 +755,7 @@ const PairedMobileWorkspaceInner: React.FC<
           className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
         >
           <header className="shrink-0 z-30 mobile-status-safe-top app-header rounded-b-[18px] no-mobile-select">
-            <div className="h-[52px] px-3 flex items-center justify-between gap-3">
+            <div className="h-[52px] px-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
@@ -698,40 +773,43 @@ const PairedMobileWorkspaceInner: React.FC<
                 </h1>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setMenuOpen(true)}
-                aria-label="Tool options"
-                className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
-              >
-                <MoreVertical className="w-5 h-5" strokeWidth={2.4} />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!connected && (
+                  <button
+                    type="button"
+                    onClick={onOpenScanner}
+                    aria-label="Connect via QR"
+                    className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 transition-colors active:scale-95"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    <span>Connect</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen(true)}
+                  aria-label="Tool options"
+                  className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
+                >
+                  <MoreVertical className="w-5 h-5" strokeWidth={2.4} />
+                </button>
+              </div>
             </div>
           </header>
 
           <main className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
-            {session.phase === 'error' || session.phase === 'disconnected' ? (
-              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center gap-4 px-4">
-                <p className="text-sm font-semibold">
-                  {session.phase === 'disconnected' ? 'Disconnected' : 'Session Expired'}
-                </p>
-                <RustButton variant="primary" size="md" onClick={onOpenScanner}>
-                  <ScanLine className="w-4 h-4" />
-                  Scan PC QR
-                </RustButton>
-              </div>
-            ) : (
-              <ActiveToolBody
-                tool={activeTool}
-                session={session}
-                menuOpen={menuOpen}
-                onCloseMenu={() => setMenuOpen(false)}
-                onOpenMirror={() => setActiveTool('mirror', true)}
-                onOpenKeyboard={() => setActiveTool('keyboard', true)}
-                pwa={pwa}
-                onReplayWalkthrough={onReplayWalkthrough}
-              />
-            )}
+            <ActiveToolBody
+              tool={activeTool}
+              session={session}
+              menuOpen={menuOpen}
+              onCloseMenu={() => setMenuOpen(false)}
+              onOpenMirror={() => setActiveTool('mirror', true)}
+              onOpenKeyboard={() => setActiveTool('keyboard', true)}
+              onOpenConnectQr={onOpenScanner}
+              pwa={pwa}
+              onReplayWalkthrough={onReplayWalkthrough}
+            />
           </main>
 
           {!usesBuiltInSheet && (
@@ -739,23 +817,24 @@ const PairedMobileWorkspaceInner: React.FC<
               <div className="space-y-2">
                 <SheetOptionRow
                   icon={<ScanLine className="w-[18px] h-[18px]" />}
-                  label="Scan New PC QR"
+                  label={connected ? 'Switch PC via QR' : 'Connect PC via QR'}
                   showChevron
                   onClick={() => {
                     setMenuOpen(false);
                     onOpenScanner();
                   }}
                 />
-                <SheetOptionRow
-                  icon={<Unlink2 className="w-[18px] h-[18px]" />}
-                  label="Disconnect PC"
-                  danger
-                  onClick={() => {
-                    setMenuOpen(false);
-                    session.disconnectSession();
-                    onDisconnect();
-                  }}
-                />
+                {connected && (
+                  <SheetOptionRow
+                    icon={<Unlink2 className="w-[18px] h-[18px]" />}
+                    label="Disconnect PC"
+                    danger
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setDisconnectConfirmOpen(true);
+                    }}
+                  />
+                )}
               </div>
             </ActionSheet>
           )}
@@ -786,6 +865,17 @@ const PairedMobileWorkspaceInner: React.FC<
         </div>
       )}
       <LiveBridgeToasts selfRole="mobile" apiBase={session.serverOrigin} />
+      <DisconnectConfirmDialog
+        open={disconnectConfirmOpen}
+        onClose={() => setDisconnectConfirmOpen(false)}
+        onConfirm={() => {
+          session.disconnectSession();
+          // Keep user on current page; also suppress auto-relogin if they close & reopen
+          void onDisconnect;
+        }}
+        isMobile
+        peerName={pcPeer?.name}
+      />
       <RealisticSnowOverlay enabled={snowMode} />
     </>
   );
@@ -798,6 +888,7 @@ const ActiveToolBody: React.FC<{
   onCloseMenu: () => void;
   onOpenMirror: () => void;
   onOpenKeyboard: () => void;
+  onOpenConnectQr: () => void;
   pwa: ReturnType<typeof usePWAInstall>;
   onReplayWalkthrough?: () => void;
 }> = ({
@@ -807,6 +898,7 @@ const ActiveToolBody: React.FC<{
   onCloseMenu,
   onOpenMirror,
   onOpenKeyboard,
+  onOpenConnectQr,
   pwa,
   onReplayWalkthrough,
 }) => {
@@ -829,7 +921,7 @@ const ActiveToolBody: React.FC<{
     case 'keyboard':
       return <KeyboardView session={session} selfRole="mobile" />;
     case 'audio':
-      return <AudioMixerView session={session} />;
+      return <AudioMixerView session={session} selfRole="mobile" />;
     case 'apps':
       return (
         <AppsLauncherView
@@ -866,6 +958,7 @@ const ActiveToolBody: React.FC<{
           selfRole="mobile"
           pwa={pwa}
           onReplayWalkthrough={onReplayWalkthrough}
+          onOpenConnectQr={onOpenConnectQr}
         />
       );
   }
@@ -1804,7 +1897,19 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               <BrandLogo size={28} />
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!connected && (
+                <button
+                  type="button"
+                  onClick={onOpenScanner}
+                  aria-label="Connect via QR"
+                  className="h-9 px-3 rounded-xl bg-[var(--bg-elevated)]/85 backdrop-blur-md border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 transition-colors active:scale-95"
+                >
+                  <QrCode className="w-4 h-4" />
+                  <span>Connect</span>
+                </button>
+              )}
+
               {canInstallPwa && (
                 <button
                   type="button"

@@ -47,6 +47,8 @@ export interface ChatFileAttachment {
   isVideo: boolean;
   isAudio?: boolean;
   hdQuality?: boolean;
+  width?: number;
+  height?: number;
 }
 
 export interface ChatReplyPreview {
@@ -86,6 +88,8 @@ export interface MediaTransferProgress {
   startedAt: number;
   replyTo?: ChatReplyPreview;
   hdQuality?: boolean;
+  width?: number;
+  height?: number;
 }
 
 export interface ClipboardEntry {

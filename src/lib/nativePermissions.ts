@@ -70,6 +70,8 @@ export interface AndroidNativeBridge {
     deleteCount: number,
     timestamp?: number
   ) => boolean;
+  setAppBadgeCount?: (messageCount: number, hasActionDot: boolean) => void;
+  showIncomingMessageNotification?: (sender: string, preview: string, unreadCount: number) => void;
 }
 
 export const REQUIRED_NATIVE_BRIDGE_VERSION = 3;

@@ -278,6 +278,28 @@ const CircularProgressRing: React.FC<{ percent: number; size?: number }> = ({
   );
 };
 
+function computeMediaPreviewBox(
+  width?: number,
+  height?: number,
+  mediaKind?: 'image' | 'video' | 'audio' | 'file'
+): { width: number; height: number } {
+  const maxW = 266;
+  const maxH = 340;
+  const minH = 136;
+  if (width && height && width > 0 && height > 0) {
+    const ratio = width / height;
+    let w = maxW;
+    let h = Math.round(w / ratio);
+    if (h > maxH) {
+      h = maxH;
+    } else if (h < minH) {
+      h = minH;
+    }
+    return { width: w, height: h };
+  }
+  return mediaKind === 'video' ? { width: maxW, height: 152 } : { width: maxW, height: 204 };
+}
+
 const TransferSkeletonCard: React.FC<{
   transfer: MediaTransferProgress;
   isMine: boolean;
@@ -296,15 +318,18 @@ const TransferSkeletonCard: React.FC<{
     );
 
   const isVisualMedia = transfer.mediaKind === 'image' || transfer.mediaKind === 'video';
+  const box = computeMediaPreviewBox(transfer.width, transfer.height, transfer.mediaKind);
 
   return (
     <div className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
-      <div className={`rounded-[12px] overflow-hidden max-w-[248px] w-full p-[3px] ${bubbleBg}`}>
+      <div
+        style={isVisualMedia ? { width: `${box.width + 6}px` } : undefined}
+        className={`rounded-[12px] overflow-hidden max-w-[272px] w-full p-[3px] ${bubbleBg}`}
+      >
         {isVisualMedia ? (
           <div
-            className={`relative w-full rounded-[9px] ${
-              transfer.mediaKind === 'video' ? 'aspect-video' : 'aspect-[4/3]'
-            } bg-slate-900/80 media-skeleton-shimmer overflow-hidden flex flex-col items-center justify-center gap-2`}
+            style={{ height: `${box.height}px` }}
+            className="relative w-full rounded-[9px] bg-slate-900/80 media-skeleton-shimmer overflow-hidden flex flex-col items-center justify-center gap-2"
           >
             <CircularProgressRing percent={transfer.percent} size={50} />
             <div className="flex items-center gap-1.5 text-[11px] text-white font-medium">
@@ -1283,43 +1308,57 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               }}
                               className="block w-full focus-visible:outline-none"
                             >
-                              <img
-                                src={m.attachment.dataUrl}
-                                alt={m.attachment.name}
-                                referrerPolicy="no-referrer"
-                                onLoad={handleInlineMediaLoaded}
-                                className="block max-w-[266px] sm:max-w-[304px] max-h-[340px] w-auto h-auto object-cover"
-                              />
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                if (selectMode) return;
-                                e.stopPropagation();
-                                setLightboxMedia({
-                                  id: m.id,
-                                  url: m.attachment!.dataUrl,
-                                  name: m.attachment!.name,
-                                  isVideo: true,
-                                });
-                              }}
-                              className="relative block bg-black focus-visible:outline-none"
-                            >
-                              <video
-                                src={m.attachment.dataUrl}
-                                playsInline
-                                muted
-                                preload="metadata"
-                                onLoadedMetadata={handleInlineMediaLoaded}
-                                className="block max-w-[266px] sm:max-w-[304px] max-h-[320px] w-auto h-auto object-cover"
-                              />
-                              <span className="absolute inset-0 flex items-center justify-center bg-black/25">
-                                <span className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center">
-                                  <Play className="w-5 h-5 fill-white ml-0.5" />
+                                <img
+                                  src={m.attachment.dataUrl}
+                                  alt={m.attachment.name}
+                                  referrerPolicy="no-referrer"
+                                  onLoad={handleInlineMediaLoaded}
+                                  style={
+                                    m.attachment.width && m.attachment.height
+                                      ? {
+                                          height: `${computeMediaPreviewBox(m.attachment.width, m.attachment.height, 'image').height}px`,
+                                        }
+                                      : undefined
+                                  }
+                                  className="block w-full max-w-[266px] sm:max-w-[304px] max-h-[340px] object-cover"
+                                />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  if (selectMode) return;
+                                  e.stopPropagation();
+                                  setLightboxMedia({
+                                    id: m.id,
+                                    url: m.attachment!.dataUrl,
+                                    name: m.attachment!.name,
+                                    isVideo: true,
+                                  });
+                                }}
+                                className="relative block w-full bg-black focus-visible:outline-none"
+                              >
+                                <video
+                                  src={m.attachment.dataUrl}
+                                  playsInline
+                                  muted
+                                  preload="metadata"
+                                  onLoadedMetadata={handleInlineMediaLoaded}
+                                  style={
+                                    m.attachment.width && m.attachment.height
+                                      ? {
+                                          height: `${computeMediaPreviewBox(m.attachment.width, m.attachment.height, 'video').height}px`,
+                                        }
+                                      : undefined
+                                  }
+                                  className="block w-full max-w-[266px] sm:max-w-[304px] max-h-[340px] object-cover"
+                                />
+                                <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                                  <span className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center">
+                                    <Play className="w-5 h-5 fill-white ml-0.5" />
+                                  </span>
                                 </span>
-                              </span>
-                            </button>
+                              </button>
                           )}
 
                           {/* Bottom-right gradient scrim + star + 24h timestamp & equal double ticks */}
@@ -1555,7 +1594,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </div>
       )}
 
-      {/* Hidden Native File Inputs */}
+      {/* Hidden Native File Inputs (snapshot FileList into Array BEFORE clearing value so Android WebView never clears live files) */}
       <input
         ref={mediaInputRef}
         type="file"
@@ -1563,8 +1602,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         multiple
         className="hidden"
         onChange={(e) => {
-          void handleFilesSelected(e.target.files, hdQuality);
+          const picked = e.target.files ? Array.from(e.target.files) : [];
           e.target.value = '';
+          if (picked.length > 0) void handleFilesSelected(picked, hdQuality);
         }}
       />
       <input
@@ -1574,8 +1614,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         capture="environment"
         className="hidden"
         onChange={(e) => {
-          void handleFilesSelected(e.target.files, hdQuality);
+          const picked = e.target.files ? Array.from(e.target.files) : [];
           e.target.value = '';
+          if (picked.length > 0) void handleFilesSelected(picked, hdQuality);
         }}
       />
       <input
@@ -1585,8 +1626,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         multiple
         className="hidden"
         onChange={(e) => {
-          void handleFilesSelected(e.target.files, true);
+          const picked = e.target.files ? Array.from(e.target.files) : [];
           e.target.value = '';
+          if (picked.length > 0) void handleFilesSelected(picked, true);
         }}
       />
 

@@ -45,15 +45,19 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const onPairedRef = useRef(onPaired);
+  onPairedRef.current = onPaired;
+  const cameraStateRef = useRef(cameraState);
+  cameraStateRef.current = cameraState;
 
   useBackHandler(showCodeEntry, () => setShowCodeEntry(false));
 
-  // Automatically retry camera if user grants permission in OS dialog or returns from Android Settings
+  // Automatically retry camera ONLY if it was previously denied and permission is now granted
   useEffect(() => {
     const onPermsChanged = () => {
       void getPermissionStatuses().then((map) => {
         setCameraPermStatus(map.camera);
-        if (map.camera === 'granted') {
+        if (map.camera === 'granted' && cameraStateRef.current === 'denied') {
           setRetryCounter((c) => c + 1);
         }
       });
@@ -156,7 +160,7 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
                         saveLastServerOrigin(scannedOrigin);
                       }
                       if (navigator.vibrate) navigator.vibrate(14);
-                      onPaired({
+                      onPairedRef.current({
                         roomId: room,
                         token,
                         tab,
@@ -191,7 +195,7 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
       cancelAnimationFrame(rafId);
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [isNativeApk, onPaired, retryCounter, showCodeEntry]);
+  }, [isNativeApk, retryCounter, showCodeEntry]);
 
   const handleRequestCameraAccess = useCallback(async () => {
     if (cameraPermStatus === 'permanently_denied' && hasAndroidPermissionBridge()) {
