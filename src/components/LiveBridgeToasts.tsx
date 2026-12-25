@@ -34,9 +34,21 @@ export const LiveBridgeToasts: React.FC<LiveBridgeToastsProps> = ({ selfRole, ap
     const onHandoff = (ev: Event) => {
       const item = (ev as CustomEvent<HandoffItem>).detail;
       if (!item || !item.url) return;
-      setHandoffToast(item);
-      if (handoffTimer) window.clearTimeout(handoffTimer);
-      handoffTimer = window.setTimeout(() => setHandoffToast(null), 9000);
+      if (selfRole === 'mobile') {
+        const opened = getAndroidNativeBridge()?.openExternalUrl?.(item.url);
+        if (opened) return;
+      } else {
+        void fetch(`${apiBase}/api/handoff/open`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: item.url }),
+        }).catch(() => {});
+      }
+      const a = document.createElement('a');
+      a.href = item.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.click();
     };
 
     window.addEventListener('ad-rusty-otp-arrived', onOtp);

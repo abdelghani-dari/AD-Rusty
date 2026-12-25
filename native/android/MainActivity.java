@@ -2176,6 +2176,46 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public boolean saveDownloadedFile(String fileName, String mimeType, String base64Data) {
+            if (fileName == null || fileName.isEmpty() || base64Data == null || base64Data.isEmpty()) {
+                return false;
+            }
+            try {
+                byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+                String safeName = fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
+                String safeMime = (mimeType == null || mimeType.isEmpty()) ? "application/octet-stream" : mimeType;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    android.content.ContentValues values = new android.content.ContentValues();
+                    values.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, safeName);
+                    values.put(android.provider.MediaStore.Downloads.MIME_TYPE, safeMime);
+                    values.put(android.provider.MediaStore.Downloads.RELATIVE_PATH,
+                            android.os.Environment.DIRECTORY_DOWNLOADS + "/AD Rusty");
+                    Uri uri = getContentResolver().insert(
+                            android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) return false;
+                    try (java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+                        if (os == null) return false;
+                        os.write(bytes);
+                    }
+                    return true;
+                } else {
+                    java.io.File dir = new java.io.File(
+                            android.os.Environment.getExternalStoragePublicDirectory(
+                                    android.os.Environment.DIRECTORY_DOWNLOADS),
+                            "AD Rusty");
+                    if (!dir.exists()) dir.mkdirs();
+                    java.io.File outFile = new java.io.File(dir, safeName);
+                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
+                        fos.write(bytes);
+                    }
+                    return true;
+                }
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public String readClipboardText() {
             try {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);

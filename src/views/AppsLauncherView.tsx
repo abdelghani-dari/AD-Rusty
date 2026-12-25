@@ -439,7 +439,17 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     longPressFiredRef.current = false;
     if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const cancelOnMove = (ev: PointerEvent) => {
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) {
+        cancelLongPress();
+        window.removeEventListener('pointermove', cancelOnMove);
+      }
+    };
+    window.addEventListener('pointermove', cancelOnMove, { passive: true });
     longPressTimerRef.current = window.setTimeout(() => {
+      window.removeEventListener('pointermove', cancelOnMove);
       longPressFiredRef.current = true;
       if (navigator.vibrate) navigator.vibrate(14);
       setContextApp(app);

@@ -95,6 +95,60 @@ async function buildImageThumbnailDataUrl(file: File, maxDim = 360): Promise<str
   }
 }
 
+async function buildVideoThumbnailDataUrl(file: File, maxDim = 260): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.muted = true;
+    video.playsInline = true;
+    video.src = objectUrl;
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('Video thumb timeout')), 3500);
+      video.onloadeddata = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      video.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error('Video decode failed'));
+      };
+    });
+    const vw = video.videoWidth || maxDim;
+    const vh = video.videoHeight || maxDim;
+    const ratio = Math.min(1, maxDim / Math.max(vw, vh));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(vw * ratio));
+    canvas.height = Math.max(1, Math.round(vh * ratio));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.68);
+  } catch {
+    return '';
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function saveDownloadedDataUrl(dataUrl: string, fileName: string, mimeType: string): boolean {
+  const bridge = getAndroidNativeBridge();
+  if (bridge?.saveDownloadedFile) {
+    const commaIdx = dataUrl.indexOf(',');
+    const b64 = commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+    if (bridge.saveDownloadedFile(fileName, mimeType, b64)) {
+      return true;
+    }
+  }
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  return true;
+}
+
 export type RemoteAccessStatus = 'idle' | 'requesting' | 'granted' | 'denied' | 'revoked';
 
 interface RemoteFilesContextValue {
@@ -602,10 +656,12 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
       } else {
         if (fullCache[entry.path]) {
           if (autoDownload) {
-            const a = document.createElement('a');
-            a.href = fullCache[entry.path].dataUrl;
-            a.download = entry.name;
-            a.click();
+            saveDownloadedDataUrl(
+              fullCache[entry.path].dataUrl,
+              entry.name,
+              fullCache[entry.path].mimeType
+            );
+            session.pushToast('Downloaded', entry.name, 'accent');
           }
           return;
         }
@@ -766,8 +822,11 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
               const mediaKind = classifyMediaKind(file.name, mime);
               const dataUrl =
                 payload.thumbnail && mediaKind === 'image'
-                  ? await buildImageThumbnailDataUrl(file, 360)
-                  : await readFileAsDataUrl(file);
+                  ? await buildImageThumbnailDataUrl(file, 260)
+                  : payload.thumbnail && mediaKind === 'video'
+                    ? await buildVideoThumbnailDataUrl(file, 260)
+                    : await readFileAsDataUrl(file);
+              if (payload.thumbnail && !dataUrl) return;
 
               session.sendFilesSignal({
                 action: 'file_res',
@@ -816,10 +875,8 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
             }));
             if (pendingDownloadsRef.current.has(path)) {
               pendingDownloadsRef.current.delete(path);
-              const a = document.createElement('a');
-              a.href = payload.dataUrl;
-              a.download = name;
-              a.click();
+              saveDownloadedDataUrl(payload.dataUrl, name, mimeType);
+              session.pushToast('Downloaded', name, 'accent');
             }
           }
           break;
