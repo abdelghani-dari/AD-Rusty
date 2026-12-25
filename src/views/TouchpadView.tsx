@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Fingerprint,
+  Gauge,
   Keyboard,
   Lock,
   Mic,
@@ -84,6 +85,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
     }
   };
   const [internalAddOpen, setInternalAddOpen] = useState(false);
+  const [sensitivitySheetOpen, setSensitivitySheetOpen] = useState(false);
   const [label, setLabel] = useState('');
   const [shortcut, setShortcut] = useState('');
 
@@ -451,8 +453,8 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
         </div>
       </div>
 
-      {/* 2. UPPER-MIDDLE: Media & Mute Strip — Single-Source Instant Mute (zero double-toggle) */}
-      <div className="rounded-[16px] surface-card p-2 grid grid-cols-5 gap-1.5">
+      {/* 2. UPPER-MIDDLE: Media, Mute & Sensitivity Strip */}
+      <div className="rounded-[16px] surface-card p-2 grid grid-cols-6 gap-1.5">
         <button
           type="button"
           aria-label="Previous track"
@@ -518,6 +520,18 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             <Mic className="w-[18px] h-[18px]" strokeWidth={1.9} />
           )}
         </button>
+
+        <button
+          type="button"
+          aria-label="Touchpad sensitivity"
+          title={`Pointer sensitivity (${sensitivity.toFixed(1)}×)`}
+          onClick={() => setSensitivitySheetOpen(true)}
+          className={`min-h-[44px] h-11 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center active:scale-95 transition-all ${
+            sensitivitySheetOpen ? 'bg-[var(--bg-subtle)] text-[#EA580C]' : 'text-[var(--text-primary)]'
+          }`}
+        >
+          <Gauge className="w-[18px] h-[18px]" strokeWidth={1.9} />
+        </button>
       </div>
 
       {/* 3. MIDDLE: Crisp Left / Right Mouse Buttons directly above the thumb-zone boxes */}
@@ -546,6 +560,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
         <div className="flex flex-col gap-2.5 shrink-0">
           <VerticalControlPill
             value={brightness}
+            tone={brightness > 0 ? 'accent' : 'neutral'}
             onChange={(val) => session.setPcBrightness(val)}
             icon={<Sun className="w-[18px] h-[18px]" strokeWidth={2} />}
             label="PC Brightness"
@@ -554,6 +569,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
           <VerticalControlPill
             value={masterMuted ? 0 : masterVolume}
             muted={masterMuted}
+            tone={!masterMuted && masterVolume > 0 ? 'accent' : 'neutral'}
             onChange={(val) => session.updateMasterAudio({ volume: val, muted: val <= 0 })}
             onIconClick={() => session.updateMasterAudio({ muted: !masterMuted })}
             icon={
@@ -715,27 +731,64 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
         </div>
       </div>
 
-      {/* Touchpad Settings, PC Unlock Setup & New Macro Sheet */}
-      <ActionSheet open={isSheetOpen} onClose={closeAllSheets}>
-        <div className="space-y-5">
-          <div>
-            <div className="flex justify-between text-xs text-[var(--text-secondary)] mb-2">
-              <span>Pointer Speed</span>
-              <span className="tabular-nums font-semibold">{sensitivity.toFixed(1)}×</span>
-            </div>
-            <input
-              type="range"
-              min="0.6"
-              max="4.0"
-              step="0.05"
-              value={sensitivity}
-              onChange={(e) => setSensitivity(Number(e.target.value))}
-              className="w-full rusty-slider"
-            />
+      {/* Touchpad Sensitivity Bottom Sheet — Vertical Active-Orange Slider */}
+      <ActionSheet
+        open={sensitivitySheetOpen}
+        onClose={() => setSensitivitySheetOpen(false)}
+        title="Touchpad Sensitivity"
+      >
+        <div className="flex flex-col items-center gap-5 pt-1 pb-2">
+          <div className="text-center space-y-0.5">
+            <p className="font-mono text-2xl font-bold text-[var(--text-primary)] tabular-nums">
+              {sensitivity.toFixed(1)}×
+            </p>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Slide to adjust cursor speed on your PC
+            </p>
           </div>
 
+          <VerticalControlPill
+            value={Math.round(((sensitivity - 0.6) / 3.4) * 100)}
+            tone="accent"
+            onChange={(pct) => setSensitivity(Number((0.6 + (pct / 100) * 3.4).toFixed(2)))}
+            formatValue={(pct) => `${(0.6 + (pct / 100) * 3.4).toFixed(1)}×`}
+            icon={<Gauge className="w-5 h-5" strokeWidth={2} />}
+            label="Touchpad Sensitivity"
+            heightClass="h-48"
+            className="w-[72px]"
+          />
+
+          <div className="w-full grid grid-cols-3 gap-2">
+            {[
+              { label: 'Slow', val: 1.1 },
+              { label: 'Normal', val: 2.05 },
+              { label: 'Fast', val: 3.2 },
+            ].map((preset) => {
+              const active = Math.abs(sensitivity - preset.val) < 0.25;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setSensitivity(preset.val)}
+                  className={`h-10 rounded-xl text-xs transition-all cursor-pointer ${
+                    active
+                      ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium'
+                  }`}
+                >
+                  {preset.label} · {preset.val.toFixed(1)}×
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </ActionSheet>
+
+      {/* PC Unlock Setup & New Macro Sheet */}
+      <ActionSheet open={isSheetOpen} onClose={closeAllSheets}>
+        <div className="space-y-5">
           {/* Windows PC Unlock Setup & Encrypted Password Vault */}
-          <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
+          <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-semibold text-[var(--text-primary)]">Windows PC Unlock</p>
@@ -775,7 +828,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
                         : 'Windows login password or PIN'
                     }
                     autoComplete="off"
-                    className="w-full h-10 pl-3 pr-9 rounded-xl bg-[var(--bg-input)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-white/20"
+                    className="w-full h-10 pl-3 pr-9 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
                   />
                   <button
                     type="button"
@@ -822,14 +875,14 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder="Shortcut name"
-                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] text-xs focus:outline-none focus:ring-1 focus:ring-white/20"
+                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
               />
               <input
                 type="text"
                 value={shortcut}
                 onChange={(e) => setShortcut(e.target.value)}
                 placeholder="Win + Shift + S"
-                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] text-xs font-mono focus:outline-none focus:ring-1 focus:ring-white/20"
+                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
               />
             </div>
             <RustButton type="submit" variant="primary" size="md" fullWidth>
@@ -875,7 +928,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
               placeholder="Windows PIN or password"
               autoFocus
               autoComplete="off"
-              className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-white/25"
+              className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
             />
             <button
               type="button"

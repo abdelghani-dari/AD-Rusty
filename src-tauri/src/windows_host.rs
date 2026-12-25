@@ -557,8 +557,8 @@ mod win {
             }
         }
 
-        // Wait briefly for the focused app to consume CF_UNICODETEXT before restoring original clipboard
-        std::thread::sleep(std::time::Duration::from_millis(38));
+        // Wait for the focused app to consume CF_UNICODETEXT before restoring original clipboard
+        std::thread::sleep(std::time::Duration::from_millis(95));
         suppress_clipboard_watcher(450);
         if let Some(prev) = prev_clip {
             for _ in 0..3 {
@@ -580,46 +580,67 @@ mod win {
             return;
         }
 
-        // ANY non-ASCII (Arabic, accented French éàçù, Cyrillic, CJK, emojis) or special punctuation symbol
-        // uses Atomic Zero-Echo UTF-16 Clipboard Paste so it works with 100% accuracy in Chrome, WhatsApp,
-        // Word, VS Code, Notepad, Electron & every Windows keyboard layout (QWERTY / AZERTY / Arabic).
-        let needs_atomic_unicode = cleaned
-            .chars()
-            .any(|c| !c.is_ascii_alphanumeric() && !matches!(c, ' ' | '\n' | '\t'));
-
-        if needs_atomic_unicode {
-            if paste_text_atomically(&cleaned) {
-                return;
+        // Direct Win32 SendInput with KEYEVENTF_UNICODE delivers exact UTF-16 codepoints (WM_CHAR)
+        // completely independent of the active Windows keyboard layout (English / French / Arabic).
+        // Works at 0ms latency in Chrome, Edge, Windows Search, WhatsApp, Word, Notepad & VS Code
+        // without clipboard race conditions or Ctrl+V failures.
+        let mut batch: Vec<InputEvent> = Vec::with_capacity(cleaned.len() * 2);
+        let mut flush_batch = |events: &mut Vec<InputEvent>| -> bool {
+            if events.is_empty() {
+                return true;
             }
-        }
+            let sent = dispatch_inputs(events);
+            let ok = sent > 0;
+            events.clear();
+            ok
+        };
 
-        // Ultra-fast 0ms direct SendInput path for plain ASCII letters, digits & whitespace
         for ch in cleaned.chars() {
             match ch {
                 '\n' => {
-                    let pair = [make_vk_event(0x0D, 0), make_vk_event(0x0D, KEYEVENTF_KEYUP)];
-                    let _ = dispatch_inputs(&pair);
+                    batch.push(make_vk_event(0x0D, 0));
+                    batch.push(make_vk_event(0x0D, KEYEVENTF_KEYUP));
                 }
                 '\t' => {
-                    let pair = [make_vk_event(0x09, 0), make_vk_event(0x09, KEYEVENTF_KEYUP)];
-                    let _ = dispatch_inputs(&pair);
+                    batch.push(make_vk_event(0x09, 0));
+                    batch.push(make_vk_event(0x09, KEYEVENTF_KEYUP));
                 }
                 ' ' => {
-                    let pair = [make_vk_event(0x20, 0), make_vk_event(0x20, KEYEVENTF_KEYUP)];
-                    let _ = dispatch_inputs(&pair);
+                    batch.push(make_vk_event(0x20, 0));
+                    batch.push(make_vk_event(0x20, KEYEVENTF_KEYUP));
                 }
                 _ => {
                     let mut buf = [0u16; 2];
-                    for unit in ch.encode_utf16(&mut buf).iter().copied() {
-                        let pair = [make_unicode_event(unit, false), make_unicode_event(unit, true)];
-                        if dispatch_inputs(&pair) == 0 {
-                            let s = ch.to_string();
-                            let _ = paste_text_atomically(&s);
-                            break;
+                    let units = ch.encode_utf16(&mut buf);
+                    if units.len() == 2 {
+                        // Surrogate pair (emoji / supplementary plane): keep all 4 events together
+                        if batch.len() + 4 > 64 {
+                            if !flush_batch(&mut batch) {
+                                let _ = paste_text_atomically(&cleaned);
+                                return;
+                            }
                         }
+                        batch.push(make_unicode_event(units[0], false));
+                        batch.push(make_unicode_event(units[1], false));
+                        batch.push(make_unicode_event(units[0], true));
+                        batch.push(make_unicode_event(units[1], true));
+                    } else {
+                        if batch.len() + 2 > 64 {
+                            if !flush_batch(&mut batch) {
+                                let _ = paste_text_atomically(&cleaned);
+                                return;
+                            }
+                        }
+                        batch.push(make_unicode_event(units[0], false));
+                        batch.push(make_unicode_event(units[0], true));
                     }
                 }
             }
+        }
+
+        if !flush_batch(&mut batch) {
+            // Only fall back to clipboard paste if SendInput itself was blocked (e.g. UIPI)
+            let _ = paste_text_atomically(&cleaned);
         }
     }
 
@@ -840,24 +861,12 @@ mod win {
     fn write_unlock_helper_script() -> Result<PathBuf, String> {
         let vault_str = unlock_vault_path().to_string_lossy().replace('\'', "''");
         let once_str = unlock_once_path().to_string_lossy().replace('\'', "''");
+        let helper_str = unlock_helper_script_path().to_string_lossy().replace('\'', "''");
         let script = format!(
             r#"
+param([switch]$InConsoleSession)
 $ErrorActionPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Security
-$onceFile = '{once}'
-$vaultFile = '{vault}'
-$cipherBytes = $null
-if (Test-Path $onceFile) {{
-    $cipherBytes = [System.IO.File]::ReadAllBytes($onceFile)
-    Remove-Item -Force $onceFile -ErrorAction SilentlyContinue
-}} elseif (Test-Path $vaultFile) {{
-    $cipherBytes = [System.IO.File]::ReadAllBytes($vaultFile)
-}}
-if ($null -eq $cipherBytes -or $cipherBytes.Length -eq 0) {{ exit 0 }}
-$plainBytes = [System.Security.Cryptography.ProtectedData]::Unprotect($cipherBytes, $null, [System.Security.Cryptography.DataProtectionScope]::LocalMachine)
-$pw = [System.Text.Encoding]::UTF8.GetString($plainBytes)
-[Array]::Clear($plainBytes, 0, $plainBytes.Length)
-if ([string]::IsNullOrEmpty($pw)) {{ exit 0 }}
 
 $cs = @"
 using System;
@@ -865,6 +874,45 @@ using System.Runtime.InteropServices;
 using System.Threading;
 
 public static class WinlogonUnlocker {{
+    [DllImport("kernel32.dll")]
+    static extern uint WTSGetActiveConsoleSessionId();
+
+    [DllImport("kernel32.dll")]
+    static extern uint GetCurrentProcessId();
+
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool ProcessIdToSessionId(uint dwProcessId, out uint pSessionId);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool DuplicateTokenEx(IntPtr hExistingToken, uint dwDesiredAccess, IntPtr lpTokenAttributes, int ImpersonationLevel, int TokenType, out IntPtr phNewToken);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool SetTokenInformation(IntPtr TokenHandle, int TokenInformationClass, ref uint TokenInformation, uint TokenInformationLength);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcessAsUserW(
+        IntPtr hToken,
+        string lpApplicationName,
+        string lpCommandLine,
+        IntPtr lpProcessAttributes,
+        IntPtr lpThreadAttributes,
+        bool bInheritHandles,
+        uint dwCreationFlags,
+        IntPtr lpEnvironment,
+        string lpCurrentDirectory,
+        ref STARTUPINFO lpStartupInfo,
+        out PROCESS_INFORMATION lpProcessInformation
+    );
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr hObject);
+
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern IntPtr OpenDesktop(string lpszDesktop, uint dwFlags, bool fInherit, uint dwDesiredAccess);
 
@@ -888,6 +936,25 @@ public static class WinlogonUnlocker {{
 
     [DllImport("user32.dll")]
     static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct STARTUPINFO {{
+        public int cb;
+        public string lpReserved;
+        public string lpDesktop;
+        public string lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2;
+        public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }}
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESS_INFORMATION {{
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public uint dwProcessId;
+        public uint dwThreadId;
+    }}
 
     [StructLayout(LayoutKind.Sequential)]
     struct INPUT {{
@@ -915,6 +982,41 @@ public static class WinlogonUnlocker {{
     const uint KEYEVENTF_KEYUP = 0x0002;
     const uint KEYEVENTF_UNICODE = 0x0004;
 
+    public static bool RelaunchInActiveConsoleIfNeeded(string scriptPath) {{
+        uint activeSession = WTSGetActiveConsoleSessionId();
+        if (activeSession == 0xFFFFFFFF) return false;
+        uint mySession = 0;
+        if (!ProcessIdToSessionId(GetCurrentProcessId(), out mySession)) return false;
+        if (mySession == activeSession) return false;
+
+        IntPtr hToken = IntPtr.Zero;
+        IntPtr hDup = IntPtr.Zero;
+        try {{
+            if (!OpenProcessToken(GetCurrentProcess(), 0x02000000, out hToken)) return false;
+            if (!DuplicateTokenEx(hToken, 0x02000000, IntPtr.Zero, 2, 1, out hDup)) return false;
+            if (!SetTokenInformation(hDup, 12, ref activeSession, 4)) return false;
+
+            STARTUPINFO si = new STARTUPINFO();
+            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+            si.lpDesktop = "winsta0\\Winlogon";
+            si.dwFlags = 1;
+            si.wShowWindow = 0;
+
+            PROCESS_INFORMATION pi;
+            string cmd = "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"" + scriptPath + "\" -InConsoleSession";
+            bool ok = CreateProcessAsUserW(hDup, null, cmd, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref si, out pi);
+            if (ok) {{
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                return true;
+            }}
+        }} finally {{
+            if (hDup != IntPtr.Zero) CloseHandle(hDup);
+            if (hToken != IntPtr.Zero) CloseHandle(hToken);
+        }}
+        return false;
+    }}
+
     static void SendVk(ushort vk) {{
         ushort scan = (ushort)MapVirtualKeyW(vk, 0);
         var arr = new INPUT[2];
@@ -940,7 +1042,6 @@ public static class WinlogonUnlocker {{
     }}
 
     static void SendCharReliably(char c) {{
-        // Windows 11 Hello PIN & Password boxes work 100% reliably with real VK+ScanCode for ASCII
         if (c >= 0x20 && c <= 0x7E) {{
             short vkScan = VkKeyScanW(c);
             if (vkScan != -1) {{
@@ -970,7 +1071,6 @@ public static class WinlogonUnlocker {{
     }}
 
     static void SlideLockCurtainUp() {{
-        // Drag the Windows 10/11 Lock Screen wallpaper curtain upward (bottom-center -> top-center)
         const uint MOUSEEVENTF_MOVE = 0x0001;
         const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
         const uint MOUSEEVENTF_LEFTUP = 0x0004;
@@ -980,7 +1080,7 @@ public static class WinlogonUnlocker {{
         mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_LEFTDOWN, 32768, 56000, 0, UIntPtr.Zero);
         for (int step = 1; step <= 10; step++) {{
             int y = 56000 - (step * 4600);
-            mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE, 32768, y, 0, UIntPtr.Zero);
+            mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE, 32768, (uint)y, 0, UIntPtr.Zero);
             Thread.Sleep(14);
         }}
         mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_LEFTUP, 32768, 10000, 0, UIntPtr.Zero);
@@ -989,29 +1089,28 @@ public static class WinlogonUnlocker {{
     public static void Unlock(string password) {{
         // Wake monitor & keep active
         SetThreadExecutionState(0x80000003);
-        mouse_event(0x0001, 4, 0, 0, UIntPtr.Zero);
+        mouse_event(0x0001, 6, 0, 0, UIntPtr.Zero);
         Thread.Sleep(240);
         IntPtr hDesk = OpenDesktop("Winlogon", 0, false, 0x01FF);
         if (hDesk != IntPtr.Zero) {{
             SetThreadDesktop(hDesk);
         }}
         try {{
-            // Slide lock screen curtain up AND tap Space so both touch/wallpaper and classic Lock Screens lift immediately
+            // Lift lock screen wallpaper curtain & focus Windows Hello PIN/Password box
             SlideLockCurtainUp();
             Thread.Sleep(260);
             SendVk(0x20); // Space lifts lock screen curtain if still shown
-            Thread.Sleep(780);
-            // Clear any stray space/character in the PIN/Password box
+            Thread.Sleep(720);
+            // Clear any stray space/character in the PIN/Password field
             SendCombo(0x11, 0x41); // Ctrl+A
             Thread.Sleep(45);
             SendVk(0x08); // Backspace
             Thread.Sleep(90);
-            // Type each character individually with pacing so Windows Hello PIN & Password boxes capture 100% of chars
             foreach (char c in password) {{
                 SendCharReliably(c);
-                Thread.Sleep(28);
+                Thread.Sleep(30);
             }}
-            Thread.Sleep(200);
+            Thread.Sleep(180);
             SendVk(0x0D); // Enter
         }} finally {{
             if (hDesk != IntPtr.Zero) {{
@@ -1022,11 +1121,34 @@ public static class WinlogonUnlocker {{
 }}
 "@
 Add-Type -TypeDefinition $cs -ErrorAction SilentlyContinue
+
+if (-not $InConsoleSession) {{
+    if ([WinlogonUnlocker]::RelaunchInActiveConsoleIfNeeded('{helper}')) {{
+        exit 0
+    }}
+}}
+
+$onceFile = '{once}'
+$vaultFile = '{vault}'
+$cipherBytes = $null
+if (Test-Path $onceFile) {{
+    $cipherBytes = [System.IO.File]::ReadAllBytes($onceFile)
+    Remove-Item -Force $onceFile -ErrorAction SilentlyContinue
+}} elseif (Test-Path $vaultFile) {{
+    $cipherBytes = [System.IO.File]::ReadAllBytes($vaultFile)
+}}
+if ($null -eq $cipherBytes -or $cipherBytes.Length -eq 0) {{ exit 0 }}
+$plainBytes = [System.Security.Cryptography.ProtectedData]::Unprotect($cipherBytes, $null, [System.Security.Cryptography.DataProtectionScope]::LocalMachine)
+$pw = [System.Text.Encoding]::UTF8.GetString($plainBytes)
+[Array]::Clear($plainBytes, 0, $plainBytes.Length)
+if ([string]::IsNullOrEmpty($pw)) {{ exit 0 }}
+
 [WinlogonUnlocker]::Unlock($pw)
 $pw = $null
 "#,
             once = once_str,
-            vault = vault_str
+            vault = vault_str,
+            helper = helper_str
         );
         let path = unlock_helper_script_path();
         if let Some(parent) = path.parent() {
@@ -1138,13 +1260,16 @@ $pw = $null
                     .and_then(|bytes| dpapi_unprotect_machine(&bytes))
             });
         if let Some(pw) = fallback_pw {
+            send_keyboard_key("Space", false, false, false, false, 1);
+            std::thread::sleep(std::time::Duration::from_millis(320));
             send_unicode_text(&pw);
+            std::thread::sleep(std::time::Duration::from_millis(90));
             send_keyboard_key("Enter", false, false, false, false, 1);
             let _ = std::fs::remove_file(unlock_once_path());
             return json!({
                 "ok": true,
                 "helperInstalled": false,
-                "message": "Unlock sent (enable Windows Helper in Settings for locked Winlogon screen)"
+                "message": "Unlock sent (enable Windows Helper once for full Win+L lock screen)"
             });
         }
 

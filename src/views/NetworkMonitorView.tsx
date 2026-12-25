@@ -997,7 +997,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
             placeholder={getDeviceDisplayName(selectedDevice)}
-            className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] outline-none focus:border-[#EA580C]/60 focus:bg-[#EA580C]/10 transition-colors"
+            className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
           />
         </div>
 

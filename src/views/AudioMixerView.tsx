@@ -4,12 +4,10 @@ import {
   ChevronDown,
   Download,
   Gauge,
-  Laptop,
   Mic,
   MicOff,
   Radio,
   SlidersHorizontal,
-  Smartphone,
   Speaker,
   Volume2,
   VolumeX,
@@ -30,11 +28,16 @@ interface AudioMixerViewProps {
   selfRole?: PeerRole;
 }
 
-/** Calm neutral studio-mixer slider track — avoids bright orange overload across multiple sliders. */
-function neutralSliderFillStyle(value: number): React.CSSProperties {
+/** Active horizontal slider fill (warm orange when active, calm neutral gray when muted/disabled). */
+function masterSliderFillStyle(value: number, active: boolean): React.CSSProperties {
   const pct = Math.max(0, Math.min(100, value));
+  if (!active) {
+    return {
+      background: `linear-gradient(90deg, rgba(161,161,170,0.45) 0%, rgba(212,212,216,0.5) ${pct}%, rgba(148,163,184,0.18) ${pct}%)`,
+    };
+  }
   return {
-    background: `linear-gradient(90deg, rgba(228,228,231,0.78) 0%, rgba(255,255,255,0.88) ${pct}%, rgba(148,163,184,0.18) ${pct}%)`,
+    background: `linear-gradient(90deg, #C2410C 0%, #EA580C ${Math.max(12, pct * 0.7)}%, #FB923C ${pct}%, rgba(148,163,184,0.18) ${pct}%)`,
   };
 }
 
@@ -44,6 +47,12 @@ function inferTransport(label: string): AudioDevice['transport'] {
   if (/hdmi|displayport|monitor|nvidia|amd high def|lg |samsung |dell |asus /.test(l)) return 'HDMI';
   if (/virtual|vb-audio|voicemeeter|cable|obs/.test(l)) return 'Virtual';
   return 'Internal';
+}
+
+function cleanAppLabel(name: string): string {
+  const base = name.replace(/\.exe$/i, '').trim();
+  if (!base) return 'App';
+  return base.length > 12 ? `${base.slice(0, 11)}…` : base;
 }
 
 const AudioQrScannerModal: React.FC<{
@@ -178,6 +187,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   const [scanningDevices, setScanningDevices] = useState(false);
   const [needsLabelPermission, setNeedsLabelPermission] = useState(false);
   const [qrScanOpen, setQrScanOpen] = useState(false);
+  const [appsOpen, setAppsOpen] = useState(false);
   const [relayStatsOpen, setRelayStatsOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState<'outputs' | 'inputs' | null>('outputs');
 
@@ -187,17 +197,14 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   const {
     captureMode,
     setCaptureMode,
-    devices: wasapiDevices,
     stats,
     mobileStreaming,
     busy,
     errorMsg,
     hasNativeUdpBridge,
-    refreshDevices,
     togglePcReceiver,
     startMobileStream,
     toggleMobileStream,
-    selectOutputDevice,
     setChannelMode,
     setBufferMs,
     setVolume,
@@ -277,6 +284,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   const activeOut = host === 'pc' ? audio.activePcOutputId : audio.activePhoneOutputId;
   const activeIn = host === 'pc' ? audio.activePcInputId : audio.activePhoneInputId;
   const masterVal = audio.masterMuted ? 0 : audio.masterVolume;
+  const masterActive = controlsReady && !audio.masterMuted && masterVal > 0;
   const micMuted = Boolean(audio.micMuted);
 
   const relayActive = resolvedRole === 'phone' ? mobileStreaming : stats.running;
@@ -286,146 +294,163 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
 
   return (
     <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-start select-none pb-4">
-      {/* Left Column: Calm Minimal Windows Master, Mic Mute & Per-App WASAPI Mixer */}
-      <section className="lg:col-span-7 surface-card rounded-2xl p-5 space-y-5">
-        <div className="flex items-center gap-3 pb-4 border-b border-[var(--border-hairline)]">
-          <button
-            type="button"
-            disabled={!controlsReady}
-            onClick={() => session.updateMasterAudio({ muted: !audio.masterMuted })}
-            aria-label="Toggle PC speaker mute"
-            className={`w-10 h-10 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
-              audio.masterMuted ? 'text-red-400' : 'text-[var(--text-primary)]'
-            }`}
-          >
-            {audio.masterMuted ? (
-              <VolumeX className="w-[18px] h-[18px]" />
-            ) : (
-              <Volume2 className="w-[18px] h-[18px]" />
-            )}
-          </button>
-
-          <div className="flex-1 min-w-0">
-            <div className="flex justify-between items-baseline mb-2.5">
-              <span className="text-sm font-semibold">PC Master Volume</span>
-              <span className="text-xs font-mono font-semibold tabular-nums text-[var(--text-secondary)]">
-                {controlsReady ? `${masterVal}%` : '—'}
-              </span>
-            </div>
-            <input
-              type="range"
-              min="0"
-              max="100"
+      {/* Left Column: PC Master Horizontal Volume + Collapsible Vertical Apps Audio Accordion */}
+      <div className="lg:col-span-7 space-y-4">
+        <section className="surface-card rounded-2xl p-5">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
               disabled={!controlsReady}
-              value={masterVal}
-              onChange={(e) =>
-                session.updateMasterAudio({ volume: Number(e.target.value), muted: false })
-              }
-              aria-label="Master Volume"
-              style={neutralSliderFillStyle(controlsReady ? masterVal : 0)}
-              className="w-full rusty-audio-slider disabled:opacity-45"
-            />
-          </div>
+              onClick={() => session.updateMasterAudio({ muted: !audio.masterMuted })}
+              aria-label="Toggle PC speaker mute"
+              className={`w-10 h-10 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
+                audio.masterMuted ? 'text-red-400' : 'text-[var(--text-primary)]'
+              }`}
+            >
+              {audio.masterMuted ? (
+                <VolumeX className="w-[18px] h-[18px]" />
+              ) : (
+                <Volume2 className="w-[18px] h-[18px]" />
+              )}
+            </button>
 
+            <div className="flex-1 min-w-0">
+              <div className="flex justify-between items-baseline mb-2.5">
+                <span className="text-sm font-semibold">PC Master Volume</span>
+                <span className="text-xs font-mono font-semibold tabular-nums text-[var(--text-secondary)]">
+                  {controlsReady ? `${masterVal}%` : '—'}
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                disabled={!controlsReady}
+                value={masterVal}
+                onChange={(e) =>
+                  session.updateMasterAudio({ volume: Number(e.target.value), muted: false })
+                }
+                aria-label="Master Volume"
+                style={masterSliderFillStyle(controlsReady ? masterVal : 0, masterActive)}
+                className={`w-full rusty-audio-slider disabled:opacity-45 ${
+                  masterActive ? '' : 'rusty-audio-slider-muted'
+                }`}
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={!controlsReady}
+              onClick={() => session.togglePcMicMute()}
+              aria-label={micMuted ? 'Unmute PC microphone' : 'Mute PC microphone'}
+              title={micMuted ? 'PC Mic Muted' : 'Mute PC Mic'}
+              className={`w-10 h-10 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
+                micMuted ? 'text-red-400' : 'text-[var(--text-primary)]'
+              }`}
+            >
+              {micMuted ? <MicOff className="w-[18px] h-[18px]" /> : <Mic className="w-[18px] h-[18px]" />}
+            </button>
+          </div>
+        </section>
+
+        {/* Collapsible Other Apps Audio Accordion (Collapsed by default, vertical orange sliders) */}
+        <section className="surface-card rounded-2xl overflow-hidden">
           <button
             type="button"
-            disabled={!controlsReady}
-            onClick={() => session.togglePcMicMute()}
-            aria-label={micMuted ? 'Unmute PC microphone' : 'Mute PC microphone'}
-            title={micMuted ? 'PC Mic Muted' : 'Mute PC Mic'}
-            className={`w-10 h-10 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
-              micMuted ? 'text-red-400' : 'text-[var(--text-primary)]'
-            }`}
+            onClick={() => setAppsOpen((v) => !v)}
+            className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
-            {micMuted ? <MicOff className="w-[18px] h-[18px]" /> : <Mic className="w-[18px] h-[18px]" />}
+            <div className="flex items-center gap-2 min-w-0">
+              <SlidersHorizontal
+                className={`w-4 h-4 shrink-0 transition-colors ${
+                  controlsReady && audio.channels.length > 0
+                    ? 'text-emerald-400'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              />
+              <span className="text-xs font-semibold truncate">Apps Audio</span>
+              {controlsReady && audio.channels.length > 0 && (
+                <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                  {audio.channels.length}
+                </span>
+              )}
+            </div>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${
+                appsOpen ? 'rotate-180' : ''
+              }`}
+            />
           </button>
-        </div>
 
-        {/* Real Windows Volume Mixer Per-App Channels */}
-        {!controlsReady ? (
-          <div className="rounded-xl bg-[var(--bg-subtle)] px-4 py-6 text-center space-y-2">
-            <SlidersHorizontal className="w-5 h-5 mx-auto text-[var(--text-muted)]" />
-            <p className="text-xs font-semibold">Not Connected</p>
-            <p className="text-[11px] text-[var(--text-muted)] max-w-sm mx-auto leading-relaxed">
-              Connect via QR code in the header to sync PC volume and live per-app sliders.
-            </p>
-          </div>
-        ) : audio.channels.length === 0 ? (
-          <div className="rounded-xl bg-[var(--bg-subtle)] px-4 py-6 text-center space-y-1.5">
-            <Volume2 className="w-5 h-5 mx-auto text-[var(--text-muted)]" />
-            <p className="text-xs font-semibold">No Active Audio Apps</p>
-            <p className="text-[11px] text-[var(--text-muted)]">
-              Play audio on your PC and per-app sliders appear here automatically.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {audio.channels.map((ch) => {
-              const val = ch.muted ? 0 : ch.volume;
-              return (
-                <div
-                  key={ch.id}
-                  className="rounded-xl bg-[var(--bg-subtle)] p-3.5 space-y-3"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => session.updateAudioChannel(ch.id, { muted: !ch.muted })}
-                        aria-label={`Mute ${ch.name}`}
-                        className={`w-8 h-8 rounded-lg bg-white/[0.06] flex items-center justify-center shrink-0 interactive-card ${
-                          ch.muted ? 'text-red-400' : 'text-[var(--text-secondary)]'
-                        }`}
+          {appsOpen && (
+            <div className="px-5 pb-5 pt-3 border-t border-[var(--border-hairline)]">
+              {!controlsReady ? (
+                <p className="text-xs text-[var(--text-muted)] py-4 text-center">
+                  Connect to your PC to control per-app volumes.
+                </p>
+              ) : audio.channels.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)] py-4 text-center">
+                  Play audio on your PC and app sliders will appear here automatically.
+                </p>
+              ) : (
+                <div className="flex flex-wrap items-start gap-4">
+                  {audio.channels.map((ch) => {
+                    const val = ch.muted ? 0 : ch.volume;
+                    const isChannelActive = controlsReady && !ch.muted && val > 0;
+                    return (
+                      <div
+                        key={ch.id}
+                        className="flex flex-col items-center gap-1.5 w-[64px]"
+                        title={ch.name}
                       >
-                        {ch.muted ? (
-                          <VolumeX className="w-4 h-4" />
-                        ) : (
-                          <Volume2 className="w-4 h-4" />
-                        )}
-                      </button>
-                      <span className="text-xs font-medium truncate">{ch.name}</span>
-                    </div>
-                    <span className="text-xs font-mono tabular-nums text-[var(--text-muted)] shrink-0">
-                      {val}%
-                    </span>
-                  </div>
-
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={val}
-                    onChange={(e) =>
-                      session.updateAudioChannel(ch.id, {
-                        volume: Number(e.target.value),
-                        muted: false,
-                      })
-                    }
-                    aria-label={`${ch.name} volume`}
-                    style={neutralSliderFillStyle(val)}
-                    className="w-full rusty-audio-slider"
-                  />
+                        <VerticalControlPill
+                          value={val}
+                          muted={ch.muted}
+                          tone={isChannelActive ? 'accent' : 'neutral'}
+                          heightClass="h-[144px]"
+                          label={`${ch.name} volume`}
+                          onChange={(next) =>
+                            session.updateAudioChannel(ch.id, {
+                              volume: next,
+                              muted: next <= 0,
+                            })
+                          }
+                          onIconClick={() =>
+                            session.updateAudioChannel(ch.id, { muted: !ch.muted })
+                          }
+                          icon={
+                            ch.muted || val === 0 ? (
+                              <VolumeX className="w-[17px] h-[17px]" />
+                            ) : (
+                              <Volume2 className="w-[17px] h-[17px]" />
+                            )
+                          }
+                        />
+                        <span className="text-[10px] font-medium text-[var(--text-secondary)] truncate w-full text-center leading-tight">
+                          {cleanAppLabel(ch.name)}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
 
-      {/* Right Column: Minimal Audio Relay with Touchpad-style Vertical Pills + Accordions */}
+      {/* Right Column: Minimal Audio Relay + Collapsible Output & Input Accordions */}
       <div className="lg:col-span-5 grid grid-cols-1 gap-4">
         <section className="surface-card rounded-2xl p-5 space-y-4">
-          {/* Ultra-Minimal Header: Title + Quiet Live Dot + Single Primary Toggle (No QR clutter) */}
+          {/* Header: Icon turns green when live (no green dot), Title, Single Toggle */}
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <Radio className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              <Radio
+                className={`w-4 h-4 shrink-0 transition-colors ${
+                  relayConnected ? 'text-emerald-400' : 'text-[var(--text-secondary)]'
+                }`}
+              />
               <span className="text-sm font-semibold truncate">Audio Relay</span>
-              {relayConnected && (
-                <span
-                  aria-label="Live"
-                  className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
-                />
-              )}
             </div>
 
             <button
@@ -449,186 +474,162 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             </button>
           </div>
 
-          {/* Core Controls: Clean Left Stack + Touchpad-Style Vertical Sliders on Right */}
-          <div className="flex items-stretch gap-4">
-            <div className="flex-1 min-w-0 flex flex-col justify-between gap-3">
-              {/* Mobile Source Picker (calm neutral active surface) */}
-              {resolvedRole === 'phone' && (
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-input)]">
-                  <button
-                    type="button"
-                    onClick={() => setCaptureMode('system')}
-                    className={`h-9 px-2.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                      captureMode === 'system'
-                        ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                    System
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCaptureMode('mic')}
-                    className={`h-9 px-2.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                      captureMode === 'mic'
-                        ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <Mic className="w-3.5 h-3.5 shrink-0" />
-                    Mic
-                  </button>
-                </div>
-              )}
+          {/* Mobile Source Picker (no icons inside tabs; subtle translucent active surface) */}
+          {resolvedRole === 'phone' && (
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-input)]">
+              <button
+                type="button"
+                onClick={() => setCaptureMode('system')}
+                className={`h-9 px-2.5 rounded-lg text-xs transition-colors whitespace-nowrap ${
+                  captureMode === 'system'
+                    ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                    : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                }`}
+              >
+                System
+              </button>
+              <button
+                type="button"
+                onClick={() => setCaptureMode('mic')}
+                className={`h-9 px-2.5 rounded-lg text-xs transition-colors whitespace-nowrap ${
+                  captureMode === 'mic'
+                    ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                    : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Mic
+              </button>
+            </div>
+          )}
 
-              {/* PC Output Select */}
-              <div className="space-y-1.5">
-                <label className="block text-[11px] font-medium text-[var(--text-muted)]">
-                  Playback Output
-                </label>
-                <select
-                  aria-label="PC Audio Output Device"
-                  value={stats.selectedDeviceId || ''}
-                  onChange={(e) => void selectOutputDevice(e.target.value)}
-                  onFocus={() => void refreshDevices()}
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:border-white/30 truncate"
-                >
-                  <option value="">Default PC Output</option>
-                  {wasapiDevices.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                      {d.is_default ? ' (Default)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Stereo / Mono Segmented Control */}
-              <div className="space-y-1.5">
-                <span className="block text-[11px] font-medium text-[var(--text-muted)]">
-                  Channels
-                </span>
-                <div className="grid grid-cols-2 p-0.5 rounded-xl bg-[var(--bg-input)]">
-                  <button
-                    type="button"
-                    onClick={() => void setChannelMode(2)}
-                    className={`h-8 rounded-[10px] text-xs font-medium transition-colors whitespace-nowrap ${
-                      stats.channels === 2
-                        ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)]'
-                    }`}
-                  >
-                    Stereo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void setChannelMode(1)}
-                    className={`h-8 rounded-[10px] text-xs font-medium transition-colors whitespace-nowrap ${
-                      stats.channels === 1
-                        ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-muted)]'
-                    }`}
-                  >
-                    Mono
-                  </button>
-                </div>
-              </div>
+          {/* Vertical Sliders: Active orange when Relay ON, calm neutral gray when Relay OFF */}
+          <div className="flex items-center justify-center gap-6 py-1">
+            <div className="flex flex-col items-center gap-1.5">
+              <VerticalControlPill
+                value={relayVolumePct}
+                muted={stats.muted}
+                tone={relayActive && !stats.muted && relayVolumePct > 0 ? 'accent' : 'neutral'}
+                heightClass="h-[150px]"
+                label="Relay Volume"
+                onChange={(next) => void setVolume(next / 100)}
+                onIconClick={() => void setMuted(!stats.muted)}
+                icon={
+                  stats.muted || relayVolumePct === 0 ? (
+                    <VolumeX className="w-[18px] h-[18px]" />
+                  ) : (
+                    <Volume2 className="w-[18px] h-[18px]" />
+                  )
+                }
+              />
+              <span className="text-[10.5px] font-medium text-[var(--text-muted)]">Volume</span>
             </div>
 
-            {/* Touchpad-Style Vertical Sliders: Volume & Jitter Buffer */}
-            <div className="flex items-center gap-2.5 shrink-0">
-              <div className="flex flex-col items-center gap-1.5">
-                <VerticalControlPill
-                  value={relayVolumePct}
-                  muted={stats.muted}
-                  tone="neutral"
-                  heightClass="h-[148px]"
-                  label="Relay Volume"
-                  onChange={(next) => void setVolume(next / 100)}
-                  onIconClick={() => void setMuted(!stats.muted)}
-                  icon={
-                    stats.muted || relayVolumePct === 0 ? (
-                      <VolumeX className="w-[18px] h-[18px]" />
-                    ) : (
-                      <Volume2 className="w-[18px] h-[18px]" />
-                    )
-                  }
-                />
-                <span className="text-[10.5px] font-medium text-[var(--text-muted)]">Volume</span>
-              </div>
-
-              <div className="flex flex-col items-center gap-1.5">
-                <VerticalControlPill
-                  value={bufferSliderPct}
-                  tone="neutral"
-                  heightClass="h-[148px]"
-                  label="Jitter Buffer"
-                  formatValue={(pct) => `${Math.round((10 + (pct / 100) * 110) / 5) * 5}ms`}
-                  onChange={(nextPct) => {
-                    const ms = Math.max(10, Math.min(120, Math.round((10 + (nextPct / 100) * 110) / 5) * 5));
-                    void setBufferMs(ms);
-                  }}
-                  icon={<Gauge className="w-[18px] h-[18px]" />}
-                />
-                <span className="text-[10.5px] font-medium text-[var(--text-muted)]">Buffer</span>
-              </div>
+            <div className="flex flex-col items-center gap-1.5">
+              <VerticalControlPill
+                value={bufferSliderPct}
+                tone={relayActive ? 'accent' : 'neutral'}
+                heightClass="h-[150px]"
+                label="Jitter Buffer"
+                formatValue={(pct) => `${Math.round((10 + (pct / 100) * 110) / 5) * 5}ms`}
+                onChange={(nextPct) => {
+                  const ms = Math.max(10, Math.min(120, Math.round((10 + (nextPct / 100) * 110) / 5) * 5));
+                  void setBufferMs(ms);
+                }}
+                icon={<Gauge className="w-[18px] h-[18px]" />}
+              />
+              <span className="text-[10.5px] font-medium text-[var(--text-muted)]">Buffer</span>
             </div>
           </div>
 
-          {/* Collapsible Stream Telemetry Accordion (cleanly tucked away by default) */}
-          {(stats.running || mobileStreaming) && (
-            <div className="pt-2 border-t border-[var(--border-hairline)]">
-              <button
-                type="button"
-                onClick={() => setRelayStatsOpen((v) => !v)}
-                className="w-full py-1 flex items-center justify-between text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-              >
-                <span className="font-medium">Stream Details</span>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-[11px] tabular-nums">
-                    {stats.connected ? `${stats.latencyMs.toFixed(0)} ms` : `UDP ${stats.port}`}
-                  </span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                      relayStatsOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </div>
-              </button>
+          {/* Collapsible Stream Details Accordion (tucks telemetry + tiny Stereo/Mono option) */}
+          <div className="pt-2 border-t border-[var(--border-hairline)]">
+            <button
+              type="button"
+              onClick={() => setRelayStatsOpen((v) => !v)}
+              className="w-full py-1 flex items-center justify-between text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            >
+              <span className="font-medium">Stream Details</span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11px] tabular-nums">
+                  {stats.connected
+                    ? `${stats.latencyMs.toFixed(0)} ms`
+                    : relayActive
+                      ? `UDP ${stats.port}`
+                      : stats.channels === 2
+                        ? 'Stereo'
+                        : 'Mono'}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    relayStatsOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </div>
+            </button>
 
-              {relayStatsOpen && (
-                <div className="grid grid-cols-4 gap-2 pt-3 text-center">
-                  <div>
-                    <p className="text-[10.5px] text-[var(--text-muted)]">Latency</p>
-                    <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
-                      {stats.connected ? `${stats.latencyMs.toFixed(0)} ms` : '—'}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10.5px] text-[var(--text-muted)]">Jitter</p>
-                    <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
-                      {stats.connected ? `${stats.jitterMs.toFixed(1)} ms` : '—'}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10.5px] text-[var(--text-muted)]">Loss</p>
-                    <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
-                      {stats.connected ? `${stats.lossPercent.toFixed(1)}%` : '0.0%'}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10.5px] text-[var(--text-muted)]">Buffer</p>
-                    <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
-                      {stats.connected
-                        ? `${Math.round(stats.bufferFillMs)}/${stats.targetBufferMs}ms`
-                        : `0/${stats.targetBufferMs}ms`}
-                    </p>
+            {relayStatsOpen && (
+              <div className="pt-3 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--text-muted)]">Channels</span>
+                  <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-input)]">
+                    <button
+                      type="button"
+                      onClick={() => void setChannelMode(2)}
+                      className={`h-6 px-2.5 rounded-md text-[11px] transition-colors ${
+                        stats.channels === 2
+                          ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                          : 'text-[var(--text-muted)] font-medium'
+                      }`}
+                    >
+                      Stereo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void setChannelMode(1)}
+                      className={`h-6 px-2.5 rounded-md text-[11px] transition-colors ${
+                        stats.channels === 1
+                          ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                          : 'text-[var(--text-muted)] font-medium'
+                      }`}
+                    >
+                      Mono
+                    </button>
                   </div>
                 </div>
-              )}
-            </div>
-          )}
+
+                {(stats.running || mobileStreaming) && (
+                  <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[var(--border-hairline)] text-center">
+                    <div>
+                      <p className="text-[10.5px] text-[var(--text-muted)]">Latency</p>
+                      <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                        {stats.connected ? `${stats.latencyMs.toFixed(0)} ms` : '—'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10.5px] text-[var(--text-muted)]">Jitter</p>
+                      <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                        {stats.connected ? `${stats.jitterMs.toFixed(1)} ms` : '—'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10.5px] text-[var(--text-muted)]">Loss</p>
+                      <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                        {stats.connected ? `${stats.lossPercent.toFixed(1)}%` : '0.0%'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10.5px] text-[var(--text-muted)]">Buffer</p>
+                      <p className="text-xs font-mono font-semibold tabular-nums mt-0.5">
+                        {stats.connected
+                          ? `${Math.round(stats.bufferFillMs)}/${stats.targetBufferMs}ms`
+                          : `0/${stats.targetBufferMs}ms`}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {errorMsg && (
             <div className="space-y-2">
@@ -657,7 +658,11 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
               onClick={() => setDevicesOpen((cur) => (cur === 'outputs' ? null : 'outputs'))}
               className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer"
             >
-              <Speaker className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              <Speaker
+                className={`w-4 h-4 shrink-0 transition-colors ${
+                  activeOut ? 'text-emerald-400' : 'text-[var(--text-muted)]'
+                }`}
+              />
               <span className="text-xs font-semibold truncate">Output Devices</span>
               <ChevronDown
                 className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${
@@ -671,25 +676,23 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                 <button
                   type="button"
                   onClick={() => setHost('pc')}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                  className={`h-7 px-2.5 rounded-lg text-[11px] transition-colors whitespace-nowrap ${
                     host === 'pc'
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-muted)]'
+                      ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                      : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <Laptop className="w-3 h-3" />
                   PC
                 </button>
                 <button
                   type="button"
                   onClick={() => setHost('phone')}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors whitespace-nowrap ${
+                  className={`h-7 px-2.5 rounded-lg text-[11px] transition-colors whitespace-nowrap ${
                     host === 'phone'
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-muted)]'
+                      ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                      : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <Smartphone className="w-3 h-3" />
                   Phone
                 </button>
               </div>
@@ -736,24 +739,21 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                         key={dev.id}
                         type="button"
                         onClick={() => session.selectAudioDevice(host, 'output', dev.id)}
-                        className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center justify-between gap-3 transition-colors ${
+                        className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center gap-3 transition-colors ${
                           active
-                            ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-white/12'
+                            ? 'bg-[var(--text-primary)]/[0.10] text-[var(--text-primary)]'
                             : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
                         }`}
                       >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <Speaker className="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
-                          <div className="min-w-0">
-                            <p className="text-xs font-medium truncate">{dev.name}</p>
-                            <p className="text-[10.5px] text-[var(--text-muted)]">{dev.transport}</p>
-                          </div>
-                        </div>
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            active ? 'bg-emerald-500' : 'bg-white/10'
+                        <Speaker
+                          className={`w-4 h-4 shrink-0 transition-colors ${
+                            active ? 'text-emerald-400' : 'text-[var(--text-muted)]'
                           }`}
                         />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium truncate">{dev.name}</p>
+                          <p className="text-[10.5px] text-[var(--text-muted)]">{dev.transport}</p>
+                        </div>
                       </button>
                     );
                   })}
@@ -771,7 +771,11 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <Mic className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              <Mic
+                className={`w-4 h-4 shrink-0 transition-colors ${
+                  activeIn ? 'text-emerald-400' : 'text-[var(--text-muted)]'
+                }`}
+              />
               <span className="text-xs font-semibold truncate">Input Microphones</span>
             </div>
             <ChevronDown
@@ -798,21 +802,18 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                         key={dev.id}
                         type="button"
                         onClick={() => session.selectAudioDevice(host, 'input', dev.id)}
-                        className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center justify-between gap-3 transition-colors ${
+                        className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center gap-3 transition-colors ${
                           active
-                            ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-white/12'
+                            ? 'bg-[var(--text-primary)]/[0.10] text-[var(--text-primary)]'
                             : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
                         }`}
                       >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <Mic className="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
-                          <p className="text-xs font-medium truncate">{dev.name}</p>
-                        </div>
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            active ? 'bg-emerald-500' : 'bg-white/10'
+                        <Mic
+                          className={`w-4 h-4 shrink-0 transition-colors ${
+                            active ? 'text-emerald-400' : 'text-[var(--text-muted)]'
                           }`}
                         />
+                        <p className="text-xs font-medium truncate flex-1">{dev.name}</p>
                       </button>
                     );
                   })}

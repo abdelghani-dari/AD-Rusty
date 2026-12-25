@@ -961,7 +961,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(e) => setNameDraft(e.target.value)}
                 maxLength={36}
                 placeholder="Device name"
-                className="flex-1 min-w-0 h-10 px-3 rounded-[11px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#EA580C]"
+                className="flex-1 min-w-0 h-10 px-3 rounded-[11px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
               />
               <RustButton type="submit" variant="secondary" size="sm">
                 Save
@@ -1025,7 +1025,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={pinDraft}
                     onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="Custom 6-digit PIN"
-                    className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#EA580C]"
+                    className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
                   />
                   <RustButton
                     type="submit"
@@ -1121,7 +1121,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       ? 'Update saved Windows password / PIN'
                       : 'Windows password or PIN (encrypted on PC)'
                   }
-                  className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#EA580C]"
+                  className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
                 />
                 <RustButton
                   type="submit"

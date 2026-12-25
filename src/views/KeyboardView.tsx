@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ChevronDown,
   Delete,
   Eraser,
   Laptop,
@@ -52,6 +53,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
   const [imeStatus, setImeStatus] = useState(() => getAndroidRemoteKeyboardStatus());
   const [a11yAvailable, setA11yAvailable] = useState(() => hasAndroidAccessibilityBridge());
   const [a11yEnabled, setA11yEnabled] = useState(() => isAndroidAccessibilityEnabled());
+  const [a11yGuideOpen, setA11yGuideOpen] = useState(false);
   // Mobile silent caret auto-focus: keep inputMode="none" on mount so caret appears WITHOUT popping soft keyboard until user taps
   const [mobileKbUnlocked, setMobileKbUnlocked] = useState(false);
 
@@ -305,17 +307,13 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
   return (
     <div className="w-full max-w-xl mx-auto flex flex-col gap-3 pb-6 overflow-x-hidden">
       {/* Minimalist Single-Direction Live Typing Box */}
-      <div
-        className={`relative rounded-[20px] surface-card p-4 sm:p-5 transition-all ${
-          focused && !peerLocked ? 'ring-1 ring-[#EA580C]/65' : ''
-        }`}
-      >
+      <div className="relative rounded-[20px] surface-card p-4 sm:p-5 transition-all">
         <div className="flex items-center justify-between gap-2.5 mb-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                 focused && !peerLocked
-                  ? 'bg-[#EA580C] text-white'
+                  ? 'bg-[var(--text-primary)]/[0.12] text-[var(--text-primary)]'
                   : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
               }`}
             >
@@ -405,7 +403,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
                 ? 'Tap here and type on your PC...'
                 : 'Type here — every keystroke appears live on your Phone...'
             }
-            className={`w-full min-h-[112px] max-h-[200px] rounded-[14px] bg-[var(--bg-input)] border border-[var(--border-hairline)] focus:border-[#EA580C]/65 px-3.5 py-3 text-[15px] sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none leading-relaxed select-text transition-opacity ${
+            className={`w-full min-h-[112px] max-h-[200px] rounded-[14px] bg-[var(--bg-input)] border border-[var(--border-hairline)] focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 px-3.5 py-3 text-[15px] sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none leading-relaxed select-text transition-colors ${
               peerLocked ? 'opacity-40 pointer-events-none' : ''
             }`}
           />
@@ -529,32 +527,62 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         </div>
       </div>
 
-      {/* Seamless 1-time Accessibility trigger on Android + Android 13-15 Restricted Settings guide */}
+      {/* Seamless 1-time Accessibility trigger on Android + Collapsible Android 13-15 Restricted Settings guide */}
       {isMobile && a11yAvailable && !a11yEnabled && (
-        <div className="rounded-[14px] surface-card px-3.5 py-3 space-y-2">
-          <div className="flex items-start gap-2 min-w-0">
-            <ShieldCheck className="w-4 h-4 text-[#EA580C] shrink-0 mt-0.5" />
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-[12px] font-semibold text-[var(--text-primary)]">
-                Type from PC into any phone app
-              </p>
-              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-                On Android 13+, tap <span className="text-[var(--text-secondary)] font-medium">Accessibility</span> once (dismiss &ldquo;Restricted setting&rdquo; if shown) → open <span className="text-[var(--text-secondary)] font-medium">App Info</span> → tap <span className="text-[var(--text-secondary)] font-medium">⋮</span> → <span className="text-[var(--text-secondary)] font-medium">Allow restricted settings</span> → turn on AD Rusty.
-              </p>
+        <div className="rounded-[16px] surface-card px-3.5 py-3 space-y-2.5 border border-[var(--border-hairline)]">
+          <button
+            type="button"
+            onClick={() => setA11yGuideOpen((v) => !v)}
+            aria-expanded={a11yGuideOpen}
+            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
+                  Type from PC into any phone app
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Android 13+ restricted setting steps
+                </p>
+              </div>
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 pl-6">
+            <ChevronDown
+              className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
+                a11yGuideOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {a11yGuideOpen && (
+            <ol className="text-[11px] text-[var(--text-muted)] space-y-1.5 pl-4 list-decimal leading-relaxed pt-1 border-t border-[var(--border-hairline)]">
+              <li>
+                Tap <span className="text-[var(--text-primary)] font-medium">1. Accessibility</span> below and tap <span className="text-[var(--text-primary)] font-medium">AD Rusty Remote Control</span> once (if blocked, tap OK).
+              </li>
+              <li>
+                Tap <span className="text-[var(--text-primary)] font-medium">2. App Info (⋮)</span> below.
+              </li>
+              <li>
+                Tap <span className="text-[var(--text-primary)] font-medium">⋮ (top-right)</span> → <span className="text-[var(--text-primary)] font-medium">Allow restricted settings</span> and confirm with your lock screen.
+              </li>
+              <li>
+                Return to <span className="text-[var(--text-primary)] font-medium">1. Accessibility</span> and turn on <span className="text-[var(--text-primary)] font-medium">AD Rusty Remote Control</span>.
+              </li>
+            </ol>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <button
               type="button"
               onClick={openAndroidAccessibilitySettings}
-              className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[#EA580C] hover:text-[#FF7A33] transition-colors"
+              className="px-3 py-1.5 rounded-lg bg-[#EA580C] hover:bg-[#F97316] text-[11.5px] font-semibold text-white transition-colors cursor-pointer"
             >
               1. Accessibility
             </button>
             <button
               type="button"
               onClick={openAndroidAppInfoSettings}
-              className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+              className="px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 text-[11.5px] font-medium text-[var(--text-primary)] transition-all cursor-pointer"
             >
               2. App Info (⋮)
             </button>

@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Check,
+  ChevronDown,
   ClipboardPaste,
   Copy,
-  Info,
   KeyRound,
   Send,
   ShieldCheck,
@@ -13,10 +13,11 @@ import {
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { OtpMirrorItem, PeerRole } from '../types/rusty';
 import { extractOtpCode } from '../lib/smartDetectors';
-import { getAndroidNativeBridge } from '../lib/nativePermissions';
+import {
+  getAndroidNativeBridge,
+  openAndroidAppInfoSettings,
+} from '../lib/nativePermissions';
 import { RustButton } from '../components/RustButton';
-import { ActionSheet } from '../components/ActionSheet';
-import { ViewportModal } from '../components/ViewportModal';
 
 interface OtpMirrorViewProps {
   session: RustySessionApi;
@@ -56,7 +57,7 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
   const [senderDraft, setSenderDraft] = useState('');
   const [messageDraft, setMessageDraft] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [infoOpen, setInfoOpen] = useState(false);
+  const [notifGuideOpen, setNotifGuideOpen] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [hasNotifAccess, setHasNotifAccess] = useState<boolean>(() =>
     Boolean(getAndroidNativeBridge()?.hasNotificationAccess?.())
@@ -150,7 +151,10 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
         ? nativeClip
         : (await navigator.clipboard?.readText?.()) || '';
       const clean = text.trim();
-      if (!clean) return;
+      if (!clean) {
+        session.pushToast('Clipboard empty', 'Copy an SMS or code first', 'neutral');
+        return;
+      }
       const code = extractOtpCode(clean);
       if (code) {
         session.pushOtpNotification({
@@ -164,50 +168,23 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
         setMessageDraft(clean);
       }
     } catch {
-      // Clipboard blocked
+      session.pushToast('Paste message below', 'Clipboard read was blocked', 'neutral');
     }
   };
 
-  const infoContent = (
-    <div className="space-y-3 text-xs text-[var(--text-secondary)] leading-relaxed">
-      <div className="rounded-xl bg-[var(--bg-subtle)] p-3.5 space-y-1.5">
-        <p className="font-semibold text-[var(--text-primary)]">Smart Auto-Paste</p>
-        <p>
-          Detects 4–8 digit SMS, banking, and login codes locally on your phone and copies them straight to your PC clipboard over local Wi-Fi.
-        </p>
-      </div>
-      <div className="rounded-xl bg-[var(--bg-subtle)] p-3.5 space-y-1.5">
-        <p className="font-semibold text-[var(--text-primary)]">Private &amp; Local</p>
-        <p>
-          Codes are parsed directly on your device and never sent to any external server.
-        </p>
-      </div>
-      {isNativeAndroid && (
-        <button
-          type="button"
-          onClick={() => {
-            setInfoOpen(false);
-            getAndroidNativeBridge()?.openNotificationAccessSettings?.();
-          }}
-          className="w-full h-10 rounded-xl bg-[#EA580C]/15 text-[#FF9442] font-semibold flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <ShieldCheck className="w-4 h-4" />
-          {hasNotifAccess ? 'Notification Listener Active' : 'Enable Notification Access'}
-        </button>
-      )}
-    </div>
-  );
-
   return (
-    <div className="max-w-4xl mx-auto space-y-4 pb-6">
+    <div className="max-w-3xl mx-auto space-y-4 pb-6">
       {/* Latest Active OTP Quick-Copy Hero Card */}
       {latestActiveOtp && latestActiveOtp.code && (
         <section className="surface-card rounded-[22px] p-4 sm:p-5 flex items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-              <KeyRound className="w-3.5 h-3.5 text-[#FF9442]" />
+              <KeyRound className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
               <span className="font-semibold text-[var(--text-primary)] truncate">
                 {latestActiveOtp.sender}
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                · {formatAgo(latestActiveOtp.createdAt)}
               </span>
             </div>
             <p className="font-mono text-3xl font-bold tracking-[0.14em] text-[var(--text-primary)] tabular-nums">
@@ -224,39 +201,33 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
             ) : (
               <Copy className="w-4 h-4" />
             )}
-            {copiedId === latestActiveOtp.id ? 'Copied' : 'Copy'}
+            <span>{copiedId === latestActiveOtp.id ? 'Copied' : 'Copy'}</span>
           </RustButton>
         </section>
       )}
 
-      {/* Minimalist OTP & Auto-Paste Card */}
-      <section className="surface-card rounded-[22px] p-4 sm:p-5 space-y-3.5">
-        <div className="flex items-center justify-between gap-2.5">
-          <h2 className="font-display text-[15px] font-semibold tracking-tight">
-            OTP &amp; 2FA
-          </h2>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void handleScanClipboard()}
-              data-snow-frost="btn"
-              className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
-            >
-              <ClipboardPaste className="w-3.5 h-3.5 text-[#FF9442]" />
-              Clipboard
-            </button>
-            <button
-              type="button"
-              onClick={() => setInfoOpen(true)}
-              aria-label="OTP info"
-              data-snow-frost="btn"
-              className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-all cursor-pointer"
-            >
-              <Info className="w-4 h-4" />
-            </button>
+      {/* Primary OTP Control & Paste Card */}
+      <section className="surface-card rounded-[22px] p-4 sm:p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
+            <h2 className="font-display text-[16px] font-semibold tracking-tight text-[var(--text-primary)]">
+              OTP &amp; 2FA Codes
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Detect verification codes locally on your phone and copy straight to PC
+            </p>
           </div>
+          <button
+            type="button"
+            onClick={() => void handleScanClipboard()}
+            className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
+          >
+            <ClipboardPaste className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+            <span>Scan Clipboard</span>
+          </button>
         </div>
 
+        {/* Auto-Copy Toggle Row */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-2.5">
           <button
             type="button"
@@ -277,60 +248,119 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
               />
             </span>
             <span className="text-xs font-medium text-[var(--text-primary)]">
-              Auto-Paste to PC
+              Auto-copy new codes to PC
             </span>
           </button>
 
-          {isNativeAndroid && (
+          {isNativeAndroid && hasNotifAccess && (
             <button
               type="button"
               onClick={() => getAndroidNativeBridge()?.openNotificationAccessSettings?.()}
-              className="text-xs font-semibold flex items-center gap-1.5 text-[#FF9442] hover:underline cursor-pointer"
+              className="text-[11.5px] font-medium flex items-center gap-1.5 text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              {hasNotifAccess ? 'Listener On' : 'Enable Listener'}
+              <span>Listener Active</span>
             </button>
           )}
         </div>
 
-        {/* Compact Manual / Paste Input */}
-        <form onSubmit={handleSendDetected} className="space-y-2.5">
+        {/* Compact Manual / Paste SMS Form */}
+        <form onSubmit={handleSendDetected} className="space-y-2">
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
             <input
               type="text"
               value={senderDraft}
               onChange={(e) => setSenderDraft(e.target.value)}
-              placeholder="Sender"
-              className="sm:col-span-4 h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[#EA580C]/60 transition-colors"
+              placeholder="Sender (optional)"
+              className="sm:col-span-4 h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
             />
             <div className="sm:col-span-8 flex items-center gap-2">
               <input
                 type="text"
                 value={messageDraft}
                 onChange={(e) => setMessageDraft(e.target.value)}
-                placeholder="Paste code or SMS..."
-                className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[#EA580C]/60 transition-colors"
+                placeholder="Paste SMS or 6-digit verification code..."
+                className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
               />
               <RustButton type="submit" variant="primary" size="sm" disabled={!messageDraft.trim()}>
                 <Send className="w-3.5 h-3.5" />
-                {detectedDraftCode || 'Send'}
+                <span className="font-mono">{detectedDraftCode || 'Send'}</span>
               </RustButton>
             </div>
           </div>
         </form>
       </section>
 
+      {/* Android Notification Access + Restricted Settings Compact Collapsible Accordion */}
+      {isNativeAndroid && !hasNotifAccess && (
+        <div className="surface-card rounded-[16px] p-3.5 border border-[var(--border-hairline)] space-y-2.5">
+          <button
+            type="button"
+            onClick={() => setNotifGuideOpen((v) => !v)}
+            aria-expanded={notifGuideOpen}
+            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                  Enable Automatic OTP Listener
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Android 13+ restricted setting steps
+                </p>
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
+                notifGuideOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {notifGuideOpen && (
+            <ol className="text-[11px] text-[var(--text-muted)] space-y-1.5 pl-4 list-decimal leading-relaxed pt-1 border-t border-[var(--border-hairline)]">
+              <li>
+                Tap <span className="text-[var(--text-primary)] font-medium">1. Notification Access</span> below and tap <span className="text-[var(--text-primary)] font-medium">AD Rusty</span> once (if blocked by Restricted setting, tap OK).
+              </li>
+              <li>
+                Tap <span className="text-[var(--text-primary)] font-medium">2. App Info (⋮)</span> below.
+              </li>
+              <li>
+                Tap <span className="text-[var(--text-primary)] font-medium">⋮ (top-right)</span> → <span className="text-[var(--text-primary)] font-medium">Allow restricted settings</span> and confirm with your lock screen.
+              </li>
+              <li>
+                Return to <span className="text-[var(--text-primary)] font-medium">1. Notification Access</span> and allow <span className="text-[var(--text-primary)] font-medium">AD Rusty</span> (requires latest Android APK).
+              </li>
+            </ol>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <RustButton
+              variant="primary"
+              size="sm"
+              onClick={() => getAndroidNativeBridge()?.openNotificationAccessSettings?.()}
+            >
+              1. Notification Access
+            </RustButton>
+            <RustButton variant="secondary" size="sm" onClick={openAndroidAppInfoSettings}>
+              2. App Info (⋮)
+            </RustButton>
+          </div>
+        </div>
+      )}
+
       {/* Mirrored OTP & Notification Feed */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between gap-3 px-1">
-          <div className="inline-flex p-0.5 rounded-xl bg-[var(--bg-input)]">
+          <div className="inline-flex p-0.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
             <button
               type="button"
               onClick={() => setFilter('all')}
-              className={`h-7 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              className={`h-7 px-3 rounded-[9px] text-xs transition-colors cursor-pointer ${
                 filter === 'all'
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-muted)]'
+                  ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium'
               }`}
             >
               All ({feed.length})
@@ -338,10 +368,10 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
             <button
               type="button"
               onClick={() => setFilter('otp')}
-              className={`h-7 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              className={`h-7 px-3 rounded-[9px] text-xs transition-colors cursor-pointer ${
                 filter === 'otp'
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                  : 'text-[var(--text-muted)]'
+                  ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium'
               }`}
             >
               Codes
@@ -354,45 +384,46 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
               onClick={() => session.clearOtpFeed()}
               className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
-              Clear
+              Clear all
             </button>
           )}
         </div>
 
         {visibleFeed.length === 0 ? (
-          <div className="surface-card rounded-2xl py-8 px-4 text-center space-y-1.5">
-            <Bell className="w-5 h-5 mx-auto text-[var(--text-muted)]" />
-            <p className="text-xs font-medium text-[var(--text-muted)]">No codes yet</p>
+          <div className="surface-card rounded-[18px] py-8 px-5 text-center space-y-2">
+            <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-muted)]">
+              <Bell className="w-4.5 h-4.5" />
+            </div>
+            <p className="text-xs font-semibold text-[var(--text-primary)]">No codes captured yet</p>
+            <p className="text-[11.5px] text-[var(--text-muted)] max-w-xs mx-auto leading-relaxed">
+              Incoming login &amp; banking codes appear here automatically over your local Wi-Fi — never sent to the cloud.
+            </p>
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="rounded-[18px] surface-card divide-y divide-[var(--border-hairline)] overflow-hidden">
             {visibleFeed.map((item) => (
               <div
                 key={item.id}
-                className="surface-card rounded-[16px] px-4 py-3 flex items-center justify-between gap-3"
+                className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--bg-subtle)]/35 transition-colors"
               >
                 <div className="flex items-start gap-3 min-w-0">
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                      item.code
-                        ? 'bg-[#EA580C]/14 text-[#FF9442]'
-                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                    }`}
-                  >
+                  <div className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 mt-0.5 text-[var(--text-primary)]">
                     {item.code ? (
-                      <KeyRound className="w-4 h-4" />
+                      <KeyRound className="w-4 h-4 text-[#EA580C]" />
                     ) : (
-                      <Bell className="w-4 h-4" />
+                      <Bell className="w-4 h-4 text-[var(--text-secondary)]" />
                     )}
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <p className="text-[13.5px] font-semibold truncate">{item.sender}</p>
+                      <p className="text-[13.5px] font-medium text-[var(--text-primary)] truncate">
+                        {item.sender}
+                      </p>
                       <span className="text-[11px] text-[var(--text-muted)] shrink-0">
                         {formatAgo(item.createdAt)}
                       </span>
                     </div>
-                    <p className="text-xs text-[var(--text-secondary)] mt-0.5 line-clamp-2 break-words">
+                    <p className="text-xs text-[var(--text-muted)] mt-0.5 line-clamp-2 break-words">
                       {item.body}
                     </p>
                   </div>
@@ -403,12 +434,12 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
                     <button
                       type="button"
                       onClick={() => void copyCodeNow(item)}
-                      className="h-8 px-2.5 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 font-mono text-xs font-semibold text-[#FF9442] flex items-center gap-1.5 transition-all cursor-pointer"
+                      className="h-8 px-2.5 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 font-mono text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 transition-all cursor-pointer"
                     >
                       {copiedId === item.id ? (
                         <Check className="w-3.5 h-3.5 text-emerald-400" />
                       ) : (
-                        <Copy className="w-3.5 h-3.5" />
+                        <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                       )}
                       {item.code}
                     </button>
@@ -417,7 +448,7 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
                     type="button"
                     onClick={() => session.deleteOtpItem(item.id)}
                     aria-label="Delete item"
-                    className="w-8 h-8 rounded-lg hover:bg-red-500/12 text-[var(--text-muted)] hover:text-red-400 flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-red-400 flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -427,21 +458,6 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
           </div>
         )}
       </section>
-
-      {isMobile ? (
-        <ActionSheet open={infoOpen} onClose={() => setInfoOpen(false)} title="OTP & 2FA">
-          {infoContent}
-        </ActionSheet>
-      ) : (
-        <ViewportModal
-          open={infoOpen}
-          onClose={() => setInfoOpen(false)}
-          title="OTP & 2FA"
-          maxWidthClass="max-w-sm"
-        >
-          {infoContent}
-        </ViewportModal>
-      )}
     </div>
   );
 };

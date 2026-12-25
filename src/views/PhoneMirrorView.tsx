@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronDown,
   Circle,
   Expand,
   Eye,
@@ -76,6 +77,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [floatPos, setFloatPos] = useState({ x: 40, y: 84 });
   const [a11yEnabled, setA11yEnabled] = useState(() => isAndroidAccessibilityEnabled());
+  const [a11yGuideOpen, setA11yGuideOpen] = useState(false);
 
   useEffect(() => {
     if (selfRole !== 'mobile' || !hasAndroidPermissionBridge()) return;
@@ -528,18 +530,48 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
 
       </div>
 
-      {/* Android 13/14/15 Restricted Settings Unlock Guide (only shown on Android APK when remote control is still off) */}
+      {/* Android 13/14/15 Restricted Settings Unlock Guide — Compact Collapsible Accordion */}
       {selfRole === 'mobile' && hasAndroidPermissionBridge() && !a11yEnabled && (
         <div className="surface-card rounded-[16px] p-3.5 border border-[var(--border-hairline)] space-y-2.5">
-          <div className="space-y-0.5">
-            <p className="text-xs font-semibold text-[var(--text-primary)]">
-              Enable PC Touch &amp; Swipe Control
-            </p>
-            <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-              On Android 13+ / Honor MagicOS: 1. Tap <span className="text-[var(--text-primary)] font-medium">Remote Control</span> once (if Android says &ldquo;Restricted setting&rdquo;, tap OK) → 2. Open <span className="text-[var(--text-primary)] font-medium">App Info</span> → tap <span className="text-[var(--text-primary)] font-medium">⋮ (top-right)</span> → <span className="text-[var(--text-primary)] font-medium">Allow restricted settings</span> → 3. Turn on <span className="text-[var(--text-primary)] font-medium">AD Rusty Remote Control</span>.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setA11yGuideOpen((v) => !v)}
+            aria-expanded={a11yGuideOpen}
+            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[var(--text-primary)]">
+                Enable PC Touch &amp; Swipe Control
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Android 13+ restricted setting steps
+              </p>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
+                a11yGuideOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {a11yGuideOpen && (
+            <ol className="text-[11px] text-[var(--text-muted)] space-y-1.5 pl-4 list-decimal leading-relaxed pt-0.5 border-t border-[var(--border-hairline)]">
+              <li>
+                Tap <span className="text-[var(--text-primary)] font-medium">1. Remote Control</span> below and tap <span className="text-[var(--text-primary)] font-medium">AD Rusty Remote Control</span> once (if blocked, tap OK).
+              </li>
+              <li>
+                Tap <span className="text-[var(--text-primary)] font-medium">2. App Info (⋮)</span> below.
+              </li>
+              <li>
+                Tap <span className="text-[var(--text-primary)] font-medium">⋮ (top-right)</span> → <span className="text-[var(--text-primary)] font-medium">Allow restricted settings</span> and confirm with your lock screen.
+              </li>
+              <li>
+                Return to <span className="text-[var(--text-primary)] font-medium">1. Remote Control</span> and turn on <span className="text-[var(--text-primary)] font-medium">AD Rusty Remote Control</span>.
+              </li>
+            </ol>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <RustButton variant="primary" size="sm" onClick={openAndroidAccessibilitySettings}>
               1. Remote Control
             </RustButton>
@@ -602,6 +634,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                   <VerticalControlPill
                     value={volumePct}
                     muted={muted}
+                    tone={!muted && volumePct > 0 ? 'accent' : 'neutral'}
                     onChange={(val) => {
                       if (muted && val > 0) setMuted(false);
                       setVolume(val / 100);
@@ -639,10 +672,10 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                   key={opt.id}
                   type="button"
                   onClick={() => setMirrorQuality(opt.id)}
-                  className={`h-8 px-2.5 rounded-[9px] text-[11px] font-medium transition-colors ${
+                  className={`h-8 px-2.5 rounded-[9px] text-[11px] transition-colors cursor-pointer ${
                     selected
-                      ? 'bg-[#EA580C] text-white shadow-xs'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium'
                   }`}
                 >
                   {opt.label}
