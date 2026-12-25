@@ -3,6 +3,7 @@ import {
   ArrowRightLeft,
   Bluetooth,
   BluetoothOff,
+  Download,
   Gauge,
   Laptop,
   Mic,
@@ -16,7 +17,8 @@ import {
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import { useAudioRelay } from '../hooks/useAudioRelay';
-import { getAndroidNativeBridge } from '../lib/nativePermissions';
+import { getAndroidNativeBridge, needsNativeApkUpgrade } from '../lib/nativePermissions';
+import { useSharedUpdater } from '../lib/appVersion';
 import type { AudioDevice, PeerRole } from '../types/rusty';
 import { OrangeCheckCircle, RefreshArcIcon } from '../components/CustomIcons';
 import { RustButton } from '../components/RustButton';
@@ -55,6 +57,8 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   );
   const [scanningDevices, setScanningDevices] = useState(false);
   const [needsLabelPermission, setNeedsLabelPermission] = useState(false);
+  const updater = useSharedUpdater(resolvedRole === 'phone' ? 'mobile' : 'pc');
+  const apkUpgradeNeeded = resolvedRole === 'phone' && needsNativeApkUpgrade();
 
   const {
     relayOn,
@@ -429,13 +433,27 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
           </div>
 
           {relayHint && (
-            <p
-              className={`text-[11px] leading-snug ${
-                relayStatus === 'Error' ? 'text-red-400 font-medium' : 'text-[var(--text-muted)]'
-              }`}
-            >
-              {relayHint}
-            </p>
+            <div className="space-y-2">
+              <p
+                className={`text-[11px] leading-snug ${
+                  relayStatus === 'Error' ? 'text-red-400 font-medium' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {relayHint}
+              </p>
+              {relayStatus === 'Error' && apkUpgradeNeeded && (
+                <RustButton
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void updater.installUpdateNow()}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {updater.phase === 'downloading'
+                    ? `Downloading APK ${updater.percent}%`
+                    : 'Update Android APK Now'}
+                </RustButton>
+              )}
+            </div>
           )}
         </section>
 

@@ -29,14 +29,28 @@ function formatTime24(ts: number): string {
 }
 
 export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole }) => {
+  const isMobile = selfRole === 'mobile';
   const [sourceFilter, setSourceFilter] = useState<'pc' | 'mobile'>(
-    selfRole === 'mobile' ? 'pc' : 'mobile'
+    isMobile ? 'pc' : 'mobile'
   );
   const [manualDraft, setManualDraft] = useState('');
+  const [mobileKbUnlocked, setMobileKbUnlocked] = useState(false);
   const [viewingEntry, setViewingEntry] = useState<ClipboardEntry | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const lastCapturedRef = useRef<string>('');
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && active !== document.body && active !== document.documentElement) return;
+      el.focus({ preventScroll: true });
+    }, 90);
+    return () => window.clearTimeout(t);
+  }, []);
 
   const clipboard = session.state?.clipboard;
   const liveSync = clipboard?.liveSyncEnabled ?? true;
@@ -198,8 +212,26 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
         className="surface-card rounded-[16px] p-1.5 flex items-center gap-2"
       >
         <input
+          ref={inputRef}
           type="text"
+          dir="auto"
+          inputMode={isMobile && !mobileKbUnlocked ? 'none' : 'text'}
           value={manualDraft}
+          onPointerDown={() => {
+            if (isMobile && !mobileKbUnlocked && inputRef.current) {
+              inputRef.current.inputMode = 'text';
+              setMobileKbUnlocked(true);
+            }
+          }}
+          onTouchStart={() => {
+            if (isMobile && !mobileKbUnlocked && inputRef.current) {
+              inputRef.current.inputMode = 'text';
+              setMobileKbUnlocked(true);
+            }
+          }}
+          onBlur={() => {
+            if (isMobile) setMobileKbUnlocked(false);
+          }}
           onChange={(e) => setManualDraft(e.target.value)}
           placeholder="Paste or type text to send to clipboard..."
           className="flex-1 min-w-0 h-10 px-3 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"

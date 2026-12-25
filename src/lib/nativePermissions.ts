@@ -38,6 +38,10 @@ export interface AndroidNativeBridge {
   authenticateBiometric?: (requestId: string, title: string, subtitle: string) => void;
   isAppLockEnabled?: () => boolean;
   setAppLockEnabled?: (enabled: boolean) => boolean;
+  getNativeBridgeVersion?: () => number;
+  isAccessibilityControlEnabled?: () => boolean;
+  openAccessibilitySettings?: () => void;
+  dispatchRemoteTouch?: (xRatio: number, yRatio: number, kind: string, scrollY: number) => boolean;
   isRemoteKeyboardEnabled?: () => boolean;
   isRemoteKeyboardSelected?: () => boolean;
   openKeyboardSettings?: () => void;
@@ -50,6 +54,32 @@ export interface AndroidNativeBridge {
     deleteCount: number,
     timestamp?: number
   ) => boolean;
+}
+
+export const REQUIRED_NATIVE_BRIDGE_VERSION = 3;
+
+export function getAndroidNativeBridgeVersion(): number {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge) return 0;
+  try {
+    if (typeof bridge.getNativeBridgeVersion === 'function') {
+      const v = Number(bridge.getNativeBridgeVersion());
+      return Number.isFinite(v) ? v : 0;
+    }
+  } catch {
+    // Older APK without getNativeBridgeVersion
+  }
+  return 0;
+}
+
+export function needsNativeApkUpgrade(): boolean {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge) return false;
+  if (getAndroidNativeBridgeVersion() < REQUIRED_NATIVE_BRIDGE_VERSION) return true;
+  if (typeof bridge.supportsSystemAudioCapture !== 'function') return true;
+  if (typeof bridge.authenticateBiometric !== 'function') return true;
+  if (typeof bridge.isAccessibilityControlEnabled !== 'function') return true;
+  return false;
 }
 
 const LAST_SERVER_ORIGIN_KEY = 'ad_rusty_last_server_origin_v1';
@@ -578,6 +608,43 @@ export function syncAndroidRemoteKeyboardEndpoint(
     getAndroidNativeBridge()?.setRemoteKeyboardEndpoint?.(origin, roomId, token);
   } catch {
     // Ignore on older APKs or web
+  }
+}
+
+export function isAndroidAccessibilityEnabled(): boolean {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge?.isAccessibilityControlEnabled) return false;
+  try {
+    return Boolean(bridge.isAccessibilityControlEnabled());
+  } catch {
+    return false;
+  }
+}
+
+export function hasAndroidAccessibilityBridge(): boolean {
+  return typeof getAndroidNativeBridge()?.openAccessibilitySettings === 'function';
+}
+
+export function openAndroidAccessibilitySettings(): void {
+  try {
+    getAndroidNativeBridge()?.openAccessibilitySettings?.();
+  } catch {
+    // Ignore
+  }
+}
+
+export function dispatchAndroidRemoteTouch(
+  xRatio: number,
+  yRatio: number,
+  kind: string,
+  scrollY = 0
+): boolean {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge?.dispatchRemoteTouch) return false;
+  try {
+    return Boolean(bridge.dispatchRemoteTouch(xRatio, yRatio, kind, scrollY));
+  } catch {
+    return false;
   }
 }
 

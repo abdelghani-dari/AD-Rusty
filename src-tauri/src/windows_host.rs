@@ -488,29 +488,10 @@ mod win {
                     events.push(make_vk_event(0x20, 0));
                     events.push(make_vk_event(0x20, KEYEVENTF_KEYUP));
                 }
-                c if c.is_ascii_graphic() => {
-                    // Prefer real virtual-key + scan code for ASCII so Chrome, terminals, games & Electron always accept it
-                    let vk_scan = unsafe { VkKeyScanW(c as u16) };
-                    if vk_scan != -1 {
-                        let vk = (vk_scan & 0xFF) as u16;
-                        let shift_state = ((vk_scan >> 8) & 0xFF) as u8;
-                        // Only use VK path when no Ctrl/Alt/AltGr modifier is needed
-                        if shift_state <= 1 && vk != 0 {
-                            if shift_state == 1 {
-                                events.push(make_vk_event(0x10, 0));
-                            }
-                            events.push(make_vk_event(vk, 0));
-                            events.push(make_vk_event(vk, KEYEVENTF_KEYUP));
-                            if shift_state == 1 {
-                                events.push(make_vk_event(0x10, KEYEVENTF_KEYUP));
-                            }
-                            continue;
-                        }
-                    }
-                    events.push(make_unicode_event(c as u16, false));
-                    events.push(make_unicode_event(c as u16, true));
-                }
                 _ => {
+                    // Use pure layout-independent KEYEVENTF_UNICODE for ALL printable characters
+                    // so English, French (éàçù), Arabic (مرحبا), symbols & emojis type instantaneously
+                    // regardless of the active Windows keyboard layout (QWERTY / AZERTY / Arabic).
                     let mut buf = [0u16; 2];
                     for unit in ch.encode_utf16(&mut buf).iter().copied() {
                         events.push(make_unicode_event(unit, false));
@@ -3049,11 +3030,29 @@ if ($bt) {{
                 guard.clear();
             }
         }
-        let _ = std::fs::remove_file(network_controls_file());
+        let ctrl_path = network_controls_file();
+        let had_saved_file = ctrl_path.exists();
+        if had_saved_file {
+            let _ = std::fs::remove_file(&ctrl_path);
+        }
 
-        let _ = run_powershell_silent(
-            "Get-NetFirewallRule -DisplayName 'AD-Rusty-Cut-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule; Get-NetQosPolicy -Name 'AD-Rusty-Limit-*' -ErrorAction SilentlyContinue | Remove-NetQosPolicy -Confirm:$false",
-        );
+        // Fast-path: 0ms exit when no network cut/throttle rules were active
+        if to_restore.is_empty() && !had_saved_file {
+            return;
+        }
+
+        // Spawn firewall/QoS cleanup detached so quitting NEVER stalls waiting for PowerShell
+        let _ = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                "Get-NetFirewallRule -DisplayName 'AD-Rusty-Cut-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule; Get-NetQosPolicy -Name 'AD-Rusty-Limit-*' -ErrorAction SilentlyContinue | Remove-NetQosPolicy -Confirm:$false",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
 
         if to_restore.is_empty() {
             return;
@@ -3074,7 +3073,7 @@ if ($bt) {{
                         (npcap.open_live)(c_dev.as_ptr(), 128, 1, 10, errbuf.as_mut_ptr())
                     };
                     if !handle.is_null() {
-                        for _ in 0..6 {
+                        for _ in 0..3 {
                             for (ip_str, mac_str) in &to_restore {
                                 if let (Some(t_ip), Some(t_mac)) =
                                     (parse_ipv4_bytes(ip_str), parse_mac_bytes(mac_str))
@@ -3082,7 +3081,7 @@ if ($bt) {{
                                     send_restore_packets(&npcap, handle, gw_ip, gw_mac, t_ip, t_mac);
                                 }
                             }
-                            std::thread::sleep(std::time::Duration::from_millis(60));
+                            std::thread::sleep(std::time::Duration::from_millis(25));
                         }
                         unsafe { (npcap.close)(handle) };
                     }

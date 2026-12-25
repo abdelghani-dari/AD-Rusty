@@ -3,7 +3,7 @@
 mod lan_server;
 mod windows_host;
 
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -13,6 +13,16 @@ fn show_main_window(app: &tauri::AppHandle) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+    }
+}
+
+fn open_and_navigate(app: &tauri::AppHandle, tab: &str) {
+    show_main_window(app);
+    if let Some(win) = app.get_webview_window("main") {
+        let js = format!(
+            "window.dispatchEvent(new CustomEvent('ad-rusty-tray-nav',{{detail:'{tab}'}}));"
+        );
+        let _ = win.eval(&js);
     }
 }
 
@@ -88,19 +98,54 @@ fn main() {
             });
 
             let open_item = MenuItem::with_id(app, "open", "Open AD Rusty", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+            let hide_item = MenuItem::with_id(app, "hide", "Hide to Tray", true, None::<&str>)?;
+            let sep1 = PredefinedMenuItem::separator(app)?;
+            let nav_drop = MenuItem::with_id(app, "nav_drop", "Messages", true, None::<&str>)?;
+            let nav_keyboard =
+                MenuItem::with_id(app, "nav_keyboard", "Keyboard Sync", true, None::<&str>)?;
+            let nav_audio = MenuItem::with_id(app, "nav_audio", "Audio Mixer", true, None::<&str>)?;
+            let nav_network =
+                MenuItem::with_id(app, "nav_network", "Wi-Fi Monitor", true, None::<&str>)?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit AD Rusty", true, None::<&str>)?;
+
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &open_item,
+                    &hide_item,
+                    &sep1,
+                    &nav_drop,
+                    &nav_keyboard,
+                    &nav_audio,
+                    &nav_network,
+                    &sep2,
+                    &quit_item,
+                ],
+            )?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
-                .tooltip("AD Rusty — Running in background")
+                .tooltip("AD Rusty — Companion Active")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main_window(app),
+                    "hide" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.hide();
+                        }
+                    }
+                    "nav_drop" => open_and_navigate(app, "drop"),
+                    "nav_keyboard" => open_and_navigate(app, "keyboard"),
+                    "nav_audio" => open_and_navigate(app, "audio"),
+                    "nav_network" => open_and_navigate(app, "network"),
                     "quit" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.hide();
+                        }
                         windows_host::stop_wasapi_loopback_relay();
                         windows_host::restore_all_network_controls_sync();
-                        app.exit(0);
+                        std::process::exit(0);
                     }
                     _ => {}
                 })

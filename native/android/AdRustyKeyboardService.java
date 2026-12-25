@@ -47,6 +47,25 @@ public class AdRustyKeyboardService extends InputMethodService {
     private Thread pollThread = null;
     private volatile HttpURLConnection activeConn = null;
 
+    public static boolean hasActiveInputConnection() {
+        AdRustyKeyboardService svc = activeInstance;
+        if (svc == null) return false;
+        try {
+            return svc.getCurrentInputConnection() != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static synchronized boolean claimEventTimestamp(long ts) {
+        if (ts <= 0) return true;
+        if (ts == lastProcessedTimestamp) {
+            return false;
+        }
+        lastProcessedTimestamp = ts;
+        return true;
+    }
+
     public static void saveEndpoint(Context ctx, String origin, String roomId, String token) {
         if (ctx == null) return;
         try {
@@ -60,6 +79,7 @@ public class AdRustyKeyboardService extends InputMethodService {
             if (svc != null && svc.getCurrentInputConnection() != null) {
                 svc.restartPoller();
             }
+            AdRustyAccessibilityService.notifyEndpointUpdated();
         } catch (Exception ignored) {
         }
     }
@@ -187,12 +207,9 @@ public class AdRustyKeyboardService extends InputMethodService {
                             JSONObject ev = events.optJSONObject(i);
                             if (ev == null) continue;
                             final long ts = ev.optLong("timestamp", 0L);
-                            // Skip ONLY if live foreground WebSocket bridge already committed this exact timestamp
-                            if (ts > 0 && ts == lastProcessedTimestamp) {
+                            // Skip ONLY if live foreground WebSocket bridge or AccessibilityService already committed this exact timestamp
+                            if (ts > 0 && !claimEventTimestamp(ts)) {
                                 continue;
-                            }
-                            if (ts > 0) {
-                                lastProcessedTimestamp = ts;
                             }
                             final String action = ev.optString("action", "text");
                             final String text = ev.optString("text", "");
@@ -308,11 +325,8 @@ public class AdRustyKeyboardService extends InputMethodService {
         } catch (Exception e) {
             return false;
         }
-        if (timestamp > 0) {
-            if (timestamp == lastProcessedTimestamp) {
-                return true;
-            }
-            lastProcessedTimestamp = timestamp;
+        if (timestamp > 0 && !claimEventTimestamp(timestamp)) {
+            return true;
         }
         MAIN_HANDLER.post(() -> svc.applyInput(action, text, keyName, deleteCount));
         return true;

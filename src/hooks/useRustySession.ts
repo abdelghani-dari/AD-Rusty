@@ -21,6 +21,7 @@ import {
 } from '../lib/deviceInfo';
 import {
   commitRemoteKeyboardToAndroid,
+  dispatchAndroidRemoteTouch,
   getAndroidNativeBridge,
   sanitizeServerOrigin,
   syncAndroidRemoteKeyboardEndpoint,
@@ -466,6 +467,9 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const [e2eeFingerprint, setE2eeFingerprint] = useState<string>('');
   const [e2eeMode, setE2eeMode] = useState<'ecdh' | 'room' | 'pair'>('room');
   const [activeTransfers, setActiveTransfers] = useState<MediaTransferProgress[]>([]);
+  const [remoteKeyboardActive, setRemoteKeyboardActive] = useState<boolean>(false);
+  const [remoteKeyboardActor, setRemoteKeyboardActor] = useState<PeerRole | null>(null);
+  const remoteKbTimeoutRef = useRef<number | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -1512,13 +1516,44 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 break;
               }
 
+              case 'keyboard:focus': {
+                const actor = (typeof msg.actor === 'string' ? msg.actor : '') as PeerRole | '';
+                const active = Boolean(msg.active);
+                if (actor && actor !== role) {
+                  if (remoteKbTimeoutRef.current) {
+                    window.clearTimeout(remoteKbTimeoutRef.current);
+                    remoteKbTimeoutRef.current = null;
+                  }
+                  setRemoteKeyboardActive(active);
+                  setRemoteKeyboardActor(active ? actor : null);
+                  if (active) {
+                    remoteKbTimeoutRef.current = window.setTimeout(() => {
+                      setRemoteKeyboardActive(false);
+                      setRemoteKeyboardActor(null);
+                      remoteKbTimeoutRef.current = null;
+                    }, 15000);
+                  }
+                }
+                break;
+              }
+
               case 'keyboard:event': {
                 const payload = msg.payload as KeyboardEventPayload;
                 const actor = typeof msg.actor === 'string' ? msg.actor : '';
                 if (payload && actor !== role) {
+                  if (remoteKbTimeoutRef.current) {
+                    window.clearTimeout(remoteKbTimeoutRef.current);
+                  }
+                  setRemoteKeyboardActive(true);
+                  setRemoteKeyboardActor((actor as PeerRole) || (role === 'pc' ? 'mobile' : 'pc'));
+                  remoteKbTimeoutRef.current = window.setTimeout(() => {
+                    setRemoteKeyboardActive(false);
+                    setRemoteKeyboardActor(null);
+                    remoteKbTimeoutRef.current = null;
+                  }, 3200);
                   if (role === 'mobile' && payload.direction === 'to-phone') {
-                    const handledByIme = commitRemoteKeyboardToAndroid(payload);
-                    if (!handledByIme) {
+                    const handledByNative = commitRemoteKeyboardToAndroid(payload);
+                    if (!handledByNative) {
                       applyKeyboardEventToFocusedElement(payload);
                     }
                   } else if (
@@ -1535,6 +1570,19 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
               case 'mirror:control': {
                 const payload = msg.payload as MirrorControlPayload;
+                const actor = typeof msg.actor === 'string' ? msg.actor : '';
+                if (payload && role === 'mobile' && actor !== 'mobile') {
+                  const gestureKind =
+                    payload.kind === 'nav' && payload.navAction
+                      ? payload.navAction
+                      : payload.kind || 'click';
+                  dispatchAndroidRemoteTouch(
+                    payload.xRatio ?? 0.5,
+                    payload.yRatio ?? 0.5,
+                    gestureKind,
+                    payload.scrollY ?? 0
+                  );
+                }
                 mirrorListenersRef.current.forEach((fn) => fn(payload));
                 break;
               }
@@ -2343,6 +2391,17 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [apiBase, roomId, token, role]
   );
 
+  const sendKeyboardFocus = useCallback(
+    (active: boolean) => {
+      if (active) {
+        setRemoteKeyboardActive(false);
+        setRemoteKeyboardActor(null);
+      }
+      sendRaw({ type: 'keyboard:focus', active });
+    },
+    [sendRaw]
+  );
+
   const sendMirrorControl = useCallback(
     (payload: MirrorControlPayload) => {
       sendRaw({ type: 'mirror:control', payload });
@@ -2851,8 +2910,11 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     killProcess,
     addMacro,
     deleteMacro,
+    remoteKeyboardActive,
+    remoteKeyboardActor,
     sendTouchpadEvent,
     sendKeyboardEvent,
+    sendKeyboardFocus,
     sendMirrorControl,
     triggerNativeScrcpy,
     sendWebRtcSignal,

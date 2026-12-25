@@ -554,6 +554,17 @@ const DesktopWorkspaceInner: React.FC<{
     });
   }, [activeTab, subscribeWebRtc, triggerNativeScrcpy]);
 
+  useEffect(() => {
+    const onTrayNav = (ev: Event) => {
+      const tab = (ev as CustomEvent<string>).detail as WorkspaceTabId | undefined;
+      if (tab && DESKTOP_VALID_TABS.includes(tab)) {
+        setActiveTab(tab);
+      }
+    };
+    window.addEventListener('ad-rusty-tray-nav', onTrayNav);
+    return () => window.removeEventListener('ad-rusty-tray-nav', onTrayNav);
+  }, []);
+
   const peers = session.state?.peers ?? [];
   const remotePeer = peers.find((p) => p.role === 'mobile');
   const isFullBleedMessages = activeTab === 'drop';

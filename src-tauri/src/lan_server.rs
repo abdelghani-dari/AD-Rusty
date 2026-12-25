@@ -2774,6 +2774,17 @@ fn handle_ws_message(
                 Some(client_id),
             );
         }
+        "keyboard:focus" => {
+            let active = msg
+                .get("active")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            broadcast_room(
+                room,
+                &json!({ "type": "keyboard:focus", "active": active, "actor": role }),
+                Some(client_id),
+            );
+        }
         "mirror:control" => {
             if let Some(payload) = msg.get("payload") {
                 windows_host::handle_mirror_control_payload(payload);

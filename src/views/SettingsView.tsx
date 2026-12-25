@@ -40,6 +40,7 @@ import {
   checkBiometricAvailable,
   getBiometricAppLockEnabled,
   getBiometricCapability,
+  needsNativeApkUpgrade,
   promptNativeBiometric,
   setBiometricAppLockEnabled,
   useAppPermissions,
@@ -812,7 +813,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   />
                 </div>
                 {bioStatusMsg && (
-                  <p className="text-[11px] text-amber-400 pl-6.5">{bioStatusMsg}</p>
+                  <div className="pl-6.5 space-y-2">
+                    <p className="text-[11px] text-amber-400">{bioStatusMsg}</p>
+                    {(getBiometricCapability() === 'needs_apk_update' || needsNativeApkUpgrade()) && (
+                      <RustButton
+                        variant="primary"
+                        size="sm"
+                        onClick={() => void updater.installUpdateNow()}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        {updater.phase === 'downloading'
+                          ? `Downloading APK ${updater.percent}%`
+                          : 'Update Android APK Now'}
+                      </RustButton>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -1036,11 +1051,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </span>
             </div>
             <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
-              {updater.info?.updateAvailable
-                ? `Update v${updater.info.latestVersion} available`
-                : updater.lastCheckedAt
-                  ? 'Up to date'
-                  : 'Direct LAN companion'}
+              {updater.needsNativeApk
+                ? 'Native Android APK update required'
+                : updater.info?.updateAvailable
+                  ? `Update v${updater.info.latestVersion} available`
+                  : updater.lastCheckedAt
+                    ? 'Up to date'
+                    : 'Direct LAN companion'}
             </p>
           </div>
 

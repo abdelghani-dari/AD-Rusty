@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import type { AndroidNativeBridge } from './nativePermissions';
+import { needsNativeApkUpgrade, type AndroidNativeBridge } from './nativePermissions';
 
 const ENV_META = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
 export const APP_VERSION = (ENV_META.VITE_APP_VERSION || '1.2.0').replace(/^v/i, '');
@@ -13,6 +13,7 @@ export interface UpdateCheckInfo {
   currentVersion: string;
   latestVersion: string;
   updateAvailable: boolean;
+  needsNativeApk?: boolean;
   releaseNotes: string;
   publishedAt?: string;
   releaseUrl?: string;
@@ -76,6 +77,7 @@ export interface AppUpdaterApi {
   checkForUpdates: (repoOverride?: string, quiet?: boolean) => Promise<UpdateCheckInfo | null>;
   installUpdateNow: () => Promise<void>;
   isDirectCapable: boolean;
+  needsNativeApk: boolean;
 }
 
 export function useAppUpdater(
@@ -246,10 +248,12 @@ export function useAppUpdater(
           webZipUrl = asset.browser_download_url;
         }
       }
+      const needsApk = isAndroidNative && needsNativeApkUpgrade();
       const result: UpdateCheckInfo = {
         currentVersion,
         latestVersion: latest,
-        updateAvailable: compareSemver(latest, currentVersion) > 0,
+        updateAvailable: compareSemver(latest, currentVersion) > 0 || needsApk,
+        needsNativeApk: needsApk,
         releaseNotes: String(data.body || '').slice(0, 1600),
         publishedAt: data.published_at,
         releaseUrl: data.html_url,
@@ -298,6 +302,19 @@ export function useAppUpdater(
 
     const androidBridge = getAndroidBridge();
     if (selfRole === 'mobile' && androidBridge) {
+      const mustInstallNativeApk =
+        needsNativeApkUpgrade() ||
+        Boolean(targetInfo.needsNativeApk) ||
+        !targetInfo.webZipUrl ||
+        !androidBridge.downloadAndApplyLiveUpdate;
+      if (mustInstallNativeApk && androidBridge.downloadAndInstallUpdate) {
+        setPhase('downloading');
+        setPercent(2);
+        setStatusMessage('Downloading native Android APK...');
+        setErrorMessage(null);
+        androidBridge.downloadAndInstallUpdate(targetInfo.androidApkUrl);
+        return;
+      }
       if (targetInfo.webZipUrl && androidBridge.downloadAndApplyLiveUpdate) {
         setPhase('downloading');
         setPercent(4);
@@ -428,6 +445,7 @@ export function useAppUpdater(
       Boolean(getAndroidBridge()?.downloadAndApplyLiveUpdate) ||
       Boolean(getAndroidBridge()?.downloadAndInstallUpdate) ||
       Boolean(info?.supportsDirectInstall),
+    needsNativeApk: selfRole === 'mobile' && needsNativeApkUpgrade(),
   };
 }
 

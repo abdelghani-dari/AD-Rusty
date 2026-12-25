@@ -437,6 +437,8 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const docInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
+  const isMobileRole = selfRole === 'mobile';
+  const [mobileComposerKbUnlocked, setMobileComposerKbUnlocked] = useState(false);
   const longPressTimerRef = useRef<number | null>(null);
   const hasAnchoredInitialRef = useRef(false);
   const mountedAtRef = useRef<number>(Date.now());
@@ -444,6 +446,18 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const prevTotalCountRef = useRef(0);
   const restoringScrollRef = useRef<{ prevHeight: number; prevTop: number } | null>(null);
   const messageNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  // Auto-focus Message input on enter: live focus on Desktop, silent caret (inputMode="none") on Mobile so soft keyboard never pops automatically
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const el = composerInputRef.current;
+      if (!el) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && active !== document.body && active !== document.documentElement) return;
+      el.focus({ preventScroll: true });
+    }, 90);
+    return () => window.clearTimeout(t);
+  }, []);
 
   const messages = session.state?.messages ?? EMPTY_MESSAGES;
   const transfers = session.activeTransfers;
@@ -1589,15 +1603,31 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           <input
             ref={composerInputRef}
             type="text"
+            dir="auto"
             name="ad_chat_body"
             autoComplete="off"
             autoCorrect="on"
             spellCheck={true}
-            inputMode="text"
+            inputMode={isMobileRole && !mobileComposerKbUnlocked ? 'none' : 'text'}
             enterKeyHint="send"
             data-form-type="other"
             data-lpignore="true"
             value={draft}
+            onPointerDown={() => {
+              if (isMobileRole && !mobileComposerKbUnlocked && composerInputRef.current) {
+                composerInputRef.current.inputMode = 'text';
+                setMobileComposerKbUnlocked(true);
+              }
+            }}
+            onTouchStart={() => {
+              if (isMobileRole && !mobileComposerKbUnlocked && composerInputRef.current) {
+                composerInputRef.current.inputMode = 'text';
+                setMobileComposerKbUnlocked(true);
+              }
+            }}
+            onBlur={() => {
+              if (isMobileRole) setMobileComposerKbUnlocked(false);
+            }}
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Message"
             className="flex-1 min-w-0 h-full bg-transparent text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ClipboardPaste,
@@ -92,11 +92,24 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
   const targetLabel = isMobile ? 'PC' : 'Phone';
 
   const [rawUrl, setRawUrl] = useState('');
+  const [mobileKbUnlocked, setMobileKbUnlocked] = useState(false);
   const [customTitle, setCustomTitle] = useState('');
   const [timestampInput, setTimestampInput] = useState('');
   const [autoOpen, setAutoOpen] = useState<boolean>(() => readAutoOpenPref());
   const [clipNotice, setClipNotice] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const el = urlInputRef.current;
+      if (!el) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (active && active !== document.body && active !== document.documentElement) return;
+      el.focus({ preventScroll: true });
+    }, 90);
+    return () => window.clearTimeout(t);
+  }, []);
 
   const handoffs = session.state?.handoffs || [];
 
@@ -247,8 +260,26 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
         <form onSubmit={handleSubmit} className="space-y-3">
           <div className="space-y-2">
             <input
+              ref={urlInputRef}
               type="text"
+              dir="auto"
+              inputMode={isMobile && !mobileKbUnlocked ? 'none' : 'url'}
               value={rawUrl}
+              onPointerDown={() => {
+                if (isMobile && !mobileKbUnlocked && urlInputRef.current) {
+                  urlInputRef.current.inputMode = 'url';
+                  setMobileKbUnlocked(true);
+                }
+              }}
+              onTouchStart={() => {
+                if (isMobile && !mobileKbUnlocked && urlInputRef.current) {
+                  urlInputRef.current.inputMode = 'url';
+                  setMobileKbUnlocked(true);
+                }
+              }}
+              onBlur={() => {
+                if (isMobile) setMobileKbUnlocked(false);
+              }}
               onChange={(e) => {
                 const val = e.target.value;
                 setRawUrl(val);

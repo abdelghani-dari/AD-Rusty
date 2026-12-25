@@ -103,14 +103,24 @@ public class MainActivity extends BridgeActivity {
     private static final String KEY_APP_LOCK_ENABLED = "biometric_app_lock_enabled";
 
     public static class ScreenCastService extends Service {
+        public interface ErrorCallback {
+            void onError(String message);
+        }
+
         private static volatile boolean foregroundRunning = false;
         private static volatile Runnable pendingForegroundCallback = null;
-        private static volatile Runnable pendingForegroundError = null;
+        private static volatile ErrorCallback pendingForegroundError = null;
         private static final Handler mainHandler = new Handler(android.os.Looper.getMainLooper());
 
-        public static void runWhenForegroundReady(Context ctx, Runnable onReady, Runnable onError) {
+        public static void markStopping() {
+            foregroundRunning = false;
+            pendingForegroundCallback = null;
+            pendingForegroundError = null;
+        }
+
+        public static void runWhenForegroundReady(Context ctx, Runnable onReady, ErrorCallback onError) {
             if (foregroundRunning) {
-                mainHandler.post(onReady);
+                mainHandler.postDelayed(onReady, 60);
                 return;
             }
             pendingForegroundCallback = onReady;
@@ -123,9 +133,11 @@ public class MainActivity extends BridgeActivity {
                     ctx.startService(svc);
                 }
             } catch (Throwable t) {
+                foregroundRunning = false;
                 pendingForegroundCallback = null;
                 pendingForegroundError = null;
-                if (onError != null) mainHandler.post(onError);
+                final String msg = t.getMessage() != null ? t.getMessage() : "Could not start foreground service";
+                if (onError != null) mainHandler.post(() -> onError.onError(msg));
             }
         }
 
@@ -174,21 +186,23 @@ public class MainActivity extends BridgeActivity {
                 pendingForegroundCallback = null;
                 pendingForegroundError = null;
                 if (cb != null) {
-                    mainHandler.postDelayed(cb, 80);
+                    // Android 14/15 (Honor MagicOS / OneUI) needs a brief settle window after startForeground before getMediaProjection
+                    mainHandler.postDelayed(cb, 180);
                 }
             } catch (Throwable t) {
-                // CRITICAL on Android 8+: Always call startForeground before stopSelf() so the OS NEVER crashes the app!
+                // CRITICAL on Android 8+: Always call startForeground before stopSelf() so the OS NEVER kills the app!
                 try {
                     if (notif != null) {
                         startForeground(4106, notif);
                     }
                 } catch (Throwable ignored) {}
                 foregroundRunning = false;
-                Runnable errCb = pendingForegroundError;
+                ErrorCallback errCb = pendingForegroundError;
                 pendingForegroundCallback = null;
                 pendingForegroundError = null;
+                final String msg = t.getMessage() != null ? t.getMessage() : "Foreground media projection denied by OS";
                 if (errCb != null) {
-                    mainHandler.post(errCb);
+                    mainHandler.post(() -> errCb.onError(msg));
                 }
                 try { stopForeground(true); } catch (Throwable ignored) {}
                 stopSelf();
@@ -604,7 +618,7 @@ public class MainActivity extends BridgeActivity {
         ScreenCastService.runWhenForegroundReady(
             this,
             () -> beginSystemAudioProjection(resultCode, data),
-            () -> notifySystemAudioState(false, "Could not start foreground capture service")
+            err -> notifySystemAudioState(false, err != null ? err : "Could not start foreground capture service")
         );
     }
 
@@ -709,6 +723,7 @@ public class MainActivity extends BridgeActivity {
         try { if (audioProjection != null) audioProjection.stop(); } catch (Throwable ignored) {}
         audioProjection = null;
         if (mediaProjection == null) {
+            ScreenCastService.markStopping();
             try { stopService(new Intent(this, ScreenCastService.class)); } catch (Throwable ignored) {}
         }
     }
@@ -734,7 +749,7 @@ public class MainActivity extends BridgeActivity {
         ScreenCastService.runWhenForegroundReady(
             this,
             () -> beginMediaProjectionCapture(resultCode, data),
-            () -> notifyScreenCastState(false, "Screen share service unavailable")
+            err -> notifyScreenCastState(false, err != null ? err : "Screen share service unavailable")
         );
     }
 
@@ -869,6 +884,7 @@ public class MainActivity extends BridgeActivity {
         try { if (screenCastThread != null) screenCastThread.quitSafely(); } catch (Throwable ignored) {}
         screenCastThread = null;
         if (stopSvc && audioProjection == null) {
+            ScreenCastService.markStopping();
             try { stopService(new Intent(this, ScreenCastService.class)); } catch (Throwable ignored) {}
         }
     }
@@ -2002,6 +2018,44 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public int getNativeBridgeVersion() {
+            return 3;
+        }
+
+        @JavascriptInterface
+        public boolean isAccessibilityControlEnabled() {
+            try {
+                if (AdRustyAccessibilityService.isServiceConnected()) {
+                    return true;
+                }
+                String enabled = Settings.Secure.getString(
+                        getContentResolver(),
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                );
+                return !TextUtils.isEmpty(enabled) && enabled.contains(getPackageName());
+            } catch (Throwable e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void openAccessibilitySettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean dispatchRemoteTouch(float xRatio, float yRatio, String kind, float scrollY) {
+            return AdRustyAccessibilityService.dispatchRemoteTouch(xRatio, yRatio, kind, scrollY);
+        }
+
+        @JavascriptInterface
         public boolean sendRemoteKeyInput(
                 String action,
                 String text,
@@ -2009,7 +2063,10 @@ public class MainActivity extends BridgeActivity {
                 int deleteCount,
                 long timestamp
         ) {
-            return AdRustyKeyboardService.dispatchRemoteInput(action, text, keyName, deleteCount, timestamp);
+            if (AdRustyKeyboardService.dispatchRemoteInput(action, text, keyName, deleteCount, timestamp)) {
+                return true;
+            }
+            return AdRustyAccessibilityService.dispatchRemoteInput(action, text, keyName, deleteCount, timestamp);
         }
     }
 }

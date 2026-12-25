@@ -1742,6 +1742,15 @@ async function startServer() {
             break;
           }
 
+          case 'keyboard:focus': {
+            broadcast(
+              room,
+              { type: 'keyboard:focus', active: Boolean(msg.active), actor: role },
+              clientId
+            );
+            break;
+          }
+
           case 'mirror:control': {
             broadcast(room, { type: 'mirror:control', payload: msg.payload, actor: role }, clientId);
             break;
