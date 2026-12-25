@@ -42,6 +42,7 @@ import {
   getBiometricAppLockEnabled,
   getBiometricCapability,
   needsNativeApkUpgrade,
+  openAndroidAppInfoSettings,
   promptNativeBiometric,
   setAppLockTriggerMode,
   setBiometricAppLockEnabled,
@@ -221,6 +222,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [unlockBusy, setUnlockBusy] = useState(false);
   const [unlockFeedback, setUnlockFeedback] = useState<string | null>(null);
 
+  // Windows Launch in System Tray on Boot (controllable from both Desktop & paired Mobile)
+  const [startInTray, setStartInTray] = useState(false);
+  const [startupBusy, setStartupBusy] = useState(false);
+
   const apiOrigin = session?.serverOrigin || '';
 
   useEffect(() => {
@@ -240,9 +245,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const refreshStartupStatus = async () => {
+    if (!session) return;
+    try {
+      const res = await fetch(`${apiOrigin}/api/system/startup`);
+      if (res.ok) {
+        const data = (await res.json()) as { startInTray?: boolean };
+        if (typeof data.startInTray === 'boolean') {
+          setStartInTray(data.startInTray);
+        }
+      }
+    } catch {
+      // Ignore offline/preview
+    }
+  };
+
+  const handleToggleStartInTray = async (next: boolean) => {
+    if (!session || startupBusy) return;
+    setStartupBusy(true);
+    setStartInTray(next);
+    try {
+      const res = await fetch(`${apiOrigin}/api/system/startup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startInTray: next }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { ok?: boolean; startInTray?: boolean };
+        if (typeof data.startInTray === 'boolean') {
+          setStartInTray(data.startInTray);
+        }
+      }
+    } catch {
+      // Revert if PC unreachable
+      setStartInTray(!next);
+    } finally {
+      setStartupBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (openCategory === 'security' && session) {
       void refreshUnlockStatus();
+      void refreshStartupStatus();
     }
   }, [openCategory, session, apiOrigin]);
 
@@ -770,6 +815,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             );
           })}
+          {permissions.isNativeAndroid && (
+            <div className="pt-2.5 mt-1 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[12.5px] font-medium text-[var(--text-primary)] leading-tight">
+                  Restricted Setting Denied?
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                  Open App Info → ⋮ → Allow restricted settings
+                </p>
+              </div>
+              <RustButton
+                variant="secondary"
+                size="sm"
+                onClick={() => openAndroidAppInfoSettings()}
+              >
+                App Info
+              </RustButton>
+            </div>
+          )}
         </div>
       </AccordionSection>
 
@@ -807,12 +871,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
                         {appLockMode === 'cold_only'
-                          ? 'Ask only when reopened after full close'
-                          : appLockMode === 'after_1m'
-                            ? 'Ask after 1 minute away from app'
-                            : appLockMode === 'after_5m'
-                              ? 'Ask after 5 minutes away from app'
-                              : 'Ask every time you return to app'}
+                          ? 'Ask only when reopened after closing app'
+                          : appLockMode === 'screen_lock'
+                            ? 'Ask after phone screen locks & reopens'
+                            : 'Ask every time you return to app'}
                       </p>
                     </div>
                   </div>
@@ -828,12 +890,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <p className="text-[11px] font-medium text-[var(--text-muted)]">
                       Ask for fingerprint
                     </p>
-                    <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
+                    <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
                       {(
                         [
-                          { id: 'cold_only', label: 'Full Close' },
-                          { id: 'after_1m', label: '1 min' },
-                          { id: 'after_5m', label: '5 min' },
+                          { id: 'cold_only', label: 'App Closed' },
+                          { id: 'screen_lock', label: 'Phone Locked' },
                           { id: 'always', label: 'Always' },
                         ] as const
                       ).map((opt) => {
@@ -846,9 +907,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               setAppLockMode(opt.id);
                               setAppLockTriggerMode(opt.id);
                             }}
-                            className={`h-7 px-1.5 rounded-lg text-[11px] font-medium transition-colors truncate ${
+                            className={`h-8 px-2 rounded-lg text-[11px] font-semibold transition-all truncate ${
                               active
-                                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs border border-[var(--border-hairline)]'
+                                ? 'bg-[#EA580C] text-white shadow-xs'
                                 : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                             }`}
                           >
@@ -972,6 +1033,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </form>
               </div>
             )}
+
+            <div className="border-t border-[var(--border-hairline)] pt-3 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-[var(--text-primary)] leading-tight">
+                  Launch in Tray on Startup
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                  Auto-start Windows PC hidden in system tray
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={startInTray}
+                onChange={(next) => void handleToggleStartInTray(next)}
+                label="Launch Windows app in system tray on startup"
+              />
+            </div>
 
             <div className="border-t border-[var(--border-hairline)] pt-3 flex items-center justify-between gap-4">
               <span className="text-[13px] font-medium text-[var(--text-primary)]">

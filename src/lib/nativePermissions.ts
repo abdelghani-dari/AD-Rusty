@@ -43,6 +43,8 @@ export interface AndroidNativeBridge {
   getNativeBridgeVersion?: () => number;
   isAccessibilityControlEnabled?: () => boolean;
   openAccessibilitySettings?: () => void;
+  openAppInfoSettings?: () => void;
+  setMirrorQuality?: (preset: string) => void;
   dispatchRemoteTouch?: (xRatio: number, yRatio: number, kind: string, scrollY: number) => boolean;
   dispatchRemoteSwipe?: (
     x1Ratio: number,
@@ -437,7 +439,7 @@ export function getBiometricAppLockEnabled(): boolean {
   }
 }
 
-export type AppLockTriggerMode = 'cold_only' | 'after_1m' | 'after_5m' | 'always';
+export type AppLockTriggerMode = 'cold_only' | 'screen_lock' | 'always';
 const BIOMETRIC_LOCK_MODE_KEY = 'ad_rusty_biometric_lock_mode_v1';
 
 export function getAppLockTriggerMode(): AppLockTriggerMode {
@@ -445,7 +447,7 @@ export function getAppLockTriggerMode(): AppLockTriggerMode {
   if (bridge?.getAppLockMode) {
     try {
       const m = String(bridge.getAppLockMode() || '');
-      if (m === 'cold_only' || m === 'after_1m' || m === 'after_5m' || m === 'always') {
+      if (m === 'cold_only' || m === 'screen_lock' || m === 'always') {
         return m;
       }
     } catch {
@@ -454,7 +456,7 @@ export function getAppLockTriggerMode(): AppLockTriggerMode {
   }
   try {
     const saved = localStorage.getItem(BIOMETRIC_LOCK_MODE_KEY);
-    if (saved === 'cold_only' || saved === 'after_1m' || saved === 'after_5m' || saved === 'always') {
+    if (saved === 'cold_only' || saved === 'screen_lock' || saved === 'always') {
       return saved;
     }
   } catch {
@@ -749,4 +751,27 @@ export function commitRemoteKeyboardToAndroid(ev: KeyboardEventPayload): boolean
     }
   }
 }
+
+export function openAndroidAppInfoSettings(): void {
+  const bridge = getAndroidNativeBridge();
+  try {
+    if (bridge?.openAppInfoSettings) {
+      bridge.openAppInfoSettings();
+      return;
+    }
+    bridge?.openAppSettings?.();
+  } catch {
+    // Ignore
+  }
+}
+
+export function setAndroidMirrorQuality(preset: 'smooth' | 'balanced' | 'crisp'): void {
+  const bridge = getAndroidNativeBridge();
+  try {
+    bridge?.setMirrorQuality?.(preset);
+  } catch {
+    // Ignore
+  }
+}
+
 

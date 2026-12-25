@@ -29,6 +29,8 @@ interface MirrorStreamContextValue {
   hasStream: boolean;
   remoteFrameUrl: string;
   mjpegStreamUrl: string;
+  mirrorQuality: 'smooth' | 'balanced' | 'crisp';
+  setMirrorQuality: (preset: 'smooth' | 'balanced' | 'crisp') => void;
   setMuted: React.Dispatch<React.SetStateAction<boolean>>;
   setVolume: (vol: number) => void;
   setRotation: React.Dispatch<React.SetStateAction<MirrorRotationAngle>>;
@@ -78,7 +80,8 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
   const [rotation, setRotation] = useState<MirrorRotationAngle>(0);
   const [fillMode, setFillMode] = useState<'contain' | 'cover'>('contain');
   const [interactiveControl, setInteractiveControl] = useState(true);
-  const [tapDot, setTapDot] = useState<{ x: number; y: number } | null>(null);
+  const [mirrorQuality, setMirrorQualityState] = useState<'smooth' | 'balanced' | 'crisp'>('smooth');
+  const tapDot: { x: number; y: number } | null = null;
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -210,17 +213,10 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     cleanup();
   }, [cleanup, selfRole]);
 
-  // Visual tap ripple feedback on receiving side
+  // Handle remote nav feedback on receiving side (click circle overlay intentionally disabled)
   useEffect(() => {
     return subscribeMirrorControl((ev) => {
-      if (
-        (ev.kind === 'tap' || ev.kind === 'click') &&
-        typeof ev.xRatio === 'number' &&
-        typeof ev.yRatio === 'number'
-      ) {
-        setTapDot({ x: ev.xRatio * 100, y: ev.yRatio * 100 });
-        window.setTimeout(() => setTapDot(null), 260);
-      } else if (ev.kind === 'nav' && ev.navAction) {
+      if (ev.kind === 'nav' && ev.navAction) {
         sessionRef.current.pushToast(`Key · ${ev.navAction.toUpperCase()}`, undefined, 'neutral');
       }
     });
@@ -327,6 +323,11 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
           await pcRef.current.setRemoteDescription(new RTCSessionDescription(signal.sdp));
         } else if (signal.signalType === 'ice' && signal.candidate && pcRef.current) {
           await pcRef.current.addIceCandidate(new RTCIceCandidate(signal.candidate));
+        } else if (signal.signalType === 'quality' && signal.qualityPreset) {
+          setMirrorQualityState(signal.qualityPreset);
+          if (selfRole === 'mobile') {
+            getAndroidNativeBridge()?.setMirrorQuality?.(signal.qualityPreset);
+          }
         }
       } catch {
         // Ignore transient ICE errors
@@ -484,12 +485,27 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     });
   }, []);
 
+  const setMirrorQuality = useCallback(
+    (preset: 'smooth' | 'balanced' | 'crisp') => {
+      setMirrorQualityState(preset);
+      if (selfRole === 'mobile') {
+        getAndroidNativeBridge()?.setMirrorQuality?.(preset);
+      } else {
+        sessionRef.current.sendWebRtcSignal({
+          channel: 'mirror',
+          signalType: 'quality',
+          qualityPreset: preset,
+          senderRole: selfRole,
+        });
+      }
+    },
+    [selfRole]
+  );
+
   const sendAbsoluteClick = useCallback(
     (xRatio: number, yRatio: number, button: 'left' | 'right' | 'double' = 'left') => {
       const clampedX = Math.max(0, Math.min(1, xRatio));
       const clampedY = Math.max(0, Math.min(1, yRatio));
-      setTapDot({ x: clampedX * 100, y: clampedY * 100 });
-      window.setTimeout(() => setTapDot(null), 260);
       sessionRef.current.sendMirrorControl({
         kind: 'click',
         xRatio: Number(clampedX.toFixed(4)),
@@ -568,6 +584,8 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
         incomingShareRequest,
         remoteFrameUrl,
         mjpegStreamUrl,
+        mirrorQuality,
+        setMirrorQuality,
         muted,
         volume,
         rotation,

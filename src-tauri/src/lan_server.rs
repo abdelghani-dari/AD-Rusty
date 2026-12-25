@@ -3100,10 +3100,9 @@ pub async fn run_lan_server(
             }
         });
 
-        // Re-enforce persisted Wi-Fi cut/throttle rules on PC app startup
+        // Safety guarantee: always clear any stale Wi-Fi cuts on fresh startup so no device stays stranded
         std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_millis(1200));
-            let _ = windows_host::load_saved_network_controls();
+            windows_host::restore_all_network_controls_sync();
         });
 
         let st_apps = state.clone();
@@ -3401,6 +3400,53 @@ async fn api_network_device_control(
     .await
     .unwrap_or_else(|_| json!({ "ok": true, "enforced": "synced" }));
     Json(res).into_response()
+}
+
+async fn api_network_restore_all(State(state): State<Arc<AppState>>) -> Response {
+    if let Ok(mut guard) = state.rooms.write() {
+        for room in guard.values_mut() {
+            if let Some(state_obj) = room.state.as_object_mut() {
+                state_obj.insert(
+                    "networkControls".to_string(),
+                    Value::Object(serde_json::Map::new()),
+                );
+            }
+            broadcast_room(
+                room,
+                &json!({ "type": "network:controls_updated", "controls": {} }),
+                None,
+            );
+        }
+    }
+    let _ = tokio::task::spawn_blocking(windows_host::restore_all_network_controls_sync).await;
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn api_system_startup_get() -> Response {
+    let enabled = tokio::task::spawn_blocking(windows_host::get_startup_tray_enabled)
+        .await
+        .unwrap_or(false);
+    Json(json!({
+        "supported": windows_host::is_supported_platform(),
+        "startInTray": enabled
+    }))
+    .into_response()
+}
+
+async fn api_system_startup_set(Json(body): Json<Value>) -> Response {
+    let want = body.get("startInTray").and_then(|v| v.as_bool()).unwrap_or(false);
+    let ok = tokio::task::spawn_blocking(move || windows_host::set_startup_tray_enabled(want))
+        .await
+        .unwrap_or(false);
+    let current = tokio::task::spawn_blocking(windows_host::get_startup_tray_enabled)
+        .await
+        .unwrap_or(want);
+    Json(json!({
+        "ok": ok,
+        "supported": windows_host::is_supported_platform(),
+        "startInTray": current
+    }))
+    .into_response()
 }
 
 async fn api_network_install_engine(State(state): State<Arc<AppState>>) -> Response {
@@ -3776,7 +3822,12 @@ async fn api_mirror_push_frame(
         + 1;
     let tx = get_or_create_mirror_tx(&state, &room_id);
     tx.send_replace(Some((seq, body)));
-    StatusCode::NO_CONTENT.into_response()
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONNECTION, "keep-alive")
+        .header(header::CONTENT_LENGTH, "1")
+        .body(axum::body::Body::from("1"))
+        .unwrap_or_else(|_| StatusCode::OK.into_response())
 }
 
 async fn api_mirror_mjpeg_stream(
@@ -3935,9 +3986,11 @@ async fn api_window_action(
         .route("/api/unlock/trigger", post(api_unlock_trigger))
         .route("/api/network/scan", get(api_network_scan))
         .route("/api/network/device/control", post(api_network_device_control))
+        .route("/api/network/restore-all", post(api_network_restore_all))
         .route("/api/network/install-engine", post(api_network_install_engine))
         .route("/api/network/engine-status", get(api_network_engine_status))
         .route("/api/system/metrics", get(api_system_metrics))
+        .route("/api/system/startup", get(api_system_startup_get).post(api_system_startup_set))
         .route("/api/network/speedtest/download", get(api_network_speedtest_download))
         .route("/api/network/speedtest/upload", post(api_network_speedtest_upload))
         .route("/api/rooms", post(api_create_room))

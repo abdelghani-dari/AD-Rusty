@@ -81,6 +81,8 @@ export const BiometricLockOverlay: React.FC = () => {
     };
 
     const onNativeResumeLock = () => {
+      // Never lock on minimize/resume when user chose App Closed (cold start only)
+      if (getAppLockTriggerMode() === 'cold_only') return;
       engageLock();
     };
 
@@ -92,10 +94,11 @@ export const BiometricLockOverlay: React.FC = () => {
         hiddenAtRef.current = null;
         if (!hiddenAt) return;
         const mode = getAppLockTriggerMode();
-        if (mode === 'cold_only') return;
+        // 'cold_only' locks strictly on cold launch; 'screen_lock' locks strictly via native ACTION_SCREEN_OFF.
+        // Only 'always' re-locks on web visibility resume.
+        if (mode !== 'always') return;
         const elapsed = Date.now() - hiddenAt;
-        const minMs = mode === 'after_5m' ? 300_000 : mode === 'after_1m' ? 60_000 : 1500;
-        if (elapsed >= minMs) {
+        if (elapsed >= 1500) {
           engageLock();
         }
       }

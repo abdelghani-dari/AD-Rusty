@@ -3,16 +3,30 @@
 mod lan_server;
 mod windows_host;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
+static NEEDS_FIRST_MAXIMIZE: AtomicBool = AtomicBool::new(false);
+
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_skip_taskbar(false);
         let _ = win.unminimize();
         let _ = win.show();
+        if NEEDS_FIRST_MAXIMIZE.swap(false, Ordering::Relaxed) {
+            let _ = win.maximize();
+        }
         let _ = win.set_focus();
+    }
+}
+
+fn hide_main_to_tray(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+        let _ = win.set_skip_taskbar(true);
     }
 }
 
@@ -53,21 +67,30 @@ fn main() {
 
     let local_url = format!("http://127.0.0.1:{port}/?native_app=desktop");
 
+    let start_in_tray = std::env::args().any(|a| a == "--tray" || a == "--background");
+    if start_in_tray {
+        NEEDS_FIRST_MAXIMIZE.store(true, Ordering::Relaxed);
+    }
+
     tauri::Builder::default()
         .setup(move |app| {
             let parsed = url::Url::parse(&local_url)
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
 
-            // Always start maximized on fresh launch; subsequent tray restores keep the user's last size/aspect ratio
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
+            // Normal launch starts maximized; --tray launch starts silently in system tray hidden from taskbar
+            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
                 .title("AD Rusty")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(960.0, 640.0)
-                .maximized(true)
                 .decorations(false)
                 .center()
-                .background_color(Color(8, 8, 12, 255))
-                .build()?;
+                .background_color(Color(8, 8, 12, 255));
+            if start_in_tray {
+                builder = builder.visible(false).skip_taskbar(true);
+            } else {
+                builder = builder.maximized(true);
+            }
+            builder.build()?;
 
             let handle_for_win = app.handle().clone();
             std::thread::spawn(move || {
@@ -78,6 +101,7 @@ fn main() {
                             {
                                 let _ = existing.unminimize();
                                 let _ = existing.show();
+                                let _ = existing.set_always_on_top(true);
                                 let _ = existing.set_focus();
                             } else {
                                 let pop_url = format!(
@@ -94,6 +118,7 @@ fn main() {
                                     .min_inner_size(270.0, 520.0)
                                     .decorations(false)
                                     .resizable(true)
+                                    .always_on_top(true)
                                     .center()
                                     .background_color(Color(10, 10, 14, 255))
                                     .build();
@@ -150,7 +175,7 @@ fn main() {
                                 }
                             }
                             "close" => {
-                                let _ = win.hide();
+                                hide_main_to_tray(&handle_for_win);
                             }
                             "show" => {
                                 show_main_window(&handle_for_win);
@@ -198,9 +223,7 @@ fn main() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main_window(app),
                     "hide" => {
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.hide();
-                        }
+                        hide_main_to_tray(app);
                     }
                     "nav_drop" => open_and_navigate(app, "drop"),
                     "nav_keyboard" => open_and_navigate(app, "keyboard"),
@@ -241,6 +264,7 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     let _ = window.hide();
+                    let _ = window.set_skip_taskbar(true);
                     api.prevent_close();
                 }
             }

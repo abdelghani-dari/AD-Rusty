@@ -8,6 +8,7 @@ import {
   Gauge,
   Globe,
   Laptop,
+  RotateCcw,
   Router,
   ShieldCheck,
   Smartphone,
@@ -173,15 +174,6 @@ function loadDeviceNames(): Record<string, string> {
   }
 }
 
-function loadLocalControls(): Record<string, NetworkDeviceControl> {
-  try {
-    const raw = localStorage.getItem(NET_CONTROLS_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) as Record<string, NetworkDeviceControl>;
-  } catch {
-    return {};
-  }
-}
 
 export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ session }) => {
   const apiBase = session.serverOrigin || '';
@@ -196,9 +188,8 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   const [scanning, setScanning] = useState(false);
   const [trustedMacs, setTrustedMacs] = useState<Set<string>>(() => loadTrustedMacs());
   const [deviceNames, setDeviceNames] = useState<Record<string, string>>(() => loadDeviceNames());
-  const [localControls, setLocalControls] = useState<Record<string, NetworkDeviceControl>>(() =>
-    loadLocalControls()
-  );
+  const [localControls, setLocalControls] = useState<Record<string, NetworkDeviceControl>>({});
+  const [restoringAll, setRestoringAll] = useState(false);
   const [ouiCache, setOuiCache] = useState<Record<string, string>>(() => loadOuiCache());
   const [isp, setIsp] = useState<IspInfo | null>(null);
 
@@ -215,14 +206,65 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   const enginePollRef = useRef<number | null>(null);
 
   useEffect(() => {
+    try {
+      localStorage.removeItem(NET_CONTROLS_KEY);
+    } catch {
+      // Ignore
+    }
     return () => {
       if (enginePollRef.current) window.clearInterval(enginePollRef.current);
     };
   }, []);
 
+  // When PC clears all network controls (e.g., Restore All or fresh boot), drop optimistic local overrides
+  useEffect(() => {
+    const remote = session.state?.networkControls;
+    if (remote && Object.keys(remote).length === 0) {
+      setLocalControls({});
+    }
+  }, [session.state?.networkControls]);
+
   const deviceControls = useMemo<Record<string, NetworkDeviceControl>>(() => {
     return { ...localControls, ...(session.state?.networkControls || {}) };
   }, [localControls, session.state?.networkControls]);
+
+  const hasActiveControls = useMemo(() => {
+    return Object.values(deviceControls).some(
+      (c) => Boolean(c.blocked) || (typeof c.speedLimitPercent === 'number' && c.speedLimitPercent < 100)
+    );
+  }, [deviceControls]);
+
+  const handleRestoreAllDevices = useCallback(async () => {
+    if (restoringAll) return;
+    setRestoringAll(true);
+    setLocalControls({});
+    try {
+      localStorage.removeItem(NET_CONTROLS_KEY);
+    } catch {
+      // Ignore
+    }
+    try {
+      await fetch(`${apiBase}/api/network/restore-all`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+    } catch {
+      // Fallback: restore each individually via session channel
+      for (const ctrl of Object.values(deviceControls)) {
+        if (ctrl.blocked || ctrl.speedLimitPercent < 100) {
+          void session.setNetworkDeviceControl({
+            ip: ctrl.ip,
+            mac: ctrl.mac,
+            blocked: false,
+            speedLimitPercent: 100,
+          });
+        }
+      }
+    } finally {
+      setRestoringAll(false);
+    }
+  }, [apiBase, deviceControls, restoringAll, session]);
 
   const getControlForDevice = useCallback(
     (dev: NetworkDevice): { blocked: boolean; speedLimitPercent: number } => {
@@ -1265,15 +1307,29 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               {scan.devices.length}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => void runWifiScan()}
-            aria-label="Scan Wi-Fi"
-            data-snow-frost="btn"
-            className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-secondary)] flex items-center justify-center transition-all"
-          >
-            <ArcSpinner size={16} spinning={scanning} className={scanning ? 'opacity-85' : 'opacity-75'} />
-          </button>
+          <div className="flex items-center gap-2">
+            {hasActiveControls && (
+              <button
+                type="button"
+                disabled={restoringAll}
+                onClick={() => void handleRestoreAllDevices()}
+                data-snow-frost="btn"
+                className="h-9 px-3 rounded-xl bg-emerald-500/14 hover:bg-emerald-500/22 text-emerald-400 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                <RotateCcw className={`w-3.5 h-3.5 ${restoringAll ? 'animate-spin' : ''}`} />
+                Restore All
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void runWifiScan()}
+              aria-label="Scan Wi-Fi"
+              data-snow-frost="btn"
+              className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-secondary)] flex items-center justify-center transition-all"
+            >
+              <ArcSpinner size={16} spinning={scanning} className={scanning ? 'opacity-85' : 'opacity-75'} />
+            </button>
+          </div>
         </div>
 
         {scan.devices.length === 0 ? (

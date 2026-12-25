@@ -969,32 +969,49 @@ public static class WinlogonUnlocker {{
         SendInput(2, uni, Marshal.SizeOf(typeof(INPUT)));
     }}
 
+    static void SlideLockCurtainUp() {{
+        // Drag the Windows 10/11 Lock Screen wallpaper curtain upward (bottom-center -> top-center)
+        const uint MOUSEEVENTF_MOVE = 0x0001;
+        const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+        const uint MOUSEEVENTF_LEFTUP = 0x0004;
+        const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+        mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE, 32768, 56000, 0, UIntPtr.Zero);
+        Thread.Sleep(50);
+        mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_LEFTDOWN, 32768, 56000, 0, UIntPtr.Zero);
+        for (int step = 1; step <= 10; step++) {{
+            int y = 56000 - (step * 4600);
+            mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE, 32768, y, 0, UIntPtr.Zero);
+            Thread.Sleep(14);
+        }}
+        mouse_event(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_LEFTUP, 32768, 10000, 0, UIntPtr.Zero);
+    }}
+
     public static void Unlock(string password) {{
         // Wake monitor & keep active
         SetThreadExecutionState(0x80000003);
-        mouse_event(0x0001, 2, 0, 0, UIntPtr.Zero);
-        Thread.Sleep(260);
+        mouse_event(0x0001, 4, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(240);
         IntPtr hDesk = OpenDesktop("Winlogon", 0, false, 0x01FF);
         if (hDesk != IntPtr.Zero) {{
             SetThreadDesktop(hDesk);
         }}
         try {{
-            // Dismiss screen saver / lock curtain cleanly to focus the Windows Hello PIN / Password input box
-            SendVk(0x1B); // Esc clears any dismissed banner
-            Thread.Sleep(180);
-            SendVk(0x20); // Space lifts lock screen curtain
-            Thread.Sleep(680);
-            // Clear any stray character in the password/PIN box
+            // Slide lock screen curtain up AND tap Space so both touch/wallpaper and classic Lock Screens lift immediately
+            SlideLockCurtainUp();
+            Thread.Sleep(260);
+            SendVk(0x20); // Space lifts lock screen curtain if still shown
+            Thread.Sleep(780);
+            // Clear any stray space/character in the PIN/Password box
             SendCombo(0x11, 0x41); // Ctrl+A
-            Thread.Sleep(40);
+            Thread.Sleep(45);
             SendVk(0x08); // Backspace
-            Thread.Sleep(80);
-            // Type each character individually with pacing so PIN/Password box captures 100% of chars
+            Thread.Sleep(90);
+            // Type each character individually with pacing so Windows Hello PIN & Password boxes capture 100% of chars
             foreach (char c in password) {{
                 SendCharReliably(c);
-                Thread.Sleep(24);
+                Thread.Sleep(28);
             }}
-            Thread.Sleep(180);
+            Thread.Sleep(200);
             SendVk(0x0D); // Enter
         }} finally {{
             if (hDesk != IntPtr.Zero) {{
@@ -1136,6 +1153,62 @@ $pw = $null
             "helperInstalled": false,
             "message": "Enter your PC password or enable the Windows Unlock Helper first"
         })
+    }
+
+    pub fn get_startup_tray_enabled() -> bool {
+        let out = Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "ADRusty",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        match out {
+            Ok(o) if o.status.success() => {
+                let text = String::from_utf8_lossy(&o.stdout);
+                text.contains("ADRusty")
+            }
+            _ => false,
+        }
+    }
+
+    pub fn set_startup_tray_enabled(enabled: bool) -> bool {
+        if enabled {
+            let Ok(exe) = std::env::current_exe() else {
+                return false;
+            };
+            let cmd = format!("\"{}\" --tray", exe.to_string_lossy());
+            Command::new("reg")
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "ADRusty",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &cmd,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        } else {
+            let _ = Command::new("reg")
+                .args([
+                    "delete",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "ADRusty",
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+            !get_startup_tray_enabled()
+        }
     }
 
     pub fn read_clipboard_text() -> Option<String> {
@@ -3873,6 +3946,12 @@ mod win {
             guard.error = Some("In-place .exe update runs on Windows".to_string());
         }
     }
+    pub fn get_startup_tray_enabled() -> bool {
+        false
+    }
+    pub fn set_startup_tray_enabled(_enabled: bool) -> bool {
+        false
+    }
     pub fn start_wasapi_loopback_relay<F>(_on_chunk: F) -> bool
     where
         F: Fn(u32, u16, String) + Send + 'static,
@@ -3885,16 +3964,17 @@ mod win {
 pub use win::{
     apply_device_network_control, clear_pc_unlock_password, download_and_apply_web_ota,
     download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
-    get_bluetooth_enabled, get_pc_unlock_status, get_system_metrics, https_get_string,
-    install_npcap_engine, is_clipboard_watch_suppressed, is_npcap_present, kill_process,
-    launch_app, launch_scrcpy, list_running_processes, load_saved_network_controls,
+    get_bluetooth_enabled, get_pc_unlock_status, get_startup_tray_enabled, get_system_metrics,
+    https_get_string, install_npcap_engine, is_clipboard_watch_suppressed, is_npcap_present,
+    kill_process, launch_app, launch_scrcpy, list_running_processes, load_saved_network_controls,
     lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
     open_external_url, read_clipboard_text, restore_all_network_controls_sync,
     save_pc_unlock_password, scan_installed_apps, scan_wifi_network, send_hotkey,
     send_keyboard_key, send_media_key, send_unicode_text, set_app_channel_volume,
     set_bluetooth_enabled, set_brightness, set_default_audio_device, set_master_volume,
-    set_mic_mute, setup_pc_unlock_helper, start_wasapi_loopback_relay, stop_wasapi_loopback_relay,
-    trigger_pc_unlock, try_acquire_single_instance, web_ota_dir, write_clipboard_text,
+    set_mic_mute, set_startup_tray_enabled, setup_pc_unlock_helper, start_wasapi_loopback_relay,
+    stop_wasapi_loopback_relay, trigger_pc_unlock, try_acquire_single_instance, web_ota_dir,
+    write_clipboard_text,
 };
 
 pub fn handle_keyboard_payload(payload: &Value) {

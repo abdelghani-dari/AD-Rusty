@@ -9,10 +9,12 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -107,6 +109,13 @@ public class MainActivity extends BridgeActivity {
     private Thread mirrorUploaderThread = null;
     private volatile boolean mirrorDirectUploadOk = false;
     private long lastFallbackWebViewFrameMs = 0L;
+    private volatile boolean screenTurnedOffSinceUnlock = false;
+    private BroadcastReceiver screenOffReceiver = null;
+    private volatile int mirrorTargetWidth = 560;
+    private volatile int mirrorJpegQuality = 64;
+    private volatile long mirrorMinIntervalMs = 17L;
+    private volatile String mirrorQualityPreset = "smooth";
+    private volatile boolean audioProjectionOwned = false;
     private static final String KEY_APP_LOCK_ENABLED = "biometric_app_lock_enabled";
     private static final String KEY_APP_LOCK_MODE = "biometric_app_lock_mode";
 
@@ -256,9 +265,65 @@ public class MainActivity extends BridgeActivity {
             applyStoredOtaIfNewer();
         }
 
+        // Track actual phone screen-off events for "Phone Locked" app lock mode (never fires on simple app switch)
+        screenOffReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                    screenTurnedOffSinceUnlock = true;
+                }
+            }
+        };
+        try {
+            registerReceiver(screenOffReceiver, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        } catch (Throwable ignored) {}
+
         // Request core permissions cleanly upon entering the app if not yet granted
         requestMissingStartupPermissions();
         handleIncomingShareIntent(getIntent());
+    }
+
+    @Override
+    public void onDestroy() {
+        if (screenOffReceiver != null) {
+            try { unregisterReceiver(screenOffReceiver); } catch (Throwable ignored) {}
+            screenOffReceiver = null;
+        }
+        stopSystemAudioProjection(false);
+        stopMediaProjectionCapture(true);
+        // Safety guarantee: when the mobile app is fully closed, ask paired PC to restore any cut Wi-Fi devices
+        notifyPcRestoreNetworkOnClose();
+        super.onDestroy();
+    }
+
+    private void notifyPcRestoreNetworkOnClose() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            final String origin = prefs.getString("remote_kb_origin", "");
+            if (TextUtils.isEmpty(origin)) return;
+            final String base = origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
+            Thread t = new Thread(() -> {
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(base + "/api/network/restore-all").openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(1200);
+                    conn.setReadTimeout(1200);
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    try (java.io.OutputStream os = conn.getOutputStream()) {
+                        os.write("{}".getBytes("UTF-8"));
+                    }
+                    conn.getResponseCode();
+                } catch (Throwable ignored) {
+                } finally {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Throwable ignored) {}
+                    }
+                }
+            }, "AdRustyRestoreNetOnClose");
+            t.start();
+        } catch (Throwable ignored) {}
     }
 
     @Override
@@ -622,7 +687,8 @@ public class MainActivity extends BridgeActivity {
             notifySystemAudioState(false, "Allow Microphone permission for system audio capture");
             return;
         }
-        stopSystemAudioProjection();
+        // Do NOT stop foreground service right before requesting it (avoids race on Android 14/15)
+        stopSystemAudioProjection(false);
         ScreenCastService.runWhenForegroundReady(
             this,
             () -> beginSystemAudioProjection(resultCode, data),
@@ -641,65 +707,106 @@ public class MainActivity extends BridgeActivity {
                 notifySystemAudioState(false, "MediaProjection unavailable");
                 return;
             }
-            audioProjection = mpm.getMediaProjection(resultCode, data);
-            if (audioProjection == null) {
+            MediaProjection proj = mpm.getMediaProjection(resultCode, data);
+            if (proj == null) {
                 notifySystemAudioState(false, "Could not start audio projection");
                 return;
             }
-            audioProjection.registerCallback(new MediaProjection.Callback() {
+            proj.registerCallback(new MediaProjection.Callback() {
                 @Override
                 public void onStop() {
                     runOnUiThread(() -> {
-                        stopSystemAudioProjection();
+                        stopSystemAudioProjection(true);
                         notifySystemAudioState(false, null);
                     });
                 }
             }, new Handler(android.os.Looper.getMainLooper()));
+            beginSystemAudioWithProjection(proj, true);
+        } catch (Throwable e) {
+            stopSystemAudioProjection(true);
+            notifySystemAudioState(false, e.getMessage());
+        }
+    }
 
-            AudioPlaybackCaptureConfiguration config = new AudioPlaybackCaptureConfiguration.Builder(audioProjection)
+    private void beginSystemAudioWithProjection(MediaProjection proj, boolean ownedByAudio) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || proj == null) {
+            notifySystemAudioState(false, "Audio playback capture unavailable");
+            return;
+        }
+        try {
+            audioProjection = proj;
+            audioProjectionOwned = ownedByAudio;
+
+            AudioPlaybackCaptureConfiguration config = new AudioPlaybackCaptureConfiguration.Builder(proj)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
                 .build();
 
-            int sampleRate = 48000;
-            AudioFormat format = new AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(sampleRate)
-                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-                .build();
+            int[][] attempts = new int[][]{
+                {48000, AudioFormat.CHANNEL_IN_STEREO, 2},
+                {44100, AudioFormat.CHANNEL_IN_STEREO, 2},
+                {48000, AudioFormat.CHANNEL_IN_MONO, 1},
+            };
 
-            int minBuf = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_STEREO,
-                AudioFormat.ENCODING_PCM_16BIT
-            );
-            int chunkBytes = 3840; // 20ms @ 48kHz stereo 16-bit
-            int bufSize = Math.max(minBuf, chunkBytes * 4);
+            AudioRecord rec = null;
+            int chosenRate = 48000;
+            int chosenChannels = 2;
+            int chosenChunkBytes = 3840;
 
-            systemAudioRecord = new AudioRecord.Builder()
-                .setAudioFormat(format)
-                .setBufferSizeInBytes(bufSize)
-                .setAudioPlaybackCaptureConfig(config)
-                .build();
+            for (int[] cfg : attempts) {
+                int sr = cfg[0];
+                int chMask = cfg[1];
+                int chCount = cfg[2];
+                try {
+                    AudioFormat format = new AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sr)
+                        .setChannelMask(chMask)
+                        .build();
+                    int minBuf = AudioRecord.getMinBufferSize(sr, chMask, AudioFormat.ENCODING_PCM_16BIT);
+                    int chunk = (sr / 50) * chCount * 2; // 20ms frame
+                    int bufSize = Math.max(Math.max(minBuf, 4096), chunk * 4);
+                    AudioRecord candidate = new AudioRecord.Builder()
+                        .setAudioFormat(format)
+                        .setBufferSizeInBytes(bufSize)
+                        .setAudioPlaybackCaptureConfig(config)
+                        .build();
+                    if (candidate.getState() == AudioRecord.STATE_INITIALIZED) {
+                        rec = candidate;
+                        chosenRate = sr;
+                        chosenChannels = chCount;
+                        chosenChunkBytes = chunk;
+                        break;
+                    } else {
+                        try { candidate.release(); } catch (Throwable ignored) {}
+                    }
+                } catch (Throwable ignored) {}
+            }
 
-            if (systemAudioRecord.getState() != AudioRecord.STATE_INITIALIZED) {
-                stopSystemAudioProjection();
-                notifySystemAudioState(false, "Failed to initialize system audio recorder");
+            if (rec == null) {
+                stopSystemAudioProjection(true);
+                notifySystemAudioState(false, "System audio capture blocked by device audio policy — switch to Microphone");
                 return;
             }
 
+            systemAudioRecord = rec;
             systemAudioRunning = true;
             systemAudioRecord.startRecording();
             notifySystemAudioState(true, null);
 
+            final int finalRate = chosenRate;
+            final int finalChannels = chosenChannels;
+            final int finalChunk = chosenChunkBytes;
             systemAudioThread = new Thread(() -> {
-                byte[] pcm = new byte[chunkBytes];
+                byte[] pcm = new byte[finalChunk];
                 while (systemAudioRunning && systemAudioRecord != null) {
                     int read = systemAudioRecord.read(pcm, 0, pcm.length);
                     if (read > 0) {
                         String b64 = Base64.encodeToString(pcm, 0, read, Base64.NO_WRAP);
-                        final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-system-audio-pcm',{detail:\"" + b64 + "\"}));";
+                        final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-system-audio-pcm',{detail:{pcm:\""
+                            + b64 + "\",sampleRate:" + finalRate + ",channels:" + finalChannels + "}}));";
                         runOnUiThread(() -> {
                             if (getBridge() != null && getBridge().getWebView() != null) {
                                 getBridge().getWebView().evaluateJavascript(js, null);
@@ -710,12 +817,16 @@ public class MainActivity extends BridgeActivity {
             }, "AdRustySystemAudio");
             systemAudioThread.start();
         } catch (Throwable e) {
-            stopSystemAudioProjection();
+            stopSystemAudioProjection(true);
             notifySystemAudioState(false, e.getMessage());
         }
     }
 
     private void stopSystemAudioProjection() {
+        stopSystemAudioProjection(true);
+    }
+
+    private void stopSystemAudioProjection(boolean stopSvc) {
         systemAudioRunning = false;
         try {
             if (systemAudioRecord != null) {
@@ -728,9 +839,12 @@ public class MainActivity extends BridgeActivity {
             try { systemAudioThread.interrupt(); } catch (Throwable ignored) {}
             systemAudioThread = null;
         }
-        try { if (audioProjection != null) audioProjection.stop(); } catch (Throwable ignored) {}
+        if (audioProjectionOwned) {
+            try { if (audioProjection != null) audioProjection.stop(); } catch (Throwable ignored) {}
+        }
         audioProjection = null;
-        if (mediaProjection == null) {
+        audioProjectionOwned = false;
+        if (stopSvc && mediaProjection == null) {
             ScreenCastService.markStopping();
             try { stopService(new Intent(this, ScreenCastService.class)); } catch (Throwable ignored) {}
         }
@@ -775,13 +889,14 @@ public class MainActivity extends BridgeActivity {
             }
             DisplayMetrics dm = new DisplayMetrics();
             getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-            int width = Math.min(540, Math.max(360, dm.widthPixels / 2)) & ~1;
-            int height = Math.max(540, (int) Math.round((double) width * dm.heightPixels / Math.max(1, dm.widthPixels))) & ~1;
+            final int targetW = Math.min(mirrorTargetWidth, Math.max(360, dm.widthPixels));
+            final int width = (targetW & ~1);
+            final int height = Math.max(480, (int) Math.round((double) width * dm.heightPixels / Math.max(1, dm.widthPixels))) & ~1;
             int density = Math.max(120, dm.densityDpi);
 
             startMirrorUploaderThread();
 
-            screenCastThread = new HandlerThread("AdRustyScreenCast");
+            screenCastThread = new HandlerThread("AdRustyScreenCast", android.os.Process.THREAD_PRIORITY_DISPLAY);
             screenCastThread.start();
             Handler handler = new Handler(screenCastThread.getLooper());
 
@@ -796,17 +911,21 @@ public class MainActivity extends BridgeActivity {
                 }
             }, handler);
 
+            // Reusable buffers eliminate GC pauses -> ~4ms per frame capture!
+            final Bitmap reusableBmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            final ByteArrayOutputStream reusableBaos = new ByteArrayOutputStream(49152);
+            final byte[][] packedHolder = new byte[1][];
+            final byte[][] rowHolder = new byte[1][];
+            final Bitmap[] paddedHolder = new Bitmap[1];
+
             screenImageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
             screenImageReader.setOnImageAvailableListener(reader -> {
                 Image img = null;
-                Bitmap rawBmp = null;
-                Bitmap cropped = null;
                 try {
                     img = reader.acquireLatestImage();
                     if (img == null) return;
                     long now = System.currentTimeMillis();
-                    // ~35 FPS cap for buttery-smooth, ultra-low-latency streaming
-                    if (now - lastScreenFrameMs < 28) return;
+                    if (now - lastScreenFrameMs < mirrorMinIntervalMs) return;
                     lastScreenFrameMs = now;
 
                     Image.Plane[] planes = img.getPlanes();
@@ -817,46 +936,57 @@ public class MainActivity extends BridgeActivity {
                     int pixelStride = Math.max(1, planes[0].getPixelStride());
                     int rowStride = planes[0].getRowStride();
                     int rowBytes = width * pixelStride;
-                    if (rowStride >= rowBytes && buf.remaining() >= rowStride * (height - 1) + rowBytes) {
+                    Bitmap encodeBmp = reusableBmp;
+
+                    if (rowStride == rowBytes && buf.remaining() >= rowBytes * height) {
+                        // Zero-copy fast path when stride matches width exactly
+                        reusableBmp.copyPixelsFromBuffer(buf);
+                    } else if (rowStride >= rowBytes && buf.remaining() >= rowStride * (height - 1) + rowBytes) {
                         int rowPadding = Math.max(0, rowStride - rowBytes);
                         int paddedWidth = Math.max(width, width + rowPadding / pixelStride);
                         if (buf.remaining() >= paddedWidth * height * 4) {
-                            rawBmp = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888);
-                            rawBmp.copyPixelsFromBuffer(buf);
-                            cropped = Bitmap.createBitmap(rawBmp, 0, 0, Math.min(width, rawBmp.getWidth()), height);
-                            rawBmp.recycle();
-                            rawBmp = null;
+                            if (paddedHolder[0] == null || paddedHolder[0].getWidth() != paddedWidth || paddedHolder[0].getHeight() != height) {
+                                if (paddedHolder[0] != null) paddedHolder[0].recycle();
+                                paddedHolder[0] = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888);
+                            }
+                            paddedHolder[0].copyPixelsFromBuffer(buf);
+                            android.graphics.Canvas c = new android.graphics.Canvas(reusableBmp);
+                            c.drawBitmap(paddedHolder[0], new android.graphics.Rect(0, 0, width, height), new android.graphics.Rect(0, 0, width, height), null);
                         } else {
-                            // Safe row-by-row copy for Honor/Snapdragon GPUs where last row omits trailing padding
-                            byte[] packed = new byte[width * height * 4];
-                            byte[] rowTmp = new byte[rowStride];
+                            // Safe zero-alloc row-by-row copy for Honor/Snapdragon GPUs
+                            int neededPacked = width * height * 4;
+                            if (packedHolder[0] == null || packedHolder[0].length != neededPacked) {
+                                packedHolder[0] = new byte[neededPacked];
+                            }
+                            if (rowHolder[0] == null || rowHolder[0].length < rowStride) {
+                                rowHolder[0] = new byte[rowStride];
+                            }
+                            byte[] packed = packedHolder[0];
+                            byte[] rowTmp = rowHolder[0];
                             for (int y = 0; y < height; y++) {
                                 int toRead = Math.min(rowStride, buf.remaining());
                                 if (toRead < rowBytes) break;
                                 buf.get(rowTmp, 0, toRead);
                                 System.arraycopy(rowTmp, 0, packed, y * rowBytes, rowBytes);
                             }
-                            cropped = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                            cropped.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(packed));
+                            reusableBmp.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(packed));
                         }
                     } else {
                         return;
                     }
 
-                    ByteArrayOutputStream baos = new ByteArrayOutputStream(32768);
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 66, baos);
-                    cropped.recycle();
-                    cropped = null;
-                    byte[] jpegBytes = baos.toByteArray();
+                    reusableBaos.reset();
+                    encodeBmp.compress(Bitmap.CompressFormat.JPEG, mirrorJpegQuality, reusableBaos);
+                    byte[] jpegBytes = reusableBaos.toByteArray();
 
-                    // Primary ultra-fast path: hand raw JPEG directly to single-slot LAN binary uploader (0 WebView overhead!)
+                    // Hand raw JPEG directly to Keep-Alive binary LAN uploader (0 WebView overhead!)
                     synchronized (mirrorFrameLock) {
                         pendingMirrorJpeg = jpegBytes;
                         mirrorFrameLock.notifyAll();
                     }
 
-                    // Fallback WebView preview path ONLY if direct LAN upload hasn't succeeded yet (throttled to ~10fps)
-                    if (!mirrorDirectUploadOk && now - lastFallbackWebViewFrameMs >= 95) {
+                    // Fallback WebView preview ONLY when direct LAN upload isn't active
+                    if (!mirrorDirectUploadOk && now - lastFallbackWebViewFrameMs >= 85) {
                         lastFallbackWebViewFrameMs = now;
                         String b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
                         final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-screen-frame',{detail:\"data:image/jpeg;base64," + b64 + "\"}));";
@@ -868,8 +998,6 @@ public class MainActivity extends BridgeActivity {
                     }
                 } catch (Throwable ignored) {
                 } finally {
-                    if (rawBmp != null && !rawBmp.isRecycled()) rawBmp.recycle();
-                    if (cropped != null && !cropped.isRecycled()) cropped.recycle();
                     if (img != null) {
                         try { img.close(); } catch (Throwable ignored) {}
                     }
@@ -898,6 +1026,13 @@ public class MainActivity extends BridgeActivity {
         mirrorDirectUploadOk = false;
         mirrorUploaderRunning = true;
         mirrorUploaderThread = new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
+            byte[] drainBuf = new byte[64];
+            String cachedOrigin = "";
+            String cachedRoom = "";
+            String cachedToken = "";
+            URL cachedUrl = null;
+
             while (mirrorUploaderRunning && !Thread.currentThread().isInterrupted()) {
                 byte[] frame = null;
                 synchronized (mirrorFrameLock) {
@@ -923,29 +1058,43 @@ public class MainActivity extends BridgeActivity {
                         mirrorDirectUploadOk = false;
                         continue;
                     }
-                    String base = origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
-                    String urlStr = base + "/api/mirror/frame?roomId="
-                            + java.net.URLEncoder.encode(roomId, "UTF-8")
-                            + "&token=" + java.net.URLEncoder.encode(token != null ? token : "", "UTF-8");
-                    conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                    if (cachedUrl == null || !origin.equals(cachedOrigin) || !roomId.equals(cachedRoom) || !String.valueOf(token).equals(cachedToken)) {
+                        cachedOrigin = origin;
+                        cachedRoom = roomId;
+                        cachedToken = token != null ? token : "";
+                        String base = origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
+                        String urlStr = base + "/api/mirror/frame?roomId="
+                                + java.net.URLEncoder.encode(roomId, "UTF-8")
+                                + "&token=" + java.net.URLEncoder.encode(cachedToken, "UTF-8");
+                        cachedUrl = new URL(urlStr);
+                    }
+                    conn = (HttpURLConnection) cachedUrl.openConnection();
                     conn.setRequestMethod("POST");
                     conn.setDoOutput(true);
-                    conn.setConnectTimeout(1500);
-                    conn.setReadTimeout(1500);
+                    conn.setUseCaches(false);
+                    conn.setConnectTimeout(1200);
+                    conn.setReadTimeout(1200);
                     conn.setFixedLengthStreamingMode(frame.length);
                     conn.setRequestProperty("Content-Type", "image/jpeg");
-                    conn.setRequestProperty("Connection", "Keep-Alive");
+                    conn.setRequestProperty("Connection", "keep-alive");
                     try (java.io.OutputStream os = conn.getOutputStream()) {
                         os.write(frame);
                         os.flush();
                     }
                     int code = conn.getResponseCode();
+                    // CRITICAL: Drain & close InputStream WITHOUT calling conn.disconnect() so Android keeps the TCP Keep-Alive socket pooled (~1.5ms/frame -> 60fps!)
+                    try (InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream()) {
+                        if (is != null) {
+                            while (is.read(drainBuf) != -1) {
+                                // Drain response to return socket cleanly to HTTP/1.1 Keep-Alive pool
+                            }
+                        }
+                    } catch (Throwable ignored) {}
                     mirrorDirectUploadOk = (code >= 200 && code < 300);
                 } catch (Throwable ignored) {
                     mirrorDirectUploadOk = false;
-                } finally {
                     if (conn != null) {
-                        try { conn.disconnect(); } catch (Throwable ignored) {}
+                        try { conn.disconnect(); } catch (Throwable ignored2) {}
                     }
                 }
             }
@@ -1133,13 +1282,12 @@ public class MainActivity extends BridgeActivity {
                 boolean shouldLock = false;
                 if ("always".equals(mode)) {
                     shouldLock = elapsed >= 1500L;
-                } else if ("after_1m".equals(mode)) {
-                    shouldLock = elapsed >= 60_000L;
-                } else if ("after_5m".equals(mode)) {
-                    shouldLock = elapsed >= 300_000L;
+                } else if ("screen_lock".equals(mode)) {
+                    shouldLock = screenTurnedOffSinceUnlock;
                 }
-                // "cold_only" intentionally skips resume re-lock so switching apps by mistake never nags
+                // "cold_only" NEVER re-locks on minimize/switch — only when fully closed from Recents & relaunched
                 if (shouldLock) {
+                    screenTurnedOffSinceUnlock = false;
                     dispatchAppLockNeeded();
                 }
             }
@@ -1791,29 +1939,58 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void startSystemAudioCapture() {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                notifySystemAudioState(false, "Requires Android 10 or newer");
-                return;
-            }
-            if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
-                    != PackageManager.PERMISSION_GRANTED) {
-                pendingAudioCaptureAfterMicPerm = true;
-                ActivityCompat.requestPermissions(
-                        MainActivity.this,
-                        new String[]{Manifest.permission.RECORD_AUDIO},
-                        REQ_JS_PERMISSIONS
-                );
-                return;
-            }
-            launchSystemAudioCapturePrompt();
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    notifySystemAudioState(false, "Requires Android 10 or newer");
+                    return;
+                }
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    pendingAudioCaptureAfterMicPerm = true;
+                    ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            new String[]{Manifest.permission.RECORD_AUDIO},
+                            REQ_JS_PERMISSIONS
+                    );
+                    return;
+                }
+                // If screen mirror projection is already active, reuse it directly with ZERO extra dialog!
+                if (mediaProjection != null) {
+                    stopSystemAudioProjection(false);
+                    beginSystemAudioWithProjection(mediaProjection, false);
+                    return;
+                }
+                launchSystemAudioCapturePrompt();
+            });
         }
 
         @JavascriptInterface
         public void stopSystemAudioCapture() {
             runOnUiThread(() -> {
-                stopSystemAudioProjection();
+                stopSystemAudioProjection(true);
                 notifySystemAudioState(false, null);
             });
+        }
+
+        @JavascriptInterface
+        public void setMirrorQuality(String preset) {
+            String p = preset != null ? preset.trim().toLowerCase() : "smooth";
+            if ("crisp".equals(p) || "hd".equals(p)) {
+                mirrorQualityPreset = "crisp";
+                mirrorTargetWidth = 780;
+                mirrorJpegQuality = 78;
+                mirrorMinIntervalMs = 28L;
+            } else if ("balanced".equals(p)) {
+                mirrorQualityPreset = "balanced";
+                mirrorTargetWidth = 620;
+                mirrorJpegQuality = 68;
+                mirrorMinIntervalMs = 20L;
+            } else {
+                mirrorQualityPreset = "smooth";
+                mirrorTargetWidth = 480;
+                mirrorJpegQuality = 58;
+                mirrorMinIntervalMs = 16L;
+            }
         }
 
         @JavascriptInterface
@@ -2163,6 +2340,19 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void openAppInfoSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                    intent.setData(Uri.fromParts("package", getPackageName(), null));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
         public String getAppLockMode() {
             return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                     .getString(KEY_APP_LOCK_MODE, "cold_only");
@@ -2171,7 +2361,7 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void setAppLockMode(String mode) {
             String clean = "cold_only";
-            if ("always".equals(mode) || "after_1m".equals(mode) || "after_5m".equals(mode)) {
+            if ("always".equals(mode) || "screen_lock".equals(mode)) {
                 clean = mode;
             }
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE)

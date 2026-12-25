@@ -26,6 +26,12 @@ import { useMirrorStream } from '../hooks/useMirrorStream';
 import { RustButton } from '../components/RustButton';
 import { VerticalControlPill } from '../components/VerticalControlPill';
 import { useBackHandler } from '../hooks/useBackStack';
+import {
+  hasAndroidPermissionBridge,
+  isAndroidAccessibilityEnabled,
+  openAndroidAccessibilitySettings,
+  openAndroidAppInfoSettings,
+} from '../lib/nativePermissions';
 
 interface PhoneMirrorViewProps {
   session: RustySessionApi;
@@ -40,12 +46,13 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     incomingShareRequest,
     remoteFrameUrl,
     mjpegStreamUrl,
+    mirrorQuality,
+    setMirrorQuality,
     muted,
     volume,
     rotation,
     fillMode,
     interactiveControl,
-    tapDot,
     setMuted,
     setVolume,
     rotateScreen,
@@ -68,6 +75,18 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
   const [hudVisible, setHudVisible] = useState(true);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [floatPos, setFloatPos] = useState({ x: 40, y: 84 });
+  const [a11yEnabled, setA11yEnabled] = useState(() => isAndroidAccessibilityEnabled());
+
+  useEffect(() => {
+    if (selfRole !== 'mobile' || !hasAndroidPermissionBridge()) return;
+    const refresh = () => setA11yEnabled(isAndroidAccessibilityEnabled());
+    window.addEventListener('ad-rusty-permissions-changed', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('ad-rusty-permissions-changed', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [selfRole]);
 
   const mainVideoElRef = useRef<HTMLVideoElement | null>(null);
   const mainImgElRef = useRef<HTMLImageElement | null>(null);
@@ -338,6 +357,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
   };
 
   const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
     dragOriginRef.current = {
       startX: e.clientX,
       startY: e.clientY,
@@ -506,13 +526,29 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           </div>
         )}
 
-        {tapDot && (
-          <span
-            style={{ left: `${tapDot.x}%`, top: `${tapDot.y}%` }}
-            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full border border-white/40 bg-white/10"
-          />
-        )}
       </div>
+
+      {/* Android 13/14/15 Restricted Settings Unlock Guide (only shown on Android APK when remote control is still off) */}
+      {selfRole === 'mobile' && hasAndroidPermissionBridge() && !a11yEnabled && (
+        <div className="surface-card rounded-[16px] p-3.5 border border-[var(--border-hairline)] space-y-2.5">
+          <div className="space-y-0.5">
+            <p className="text-xs font-semibold text-[var(--text-primary)]">
+              Enable PC Touch &amp; Swipe Control
+            </p>
+            <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+              On Android 13+, first open <span className="text-[var(--text-primary)] font-medium">App Info</span> → tap <span className="text-[var(--text-primary)] font-medium">⋮ (top-right)</span> → <span className="text-[var(--text-primary)] font-medium">Allow restricted settings</span>, then turn on <span className="text-[var(--text-primary)] font-medium">AD Rusty Remote Control</span>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <RustButton variant="secondary" size="sm" onClick={openAndroidAppInfoSettings}>
+              1. Open App Info
+            </RustButton>
+            <RustButton variant="primary" size="sm" onClick={openAndroidAccessibilitySettings}>
+              2. Enable Remote Control
+            </RustButton>
+          </div>
+        </div>
+      )}
 
       {/* Role-Smart Neutral Controls Bar with Apple Control Center–style Vertical Volume Pill Popover */}
       <div className="surface-card rounded-[16px] p-3 flex flex-wrap items-center justify-between gap-2.5">
@@ -587,8 +623,34 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           )}
         </div>
 
-        {/* Right: Neutral Secondary Controls (Zero extra orange buttons!) */}
+        {/* Right: Quality/FPS Preset + Neutral Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center p-0.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
+            {(
+              [
+                { id: 'smooth', label: '60fps' },
+                { id: 'balanced', label: 'HD' },
+                { id: 'crisp', label: 'Crisp' },
+              ] as const
+            ).map((opt) => {
+              const selected = mirrorQuality === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setMirrorQuality(opt.id)}
+                  className={`h-8 px-2.5 rounded-[9px] text-[11px] font-medium transition-colors ${
+                    selected
+                      ? 'bg-[#EA580C] text-white shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
           <RustButton variant="secondary" size="sm" onClick={() => rotateScreen(false)}>
             <RotateCw className="w-3.5 h-3.5" />
             {rotation > 0 ? `${rotation}°` : 'Rotate'}
@@ -684,13 +746,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 </div>
               )}
             </div>
-
-            {tapDot && (
-              <span
-                style={{ left: `${tapDot.x}%`, top: `${tapDot.y}%` }}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border border-white/40 bg-white/10"
-              />
-            )}
           </div>
 
           {/* Top Fullscreen HUD Toolbar — compact icon-only controls + hide toggle */}
@@ -840,7 +895,10 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
               <GripHorizontal className="w-4 h-4 text-zinc-500" />
               <span>Mirror</span>
             </div>
-            <div className="flex items-center gap-1">
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="flex items-center gap-1"
+            >
               <button
                 type="button"
                 onClick={() => rotateScreen(false)}
@@ -851,8 +909,8 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
               </button>
               <button
                 type="button"
-                onClick={() => void popOutVideo()}
-                aria-label="Pop out PiP"
+                onClick={() => void openPopoutPhoneFrame()}
+                aria-label="Open external Phone Frame"
                 className="w-7 h-7 rounded-lg hover:bg-white/[0.08] text-zinc-300 hover:text-white flex items-center justify-center"
               >
                 <PictureInPicture2 className="w-3.5 h-3.5" />
@@ -899,12 +957,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                   Start Live Share
                 </RustButton>
               </div>
-            )}
-            {tapDot && (
-              <span
-                style={{ left: `${tapDot.x}%`, top: `${tapDot.y}%` }}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border border-white/40 bg-white/10"
-              />
             )}
           </div>
 

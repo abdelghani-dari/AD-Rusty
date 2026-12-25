@@ -270,11 +270,17 @@ export const AudioRelayProvider: React.FC<{
 
       const onPcm = (ev: Event) => {
         if (!isSendingRef.current) return;
-        const b64 = (ev as CustomEvent<string>).detail;
+        const detail = (
+          ev as CustomEvent<string | { pcm?: string; sampleRate?: number; channels?: number }>
+        ).detail;
+        const b64 = typeof detail === 'string' ? detail : detail?.pcm || '';
         if (!b64) return;
+        const sampleRate =
+          typeof detail === 'object' && detail?.sampleRate ? detail.sampleRate : 48000;
+        const channels = typeof detail === 'object' && detail?.channels ? detail.channels : 2;
         sessionRef.current.sendAudioPcm({
-          sampleRate: 48000,
-          channels: 2,
+          sampleRate,
+          channels,
           pcm: b64,
         });
       };

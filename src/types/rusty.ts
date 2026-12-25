@@ -317,7 +317,16 @@ export type WebRtcChannel = 'pip' | 'mirror' | 'audio_relay';
 
 export interface WebRtcSignalPayload {
   channel: WebRtcChannel;
-  signalType: 'offer' | 'answer' | 'ice' | 'stop' | 'request' | 'frame' | 'cast-start' | 'request-phone-mirror';
+  signalType:
+    | 'offer'
+    | 'answer'
+    | 'ice'
+    | 'stop'
+    | 'request'
+    | 'frame'
+    | 'cast-start'
+    | 'request-phone-mirror'
+    | 'quality';
   sdp?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
   frame?: string;
@@ -325,6 +334,7 @@ export interface WebRtcSignalPayload {
   mediaTitle?: string;
   appName?: string;
   windowTitle?: string;
+  qualityPreset?: 'smooth' | 'balanced' | 'crisp';
 }
 
 export interface RemoteFileEntry {

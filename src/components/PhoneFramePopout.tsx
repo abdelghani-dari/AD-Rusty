@@ -75,12 +75,11 @@ export const PhoneFramePopout: React.FC = () => {
   const nameParam = params.get('name') || '';
 
   const brandMeta = useMemo(() => detectBrandStyle(brandParam, nameParam), [brandParam, nameParam]);
-  const [pinned, setPinned] = useState(false);
+  const [pinned, setPinned] = useState(true);
   const [maximized, setMaximized] = useState(false);
   const [rotated, setRotated] = useState(false);
   const [streamReady, setStreamReady] = useState(false);
   const [streamKey, setStreamKey] = useState(() => Date.now());
-  const [tapRipple, setTapRipple] = useState<{ x: number; y: number } | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -282,8 +281,6 @@ export const PhoneFramePopout: React.FC = () => {
         timestamp: Date.now(),
       });
     } else {
-      setTapRipple({ x: pt.x * 100, y: pt.y * 100 });
-      window.setTimeout(() => setTapRipple(null), 220);
       sendControl({
         kind: 'click',
         xRatio: Number(pt.x.toFixed(4)),
@@ -348,7 +345,11 @@ export const PhoneFramePopout: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="flex items-center gap-0.5 shrink-0"
+        >
           <button
             type="button"
             title="Compact size"
@@ -483,14 +484,6 @@ export const PhoneFramePopout: React.FC = () => {
                   Tap Share Screen on your phone to stream live here
                 </p>
               </div>
-            )}
-
-            {/* Minimal neutral tap feedback (no loud orange circle) */}
-            {tapRipple && (
-              <span
-                style={{ left: `${tapRipple.x}%`, top: `${tapRipple.y}%` }}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full border border-white/45 bg-white/10 transition-opacity duration-150"
-              />
             )}
           </div>
 

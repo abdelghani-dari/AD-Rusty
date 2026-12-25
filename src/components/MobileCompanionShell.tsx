@@ -615,174 +615,172 @@ const PairedMobileWorkspaceInner: React.FC<
       </button>
     ) : null;
 
-  if (activeTool === 'drop') {
-    return (
-      <div key="tool-drop" className="h-dvh w-full app-canvas section-transition overflow-hidden">
-        <DropChatView
-          session={session}
-          selfRole="mobile"
-          onBack={() => setActiveTool(null, false)}
-          onOpenQr={onOpenScanner}
-        />
-        {liveMirrorPill}
-        {phoneLocked && (
-          <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
-        )}
-        <LiveBridgeToasts selfRole="mobile" apiBase={session.serverOrigin} />
-        <RealisticSnowOverlay enabled={snowMode} />
-      </div>
-    );
-  }
+  const usesBuiltInSheet =
+    activeTool === 'touchpad' || activeTool === 'apps' || activeTool === 'gallery';
 
-  if (activeTool !== null) {
-    const usesBuiltInSheet =
-      activeTool === 'touchpad' || activeTool === 'apps' || activeTool === 'gallery';
-
-    return (
-      <div
-        key={`tool-${activeTool}`}
-        className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
-      >
-        <header className="shrink-0 z-30 mobile-status-safe-top app-header rounded-b-[18px] no-mobile-select">
-          <div className="h-[52px] px-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setActiveTool(null, false);
-                }}
-                aria-label="Back to home"
-                className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors shrink-0"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-              <h1 className="font-display text-[15px] font-semibold truncate">
-                {TOOL_TITLES[activeTool]}
-              </h1>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setMenuOpen(true)}
-              aria-label="Tool options"
-              className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
-            >
-              <MoreVertical className="w-5 h-5" strokeWidth={2.4} />
-            </button>
-          </div>
-        </header>
-
-        <main className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
-          {session.phase === 'error' || session.phase === 'disconnected' ? (
-            <div className="min-h-[65vh] flex flex-col items-center justify-center text-center gap-4 px-4">
-              <p className="text-sm font-semibold">
-                {session.phase === 'disconnected' ? 'Disconnected' : 'Session Expired'}
-              </p>
-              <RustButton variant="primary" size="md" onClick={onOpenScanner}>
-                <ScanLine className="w-4 h-4" />
-                Scan PC QR
-              </RustButton>
-            </div>
-          ) : (
-            <ActiveToolBody
-              tool={activeTool}
-              session={session}
-              menuOpen={menuOpen}
-              onCloseMenu={() => setMenuOpen(false)}
-              onOpenMirror={() => setActiveTool('mirror', true)}
-              onOpenKeyboard={() => setActiveTool('keyboard', true)}
-              pwa={pwa}
-              onReplayWalkthrough={onReplayWalkthrough}
-            />
-          )}
-        </main>
-
-        {!usesBuiltInSheet && (
-          <ActionSheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Options">
-            <div className="space-y-2">
-              <SheetOptionRow
-                icon={<ScanLine className="w-[18px] h-[18px]" />}
-                label="Scan New PC QR"
-                showChevron
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenScanner();
-                }}
-              />
-              <SheetOptionRow
-                icon={<Unlink2 className="w-[18px] h-[18px]" />}
-                label="Disconnect PC"
-                danger
-                onClick={() => {
-                  setMenuOpen(false);
-                  session.disconnectSession();
-                  onDisconnect();
-                }}
-              />
-            </div>
-          </ActionSheet>
-        )}
-        {liveMirrorPill}
-        {activeTool !== 'mirror' && activeTool !== 'settings' && (
-          <FloatingUpdateBadge
-            updater={updater}
-            positionClass={
-              mirror.active
-                ? 'fixed bottom-[64px] right-3.5 z-40'
-                : 'fixed bottom-5 right-3.5 z-40'
-            }
-          />
-        )}
-        {phoneLocked && (
-          <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
-        )}
-        <LiveBridgeToasts selfRole="mobile" apiBase={session.serverOrigin} />
-        <RealisticSnowOverlay enabled={snowMode} />
-      </div>
-    );
-  }
+  const handleHomeApproveUnlock = async () => {
+    if (getBiometricAppLockEnabled() && checkBiometricAvailable()) {
+      const res = await promptNativeBiometric(
+        'Unlock Windows PC',
+        'Verify your fingerprint to unlock your PC'
+      );
+      if (!res.ok) return;
+    }
+    session.approveUnlock('Biometric');
+    // Also wake Windows Lock Screen, slide the curtain up, and auto-enter saved password
+    try {
+      await fetch(`${session.serverOrigin || ''}/api/unlock/trigger`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+    } catch {
+      // Ignore if PC is offline or preview mode
+    }
+  };
 
   return (
     <>
-      <MobileHomeView
-        connected={connected}
-        pcPeer={pcPeer}
-        roomId={pair.roomId}
-        e2eeActive={session.e2eeMode === 'ecdh' || Boolean(session.e2eeFingerprint)}
-        pcLocked={pcLocked}
-        badges={badges}
-        onApproveUnlock={async () => {
-          if (getBiometricAppLockEnabled() && checkBiometricAvailable()) {
-            const res = await promptNativeBiometric(
-              'Unlock Windows PC',
-              'Verify your fingerprint to unlock your PC'
-            );
-            if (!res.ok) return;
-          }
-          session.approveUnlock('Biometric');
-        }}
-        onSelectTool={(toolId) => setActiveTool(toolId, true)}
-        onOpenScanner={onOpenScanner}
-        onRefreshSession={() => session.refreshSession()}
-        onDisconnect={() => {
-          session.disconnectSession();
-          onDisconnect();
-        }}
-        canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
-        onInstallPwa={() => void pwa.install()}
-      />
+      {/* Persistent Home view kept mounted so navigating to tools and pressing Back is instantaneous (0ms) */}
+      <div className={activeTool !== null ? 'hidden' : 'contents'}>
+        <MobileHomeView
+          connected={connected}
+          pcPeer={pcPeer}
+          roomId={pair.roomId}
+          e2eeActive={session.e2eeMode === 'ecdh' || Boolean(session.e2eeFingerprint)}
+          pcLocked={pcLocked}
+          badges={badges}
+          onApproveUnlock={handleHomeApproveUnlock}
+          onSelectTool={(toolId) => setActiveTool(toolId, true)}
+          onOpenScanner={onOpenScanner}
+          onRefreshSession={() => session.refreshSession()}
+          onDisconnect={() => {
+            session.disconnectSession();
+            onDisconnect();
+          }}
+          canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
+          onInstallPwa={() => void pwa.install()}
+        />
+      </div>
+
+      {activeTool === 'drop' && (
+        <div key="tool-drop" className="h-dvh w-full app-canvas section-transition overflow-hidden">
+          <DropChatView
+            session={session}
+            selfRole="mobile"
+            onBack={() => setActiveTool(null, false)}
+            onOpenQr={onOpenScanner}
+          />
+        </div>
+      )}
+
+      {activeTool !== null && activeTool !== 'drop' && (
+        <div
+          key={`tool-${activeTool}`}
+          className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
+        >
+          <header className="shrink-0 z-30 mobile-status-safe-top app-header rounded-b-[18px] no-mobile-select">
+            <div className="h-[52px] px-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setActiveTool(null, false);
+                  }}
+                  aria-label="Back to home"
+                  className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors shrink-0"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <h1 className="font-display text-[15px] font-semibold truncate">
+                  {TOOL_TITLES[activeTool]}
+                </h1>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMenuOpen(true)}
+                aria-label="Tool options"
+                className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
+              >
+                <MoreVertical className="w-5 h-5" strokeWidth={2.4} />
+              </button>
+            </div>
+          </header>
+
+          <main className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
+            {session.phase === 'error' || session.phase === 'disconnected' ? (
+              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center gap-4 px-4">
+                <p className="text-sm font-semibold">
+                  {session.phase === 'disconnected' ? 'Disconnected' : 'Session Expired'}
+                </p>
+                <RustButton variant="primary" size="md" onClick={onOpenScanner}>
+                  <ScanLine className="w-4 h-4" />
+                  Scan PC QR
+                </RustButton>
+              </div>
+            ) : (
+              <ActiveToolBody
+                tool={activeTool}
+                session={session}
+                menuOpen={menuOpen}
+                onCloseMenu={() => setMenuOpen(false)}
+                onOpenMirror={() => setActiveTool('mirror', true)}
+                onOpenKeyboard={() => setActiveTool('keyboard', true)}
+                pwa={pwa}
+                onReplayWalkthrough={onReplayWalkthrough}
+              />
+            )}
+          </main>
+
+          {!usesBuiltInSheet && (
+            <ActionSheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Options">
+              <div className="space-y-2">
+                <SheetOptionRow
+                  icon={<ScanLine className="w-[18px] h-[18px]" />}
+                  label="Scan New PC QR"
+                  showChevron
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenScanner();
+                  }}
+                />
+                <SheetOptionRow
+                  icon={<Unlink2 className="w-[18px] h-[18px]" />}
+                  label="Disconnect PC"
+                  danger
+                  onClick={() => {
+                    setMenuOpen(false);
+                    session.disconnectSession();
+                    onDisconnect();
+                  }}
+                />
+              </div>
+            </ActionSheet>
+          )}
+        </div>
+      )}
+
       {liveMirrorPill}
-      <FloatingUpdateBadge
-        updater={updater}
-        positionClass={
-          mirror.active ? 'fixed bottom-[122px] right-3.5 z-40' : 'fixed bottom-[78px] right-3.5 z-40'
-        }
-      />
+      {activeTool !== 'drop' && activeTool !== 'mirror' && activeTool !== 'settings' && (
+        <FloatingUpdateBadge
+          updater={updater}
+          positionClass={
+            activeTool === null
+              ? mirror.active
+                ? 'fixed bottom-[122px] right-3.5 z-40'
+                : 'fixed bottom-[78px] right-3.5 z-40'
+              : mirror.active
+                ? 'fixed bottom-[64px] right-3.5 z-40'
+                : 'fixed bottom-5 right-3.5 z-40'
+          }
+        />
+      )}
       {phoneLocked && (
         <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
       )}
-      {exitToast && (
+      {activeTool === null && exitToast && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full surface-elevated text-xs font-medium shadow-xl whitespace-nowrap animate-backdrop">
           Press back again to exit
         </div>
