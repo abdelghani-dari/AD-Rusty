@@ -23,6 +23,35 @@ interface AppsLauncherViewProps {
   onOpenMirror?: () => void;
 }
 
+const APP_CARD_TINTS = [
+  'rgba(234, 88, 12, 0.14)',
+  'rgba(59, 130, 246, 0.14)',
+  'rgba(16, 185, 129, 0.13)',
+  'rgba(139, 92, 246, 0.14)',
+  'rgba(245, 158, 11, 0.13)',
+  'rgba(6, 182, 212, 0.14)',
+  'rgba(244, 63, 94, 0.13)',
+];
+
+function getAppCardPatternStyle(seedKey: string): React.CSSProperties {
+  let hash = 0;
+  for (let i = 0; i < seedKey.length; i++) {
+    hash = (hash * 31 + seedKey.charCodeAt(i)) >>> 0;
+  }
+  const tint = APP_CARD_TINTS[hash % APP_CARD_TINTS.length];
+  const patternKind = hash % 3;
+  const patternLayer =
+    patternKind === 0
+      ? 'radial-gradient(rgba(255,255,255,0.065) 1px, transparent 1px)'
+      : patternKind === 1
+        ? 'linear-gradient(135deg, rgba(255,255,255,0.04) 25%, transparent 25%, transparent 50%, rgba(255,255,255,0.04) 50%, rgba(255,255,255,0.04) 75%, transparent 75%, transparent)'
+        : 'radial-gradient(circle at 86% 22%, rgba(255,255,255,0.06) 0%, transparent 46%), radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px)';
+  return {
+    backgroundImage: `radial-gradient(circle at 14% 16%, ${tint}, transparent 66%), ${patternLayer}`,
+    backgroundSize: patternKind === 1 ? '100% 100%, 16px 16px' : '100% 100%, 14px 14px',
+  };
+}
+
 export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   session,
   selfRole = 'pc',
@@ -301,9 +330,15 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                   onPointerUp={cancelLongPress}
                   onPointerLeave={cancelLongPress}
                   onPointerCancel={cancelLongPress}
-                  className="btn-specular w-full h-28 rounded-[18px] p-4 flex flex-col items-start justify-between text-left active:scale-[0.98] transition-all overflow-hidden"
+                  className="btn-specular relative w-full h-28 rounded-[18px] p-4 flex flex-col items-start justify-between text-left active:scale-[0.98] transition-all overflow-hidden"
                 >
-                  <div className="w-full flex items-center justify-between h-8">
+                  {/* Restored subtle geometric pattern & tinted glow beneath corner frost */}
+                  <span
+                    aria-hidden="true"
+                    style={getAppCardPatternStyle(`${app.id}:${app.executable}`)}
+                    className="pointer-events-none absolute inset-0 rounded-[18px] opacity-85 group-hover:opacity-100 transition-opacity duration-200"
+                  />
+                  <div className="relative z-10 w-full flex items-center justify-between h-8">
                     {isOpening ? (
                       <ArcSpinner size={24} className="text-[var(--text-primary)]" />
                     ) : (
@@ -315,7 +350,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                       />
                     )}
                   </div>
-                  <div className="w-full min-w-0">
+                  <div className="relative z-10 w-full min-w-0">
                     <p className="text-sm font-medium truncate">{app.name}</p>
                     <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
                       {app.executable}

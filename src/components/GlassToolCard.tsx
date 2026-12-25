@@ -217,7 +217,8 @@ export const AmbientGlowBackdrop: React.FC = () => (
 interface GlassToolCardProps {
   toolId: ToolCardId;
   variant: 'tall' | 'compact' | 'wide' | 'grid' | 'list';
-  onClick: () => void;
+  onClick?: () => void;
+  onSelectTool?: (toolId: ToolCardId) => void;
   onContextMenu?: (e: React.MouseEvent<HTMLDivElement>) => void;
   className?: string;
   badgeCount?: number;
@@ -253,10 +254,11 @@ const FrostedIconGlyph: React.FC<{
   </span>
 );
 
-export const GlassToolCard: React.FC<GlassToolCardProps> = ({
+const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
   toolId,
   variant,
   onClick,
+  onSelectTool,
   onContextMenu,
   className = '',
   badgeCount,
@@ -273,6 +275,10 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
   const { hideCardDescriptions } = useAppPreferences();
   const showArtwork = Boolean(spec.artwork && !imgFailed);
   const showDesc = !hideCardDescriptions;
+  const triggerActivate = () => {
+    if (onSelectTool) onSelectTool(toolId);
+    else onClick?.();
+  };
 
   const editOuterClass = editMode
     ? isDragging
@@ -355,12 +361,12 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
           role="button"
           tabIndex={0}
           onClick={() => {
-            if (!editMode) onClick();
+            if (!editMode) triggerActivate();
           }}
           onKeyDown={(e) => {
             if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
-              onClick();
+              triggerActivate();
             }
           }}
           className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3.5 flex flex-col justify-between text-left focus-visible:outline-none`}
@@ -404,12 +410,12 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
           role="button"
           tabIndex={0}
           onClick={() => {
-            if (!editMode) onClick();
+            if (!editMode) triggerActivate();
           }}
           onKeyDown={(e) => {
             if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
-              onClick();
+              triggerActivate();
             }
           }}
           className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 py-3 flex items-center justify-between gap-3 text-left focus-visible:outline-none`}
@@ -452,12 +458,12 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
           role="button"
           tabIndex={0}
           onClick={() => {
-            if (!editMode) onClick();
+            if (!editMode) triggerActivate();
           }}
           onKeyDown={(e) => {
             if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
-              onClick();
+              triggerActivate();
             }
           }}
           className={`group relative w-full h-[66px] overflow-hidden rounded-[14px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 flex items-center gap-3 text-left focus-visible:outline-none`}
@@ -501,12 +507,12 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
           role="button"
           tabIndex={0}
           onClick={() => {
-            if (!editMode) onClick();
+            if (!editMode) triggerActivate();
           }}
           onKeyDown={(e) => {
             if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
-              onClick();
+              triggerActivate();
             }
           }}
           className={`group relative w-full min-h-[108px] overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3 flex flex-col justify-between text-left focus-visible:outline-none`}
@@ -550,12 +556,12 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
         role="button"
         tabIndex={0}
         onClick={() => {
-          if (!editMode) onClick();
+          if (!editMode) triggerActivate();
         }}
         onKeyDown={(e) => {
           if (!editMode && (e.key === 'Enter' || e.key === ' ')) {
             e.preventDefault();
-            onClick();
+            triggerActivate();
           }
         }}
         className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} px-3 py-2.5 flex items-center gap-2.5 text-left focus-visible:outline-none`}
@@ -603,3 +609,6 @@ export const GlassToolCard: React.FC<GlassToolCardProps> = ({
     </div>
   );
 };
+
+export const GlassToolCard = React.memo(GlassToolCardInner);
+GlassToolCard.displayName = 'GlassToolCard';

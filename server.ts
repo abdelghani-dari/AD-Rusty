@@ -1752,6 +1752,21 @@ async function startServer() {
             break;
           }
 
+          case 'audio:pcm': {
+            broadcast(
+              room,
+              {
+                type: 'audio:pcm',
+                senderRole: role,
+                sampleRate: msg.sampleRate || 48000,
+                channels: msg.channels || 2,
+                pcm: msg.pcm || '',
+              },
+              clientId
+            );
+            break;
+          }
+
           case 'webrtc:signal': {
             broadcast(room, { type: 'webrtc:signal', payload: msg.payload }, clientId);
             break;

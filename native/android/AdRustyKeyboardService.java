@@ -82,9 +82,7 @@ public class AdRustyKeyboardService extends InputMethodService {
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
-        if (attribute != null && attribute.inputType != 0) {
-            startPoller();
-        }
+        startPoller();
     }
 
     @Override
@@ -117,7 +115,7 @@ public class AdRustyKeyboardService extends InputMethodService {
         }
 
         pollingActive = true;
-        pollThread = new Thread(() -> runPollLoop(origin, roomId, token), "ad-rusty-kb-poll");
+        pollThread = new Thread(this::runPollLoop, "ad-rusty-kb-poll");
         pollThread.setDaemon(true);
         pollThread.start();
     }
@@ -138,12 +136,25 @@ public class AdRustyKeyboardService extends InputMethodService {
         }
     }
 
-    private void runPollLoop(String rawOrigin, String roomId, String token) {
-        String base = rawOrigin.endsWith("/") ? rawOrigin.substring(0, rawOrigin.length() - 1) : rawOrigin;
+    private void runPollLoop() {
         long seq = -1L;
+        String activeRoom = "";
         while (pollingActive && !Thread.currentThread().isInterrupted()) {
             HttpURLConnection conn = null;
             try {
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String rawOrigin = prefs.getString(KEY_KB_ORIGIN, "");
+                String roomId = prefs.getString(KEY_KB_ROOM, "");
+                String token = prefs.getString(KEY_KB_TOKEN, "");
+                if (TextUtils.isEmpty(rawOrigin) || TextUtils.isEmpty(roomId) || TextUtils.isEmpty(token)) {
+                    Thread.sleep(1500);
+                    continue;
+                }
+                if (!roomId.equals(activeRoom)) {
+                    activeRoom = roomId;
+                    seq = -1L;
+                }
+                String base = rawOrigin.endsWith("/") ? rawOrigin.substring(0, rawOrigin.length() - 1) : rawOrigin;
                 String qRoom = URLEncoder.encode(roomId, "UTF-8");
                 String qToken = URLEncoder.encode(token, "UTF-8");
                 String urlStr = seq < 0
@@ -176,7 +187,8 @@ public class AdRustyKeyboardService extends InputMethodService {
                             JSONObject ev = events.optJSONObject(i);
                             if (ev == null) continue;
                             final long ts = ev.optLong("timestamp", 0L);
-                            if (ts > 0 && ts <= lastProcessedTimestamp) {
+                            // Skip ONLY if live foreground WebSocket bridge already committed this exact timestamp
+                            if (ts > 0 && ts == lastProcessedTimestamp) {
                                 continue;
                             }
                             if (ts > 0) {
@@ -190,12 +202,12 @@ public class AdRustyKeyboardService extends InputMethodService {
                         }
                     }
                 } else {
-                    Thread.sleep(1500);
+                    Thread.sleep(1200);
                 }
             } catch (Exception e) {
                 if (!pollingActive) break;
                 try {
-                    Thread.sleep(1200);
+                    Thread.sleep(1000);
                 } catch (InterruptedException ie) {
                     break;
                 }
@@ -297,7 +309,7 @@ public class AdRustyKeyboardService extends InputMethodService {
             return false;
         }
         if (timestamp > 0) {
-            if (timestamp <= lastProcessedTimestamp) {
+            if (timestamp == lastProcessedTimestamp) {
                 return true;
             }
             lastProcessedTimestamp = timestamp;

@@ -301,9 +301,10 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           )}
         </div>
 
-        {/* Direct visible typing input — no hidden overlays, instant keypress streaming */}
+        {/* Direct visible typing input — marked remote-keyboard-pad so incoming events NEVER loop back */}
         <textarea
           ref={inputRef}
+          data-remote-keyboard-pad="true"
           value={draftText}
           onCompositionStart={() => {
             isComposingRef.current = true;
@@ -460,6 +461,12 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             {imeStatus.enabled ? 'Switch' : 'Enable'}
           </button>
         </div>
+      )}
+
+      {!isMobile && (
+        <p className="text-[11px] text-[var(--text-muted)] text-center px-2">
+          To type into WhatsApp, Chrome &amp; other phone apps, select <span className="text-[var(--text-secondary)] font-medium">AD Rusty Keyboard</span> on your phone.
+        </p>
       )}
     </div>
   );

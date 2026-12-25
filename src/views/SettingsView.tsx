@@ -39,6 +39,7 @@ import {
 import {
   checkBiometricAvailable,
   getBiometricAppLockEnabled,
+  getBiometricCapability,
   promptNativeBiometric,
   setBiometricAppLockEnabled,
   useAppPermissions,
@@ -245,8 +246,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const liveBioAvail = checkBiometricAvailable();
     if (next) {
       if (!liveBioAvail) {
+        const cap = getBiometricCapability();
         setBioStatusMsg(
-          'Fingerprint or screen lock is unavailable here. Set up biometrics in Android Settings.'
+          cap === 'needs_apk_update'
+            ? 'Install the latest AD Rusty Android APK update to enable native Fingerprint Lock.'
+            : 'Fingerprint or screen lock is unavailable in this browser. Use the AD Rusty Android app.'
         );
         return;
       }

@@ -492,6 +492,9 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const keyboardListenersRef = useRef<Set<(ev: KeyboardEventPayload) => void>>(new Set());
   const mirrorListenersRef = useRef<Set<(ev: MirrorControlPayload) => void>>(new Set());
   const webrtcListenersRef = useRef<Set<(ev: WebRtcSignalPayload) => void>>(new Set());
+  const audioPcmListenersRef = useRef<
+    Set<(ev: { senderRole: PeerRole; sampleRate: number; channels: number; pcm: string }) => void>
+  >(new Set());
   const filesListenersRef = useRef<Set<(ev: RemoteFilesSignal) => void>>(new Set());
   const stateRef = useRef<RoomStateSnapshot | null>(null);
   stateRef.current = state;
@@ -1511,7 +1514,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
               case 'keyboard:event': {
                 const payload = msg.payload as KeyboardEventPayload;
-                if (payload) {
+                const actor = typeof msg.actor === 'string' ? msg.actor : '';
+                if (payload && actor !== role) {
                   if (role === 'mobile' && payload.direction === 'to-phone') {
                     const handledByIme = commitRemoteKeyboardToAndroid(payload);
                     if (!handledByIme) {
@@ -1537,6 +1541,20 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
               case 'mirror:launch_scrcpy': {
                 pushToast('Native scrcpy triggered', 'Windows Bridge launching', 'accent');
+                break;
+              }
+
+              case 'audio:pcm': {
+                const pcm = typeof msg.pcm === 'string' ? msg.pcm : '';
+                if (pcm) {
+                  const ev = {
+                    senderRole: (msg.senderRole as PeerRole) || 'pc',
+                    sampleRate: Number(msg.sampleRate) || 48000,
+                    channels: Number(msg.channels) || 2,
+                    pcm,
+                  };
+                  audioPcmListenersRef.current.forEach((fn) => fn(ev));
+                }
                 break;
               }
 
@@ -2301,8 +2319,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   // Keep native Android InputMethodService synced so PC -> Phone typing works even when AD Rusty is backgrounded
   useEffect(() => {
     if (role !== 'mobile') return;
-    if (!apiBase || !roomId || !token) return;
-    syncAndroidRemoteKeyboardEndpoint(apiBase, roomId, token);
+    const effectiveOrigin =
+      apiBase || (typeof window !== 'undefined' ? window.location.origin : '');
+    if (!effectiveOrigin || !roomId || !token) return;
+    syncAndroidRemoteKeyboardEndpoint(effectiveOrigin, roomId, token);
   }, [role, apiBase, roomId, token]);
 
   const sendKeyboardEvent = useCallback(
@@ -2337,6 +2357,18 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const sendWebRtcSignal = useCallback(
     (payload: WebRtcSignalPayload) => {
       sendRaw({ type: 'webrtc:signal', payload });
+    },
+    [sendRaw]
+  );
+
+  const sendAudioPcm = useCallback(
+    (packet: { sampleRate: number; channels: number; pcm: string }) => {
+      sendRaw({
+        type: 'audio:pcm',
+        sampleRate: packet.sampleRate,
+        channels: packet.channels,
+        pcm: packet.pcm,
+      });
     },
     [sendRaw]
   );
@@ -2729,6 +2761,18 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     };
   }, []);
 
+  const subscribeAudioPcm = useCallback(
+    (
+      fn: (ev: { senderRole: PeerRole; sampleRate: number; channels: number; pcm: string }) => void
+    ) => {
+      audioPcmListenersRef.current.add(fn);
+      return () => {
+        audioPcmListenersRef.current.delete(fn);
+      };
+    },
+    []
+  );
+
   const subscribeFilesSignal = useCallback((fn: (ev: RemoteFilesSignal) => void) => {
     filesListenersRef.current.add(fn);
     return () => {
@@ -2812,6 +2856,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     sendMirrorControl,
     triggerNativeScrcpy,
     sendWebRtcSignal,
+    sendAudioPcm,
     sendFilesSignal,
     addGalleryPhoto,
     removeGalleryPhoto,
@@ -2825,6 +2870,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     subscribeKeyboard,
     subscribeMirrorControl,
     subscribeWebRtc,
+    subscribeAudioPcm,
     subscribeFilesSignal,
   };
 }

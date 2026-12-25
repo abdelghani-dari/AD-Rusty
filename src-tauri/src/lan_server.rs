@@ -2758,8 +2758,15 @@ fn handle_ws_message(
         }
         "keyboard:event" => {
             if let Some(payload) = msg.get("payload") {
-                windows_host::handle_keyboard_payload(payload);
-                state.enqueue_phone_keyboard(room_id, payload.clone());
+                let dir = payload
+                    .get("direction")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("to-pc");
+                if dir == "to-pc" && role != "pc" {
+                    windows_host::handle_keyboard_payload(payload);
+                } else if dir == "to-phone" {
+                    state.enqueue_phone_keyboard(room_id, payload.clone());
+                }
             }
             broadcast_room(
                 room,
@@ -2783,6 +2790,19 @@ fn handle_ws_message(
                 room,
                 &json!({ "type": "mirror:launch_scrcpy", "actor": role, "launched": launched }),
                 None,
+            );
+        }
+        "audio:pcm" => {
+            broadcast_room(
+                room,
+                &json!({
+                    "type": "audio:pcm",
+                    "senderRole": role,
+                    "sampleRate": msg.get("sampleRate").cloned().unwrap_or_else(|| json!(48000)),
+                    "channels": msg.get("channels").cloned().unwrap_or_else(|| json!(2)),
+                    "pcm": msg.get("pcm").cloned().unwrap_or_else(|| json!(""))
+                }),
+                Some(client_id),
             );
         }
         "webrtc:signal" | "files:signal" => {
@@ -3126,22 +3146,36 @@ pub async fn run_lan_server(
                                     if room.clients.is_empty() {
                                         continue;
                                     }
+                                    let prev_procs = room
+                                        .state
+                                        .get("processes")
+                                        .map(|v| v.to_string())
+                                        .unwrap_or_default();
+                                    let prev_apps = room
+                                        .state
+                                        .get("apps")
+                                        .map(|v| v.to_string())
+                                        .unwrap_or_default();
                                     if let Some(obj) = room.state.as_object_mut() {
                                         obj.insert("processes".to_string(), Value::Array(procs.clone()));
                                     }
                                     sync_app_running_flags(room);
                                     let p_val = room.state.get("processes").cloned().unwrap_or_else(|| json!([]));
                                     let a_val = room.state.get("apps").cloned().unwrap_or_else(|| json!([]));
-                                    broadcast_room(room, &json!({ "type": "processes:updated", "processes": p_val }), None);
-                                    broadcast_room(room, &json!({ "type": "apps:updated", "apps": a_val }), None);
+                                    if p_val.to_string() != prev_procs {
+                                        broadcast_room(room, &json!({ "type": "processes:updated", "processes": p_val }), None);
+                                    }
+                                    if a_val.to_string() != prev_apps {
+                                        broadcast_room(room, &json!({ "type": "apps:updated", "apps": a_val }), None);
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // 3. Live Windows CoreAudio & Monitor Brightness Snapshot (every ~0.9s when clients connected)
-                {
+                // 3. Live Windows CoreAudio & Monitor Brightness Snapshot (every ~1.8s when clients connected)
+                if tick % 2 == 0 {
                     let has_clients = st_bg
                         .rooms
                         .read()
@@ -3462,9 +3496,16 @@ async fn api_keyboard_event(
         return (StatusCode::UNAUTHORIZED, Json(json!({ "ok": false }))).into_response();
     }
 
-    windows_host::handle_keyboard_payload(&payload);
-    if !room_id.is_empty() {
+    let dir = payload
+        .get("direction")
+        .and_then(|v| v.as_str())
+        .unwrap_or("to-pc");
+    if dir == "to-pc" && role != "pc" {
+        windows_host::handle_keyboard_payload(&payload);
+    } else if dir == "to-phone" && !room_id.is_empty() {
         state.enqueue_phone_keyboard(&room_id, payload.clone());
+    }
+    if !room_id.is_empty() {
         if let Ok(guard) = state.rooms.read() {
             if let Some(room) = guard.get(&room_id) {
                 broadcast_room(
@@ -3475,6 +3516,69 @@ async fn api_keyboard_event(
             }
         }
     }
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn api_audio_relay_start(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let room_id = body
+        .get("roomId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let token = body
+        .get("token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    let authorized = if room_id.is_empty() {
+        true
+    } else if let Ok(guard) = state.rooms.read() {
+        guard
+            .get(&room_id)
+            .map(|r| token.is_empty() || safe_eq(&r.token, &token))
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    if !authorized {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "ok": false }))).into_response();
+    }
+
+    let st_clone = state.clone();
+    let target_room = room_id.clone();
+    let started = windows_host::start_wasapi_loopback_relay(move |sr, ch, b64| {
+        if let Ok(guard) = st_clone.rooms.read() {
+            let msg = json!({
+                "type": "audio:pcm",
+                "senderRole": "pc",
+                "sampleRate": sr,
+                "channels": ch,
+                "pcm": b64,
+            });
+            if !target_room.is_empty() {
+                if let Some(room) = guard.get(&target_room) {
+                    broadcast_room(room, &msg, None);
+                }
+            } else {
+                for room in guard.values() {
+                    if !room.clients.is_empty() {
+                        broadcast_room(room, &msg, None);
+                    }
+                }
+            }
+        }
+    });
+    Json(json!({ "ok": started })).into_response()
+}
+
+async fn api_audio_relay_stop() -> Response {
+    windows_host::stop_wasapi_loopback_relay();
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -3559,6 +3663,8 @@ async fn api_window_action(
         .route("/api/handoff/open", post(api_handoff_open))
         .route("/api/keyboard/event", post(api_keyboard_event))
         .route("/api/keyboard/poll", get(api_keyboard_poll))
+        .route("/api/audio/relay/start", post(api_audio_relay_start))
+        .route("/api/audio/relay/stop", post(api_audio_relay_stop))
         .route("/api/bluetooth/state", get(api_bluetooth_state))
         .route("/api/bluetooth/set", post(api_bluetooth_set))
         .route("/api/unlock/status", get(api_unlock_status))

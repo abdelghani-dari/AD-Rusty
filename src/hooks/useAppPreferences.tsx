@@ -500,8 +500,20 @@ export function resolveWidgetLayout(
     }
   }
 
+  // Final strict non-overlap guarantee across all tiles (prevents any residual stacking)
+  const ordered = resolved.sort((a, b) => a.row - b.row || a.col - b.col);
+  for (let i = 0; i < ordered.length; i++) {
+    const cur = ordered[i];
+    let guard = 0;
+    while (guard++ < 200) {
+      const blocker = ordered.find((other, j) => j < i && rectsOverlap(cur, other));
+      if (!blocker) break;
+      cur.row = blocker.row + blocker.rowSpan;
+    }
+  }
+
   // Return sorted visually (top-to-bottom, left-to-right) so Grid & List views mirror Bento order
-  return resolved.sort((a, b) => a.row - b.row || a.col - b.col);
+  return ordered.sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
 function readStoredPrefs(): StoredPrefs {
@@ -654,7 +666,12 @@ interface AppPreferencesContextValue extends StoredPrefs {
   setHomeViewMode: (mode: HomeViewMode) => void;
   setCenterNavAction: (action: CenterNavAction) => void;
   reorderBentoCards: (fromId: ToolCardId, toId: ToolCardId) => void;
-  moveBentoTileTo: (id: ToolCardId, targetCol: number, targetRow: number) => void;
+  moveBentoTileTo: (
+    id: ToolCardId,
+    targetCol: number,
+    targetRow: number,
+    targetColSpan?: number
+  ) => void;
   resizeBentoCard: (id: ToolCardId, colSpan: number, rowSpan: number) => void;
   resizeBentoTile: (
     id: ToolCardId,
@@ -820,20 +837,31 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
     });
   }, []);
 
-  const moveBentoTileTo = useCallback((id: ToolCardId, targetCol: number, targetRow: number) => {
-    setPrefs((prev) => {
-      const tile = prev.bentoLayout.find((t) => t.id === id);
-      if (!tile) return prev;
-      const safeCol = clampSpan(targetCol, 0, BENTO_COLS - tile.colSpan);
-      const safeRow = Math.max(0, Math.round(targetRow));
-      if (tile.col === safeCol && tile.row === safeRow) return prev;
+  const moveBentoTileTo = useCallback(
+    (id: ToolCardId, targetCol: number, targetRow: number, targetColSpan?: number) => {
+      setPrefs((prev) => {
+        const tile = prev.bentoLayout.find((t) => t.id === id);
+        if (!tile) return prev;
+        const nextColSpan =
+          typeof targetColSpan === 'number'
+            ? clampSpan(targetColSpan, 4, BENTO_COLS)
+            : tile.colSpan;
+        const safeCol = clampSpan(targetCol, 0, BENTO_COLS - nextColSpan);
+        const safeRow = Math.max(0, Math.round(targetRow));
+        if (tile.col === safeCol && tile.row === safeRow && tile.colSpan === nextColSpan) {
+          return prev;
+        }
 
-      const updated = prev.bentoLayout.map((item) =>
-        item.id === id ? { ...item, col: safeCol, row: safeRow } : item
-      );
-      return { ...prev, bentoLayout: resolveWidgetLayout(updated, id) };
-    });
-  }, []);
+        const updated = prev.bentoLayout.map((item) =>
+          item.id === id
+            ? { ...item, col: safeCol, row: safeRow, colSpan: nextColSpan }
+            : item
+        );
+        return { ...prev, bentoLayout: resolveWidgetLayout(updated, id) };
+      });
+    },
+    []
+  );
 
   const resizeBentoTile = useCallback(
     (id: ToolCardId, col: number, row: number, colSpan: number, rowSpan: number) => {

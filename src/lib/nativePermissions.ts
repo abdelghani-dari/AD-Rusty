@@ -345,19 +345,41 @@ export function useAppPermissions() {
 }
 
 const BIOMETRIC_LOCK_STORAGE_KEY = 'ad_rusty_biometric_app_lock_v1';
+const WEBAUTHN_CRED_ID_KEY = 'ad_rusty_webauthn_cred_v1';
+
+export type BiometricCapability = 'native' | 'webauthn' | 'needs_apk_update' | 'unavailable';
+
+export function getBiometricCapability(): BiometricCapability {
+  const bridge = getAndroidNativeBridge();
+  if (bridge) {
+    if (typeof bridge.authenticateBiometric === 'function') {
+      return 'native';
+    }
+    return 'needs_apk_update';
+  }
+  if (
+    typeof window !== 'undefined' &&
+    window.isSecureContext &&
+    typeof window.PublicKeyCredential !== 'undefined'
+  ) {
+    return 'webauthn';
+  }
+  return 'unavailable';
+}
 
 export function checkBiometricAvailable(): boolean {
-  const bridge = getAndroidNativeBridge();
-  if (bridge?.isBiometricAvailable) {
+  const cap = getBiometricCapability();
+  if (cap === 'native') {
+    const bridge = getAndroidNativeBridge();
     try {
-      if (Boolean(bridge.isBiometricAvailable())) return true;
-      // On OEM Android builds where BiometricManager misreports hardware, still allow native prompt fallback to Keyguard
-      return typeof bridge.authenticateBiometric === 'function';
+      if (bridge?.isBiometricAvailable && Boolean(bridge.isBiometricAvailable())) return true;
+      // On OEM Android builds where BiometricManager misreports hardware, still allow native BiometricPrompt + Keyguard
+      return typeof bridge?.authenticateBiometric === 'function';
     } catch {
-      return typeof bridge.authenticateBiometric === 'function';
+      return typeof bridge?.authenticateBiometric === 'function';
     }
   }
-  return false;
+  return cap === 'webauthn';
 }
 
 export function getBiometricAppLockEnabled(): boolean {
@@ -390,13 +412,91 @@ export function setBiometricAppLockEnabled(enabled: boolean): void {
   }
 }
 
+async function promptWebAuthnPlatformBiometric(): Promise<{
+  ok: boolean;
+  error?: string;
+  unavailable?: boolean;
+}> {
+  try {
+    if (
+      typeof window === 'undefined' ||
+      !window.isSecureContext ||
+      !window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable
+    ) {
+      return { ok: false, unavailable: true, error: 'Platform biometrics unavailable in browser' };
+    }
+    const available = await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    if (!available) {
+      return { ok: false, unavailable: true, error: 'No platform biometric sensor available' };
+    }
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    const savedId = localStorage.getItem(WEBAUTHN_CRED_ID_KEY);
+    if (savedId) {
+      const bin = atob(savedId);
+      const idBytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) idBytes[i] = bin.charCodeAt(i);
+      const assertion = await navigator.credentials.get({
+        publicKey: {
+          challenge,
+          allowCredentials: [{ id: idBytes, type: 'public-key', transports: ['internal'] }],
+          userVerification: 'required',
+          timeout: 45000,
+        },
+      });
+      return { ok: Boolean(assertion) };
+    }
+    const userId = crypto.getRandomValues(new Uint8Array(16));
+    const cred = (await navigator.credentials.create({
+      publicKey: {
+        challenge,
+        rp: { name: 'AD Rusty' },
+        user: { id: userId, name: 'adrusty-device', displayName: 'AD Rusty Device' },
+        pubKeyCredParams: [
+          { alg: -7, type: 'public-key' },
+          { alg: -257, type: 'public-key' },
+        ],
+        authenticatorSelection: {
+          authenticatorAttachment: 'platform',
+          userVerification: 'required',
+        },
+        timeout: 45000,
+      },
+    })) as PublicKeyCredential | null;
+    if (cred?.rawId) {
+      const arr = new Uint8Array(cred.rawId);
+      let s = '';
+      for (let i = 0; i < arr.length; i++) s += String.fromCharCode(arr[i]);
+      try {
+        localStorage.setItem(WEBAUTHN_CRED_ID_KEY, btoa(s));
+      } catch {
+        // Ignore storage error
+      }
+      return { ok: true };
+    }
+    return { ok: false, error: 'Verification cancelled' };
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'NotAllowedError' || name === 'AbortError') {
+      return { ok: false, error: 'Verification cancelled' };
+    }
+    return { ok: false, unavailable: true, error: 'Device biometrics unavailable here' };
+  }
+}
+
 export function promptNativeBiometric(
   title: string,
   subtitle = 'Verify with your fingerprint or screen lock'
 ): Promise<{ ok: boolean; error?: string; unavailable?: boolean }> {
   const bridge = getAndroidNativeBridge();
   if (!bridge?.authenticateBiometric) {
-    return Promise.resolve({ ok: false, unavailable: true, error: 'Biometric prompt unavailable' });
+    if (bridge) {
+      return Promise.resolve({
+        ok: false,
+        unavailable: true,
+        error: 'Install the latest AD Rusty Android APK update to enable native Fingerprint Lock.',
+      });
+    }
+    return promptWebAuthnPlatformBiometric();
   }
   const requestId = `bio-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   return new Promise((resolve) => {

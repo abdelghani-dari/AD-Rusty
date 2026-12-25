@@ -3215,6 +3215,220 @@ Write-Output $enforced
 
         json!({ "ok": true, "enforced": enforced, "npcapAvailable": npcap_ok })
     }
+
+    static WASAPI_RELAY_CHILD: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
+
+    pub fn stop_wasapi_loopback_relay() {
+        let lock = WASAPI_RELAY_CHILD.get_or_init(|| Mutex::new(None));
+        if let Ok(mut guard) = lock.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    pub fn start_wasapi_loopback_relay<F>(on_chunk: F) -> bool
+    where
+        F: Fn(u32, u16, String) + Send + 'static,
+    {
+        stop_wasapi_loopback_relay();
+
+        let cs_script = r#"
+$code = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public class AdRustyWasapiLoopback {
+  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
+  [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDeviceEnumerator {
+    int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IntPtr ppDevices);
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
+    int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string pwstrId, out IMMDevice ppDevice);
+  }
+  [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDevice {
+    int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+    int OpenPropertyStore(int stgmAccess, out IntPtr ppProperties);
+    int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+  }
+  [Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioClient {
+    int Initialize(int ShareMode, int StreamFlags, long hnsBufferDuration, long hnsPeriodicity, IntPtr pFormat, IntPtr AudioSessionGuid);
+    int GetBufferSize(out uint pNumBufferFrames);
+    int GetStreamLatency(out long phnsLatency);
+    int GetCurrentPadding(out uint pNumPaddingFrames);
+    int IsFormatSupported(int ShareMode, IntPtr pFormat, out IntPtr ppClosestMatch);
+    int GetMixFormat(out IntPtr ppDeviceFormat);
+    int GetDevicePeriod(out long phnsDefaultDevicePeriod, out long phnsMinimumDevicePeriod);
+    int Start();
+    int Stop();
+    int Reset();
+    int SetEventHandle(IntPtr eventHandle);
+    int GetService(ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+  }
+  [Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioCaptureClient {
+    int GetBuffer(out IntPtr ppData, out uint pNumFramesToRead, out uint pdwFlags, out ulong pu64DevicePosition, out ulong pu64QPCPosition);
+    int ReleaseBuffer(uint NumFramesRead);
+    int GetNextPacketSize(out uint pNumFramesInNextPacket);
+  }
+
+  public static void Run() {
+    var en = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+    IMMDevice dev;
+    int hr = en.GetDefaultAudioEndpoint(0, 0, out dev);
+    if (hr != 0 || dev == null) { Console.WriteLine("ERR:NO_DEVICE"); return; }
+
+    Guid iidClient = typeof(IAudioClient).GUID;
+    object objClient;
+    hr = dev.Activate(ref iidClient, 23, IntPtr.Zero, out objClient);
+    if (hr != 0 || objClient == null) { Console.WriteLine("ERR:ACTIVATE"); return; }
+    var client = (IAudioClient)objClient;
+
+    IntPtr pMix;
+    hr = client.GetMixFormat(out pMix);
+    if (hr != 0 || pMix == IntPtr.Zero) { Console.WriteLine("ERR:MIXFMT"); return; }
+
+    ushort fmtTag = (ushort)Marshal.ReadInt16(pMix, 0);
+    ushort nCh = (ushort)Marshal.ReadInt16(pMix, 2);
+    int sampleRate = Marshal.ReadInt32(pMix, 4);
+    ushort blockAlign = (ushort)Marshal.ReadInt16(pMix, 12);
+    ushort bits = (ushort)Marshal.ReadInt16(pMix, 14);
+    bool isFloat = (fmtTag == 3) || (fmtTag == 0xFFFE && Marshal.ReadInt32(pMix, 24) == 3);
+
+    // 0 = SHARED, 0x00020000 = LOOPBACK, 100ms buffer = 1_000_000 hns
+    hr = client.Initialize(0, 0x00020000, 1000000, 0, pMix, IntPtr.Zero);
+    Marshal.FreeCoTaskMem(pMix);
+    if (hr != 0) { Console.WriteLine("ERR:INIT:" + hr); return; }
+
+    Guid iidCap = typeof(IAudioCaptureClient).GUID;
+    object objCap;
+    hr = client.GetService(ref iidCap, out objCap);
+    if (hr != 0 || objCap == null) { Console.WriteLine("ERR:CAPSVC"); return; }
+    var cap = (IAudioCaptureClient)objCap;
+
+    hr = client.Start();
+    if (hr != 0) { Console.WriteLine("ERR:START"); return; }
+    Console.WriteLine("READY:" + sampleRate + ":2");
+    Console.Out.Flush();
+
+    int chunkFrames = Math.Max(240, sampleRate / 50); // 20ms frame
+    byte[] outBuf = new byte[chunkFrames * 4]; // Stereo 16-bit LE
+    int outPos = 0;
+    byte[] rawTmp = new byte[65536];
+
+    while (true) {
+      uint pktFrames = 0;
+      hr = cap.GetNextPacketSize(out pktFrames);
+      if (hr != 0) break;
+      if (pktFrames == 0) {
+        Thread.Sleep(6);
+        continue;
+      }
+      while (pktFrames > 0) {
+        IntPtr pData;
+        uint framesRead;
+        uint flags;
+        ulong devPos, qpcPos;
+        hr = cap.GetBuffer(out pData, out framesRead, out flags, out devPos, out qpcPos);
+        if (hr != 0) break;
+
+        int bytesNeeded = (int)framesRead * blockAlign;
+        bool silent = (flags & 0x2) != 0;
+        if (!silent && bytesNeeded > 0) {
+          if (rawTmp.Length < bytesNeeded) rawTmp = new byte[bytesNeeded];
+          Marshal.Copy(pData, rawTmp, 0, bytesNeeded);
+          for (int f = 0; f < (int)framesRead; f++) {
+            short l16 = 0, r16 = 0;
+            int off = f * blockAlign;
+            if (isFloat && bits == 32) {
+              float lf = BitConverter.ToSingle(rawTmp, off);
+              float rf = (nCh >= 2) ? BitConverter.ToSingle(rawTmp, off + 4) : lf;
+              if (lf > 1f) lf = 1f; else if (lf < -1f) lf = -1f;
+              if (rf > 1f) rf = 1f; else if (rf < -1f) rf = -1f;
+              l16 = (short)(lf * 32767f);
+              r16 = (short)(rf * 32767f);
+            } else if (bits == 16) {
+              l16 = BitConverter.ToInt16(rawTmp, off);
+              r16 = (nCh >= 2) ? BitConverter.ToInt16(rawTmp, off + 2) : l16;
+            }
+            outBuf[outPos++] = (byte)(l16 & 0xFF);
+            outBuf[outPos++] = (byte)((l16 >> 8) & 0xFF);
+            outBuf[outPos++] = (byte)(r16 & 0xFF);
+            outBuf[outPos++] = (byte)((r16 >> 8) & 0xFF);
+            if (outPos >= outBuf.Length) {
+              Console.WriteLine("PCM:" + sampleRate + ":2:" + Convert.ToBase64String(outBuf, 0, outPos));
+              outPos = 0;
+            }
+          }
+        }
+        cap.ReleaseBuffer(framesRead);
+        hr = cap.GetNextPacketSize(out pktFrames);
+        if (hr != 0) break;
+      }
+      Console.Out.Flush();
+    }
+  }
+}
+'@
+Add-Type -TypeDefinition $code -Language CSharp
+[AdRustyWasapiLoopback]::Run()
+"#;
+
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
+
+        let Ok(mut child) = cmd.spawn() else {
+            return false;
+        };
+
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(cs_script.as_bytes());
+            let _ = stdin.flush();
+        }
+
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            return false;
+        };
+
+        let lock = WASAPI_RELAY_CHILD.get_or_init(|| Mutex::new(None));
+        if let Ok(mut guard) = lock.lock() {
+            *guard = Some(child);
+        }
+
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().flatten() {
+                if let Some(rest) = line.strip_prefix("PCM:") {
+                    let mut parts = rest.splitn(3, ':');
+                    let sr = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(48000);
+                    let ch = parts.next().and_then(|s| s.parse::<u16>().ok()).unwrap_or(2);
+                    if let Some(b64) = parts.next() {
+                        if !b64.is_empty() {
+                            on_chunk(sr, ch, b64.to_string());
+                        }
+                    }
+                }
+            }
+        });
+
+        true
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -3345,6 +3559,13 @@ mod win {
             guard.error = Some("In-place .exe update runs on Windows".to_string());
         }
     }
+    pub fn start_wasapi_loopback_relay<F>(_on_chunk: F) -> bool
+    where
+        F: Fn(u32, u16, String) + Send + 'static,
+    {
+        false
+    }
+    pub fn stop_wasapi_loopback_relay() {}
 }
 
 pub use win::{
@@ -3357,7 +3578,8 @@ pub use win::{
     restore_all_network_controls_sync, save_pc_unlock_password, scan_installed_apps, scan_wifi_network, send_hotkey,
     send_keyboard_key, send_media_key, send_unicode_text, set_app_channel_volume,
     set_bluetooth_enabled, set_brightness, set_default_audio_device, set_master_volume,
-    set_mic_mute, setup_pc_unlock_helper, trigger_pc_unlock, try_acquire_single_instance,
+    set_mic_mute, setup_pc_unlock_helper, start_wasapi_loopback_relay, stop_wasapi_loopback_relay,
+    trigger_pc_unlock, try_acquire_single_instance,
     web_ota_dir, write_clipboard_text,
 };
 

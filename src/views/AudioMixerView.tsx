@@ -58,8 +58,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
 
   const {
     relayOn,
-    relaySource,
-    setRelaySource,
+    receivingFrom,
     relayCaptureMode,
     setRelayCaptureMode,
     relayLatencyMs,
@@ -334,37 +333,39 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
 
           <div className="flex items-stretch gap-3">
             <div className="flex-1 space-y-2.5 min-w-0">
-              {/* Direction Selector */}
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-input)]">
-                <button
-                  type="button"
-                  data-snow-frost={relaySource === 'phone' ? 'tab' : undefined}
-                  onClick={() => setRelaySource('phone')}
-                  className={`h-8 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
-                    relaySource === 'phone'
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-muted)]'
-                  }`}
-                >
-                  <Smartphone className="w-3.5 h-3.5" />
-                  Phone → PC
-                </button>
-                <button
-                  type="button"
-                  data-snow-frost={relaySource === 'pc' ? 'tab' : undefined}
-                  onClick={() => setRelaySource('pc')}
-                  className={`h-8 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
-                    relaySource === 'pc'
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-muted)]'
-                  }`}
-                >
-                  <Laptop className="w-3.5 h-3.5" />
-                  PC → Phone
-                </button>
+              {/* Single-Direction Native Route Badge (PC shows PC → Phone, Phone shows Phone → PC) */}
+              <div className="h-9 px-3 rounded-xl bg-[var(--bg-input)] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[11.5px] font-semibold text-[var(--text-primary)] truncate">
+                  {receivingFrom ? (
+                    receivingFrom === 'phone' ? (
+                      <>
+                        <Smartphone className="w-3.5 h-3.5 text-[#FF9442] shrink-0" />
+                        <span className="truncate">Receiving Phone → PC</span>
+                      </>
+                    ) : (
+                      <>
+                        <Laptop className="w-3.5 h-3.5 text-[#FF9442] shrink-0" />
+                        <span className="truncate">Receiving PC → Phone</span>
+                      </>
+                    )
+                  ) : resolvedRole === 'pc' ? (
+                    <>
+                      <Laptop className="w-3.5 h-3.5 text-[#FF9442] shrink-0" />
+                      <span className="truncate">Share PC → Phone</span>
+                    </>
+                  ) : (
+                    <>
+                      <Smartphone className="w-3.5 h-3.5 text-[#FF9442] shrink-0" />
+                      <span className="truncate">Share Phone → PC</span>
+                    </>
+                  )}
+                </div>
+                <span className="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
+                  {relayStatus === 'Live' ? 'LIVE' : 'LAN PCM'}
+                </span>
               </div>
 
-              {/* Audio Source Mode: System Audio (default) or Microphone */}
+              {/* Audio Source Mode: System Audio Output (default) or Microphone */}
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-input)]">
                 <button
                   type="button"
@@ -395,7 +396,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
               {/* Quality & Live Info */}
               <div className="rounded-xl bg-[var(--bg-subtle)] p-2.5 space-y-2">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-[var(--text-secondary)] font-medium">Opus 48 kHz Wi-Fi</span>
+                  <span className="text-[var(--text-secondary)] font-medium">48 kHz Stereo LAN</span>
                   <span className="font-mono text-[#FF9442] tabular-nums">{relayLatencyMs} ms</span>
                 </div>
                 <button

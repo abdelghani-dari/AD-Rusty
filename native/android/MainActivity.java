@@ -93,6 +93,12 @@ public class MainActivity extends BridgeActivity {
     private String pendingShareText = null;
     private boolean wentToBackground = false;
     private boolean biometricPromptActive = false;
+    private boolean systemDialogActive = false;
+    private boolean pendingAudioCaptureAfterMicPerm = false;
+    private int pendingScreenCastResultCode = 0;
+    private Intent pendingScreenCastData = null;
+    private int pendingAudioResultCode = 0;
+    private Intent pendingAudioData = null;
     private String pendingCredentialRequestId = null;
     private static final String KEY_APP_LOCK_ENABLED = "biometric_app_lock_enabled";
 
@@ -123,36 +129,60 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        private Notification buildCastNotification() {
+            int iconRes = getApplicationInfo() != null && getApplicationInfo().icon != 0
+                ? getApplicationInfo().icon
+                : android.R.drawable.sym_def_app_icon;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel ch = new NotificationChannel(
+                    "ad_rusty_cast",
+                    "AD Rusty Screen & Audio Share",
+                    NotificationManager.IMPORTANCE_LOW
+                );
+                ch.setSound(null, null);
+                NotificationManager nm = getSystemService(NotificationManager.class);
+                if (nm != null) nm.createNotificationChannel(ch);
+                return new Notification.Builder(this, "ad_rusty_cast")
+                    .setContentTitle("AD Rusty Live Share")
+                    .setContentText("Streaming live to your connected PC")
+                    .setSmallIcon(iconRes)
+                    .setOngoing(true)
+                    .build();
+            }
+            @SuppressWarnings("deprecation")
+            Notification legacy = new Notification.Builder(this)
+                .setContentTitle("AD Rusty Live Share")
+                .setContentText("Streaming live to your connected PC")
+                .setSmallIcon(iconRes)
+                .setOngoing(true)
+                .build();
+            return legacy;
+        }
+
         @Override
         public int onStartCommand(Intent intent, int flags, int startId) {
+            Notification notif = null;
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    NotificationChannel ch = new NotificationChannel(
-                        "ad_rusty_cast",
-                        "AD Rusty Screen Share",
-                        NotificationManager.IMPORTANCE_LOW
-                    );
-                    NotificationManager nm = getSystemService(NotificationManager.class);
-                    if (nm != null) nm.createNotificationChannel(ch);
-                    Notification notif = new Notification.Builder(this, "ad_rusty_cast")
-                        .setContentTitle("AD Rusty Screen Share")
-                        .setContentText("Sharing phone screen to your PC")
-                        .setSmallIcon(android.R.drawable.presence_video_online)
-                        .build();
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        startForeground(4106, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
-                    } else {
-                        startForeground(4106, notif);
-                    }
+                notif = buildCastNotification();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(4106, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                } else {
+                    startForeground(4106, notif);
                 }
                 foregroundRunning = true;
                 Runnable cb = pendingForegroundCallback;
                 pendingForegroundCallback = null;
                 pendingForegroundError = null;
                 if (cb != null) {
-                    mainHandler.post(cb);
+                    mainHandler.postDelayed(cb, 80);
                 }
             } catch (Throwable t) {
+                // CRITICAL on Android 8+: Always call startForeground before stopSelf() so the OS NEVER crashes the app!
+                try {
+                    if (notif != null) {
+                        startForeground(4106, notif);
+                    }
+                } catch (Throwable ignored) {}
                 foregroundRunning = false;
                 Runnable errCb = pendingForegroundError;
                 pendingForegroundCallback = null;
@@ -160,6 +190,7 @@ public class MainActivity extends BridgeActivity {
                 if (errCb != null) {
                     mainHandler.post(errCb);
                 }
+                try { stopForeground(true); } catch (Throwable ignored) {}
                 stopSelf();
             }
             return START_NOT_STICKY;
@@ -170,6 +201,7 @@ public class MainActivity extends BridgeActivity {
             foregroundRunning = false;
             pendingForegroundCallback = null;
             pendingForegroundError = null;
+            try { stopForeground(true); } catch (Throwable ignored) {}
             super.onDestroy();
         }
 
@@ -447,6 +479,16 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        if (requestCode == REQ_JS_PERMISSIONS && pendingAudioCaptureAfterMicPerm) {
+            pendingAudioCaptureAfterMicPerm = false;
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED) {
+                launchSystemAudioCapturePrompt();
+            } else {
+                notifySystemAudioState(false, "Allow Microphone permission for Phone System Audio");
+            }
+        }
+
         notifyWebPermissionsChanged();
     }
 
@@ -454,6 +496,7 @@ public class MainActivity extends BridgeActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_PICK_FOLDER) {
+            systemDialogActive = false;
             if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
                 Uri treeUri = data.getData();
                 try {
@@ -472,14 +515,35 @@ public class MainActivity extends BridgeActivity {
                 notifyWebFolderPicked(false, "");
             }
         } else if (requestCode == REQ_SCREEN_CAST) {
+            systemDialogActive = false;
             if (resultCode == Activity.RESULT_OK && data != null) {
-                startMediaProjectionCapture(resultCode, data);
+                // Defer foreground service + MediaProjection until Activity is fully resumed on Android 14/15
+                pendingScreenCastResultCode = resultCode;
+                pendingScreenCastData = data;
+                getWindow().getDecorView().postDelayed(() -> {
+                    if (pendingScreenCastData != null) {
+                        int rc = pendingScreenCastResultCode;
+                        Intent d = pendingScreenCastData;
+                        pendingScreenCastData = null;
+                        startMediaProjectionCapture(rc, d);
+                    }
+                }, 120);
             } else {
-                notifyScreenCastState(false);
+                notifyScreenCastState(false, null);
             }
         } else if (requestCode == REQ_AUDIO_CAPTURE) {
+            systemDialogActive = false;
             if (resultCode == Activity.RESULT_OK && data != null) {
-                startSystemAudioProjection(resultCode, data);
+                pendingAudioResultCode = resultCode;
+                pendingAudioData = data;
+                getWindow().getDecorView().postDelayed(() -> {
+                    if (pendingAudioData != null) {
+                        int rc = pendingAudioResultCode;
+                        Intent d = pendingAudioData;
+                        pendingAudioData = null;
+                        startSystemAudioProjection(rc, d);
+                    }
+                }, 120);
             } else {
                 notifySystemAudioState(false, "System audio capture cancelled");
             }
@@ -495,6 +559,23 @@ public class MainActivity extends BridgeActivity {
                 );
             }
         }
+    }
+
+    private void launchSystemAudioCapturePrompt() {
+        runOnUiThread(() -> {
+            try {
+                MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                if (mpm != null) {
+                    systemDialogActive = true;
+                    startActivityForResult(mpm.createScreenCaptureIntent(), REQ_AUDIO_CAPTURE);
+                } else {
+                    notifySystemAudioState(false, "MediaProjection unavailable");
+                }
+            } catch (Throwable e) {
+                systemDialogActive = false;
+                notifySystemAudioState(false, e.getMessage());
+            }
+        });
     }
 
     private void notifySystemAudioState(boolean active, String error) {
@@ -709,13 +790,32 @@ public class MainActivity extends BridgeActivity {
                     buf.rewind();
                     int pixelStride = Math.max(1, planes[0].getPixelStride());
                     int rowStride = planes[0].getRowStride();
-                    int rowPadding = Math.max(0, rowStride - pixelStride * width);
-                    int paddedWidth = Math.max(width, width + rowPadding / pixelStride);
-                    rawBmp = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888);
-                    rawBmp.copyPixelsFromBuffer(buf);
-                    cropped = Bitmap.createBitmap(rawBmp, 0, 0, Math.min(width, rawBmp.getWidth()), height);
-                    rawBmp.recycle();
-                    rawBmp = null;
+                    int rowBytes = width * pixelStride;
+                    if (rowStride >= rowBytes && buf.remaining() >= rowStride * (height - 1) + rowBytes) {
+                        int rowPadding = Math.max(0, rowStride - rowBytes);
+                        int paddedWidth = Math.max(width, width + rowPadding / pixelStride);
+                        if (buf.remaining() >= paddedWidth * height * 4) {
+                            rawBmp = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888);
+                            rawBmp.copyPixelsFromBuffer(buf);
+                            cropped = Bitmap.createBitmap(rawBmp, 0, 0, Math.min(width, rawBmp.getWidth()), height);
+                            rawBmp.recycle();
+                            rawBmp = null;
+                        } else {
+                            // Safe row-by-row copy for Honor/Snapdragon GPUs where last row omits trailing padding
+                            byte[] packed = new byte[width * height * 4];
+                            byte[] rowTmp = new byte[rowStride];
+                            for (int y = 0; y < height; y++) {
+                                int toRead = Math.min(rowStride, buf.remaining());
+                                if (toRead < rowBytes) break;
+                                buf.get(rowTmp, 0, toRead);
+                                System.arraycopy(rowTmp, 0, packed, y * rowBytes, rowBytes);
+                            }
+                            cropped = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                            cropped.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(packed));
+                        }
+                    } else {
+                        return;
+                    }
 
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
                     cropped.compress(Bitmap.CompressFormat.JPEG, 55, baos);
@@ -898,7 +998,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStop() {
         super.onStop();
-        if (!biometricPromptActive) {
+        if (!biometricPromptActive && !systemDialogActive) {
             wentToBackground = true;
         }
     }
@@ -912,7 +1012,7 @@ public class MainActivity extends BridgeActivity {
             wentToBackground = false;
             boolean lockOn = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                     .getBoolean(KEY_APP_LOCK_ENABLED, false);
-            if (lockOn && !biometricPromptActive) {
+            if (lockOn && !biometricPromptActive && !systemDialogActive) {
                 dispatchAppLockNeeded();
             }
         }
@@ -1536,12 +1636,14 @@ public class MainActivity extends BridgeActivity {
                 try {
                     MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
                     if (mpm != null) {
+                        systemDialogActive = true;
                         startActivityForResult(mpm.createScreenCaptureIntent(), REQ_SCREEN_CAST);
                     } else {
-                        notifyScreenCastState(false);
+                        notifyScreenCastState(false, "MediaProjection unavailable");
                     }
-                } catch (Exception e) {
-                    notifyScreenCastState(false);
+                } catch (Throwable e) {
+                    systemDialogActive = false;
+                    notifyScreenCastState(false, e.getMessage());
                 }
             });
         }
@@ -1567,26 +1669,15 @@ public class MainActivity extends BridgeActivity {
             }
             if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED) {
+                pendingAudioCaptureAfterMicPerm = true;
                 ActivityCompat.requestPermissions(
                         MainActivity.this,
                         new String[]{Manifest.permission.RECORD_AUDIO},
                         REQ_JS_PERMISSIONS
                 );
-                notifySystemAudioState(false, "Allow Microphone permission, then toggle Relay again");
                 return;
             }
-            runOnUiThread(() -> {
-                try {
-                    MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-                    if (mpm != null) {
-                        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_AUDIO_CAPTURE);
-                    } else {
-                        notifySystemAudioState(false, "MediaProjection unavailable");
-                    }
-                } catch (Exception e) {
-                    notifySystemAudioState(false, e.getMessage());
-                }
-            });
+            launchSystemAudioCapturePrompt();
         }
 
         @JavascriptInterface
@@ -1681,7 +1772,7 @@ public class MainActivity extends BridgeActivity {
         public boolean isBiometricAvailable() {
             try {
                 KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-                if (km != null && km.isDeviceSecure()) {
+                if (km != null && (km.isDeviceSecure() || km.isKeyguardSecure())) {
                     return true;
                 }
                 BiometricManager bm = BiometricManager.from(MainActivity.this);
@@ -1701,11 +1792,11 @@ public class MainActivity extends BridgeActivity {
                         == BiometricManager.BIOMETRIC_SUCCESS
                         || bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                         == BiometricManager.BIOMETRIC_SUCCESS;
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 try {
                     KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-                    return km != null && km.isDeviceSecure();
-                } catch (Exception ignored) {
+                    return km != null && (km.isDeviceSecure() || km.isKeyguardSecure());
+                } catch (Throwable ignored) {
                     return false;
                 }
             }

@@ -831,6 +831,8 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       snowCappedEls.clear();
     };
 
+    let sharedCapCanvas: HTMLCanvasElement | null = null;
+
     const applySnowCapToElement = (s: SurfaceTracker, isLight: boolean) => {
       const el = s.visualEl;
       if (!el.isConnected) return;
@@ -867,10 +869,10 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       const topRRight = Math.min(s.radii[1], w * 0.34, 32);
       const maxTopR = Math.max(topRLeft, topRRight);
 
-      // Quantized signature avoids redrawing unchanged snow caps (keeps CPU/RAM near zero!)
+      // Coarser quantized signature avoids needless redraws and stops Home cards from blinking
       const sig =
-        Math.round(sum * 14) +
-        Math.round(snowAlpha * 32) * 100000 +
+        Math.round(sum * 3) +
+        Math.round(snowAlpha * 16) * 100000 +
         Math.round(maxTopR) * 1000000 +
         (isLight ? 1 : 0) * 10000000;
       if (sig === s.lastCapSig) return;
@@ -879,11 +881,17 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       // Taller cap height so snow smoothly wraps ~28% down the rounded card corners
       const cornerDropMax = Math.ceil(maxTopR * 0.34);
       const capH = Math.max(20, cornerDropMax + 16);
-      const off = document.createElement('canvas');
-      off.width = w;
-      off.height = capH;
+      if (!sharedCapCanvas) {
+        sharedCapCanvas = document.createElement('canvas');
+      }
+      if (sharedCapCanvas.width !== w || sharedCapCanvas.height !== capH) {
+        sharedCapCanvas.width = w;
+        sharedCapCanvas.height = capH;
+      }
+      const off = sharedCapCanvas;
       const octx = off.getContext('2d');
       if (!octx) return;
+      octx.clearRect(0, 0, w, capH);
 
       // Clip cleanly to the exact rounded top corners of the card so snow hugs the arc
       octx.save();
@@ -1046,18 +1054,31 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       octx.restore();
 
       const dataUrl = off.toDataURL('image/png');
-      if (el.dataset.adSnowCap !== '1') {
-        if (window.getComputedStyle(el).position === 'static') {
-          el.style.position = 'relative';
-        }
-        el.dataset.adSnowCap = '1';
-        snowCappedEls.add(el);
-      }
       const scaleVal = Math.min(1, 0.58 + (peak / 2.2) * 0.42);
-      el.style.setProperty('--ad-snow-cap-img', `url("${dataUrl}")`);
-      el.style.setProperty('--ad-snow-cap-h', `${capH}px`);
-      el.style.setProperty('--ad-snow-cap-scale', scaleVal.toFixed(2));
-      el.style.setProperty('--ad-snow-cap-opacity', Math.min(0.95, snowAlpha).toFixed(2));
+      const opacityVal = Math.min(0.95, snowAlpha).toFixed(2);
+      const applyVars = () => {
+        if (!el.isConnected || s.lastCapSig !== sig) return;
+        if (el.dataset.adSnowCap !== '1') {
+          if (window.getComputedStyle(el).position === 'static') {
+            el.style.position = 'relative';
+          }
+          el.dataset.adSnowCap = '1';
+          snowCappedEls.add(el);
+        }
+        el.style.setProperty('--ad-snow-cap-img', `url("${dataUrl}")`);
+        el.style.setProperty('--ad-snow-cap-h', `${capH}px`);
+        el.style.setProperty('--ad-snow-cap-scale', scaleVal.toFixed(2));
+        el.style.setProperty('--ad-snow-cap-opacity', opacityVal);
+      };
+
+      // Pre-decode PNG off-thread before swapping CSS url() so cards NEVER flash/blink!
+      const preImg = new Image();
+      preImg.src = dataUrl;
+      if (typeof preImg.decode === 'function') {
+        preImg.decode().then(applyVars).catch(applyVars);
+      } else {
+        applyVars();
+      }
     };
 
     const refreshSurfacesQuick = () => {
@@ -1096,22 +1117,24 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       }
       rafId = window.requestAnimationFrame(tick);
 
-      // Calm ~24fps frame pacing (keeps mobile & desktop ultra-lite and lag-free)
-      if (now - lastDrawAt < TARGET_FRAME_MS) return;
+      // Dynamic frame pacing: silky 60fps during active hover/shake snow spread, ultra-lite calm pace when idle
+      const activeSpread = scatterFlakes.length > 0;
+      const frameBudget = activeSpread ? 15 : TARGET_FRAME_MS;
+      if (now - lastDrawAt < frameBudget) return;
       lastDrawAt = now;
 
-      const dt = Math.min(0.08, Math.max(0.016, (now - lastTs) / 1000));
+      const dt = Math.min(0.06, Math.max(0.012, (now - lastTs) / 1000));
       lastTs = now;
 
-      // Sync surfaces only when needed (every 1.4s when idle, never per-frame!)
-      if (now - lastSyncAt >= 1400) {
+      // Sync surfaces only when needed (every 1.6s when idle, paused during active scatter burst)
+      if (!activeSpread && now - lastSyncAt >= 1600) {
         lastSyncAt = now;
         syncSurfaces();
       } else if (rectsDirty) {
         updateSurfacePositionsOnly();
       }
 
-      const shouldRefreshSnowCapDom = now - lastSnowCapApplyAt >= 180;
+      const shouldRefreshSnowCapDom = now - lastSnowCapApplyAt >= 650;
       if (shouldRefreshSnowCapDom) {
         lastSnowCapApplyAt = now;
       }
@@ -1119,7 +1142,8 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       ctx.clearRect(0, 0, width, height);
 
       const isLight = cachedIsLight;
-      const flakeRgb = isLight ? '78, 126, 186' : '255, 255, 255';
+      const flakeFill = isLight ? 'rgb(78, 126, 186)' : 'rgb(255, 255, 255)';
+      ctx.fillStyle = flakeFill;
       const binSmoothRate = 1 - Math.exp(-2.8 * dt);
       const stepScale = dt * 60;
 
@@ -1187,9 +1211,9 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           continue;
         }
         const drawAlpha = isLight ? Math.min(0.92, f.alpha * 1.55) : f.alpha;
+        ctx.globalAlpha = drawAlpha;
         ctx.beginPath();
         ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${flakeRgb}, ${drawAlpha.toFixed(2)})`;
         ctx.fill();
       }
 
@@ -1267,12 +1291,13 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           }
 
           const drawAlpha = isLight ? Math.min(0.92, f.alpha * 1.58) : f.alpha;
+          ctx.globalAlpha = drawAlpha;
           ctx.beginPath();
           ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${flakeRgb}, ${drawAlpha.toFixed(2)})`;
           ctx.fill();
         }
       }
+      ctx.globalAlpha = 1;
     };
 
     const onVisibilityChange = () => {

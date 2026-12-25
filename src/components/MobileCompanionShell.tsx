@@ -1073,7 +1073,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     []
   );
 
-  // FLIP layout animation: smoothly glides every affected tile in real-time AND keeps dragged card glued 1:1 under finger
+  // FLIP layout animation: smoothly glides every affected tile (including dropped card!) into its exact slot with zero stuck transforms
   useLayoutEffect(() => {
     const prevMap = prevRectsRef.current;
     const drag = dragSessionRef.current;
@@ -1082,14 +1082,18 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
       applyDraggedTileTransform(drag);
     }
 
-    if (prevMap.size === 0) return;
-
     for (const [id, el] of tileElementsRef.current.entries()) {
       if (!el) continue;
 
-      if (drag && drag.id === id) {
+      if ((drag && drag.id === id) || liveResize?.id === id) {
         continue;
       }
+
+      // CRITICAL: always clear any imperative drag transform BEFORE measuring the settled slot rect,
+      // otherwise dropped cards keep their floating translate3d(...) and stack on top of other cards!
+      el.style.transition = 'none';
+      el.style.transform = '';
+      el.style.transformOrigin = '';
 
       const prev = prevMap.get(id);
       if (!prev) continue;
@@ -1108,16 +1112,32 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         continue;
       }
 
-      el.style.transition = 'none';
       el.style.transformOrigin = 'top left';
       el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
-      void el.getBoundingClientRect();
-      el.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)';
+      void el.offsetWidth;
+      el.style.transition = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)';
       el.style.transform = 'translate3d(0px, 0px, 0) scale(1, 1)';
+
+      const clearAfter = () => {
+        if (dragSessionRef.current?.id === id) return;
+        el.style.transition = '';
+        el.style.transform = '';
+        el.style.transformOrigin = '';
+      };
+      const onEnd = (ev: TransitionEvent) => {
+        if (ev.target !== el || ev.propertyName !== 'transform') return;
+        el.removeEventListener('transitionend', onEnd);
+        clearAfter();
+      };
+      el.addEventListener('transitionend', onEnd);
+      window.setTimeout(() => {
+        el.removeEventListener('transitionend', onEnd);
+        clearAfter();
+      }, 310);
     }
 
     prevRectsRef.current = new Map();
-  }, [bentoLayout, draggingId, homeViewMode, applyDraggedTileTransform]);
+  }, [bentoLayout, draggingId, homeViewMode, liveResize?.id, applyDraggedTileTransform]);
 
   const getTileBadgeProps = (toolId: ToolCardId) => ({
     badgeCount: toolId === 'drop' ? badges?.messagesCount ?? 0 : undefined,
@@ -1216,50 +1236,102 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             const dragCenterX = desiredLeft + tileWidthPx / 2;
             const dragCenterRow = (desiredTop + tileHeightPx / 2) / unitStep;
 
+            let targetColSpan = currentTile.colSpan;
             let targetCol = 0;
-            if (currentTile.colSpan >= 9) {
-              targetCol = 0;
-            } else if (currentTile.colSpan === 6) {
-              targetCol = dragCenterX < gridRect.width / 2 ? 0 : 6;
-            } else {
-              const rawCol = Math.max(
-                0,
-                Math.min(BENTO_COLS - currentTile.colSpan, Math.round(desiredLeft / unitStep))
-              );
-              if (rawCol > 0 && rawCol < 4) targetCol = 0;
-              else if (
-                BENTO_COLS - (rawCol + currentTile.colSpan) > 0 &&
-                BENTO_COLS - (rawCol + currentTile.colSpan) < 4
-              ) {
-                targetCol = BENTO_COLS - currentTile.colSpan;
-              } else {
-                targetCol = rawCol;
-              }
-            }
-
-            const columnOthers = layout
-              .filter(
-                (other) =>
-                  other.id !== drag.id &&
-                  other.col < targetCol + currentTile.colSpan &&
-                  other.col + other.colSpan > targetCol
-              )
-              .sort((a, b) => a.row - b.row || a.col - b.col);
-
             let targetRow = 0;
-            for (const other of columnOthers) {
-              const otherMidRow = other.row + other.rowSpan / 2;
-              if (dragCenterRow >= otherMidRow) {
-                targetRow = Math.max(targetRow, other.row + other.rowSpan);
-              } else {
-                break;
+            let matchedEmptyGap = false;
+
+            // Check if pointer is hovering directly inside a narrower empty horizontal slot beside another card:
+            // if so, automatically shrink the card's width to fit cleanly with grid gaps and zero overlap!
+            const hoverRow = Math.max(0, Math.round(desiredTop / unitStep));
+            const pointerCol = Math.max(
+              0,
+              Math.min(BENTO_COLS - 1, Math.floor((clientX - gridRect.left) / unitStep))
+            );
+            if (currentTile.colSpan > 4) {
+              const occupied = new Array<boolean>(BENTO_COLS).fill(false);
+              for (const other of layout) {
+                if (other.id === drag.id) continue;
+                const verticallyOverlaps =
+                  other.row < hoverRow + currentTile.rowSpan &&
+                  other.row + other.rowSpan > hoverRow;
+                if (verticallyOverlaps) {
+                  for (
+                    let c = Math.max(0, other.col);
+                    c < Math.min(BENTO_COLS, other.col + other.colSpan);
+                    c++
+                  ) {
+                    occupied[c] = true;
+                  }
+                }
+              }
+              if (!occupied[pointerCol]) {
+                let gStart = pointerCol;
+                while (gStart > 0 && !occupied[gStart - 1]) gStart--;
+                let gEnd = pointerCol + 1;
+                while (gEnd < BENTO_COLS && !occupied[gEnd]) gEnd++;
+                const gapWidth = gEnd - gStart;
+                if (gapWidth >= 4 && gapWidth < currentTile.colSpan) {
+                  targetCol = gStart;
+                  targetColSpan = gapWidth;
+                  targetRow = hoverRow;
+                  matchedEmptyGap = true;
+                }
               }
             }
 
-            if (targetCol !== currentTile.col || targetRow !== currentTile.row) {
+            if (!matchedEmptyGap) {
+              if (currentTile.colSpan >= 9) {
+                targetCol = 0;
+              } else if (currentTile.colSpan === 6) {
+                targetCol = dragCenterX < gridRect.width / 2 ? 0 : 6;
+              } else {
+                const rawCol = Math.max(
+                  0,
+                  Math.min(BENTO_COLS - currentTile.colSpan, Math.round(desiredLeft / unitStep))
+                );
+                if (rawCol > 0 && rawCol < 4) targetCol = 0;
+                else if (
+                  BENTO_COLS - (rawCol + currentTile.colSpan) > 0 &&
+                  BENTO_COLS - (rawCol + currentTile.colSpan) < 4
+                ) {
+                  targetCol = BENTO_COLS - currentTile.colSpan;
+                } else {
+                  targetCol = rawCol;
+                }
+              }
+
+              const columnOthers = layout
+                .filter(
+                  (other) =>
+                    other.id !== drag.id &&
+                    other.col < targetCol + targetColSpan &&
+                    other.col + other.colSpan > targetCol
+                )
+                .sort((a, b) => a.row - b.row || a.col - b.col);
+
+              for (const other of columnOthers) {
+                const otherMidRow = other.row + other.rowSpan / 2;
+                if (dragCenterRow >= otherMidRow) {
+                  targetRow = Math.max(targetRow, other.row + other.rowSpan);
+                } else {
+                  break;
+                }
+              }
+            }
+
+            if (
+              targetCol !== currentTile.col ||
+              targetRow !== currentTile.row ||
+              targetColSpan !== currentTile.colSpan
+            ) {
               drag.lastSwapAt = now;
+              if (targetColSpan !== currentTile.colSpan) {
+                const nextWidthPx = targetColSpan * cs + (targetColSpan - 1) * BENTO_GAP_PX;
+                drag.grabOffsetX = Math.max(24, Math.min(nextWidthPx - 24, nextWidthPx / 2));
+              }
               captureTileRects();
-              moveBentoTileToRef.current(drag.id, targetCol, targetRow);
+              moveBentoTileToRef.current(drag.id, targetCol, targetRow, targetColSpan);
             }
           }
         }
@@ -1843,6 +1915,23 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               />
             )}
 
+            {/* Live snapped drop-slot outline while dragging a Bento card */}
+            {draggingId &&
+              (() => {
+                const activeTile = bentoLayout.find((t) => t.id === draggingId);
+                if (!activeTile) return null;
+                return (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      gridColumn: `${activeTile.col + 1} / span ${activeTile.colSpan}`,
+                      gridRow: `${activeTile.row + 1} / span ${activeTile.rowSpan}`,
+                    }}
+                    className="pointer-events-none rounded-[16px] border border-dashed border-white/30 bg-white/[0.03] z-[4] transition-all duration-150"
+                  />
+                );
+              })()}
+
             {bentoLayout.map((tile) => {
               const isDraggingThis = draggingId === tile.id;
               const isResizingThis = liveResize?.id === tile.id;
@@ -1895,13 +1984,17 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   <GlassToolCard
                     toolId={tile.id}
                     variant={getBentoVariant(tile)}
-                    onClick={() => onSelectTool(tile.id)}
+                    onSelectTool={onSelectTool}
                     className="w-full h-full"
                     editMode={editMode}
                     isSelectedInEdit={selectedEditId === tile.id && !draggingId}
                     isDragging={isDraggingThis}
                     isDropTarget={dropTargetId === tile.id}
-                    onStartResize={(edge, ev) => startResizeDrag(tile, edge, ev)}
+                    onStartResize={
+                      editMode && selectedEditId === tile.id
+                        ? (edge, ev) => startResizeDrag(tile, edge, ev)
+                        : undefined
+                    }
                     {...getTileBadgeProps(tile.id)}
                   />
                 </div>
@@ -1938,7 +2031,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   <GlassToolCard
                     toolId={tile.id}
                     variant="grid"
-                    onClick={() => onSelectTool(tile.id)}
+                    onSelectTool={onSelectTool}
                     className="w-full"
                     editMode={editMode}
                     isSelectedInEdit={selectedEditId === tile.id && !draggingId}
@@ -1980,7 +2073,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   <GlassToolCard
                     toolId={tile.id}
                     variant="list"
-                    onClick={() => onSelectTool(tile.id)}
+                    onSelectTool={onSelectTool}
                     editMode={editMode}
                     isSelectedInEdit={selectedEditId === tile.id}
                     isDragging={isDraggingThis}

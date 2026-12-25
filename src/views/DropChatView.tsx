@@ -6,8 +6,6 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   Copy,
   Download,
@@ -2156,11 +2154,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="min-w-0 flex items-center gap-2.5">
-              {lightboxIndex >= 0 && chatMediaItems.length > 1 && (
-                <span className="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-mono font-semibold text-white tabular-nums shrink-0">
-                  {lightboxIndex + 1} / {chatMediaItems.length}
-                </span>
-              )}
               <span className="text-xs font-medium text-zinc-200 truncate">
                 {lightboxMedia.name}
               </span>
@@ -2190,34 +2183,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               </button>
             </div>
           </div>
-
-          {/* Prev / Next Gallery Arrows */}
-          {lightboxIndex > 0 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                navigateLightbox(-1);
-              }}
-              aria-label="Previous media"
-              className="fixed left-3 sm:left-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/12 text-white flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-          )}
-          {lightboxIndex >= 0 && lightboxIndex < chatMediaItems.length - 1 && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                navigateLightbox(1);
-              }}
-              aria-label="Next media"
-              className="fixed right-3 sm:right-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-black/55 hover:bg-black/80 backdrop-blur-md border border-white/12 text-white flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          )}
         </div>,
         document.body
       )}

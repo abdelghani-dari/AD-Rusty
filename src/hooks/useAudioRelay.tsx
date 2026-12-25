@@ -11,6 +11,7 @@ export interface AudioRelayContextValue {
   resolvedRole: RelaySourceRole;
   relayOn: boolean;
   relaySource: RelaySourceRole;
+  receivingFrom: RelaySourceRole | null;
   setRelaySource: (source: RelaySourceRole) => void;
   relayCaptureMode: RelayCaptureMode;
   setRelayCaptureMode: (mode: RelayCaptureMode) => void;
@@ -26,20 +27,6 @@ export interface AudioRelayContextValue {
 
 const AudioRelayContext = createContext<AudioRelayContextValue | null>(null);
 
-function tuneOpusSdp(sdp: string, rawStudio: boolean): string {
-  if (!rawStudio || !sdp) return sdp;
-  return sdp.replace(
-    /a=fmtp:(\d+) ([^\r\n]*minptime=10[^\r\n]*)/g,
-    (_m, pt: string, params: string) => {
-      let next = params;
-      if (!next.includes('stereo=1')) next += ';stereo=1';
-      if (!next.includes('sprop-stereo=1')) next += ';sprop-stereo=1';
-      if (!next.includes('maxaveragebitrate=')) next += ';maxaveragebitrate=128000';
-      return `a=fmtp:${pt} ${next}`;
-    }
-  );
-}
-
 function decodeBase64ToBytes(b64: string): Uint8Array {
   const bin = window.atob(b64);
   const len = bin.length;
@@ -48,6 +35,23 @@ function decodeBase64ToBytes(b64: string): Uint8Array {
     out[i] = bin.charCodeAt(i);
   }
   return out;
+}
+
+function encodeBytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return window.btoa(bin);
+}
+
+function getAudioContextCtor(): typeof AudioContext | null {
+  return (
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext ||
+    null
+  );
 }
 
 export const AudioRelayProvider: React.FC<{
@@ -59,24 +63,30 @@ export const AudioRelayProvider: React.FC<{
   const mySenderRole: PeerRole = resolvedRole === 'phone' ? 'mobile' : 'pc';
 
   const [relayOn, setRelayOn] = useState(false);
-  const [relaySource, setRelaySourceState] = useState<RelaySourceRole>('phone');
+  // Single-direction default locked to current device: PC streams PC→Phone, Phone streams Phone→PC
+  const [relaySource, setRelaySourceState] = useState<RelaySourceRole>(resolvedRole);
+  const [receivingFrom, setReceivingFrom] = useState<RelaySourceRole | null>(null);
   const [relayCaptureMode, setRelayCaptureModeState] = useState<RelayCaptureMode>('system');
   const [relayLatencyMs, setRelayLatencyMsState] = useState(40);
   const [relayRawStudio, setRelayRawStudio] = useState(true);
   const [relayStatus, setRelayStatus] = useState<RelayStatus>('Off');
   const [relayHint, setRelayHint] = useState<string | null>(null);
 
-  const pcRef = useRef<RTCPeerConnection | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
-  const nativeAudioCtxRef = useRef<AudioContext | null>(null);
-  const nativeNextTimeRef = useRef<number>(0);
+  const captureStreamRef = useRef<MediaStream | null>(null);
+  const captureCtxRef = useRef<AudioContext | null>(null);
+  const captureProcRef = useRef<ScriptProcessorNode | null>(null);
   const nativePcmCleanupRef = useRef<(() => void) | null>(null);
-  const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const wasapiActiveRef = useRef(false);
+
+  const rxCtxRef = useRef<AudioContext | null>(null);
+  const rxNextTimeRef = useRef<number>(0);
+  const rxIdleTimerRef = useRef<number | null>(null);
+  const isSendingRef = useRef(false);
 
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const subscribeWebRtc = session.subscribeWebRtc;
+  const subscribeAudioPcm = session.subscribeAudioPcm;
 
   const relayLatencyRef = useRef(relayLatencyMs);
   relayLatencyRef.current = relayLatencyMs;
@@ -85,62 +95,104 @@ export const AudioRelayProvider: React.FC<{
   const relayCaptureModeRef = useRef(relayCaptureMode);
   relayCaptureModeRef.current = relayCaptureMode;
 
-  const applyReceiverLatency = useCallback((pc: RTCPeerConnection, ms: number) => {
-    const sec = Math.max(0.01, ms / 1000);
-    for (const rx of pc.getReceivers()) {
-      const r = rx as RTCRtpReceiver & {
-        playoutDelayHint?: number;
-        jitterBufferTarget?: number;
-      };
-      try {
-        if ('playoutDelayHint' in r) r.playoutDelayHint = sec;
-        if ('jitterBufferTarget' in r) r.jitterBufferTarget = ms;
-      } catch {
-        // Ignore unsupported browser property
-      }
+  useEffect(() => {
+    setRelaySourceState(resolvedRole);
+  }, [resolvedRole]);
+
+  const ensureReceiverAudioCtx = useCallback((): AudioContext | null => {
+    const Ctor = getAudioContextCtor();
+    if (!Ctor) return null;
+    if (!rxCtxRef.current || rxCtxRef.current.state === 'closed') {
+      rxCtxRef.current = new Ctor({ latencyHint: 'interactive' });
+      rxNextTimeRef.current = 0;
     }
+    if (rxCtxRef.current.state === 'suspended') {
+      void rxCtxRef.current.resume().catch(() => {});
+    }
+    return rxCtxRef.current;
   }, []);
 
-  const stopNativeSystemCapture = useCallback(() => {
+  // Unlock receiver AudioContext on first user gesture so incoming audio plays instantaneously
+  useEffect(() => {
+    const unlock = () => {
+      if (rxCtxRef.current && rxCtxRef.current.state === 'suspended') {
+        void rxCtxRef.current.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  const stopCaptureOnly = useCallback(() => {
+    isSendingRef.current = false;
+
     if (nativePcmCleanupRef.current) {
       nativePcmCleanupRef.current();
       nativePcmCleanupRef.current = null;
     }
-    const bridge = resolvedRole === 'phone' ? getAndroidNativeBridge() : null;
-    try {
-      bridge?.stopSystemAudioCapture?.();
-    } catch {
-      // Ignore
-    }
-    if (nativeAudioCtxRef.current) {
+
+    if (resolvedRole === 'phone') {
       try {
-        void nativeAudioCtxRef.current.close();
+        getAndroidNativeBridge()?.stopSystemAudioCapture?.();
       } catch {
         // Ignore
       }
-      nativeAudioCtxRef.current = null;
     }
-    nativeNextTimeRef.current = 0;
+
+    if (wasapiActiveRef.current) {
+      wasapiActiveRef.current = false;
+      const base = sessionRef.current.serverOrigin || '';
+      void fetch(`${base}/api/audio/relay/stop`, { method: 'POST' }).catch(() => {});
+    }
+
+    if (captureProcRef.current) {
+      try {
+        captureProcRef.current.onaudioprocess = null;
+        captureProcRef.current.disconnect();
+      } catch {
+        // Ignore
+      }
+      captureProcRef.current = null;
+    }
+
+    if (captureCtxRef.current) {
+      try {
+        void captureCtxRef.current.close();
+      } catch {
+        // Ignore
+      }
+      captureCtxRef.current = null;
+    }
+
+    if (captureStreamRef.current) {
+      captureStreamRef.current.getTracks().forEach((t) => t.stop());
+      captureStreamRef.current = null;
+    }
   }, [resolvedRole]);
+
+  const stopReceiverOnly = useCallback(() => {
+    if (rxIdleTimerRef.current) {
+      window.clearTimeout(rxIdleTimerRef.current);
+      rxIdleTimerRef.current = null;
+    }
+    rxNextTimeRef.current = 0;
+    setReceivingFrom(null);
+  }, []);
 
   const stopRelayLocal = useCallback(
     (notifyPeer = false) => {
-      stopNativeSystemCapture();
-      try {
-        pcRef.current?.close();
-      } catch {
-        // Ignore
-      }
-      pcRef.current = null;
-      pendingIceRef.current = [];
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-      if (remoteAudioRef.current) {
-        remoteAudioRef.current.srcObject = null;
-      }
+      stopCaptureOnly();
+      stopReceiverOnly();
       setRelayOn(false);
       setRelayStatus('Off');
       setRelayHint(null);
+      setRelaySourceState(resolvedRole);
       if (notifyPeer) {
         sessionRef.current.sendWebRtcSignal({
           channel: 'audio_relay',
@@ -149,183 +201,139 @@ export const AudioRelayProvider: React.FC<{
         });
       }
     },
-    [mySenderRole, stopNativeSystemCapture]
+    [mySenderRole, resolvedRole, stopCaptureOnly, stopReceiverOnly]
   );
 
-  // Unlock HTMLAudioElement playback synchronously on user tap so remote stream plays immediately
-  const unlockRemoteAudioElement = useCallback(() => {
-    const el = remoteAudioRef.current;
-    if (!el) return;
-    try {
-      el.muted = false;
-      el.volume = 1;
-      const playAttempt = el.play();
-      if (playAttempt && typeof playAttempt.catch === 'function') {
-        playAttempt.catch(() => {});
-      }
-    } catch {
-      // Ignore autoplay unlock rejection before srcObject is attached
-    }
-  }, []);
+  // Stream any MediaStream (Microphone or browser getDisplayMedia) as 21ms stereo 16-bit PCM over LAN WebSocket
+  const streamMediaStreamOverWs = useCallback(
+    async (stream: MediaStream) => {
+      const Ctor = getAudioContextCtor();
+      if (!Ctor) throw new Error('AudioContext unavailable');
 
-  const attachAndSendOffer = useCallback(
-    async (stream: MediaStream, rawStudio: boolean) => {
-      streamRef.current = stream;
-      const pc = new RTCPeerConnection({ iceServers: [] });
-      pcRef.current = pc;
-      pendingIceRef.current = [];
-
-      for (const track of stream.getAudioTracks()) {
-        pc.addTrack(track, stream);
-      }
-
-      pc.onicecandidate = (e) => {
-        if (e.candidate) {
-          sessionRef.current.sendWebRtcSignal({
-            channel: 'audio_relay',
-            signalType: 'ice',
-            candidate: e.candidate.toJSON(),
-            senderRole: mySenderRole,
-          });
-        }
-      };
-
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'connected') {
-          setRelayStatus('Live');
-        } else if (pc.connectionState === 'failed') {
-          setRelayStatus('Error');
-        }
-      };
-
-      const offer = await pc.createOffer();
-      const tuned: RTCSessionDescriptionInit = {
-        type: offer.type,
-        sdp: offer.sdp ? tuneOpusSdp(offer.sdp, rawStudio) : offer.sdp,
-      };
-      await pc.setLocalDescription(tuned);
-      sessionRef.current.sendWebRtcSignal({
-        channel: 'audio_relay',
-        signalType: 'offer',
-        sdp: tuned,
-        senderRole: mySenderRole,
-      });
-    },
-    [mySenderRole]
-  );
-
-  const startAndroidNativeSystemCapture = useCallback(
-    async (rawStudio: boolean): Promise<boolean> => {
-      const bridge = getAndroidNativeBridge();
-      if (!bridge?.supportsSystemAudioCapture?.() || !bridge.startSystemAudioCapture) {
-        return false;
-      }
-
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx({ sampleRate: 48000, latencyHint: 'interactive' });
-      nativeAudioCtxRef.current = ctx;
+      captureStreamRef.current = stream;
+      const ctx = new Ctor({ sampleRate: 48000, latencyHint: 'interactive' });
+      captureCtxRef.current = ctx;
       if (ctx.state === 'suspended') {
         await ctx.resume().catch(() => {});
       }
-      const dest = ctx.createMediaStreamDestination();
-      nativeNextTimeRef.current = ctx.currentTime + 0.03;
 
-      return new Promise<boolean>((resolve) => {
-        let settled = false;
+      const source = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(1024, 2, 2);
+      captureProcRef.current = proc;
 
-        const onPcm = (ev: Event) => {
-          const b64 = (ev as CustomEvent<string>).detail;
-          const activeCtx = nativeAudioCtxRef.current;
-          if (!b64 || !activeCtx || activeCtx.state === 'closed') return;
-          try {
-            const bytes = decodeBase64ToBytes(b64);
-            const samplePairs = Math.floor(bytes.byteLength / 4); // 16-bit stereo LE
-            if (samplePairs <= 0) return;
-            const view = new DataView(bytes.buffer, bytes.byteOffset, samplePairs * 4);
-            const buffer = activeCtx.createBuffer(2, samplePairs, 48000);
-            const left = buffer.getChannelData(0);
-            const right = buffer.getChannelData(1);
-            for (let i = 0; i < samplePairs; i++) {
-              left[i] = view.getInt16(i * 4, true) / 32768;
-              right[i] = view.getInt16(i * 4 + 2, true) / 32768;
-            }
-            const src = activeCtx.createBufferSource();
-            src.buffer = buffer;
-            src.connect(dest);
+      const sr = Math.round(ctx.sampleRate || 48000);
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
 
-            const now = activeCtx.currentTime;
-            const targetLead = Math.max(0.018, relayLatencyRef.current / 1000);
-            if (nativeNextTimeRef.current < now + 0.005 || nativeNextTimeRef.current > now + targetLead + 0.14) {
-              nativeNextTimeRef.current = now + targetLead;
-            }
-            src.start(nativeNextTimeRef.current);
-            nativeNextTimeRef.current += buffer.duration;
-          } catch {
-            // Ignore malformed chunk
-          }
-        };
+      proc.onaudioprocess = (ev) => {
+        if (!isSendingRef.current) return;
+        const left = ev.inputBuffer.getChannelData(0);
+        const right = ev.inputBuffer.numberOfChannels > 1 ? ev.inputBuffer.getChannelData(1) : left;
+        const frames = left.length;
+        const bytes = new Uint8Array(frames * 4);
+        const view = new DataView(bytes.buffer);
+        let peak = 0;
+        for (let i = 0; i < frames; i++) {
+          const l = Math.max(-1, Math.min(1, left[i]));
+          const r = Math.max(-1, Math.min(1, right[i]));
+          const abs = Math.max(Math.abs(l), Math.abs(r));
+          if (abs > peak) peak = abs;
+          view.setInt16(i * 4, Math.round(l * 32767), true);
+          view.setInt16(i * 4 + 2, Math.round(r * 32767), true);
+        }
+        if (peak < 0.0004) return;
+        sessionRef.current.sendAudioPcm({
+          sampleRate: sr,
+          channels: 2,
+          pcm: encodeBytesToBase64(bytes),
+        });
+      };
 
-        const onState = (ev: Event) => {
-          const detail = (ev as CustomEvent<{ active?: boolean; error?: string }>).detail;
-          if (detail?.active) {
-            if (!settled) {
-              settled = true;
-              setRelayHint('Streaming Phone System Audio');
-              void attachAndSendOffer(dest.stream, rawStudio)
-                .then(() => resolve(true))
-                .catch(() => {
-                  stopRelayLocal(false);
-                  resolve(false);
-                });
-            }
-          } else {
-            if (!settled) {
-              settled = true;
-              if (detail?.error) setRelayHint(detail.error);
-              stopNativeSystemCapture();
-              resolve(false);
-            } else {
-              stopRelayLocal(true);
-            }
-          }
-        };
-
-        window.addEventListener('ad-rusty-system-audio-pcm', onPcm);
-        window.addEventListener('ad-rusty-system-audio-state', onState);
-        nativePcmCleanupRef.current = () => {
-          window.removeEventListener('ad-rusty-system-audio-pcm', onPcm);
-          window.removeEventListener('ad-rusty-system-audio-state', onState);
-        };
-
-        setRelayHint('Approve audio capture prompt on phone');
-        bridge.startSystemAudioCapture?.();
-      });
+      source.connect(proc);
+      proc.connect(silentGain);
+      silentGain.connect(ctx.destination);
+      isSendingRef.current = true;
+      setRelayStatus('Live');
     },
-    [attachAndSendOffer, stopNativeSystemCapture, stopRelayLocal]
+    []
   );
+
+  // Android 10+ native System Audio Playback Capture -> direct LAN WebSocket PCM (zero WebRTC overhead)
+  const startAndroidNativeSystemCapture = useCallback(async (): Promise<boolean> => {
+    const bridge = getAndroidNativeBridge();
+    if (!bridge?.supportsSystemAudioCapture?.() || !bridge.startSystemAudioCapture) {
+      return false;
+    }
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+
+      const onPcm = (ev: Event) => {
+        if (!isSendingRef.current) return;
+        const b64 = (ev as CustomEvent<string>).detail;
+        if (!b64) return;
+        sessionRef.current.sendAudioPcm({
+          sampleRate: 48000,
+          channels: 2,
+          pcm: b64,
+        });
+      };
+
+      const onState = (ev: Event) => {
+        const detail = (ev as CustomEvent<{ active?: boolean; error?: string }>).detail;
+        if (detail?.active) {
+          isSendingRef.current = true;
+          setRelayStatus('Live');
+          setRelayHint('Streaming Phone System Audio to PC');
+          if (!settled) {
+            settled = true;
+            resolve(true);
+          }
+        } else {
+          if (!settled) {
+            settled = true;
+            if (detail?.error) setRelayHint(detail.error);
+            stopCaptureOnly();
+            resolve(false);
+          } else {
+            stopRelayLocal(true);
+          }
+        }
+      };
+
+      window.addEventListener('ad-rusty-system-audio-pcm', onPcm);
+      window.addEventListener('ad-rusty-system-audio-state', onState);
+      nativePcmCleanupRef.current = () => {
+        window.removeEventListener('ad-rusty-system-audio-pcm', onPcm);
+        window.removeEventListener('ad-rusty-system-audio-state', onState);
+      };
+
+      setRelayHint('Approve screen/audio capture prompt on phone');
+      bridge.startSystemAudioCapture?.();
+    });
+  }, [stopCaptureOnly, stopRelayLocal]);
 
   const startRelaySender = useCallback(
     async (rawStudio: boolean, captureMode: RelayCaptureMode) => {
       stopRelayLocal(false);
       setRelayOn(true);
+      setRelaySourceState(resolvedRole);
       setRelayStatus('Connecting');
       setRelayHint(null);
 
       try {
-        // 1. Phone System Audio via Android 10+ native AudioPlaybackCapture (never silently fall back to Mic!)
+        // 1. PHONE -> PC System Audio (Android 10+ native AudioPlaybackCapture)
         if (resolvedRole === 'phone' && captureMode === 'system') {
           const bridge = getAndroidNativeBridge();
           if (bridge?.supportsSystemAudioCapture?.() && bridge.startSystemAudioCapture) {
-            const started = await startAndroidNativeSystemCapture(rawStudio);
+            const started = await startAndroidNativeSystemCapture();
             if (started) return;
             setRelayStatus('Error');
             setRelayOn(false);
             setRelayHint((prev) =>
-              prev && prev !== 'Approve audio capture prompt on phone'
+              prev && prev !== 'Approve screen/audio capture prompt on phone'
                 ? prev
-                : 'Approve Phone System Audio capture prompt to stream Phone output'
+                : 'Approve the audio capture prompt to share Phone output'
             );
             return;
           }
@@ -333,40 +341,68 @@ export const AudioRelayProvider: React.FC<{
           setRelayOn(false);
           setRelayHint(
             bridge
-              ? 'Reinstall the latest AD Rusty APK so native System Audio capture is included'
-              : 'Phone System Audio requires the AD Rusty Android app (Android 10+)'
+              ? 'Update to the latest AD Rusty APK for Phone System Audio, or switch to Microphone'
+              : 'Install the AD Rusty Android app for System Audio, or switch to Microphone'
           );
           return;
         }
 
-        let stream: MediaStream | null = null;
-
-        // 2. Desktop / browser system audio via getDisplayMedia
-        if (captureMode === 'system' && navigator.mediaDevices?.getDisplayMedia) {
+        // 2. PC -> PHONE System Audio (Native Windows WASAPI Loopback first, then browser fallback)
+        if (resolvedRole === 'pc' && captureMode === 'system') {
+          const base = sessionRef.current.serverOrigin || '';
           try {
-            const disp = await navigator.mediaDevices.getDisplayMedia({
-              video: true,
-              audio: {
-                echoCancellation: !rawStudio,
-                noiseSuppression: !rawStudio,
-                autoGainControl: !rawStudio,
-              },
+            const res = await fetch(`${base}/api/audio/relay/start`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                roomId: sessionRef.current.roomId,
+                token: sessionRef.current.token,
+              }),
             });
-            disp.getVideoTracks().forEach((t) => t.stop());
-            if (disp.getAudioTracks().length > 0) {
-              stream = new MediaStream(disp.getAudioTracks());
-              setRelayHint(
-                resolvedRole === 'pc' ? 'Streaming PC System Audio' : 'Streaming Device Audio'
-              );
+            if (res.ok) {
+              const data = (await res.json()) as { ok?: boolean };
+              if (data.ok) {
+                wasapiActiveRef.current = true;
+                isSendingRef.current = true;
+                setRelayStatus('Live');
+                setRelayHint('Streaming PC System Audio to Phone');
+                return;
+              }
             }
           } catch {
-            stream = null;
+            // Fall through to browser display capture fallback
           }
+
+          if (navigator.mediaDevices?.getDisplayMedia) {
+            try {
+              const disp = await navigator.mediaDevices.getDisplayMedia({
+                video: true,
+                audio: {
+                  echoCancellation: !rawStudio,
+                  noiseSuppression: !rawStudio,
+                  autoGainControl: !rawStudio,
+                },
+              });
+              disp.getVideoTracks().forEach((t) => t.stop());
+              if (disp.getAudioTracks().length > 0) {
+                const audioOnly = new MediaStream(disp.getAudioTracks());
+                setRelayHint('Streaming PC System Audio to Phone');
+                await streamMediaStreamOverWs(audioOnly);
+                return;
+              }
+            } catch {
+              // Fall through to error
+            }
+          }
+          setRelayStatus('Error');
+          setRelayOn(false);
+          setRelayHint('Could not capture PC System Audio — check Windows audio output');
+          return;
         }
 
-        // 3. Direct Microphone capture (explicit Mic mode or clean fallback)
-        if (!stream && navigator.mediaDevices?.getUserMedia) {
-          stream = await navigator.mediaDevices.getUserMedia({
+        // 3. Direct Microphone Mode (Phone Mic -> PC, or PC Mic -> Phone)
+        if (navigator.mediaDevices?.getUserMedia) {
+          const micStream = await navigator.mediaDevices.getUserMedia({
             audio: {
               echoCancellation: !rawStudio,
               noiseSuppression: !rawStudio,
@@ -375,222 +411,151 @@ export const AudioRelayProvider: React.FC<{
               sampleRate: 48000,
             },
           });
-          if (captureMode === 'mic') {
-            setRelayHint(resolvedRole === 'phone' ? 'Streaming Phone Mic' : 'Streaming PC Mic');
-          }
-        }
-
-        if (!stream) {
-          setRelayStatus('Error');
-          setRelayHint('Audio capture permission required');
-          setRelayOn(false);
+          setRelayHint(
+            resolvedRole === 'phone' ? 'Streaming Phone Mic to PC' : 'Streaming PC Mic to Phone'
+          );
+          await streamMediaStreamOverWs(micStream);
           return;
         }
 
-        await attachAndSendOffer(stream, rawStudio);
-      } catch {
         setRelayStatus('Error');
-        setRelayHint('Allow microphone or audio capture permission');
         setRelayOn(false);
+        setRelayHint('Allow microphone permission to stream audio');
+      } catch {
+        stopCaptureOnly();
+        setRelayStatus('Error');
+        setRelayOn(false);
+        setRelayHint('Allow audio capture permission and try again');
       }
     },
-    [attachAndSendOffer, resolvedRole, startAndroidNativeSystemCapture, stopRelayLocal]
+    [
+      resolvedRole,
+      startAndroidNativeSystemCapture,
+      stopCaptureOnly,
+      stopRelayLocal,
+      streamMediaStreamOverWs,
+    ]
   );
 
-  // Persistent app-wide WebRTC signaling listener (active on EVERY tab so Relay stays connected!)
+  // Persistent app-wide low-latency LAN PCM audio receiver (40ms target jitter buffer)
   useEffect(() => {
-    return subscribeWebRtc(async (sig) => {
-      if (sig.channel !== 'audio_relay') return;
-      if (sig.senderRole === mySenderRole) return;
+    return subscribeAudioPcm((packet) => {
+      if (packet.senderRole === mySenderRole) return;
+      if (isSendingRef.current) return;
 
-      if (sig.signalType === 'stop') {
-        stopRelayLocal(false);
-        return;
-      }
+      const ctx = ensureReceiverAudioCtx();
+      if (!ctx) return;
 
-      if (sig.signalType === 'request') {
-        let raw = relayRawRef.current;
-        let captureMode: RelayCaptureMode = relayCaptureModeRef.current;
-        if (sig.mediaTitle) {
-          try {
-            const parsed = JSON.parse(sig.mediaTitle) as {
-              rawStudio?: boolean;
-              latencyMs?: number;
-              captureMode?: RelayCaptureMode;
-            };
-            if (typeof parsed.rawStudio === 'boolean') {
-              raw = parsed.rawStudio;
-              setRelayRawStudio(raw);
-            }
-            if (typeof parsed.latencyMs === 'number') {
-              setRelayLatencyMsState(parsed.latencyMs);
-            }
-            if (parsed.captureMode === 'system' || parsed.captureMode === 'mic') {
-              captureMode = parsed.captureMode;
-              setRelayCaptureModeState(captureMode);
-            }
-          } catch {
-            // Ignore
-          }
-        }
-        setRelaySourceState(resolvedRole);
-        void startRelaySender(raw, captureMode);
-        return;
-      }
+      try {
+        const bytes = decodeBase64ToBytes(packet.pcm);
+        const channels = packet.channels === 1 ? 1 : 2;
+        const bytesPerFrame = channels * 2;
+        const frames = Math.floor(bytes.byteLength / bytesPerFrame);
+        if (frames <= 0) return;
 
-      if (sig.signalType === 'offer' && sig.sdp) {
-        stopRelayLocal(false);
-        setRelayOn(true);
-        setRelaySourceState(sig.senderRole === 'mobile' ? 'phone' : 'pc');
-        setRelayStatus('Connecting');
-        setRelayHint(
-          sig.senderRole === 'mobile' ? 'Receiving Phone Audio' : 'Receiving PC Audio'
-        );
-
-        const pc = new RTCPeerConnection({ iceServers: [] });
-        pcRef.current = pc;
-        pendingIceRef.current = [];
-
-        pc.ontrack = (ev) => {
-          const remoteStream = ev.streams[0] || new MediaStream([ev.track]);
-          if (remoteAudioRef.current) {
-            remoteAudioRef.current.srcObject = remoteStream;
-            remoteAudioRef.current.muted = false;
-            remoteAudioRef.current.volume = 1;
-            void remoteAudioRef.current.play().catch(() => {
-              setRelayHint('Tap Audio to unmute playback');
-            });
-          }
-          applyReceiverLatency(pc, relayLatencyRef.current);
-          setRelayStatus('Live');
-        };
-
-        pc.onconnectionstatechange = () => {
-          if (pc.connectionState === 'connected') setRelayStatus('Live');
-          else if (pc.connectionState === 'failed') {
-            setRelayStatus('Error');
-          }
-        };
-
-        pc.onicecandidate = (e) => {
-          if (e.candidate) {
-            sessionRef.current.sendWebRtcSignal({
-              channel: 'audio_relay',
-              signalType: 'ice',
-              candidate: e.candidate.toJSON(),
-              senderRole: mySenderRole,
-            });
-          }
-        };
-
-        try {
-          await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
-          for (const queued of pendingIceRef.current) {
-            try {
-              await pc.addIceCandidate(new RTCIceCandidate(queued));
-            } catch {
-              // Ignore
-            }
-          }
-          pendingIceRef.current = [];
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          sessionRef.current.sendWebRtcSignal({
-            channel: 'audio_relay',
-            signalType: 'answer',
-            sdp: answer,
-            senderRole: mySenderRole,
-          });
-        } catch {
-          setRelayStatus('Error');
-        }
-        return;
-      }
-
-      if (sig.signalType === 'answer' && sig.sdp && pcRef.current) {
-        try {
-          await pcRef.current.setRemoteDescription(new RTCSessionDescription(sig.sdp));
-          for (const queued of pendingIceRef.current) {
-            try {
-              await pcRef.current.addIceCandidate(new RTCIceCandidate(queued));
-            } catch {
-              // Ignore
-            }
-          }
-          pendingIceRef.current = [];
-          setRelayStatus('Live');
-        } catch {
-          setRelayStatus('Error');
-        }
-        return;
-      }
-
-      if (sig.signalType === 'ice' && sig.candidate) {
-        const pc = pcRef.current;
-        if (pc && pc.remoteDescription) {
-          try {
-            await pc.addIceCandidate(new RTCIceCandidate(sig.candidate));
-          } catch {
-            // Ignore stale ICE
+        const sr = Math.max(8000, Math.min(96000, packet.sampleRate || 48000));
+        const view = new DataView(bytes.buffer, bytes.byteOffset, frames * bytesPerFrame);
+        const buffer = ctx.createBuffer(channels, frames, sr);
+        if (channels === 2) {
+          const left = buffer.getChannelData(0);
+          const right = buffer.getChannelData(1);
+          for (let i = 0; i < frames; i++) {
+            left[i] = view.getInt16(i * 4, true) / 32768;
+            right[i] = view.getInt16(i * 4 + 2, true) / 32768;
           }
         } else {
-          pendingIceRef.current.push(sig.candidate);
+          const mono = buffer.getChannelData(0);
+          for (let i = 0; i < frames; i++) {
+            mono[i] = view.getInt16(i * 2, true) / 32768;
+          }
         }
+
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(ctx.destination);
+
+        const now = ctx.currentTime;
+        const targetLead = Math.max(0.015, relayLatencyRef.current / 1000);
+        if (rxNextTimeRef.current < now + 0.004 || rxNextTimeRef.current > now + targetLead + 0.14) {
+          rxNextTimeRef.current = now + targetLead;
+        }
+        src.start(rxNextTimeRef.current);
+        rxNextTimeRef.current += buffer.duration;
+
+        const fromRole: RelaySourceRole = packet.senderRole === 'mobile' ? 'phone' : 'pc';
+        setReceivingFrom((prev) => (prev === fromRole ? prev : fromRole));
+        setRelayOn(true);
+        setRelayStatus('Live');
+        setRelayHint(
+          fromRole === 'phone' ? 'Playing Phone Audio on PC' : 'Playing PC Audio on Phone'
+        );
+
+        if (rxIdleTimerRef.current) window.clearTimeout(rxIdleTimerRef.current);
+        rxIdleTimerRef.current = window.setTimeout(() => {
+          if (!isSendingRef.current) {
+            setReceivingFrom(null);
+            setRelayOn(false);
+            setRelayStatus('Off');
+            setRelayHint(null);
+          }
+        }, 4000);
+      } catch {
+        // Ignore malformed frame
       }
     });
-  }, [applyReceiverLatency, mySenderRole, resolvedRole, startRelaySender, stopRelayLocal, subscribeWebRtc]);
+  }, [ensureReceiverAudioCtx, mySenderRole, subscribeAudioPcm]);
+
+  // Listen for peer stop signals
+  useEffect(() => {
+    return subscribeWebRtc((sig) => {
+      if (sig.channel !== 'audio_relay') return;
+      if (sig.senderRole === mySenderRole) return;
+      if (sig.signalType === 'stop') {
+        stopRelayLocal(false);
+      }
+    });
+  }, [mySenderRole, stopRelayLocal, subscribeWebRtc]);
 
   const stopRelayLocalRef = useRef(stopRelayLocal);
   stopRelayLocalRef.current = stopRelayLocal;
 
-  // Only tear down the relay on true provider unmount (never on state updates!)
   useEffect(() => {
     return () => {
       stopRelayLocalRef.current(false);
+      if (rxCtxRef.current) {
+        try {
+          void rxCtxRef.current.close();
+        } catch {
+          // Ignore
+        }
+        rxCtxRef.current = null;
+      }
     };
   }, []);
 
-  const setRelayLatencyMs = useCallback(
-    (ms: number) => {
-      const clamped = Math.max(10, Math.min(160, Math.round(ms)));
-      relayLatencyRef.current = clamped;
-      setRelayLatencyMsState(clamped);
-      if (pcRef.current) {
-        applyReceiverLatency(pcRef.current, clamped);
-      }
-    },
-    [applyReceiverLatency]
-  );
+  const setRelayLatencyMs = useCallback((ms: number) => {
+    const clamped = Math.max(10, Math.min(160, Math.round(ms)));
+    relayLatencyRef.current = clamped;
+    setRelayLatencyMsState(clamped);
+  }, []);
 
   const setRelaySource = useCallback(
-    (next: RelaySourceRole) => {
-      if (relayOn) return;
-      setRelaySourceState(next);
+    (_next: RelaySourceRole) => {
+      // Single-direction: each device always shares its own audio out to the paired device
+      setRelaySourceState(resolvedRole);
     },
-    [relayOn]
+    [resolvedRole]
   );
 
   const setRelayCaptureMode = useCallback(
     (next: RelayCaptureMode) => {
       setRelayCaptureModeState(next);
       relayCaptureModeRef.current = next;
-      // If actively streaming from this device, restart immediately with new source
-      if (relayOn && relaySource === resolvedRole) {
+      if (relayOn && isSendingRef.current) {
         void startRelaySender(relayRawRef.current, next);
-      } else if (relayOn) {
-        sessionRef.current.sendWebRtcSignal({
-          channel: 'audio_relay',
-          signalType: 'request',
-          senderRole: mySenderRole,
-          mediaTitle: JSON.stringify({
-            latencyMs: relayLatencyRef.current,
-            rawStudio: relayRawRef.current,
-            captureMode: next,
-          }),
-        });
       }
     },
-    [mySenderRole, relayOn, relaySource, resolvedRole, startRelaySender]
+    [relayOn, startRelaySender]
   );
 
   const toggleRelay = useCallback(() => {
@@ -598,35 +563,9 @@ export const AudioRelayProvider: React.FC<{
       stopRelayLocal(true);
       return;
     }
-    unlockRemoteAudioElement();
-    if (relaySource === resolvedRole) {
-      void startRelaySender(relayRawRef.current, relayCaptureModeRef.current);
-    } else {
-      setRelayOn(true);
-      setRelayStatus('Connecting');
-      setRelayHint(
-        relaySource === 'phone' ? 'Requesting audio from Phone…' : 'Requesting audio from PC…'
-      );
-      sessionRef.current.sendWebRtcSignal({
-        channel: 'audio_relay',
-        signalType: 'request',
-        senderRole: mySenderRole,
-        mediaTitle: JSON.stringify({
-          latencyMs: relayLatencyRef.current,
-          rawStudio: relayRawRef.current,
-          captureMode: relayCaptureModeRef.current,
-        }),
-      });
-    }
-  }, [
-    mySenderRole,
-    relayOn,
-    relaySource,
-    resolvedRole,
-    startRelaySender,
-    stopRelayLocal,
-    unlockRemoteAudioElement,
-  ]);
+    ensureReceiverAudioCtx();
+    void startRelaySender(relayRawRef.current, relayCaptureModeRef.current);
+  }, [ensureReceiverAudioCtx, relayOn, startRelaySender, stopRelayLocal]);
 
   const stopRelay = useCallback(() => {
     stopRelayLocal(true);
@@ -638,6 +577,7 @@ export const AudioRelayProvider: React.FC<{
         resolvedRole,
         relayOn,
         relaySource,
+        receivingFrom,
         setRelaySource,
         relayCaptureMode,
         setRelayCaptureMode,
@@ -651,7 +591,6 @@ export const AudioRelayProvider: React.FC<{
         stopRelay,
       }}
     >
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
       {children}
     </AudioRelayContext.Provider>
   );

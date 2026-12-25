@@ -98,6 +98,7 @@ fn main() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main_window(app),
                     "quit" => {
+                        windows_host::stop_wasapi_loopback_relay();
                         windows_host::restore_all_network_controls_sync();
                         app.exit(0);
                     }

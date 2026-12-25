@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ZoomIn, ZoomOut } from 'lucide-react';
 
 interface ZoomableMediaStageProps {
   src: string;
@@ -84,21 +83,6 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
       y: Math.max(-maxPanY, Math.min(maxPanY, y)),
     };
   }, []);
-
-  const stepZoom = (delta: number) => {
-    setAnimating(true);
-    setScale((prev) => {
-      const next = clampScale(Number((prev + delta).toFixed(2)));
-      setOffset((o) => clampOffset(o.x, o.y, next));
-      return next;
-    });
-  };
-
-  const resetZoom = () => {
-    setAnimating(true);
-    setScale(1);
-    setOffset({ x: 0, y: 0 });
-  };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     // Allow native video controls at bottom of video to remain clickable when not zoomed
@@ -281,39 +265,6 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
           className={className}
         />
       )}
-
-      {/* Subtle Floating Bottom Zoom Controls (above safe area) */}
-      <div
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
-        className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/10 text-white"
-      >
-        <button
-          type="button"
-          onClick={() => stepZoom(-0.5)}
-          disabled={scale <= 1.01}
-          aria-label="Zoom out"
-          className="w-8 h-8 rounded-full hover:bg-white/15 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer"
-        >
-          <ZoomOut className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={resetZoom}
-          className="px-2.5 h-8 rounded-full hover:bg-white/15 text-[11px] font-mono font-semibold tabular-nums transition-colors cursor-pointer"
-        >
-          {scale.toFixed(1)}×
-        </button>
-        <button
-          type="button"
-          onClick={() => stepZoom(0.5)}
-          disabled={scale >= 4.95}
-          aria-label="Zoom in"
-          className="w-8 h-8 rounded-full hover:bg-white/15 disabled:opacity-35 flex items-center justify-center transition-colors cursor-pointer"
-        >
-          <ZoomIn className="w-4 h-4" />
-        </button>
-      </div>
     </div>
   );
 };
