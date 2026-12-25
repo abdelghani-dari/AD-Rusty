@@ -839,7 +839,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* Manual PC Password Unlock Sheet (when no password saved or biometrics disabled) */}
+      {/* Minimalist PC Password Unlock Sheet */}
       <ActionSheet open={unlockSheetOpen} onClose={() => setUnlockSheetOpen(false)}>
         <form
           onSubmit={(e) => {
@@ -854,15 +854,15 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
           className="space-y-4"
         >
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
-              <Unlock className="w-5 h-5 text-[#EA580C]" />
+            <div className="w-10 h-10 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex items-center justify-center shrink-0">
+              <Unlock className="w-4.5 h-4.5 text-[var(--text-primary)]" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+              <h3 className="font-display text-sm font-semibold text-[var(--text-primary)] tracking-tight">
                 Unlock Windows PC
               </h3>
               <p className="text-[11.5px] text-[var(--text-muted)]">
-                Enter your Windows login PIN or password
+                Types directly into your Windows PIN or password box
               </p>
             </div>
           </div>
@@ -875,13 +875,13 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
               placeholder="Windows PIN or password"
               autoFocus
               autoComplete="off"
-              className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-[var(--bg-input)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[#EA580C]/60"
+              className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-white/25"
             />
             <button
               type="button"
               onClick={() => setShowUnlockPassword((v) => !v)}
               aria-label={showUnlockPassword ? 'Hide password' : 'Show password'}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             >
               {showUnlockPassword ? (
                 <EyeOff className="w-4 h-4" />
@@ -897,31 +897,31 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--bg-subtle)] text-left"
           >
             <span className="text-xs text-[var(--text-secondary)]">
-              Save encrypted on PC for fingerprint unlock
+              Remember for fingerprint unlock
             </span>
             <span
               className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors ${
                 savePasswordForFuture
-                  ? 'bg-[#EA580C] text-white'
+                  ? 'bg-[var(--text-primary)] text-[var(--bg-primary)]'
                   : 'border border-[var(--border-hairline)]'
               }`}
             >
-              {savePasswordForFuture && <Check className="w-3 h-3" strokeWidth={2.5} />}
+              {savePasswordForFuture && <Check className="w-3 h-3" strokeWidth={2.6} />}
             </span>
           </button>
 
           {!unlockStatus.helperInstalled && (
             <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[var(--bg-subtle)]">
               <span className="text-[11px] text-[var(--text-muted)]">
-                1-time Windows helper unlocks real Lock Screen
+                Enable 1-time helper for locked screen typing
               </span>
               <button
                 type="button"
                 disabled={settingUpHelper}
                 onClick={() => void handleSetupUnlockHelper()}
-                className="text-[11px] font-semibold text-[#EA580C] whitespace-nowrap shrink-0"
+                className="text-[11px] font-medium text-[var(--text-primary)] hover:underline whitespace-nowrap shrink-0"
               >
-                {settingUpHelper ? 'Setting up…' : 'Enable'}
+                {settingUpHelper ? 'Enabling…' : 'Enable'}
               </button>
             </div>
           )}

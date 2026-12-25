@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Fingerprint, ShieldCheck } from 'lucide-react';
 import {
   checkBiometricAvailable,
+  getAppLockTriggerMode,
   getBiometricAppLockEnabled,
   promptNativeBiometric,
 } from '../lib/nativePermissions';
@@ -89,7 +90,12 @@ export const BiometricLockOverlay: React.FC = () => {
       } else if (document.visibilityState === 'visible') {
         const hiddenAt = hiddenAtRef.current;
         hiddenAtRef.current = null;
-        if (hiddenAt && Date.now() - hiddenAt > 1200) {
+        if (!hiddenAt) return;
+        const mode = getAppLockTriggerMode();
+        if (mode === 'cold_only') return;
+        const elapsed = Date.now() - hiddenAt;
+        const minMs = mode === 'after_5m' ? 300_000 : mode === 'after_1m' ? 60_000 : 1500;
+        if (elapsed >= minMs) {
           engageLock();
         }
       }

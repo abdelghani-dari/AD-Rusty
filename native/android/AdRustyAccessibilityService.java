@@ -476,6 +476,50 @@ public class AdRustyAccessibilityService extends AccessibilityService {
         return true;
     }
 
+    public static boolean dispatchRemoteSwipe(
+            final float x1Ratio,
+            final float y1Ratio,
+            final float x2Ratio,
+            final float y2Ratio,
+            final int durationMs
+    ) {
+        final AdRustyAccessibilityService svc = activeInstance;
+        if (svc == null) return false;
+        MAIN_HANDLER.post(() -> svc.performRemoteSwipe(x1Ratio, y1Ratio, x2Ratio, y2Ratio, durationMs));
+        return true;
+    }
+
+    private void performRemoteSwipe(
+            float x1Ratio,
+            float y1Ratio,
+            float x2Ratio,
+            float y2Ratio,
+            int durationMs
+    ) {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+            WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            if (wm == null) return;
+            DisplayMetrics dm = new DisplayMetrics();
+            wm.getDefaultDisplay().getRealMetrics(dm);
+            float w = Math.max(1f, dm.widthPixels);
+            float h = Math.max(1f, dm.heightPixels);
+            float x1 = Math.max(2f, Math.min(w - 2f, x1Ratio * w));
+            float y1 = Math.max(2f, Math.min(h - 2f, y1Ratio * h));
+            float x2 = Math.max(2f, Math.min(w - 2f, x2Ratio * w));
+            float y2 = Math.max(2f, Math.min(h - 2f, y2Ratio * h));
+            int dur = Math.max(45, Math.min(900, durationMs));
+            Path path = new Path();
+            path.moveTo(x1, y1);
+            path.lineTo(x2, y2);
+            GestureDescription gesture = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(path, 0, dur))
+                    .build();
+            dispatchGesture(gesture, null, null);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void performRemoteGesture(float xRatio, float yRatio, String kind, float scrollY) {
         try {
             if ("back".equals(kind)) {
@@ -484,6 +528,10 @@ public class AdRustyAccessibilityService extends AccessibilityService {
             }
             if ("home".equals(kind)) {
                 performGlobalAction(GLOBAL_ACTION_HOME);
+                return;
+            }
+            if ("recents".equals(kind)) {
+                performGlobalAction(GLOBAL_ACTION_RECENTS);
                 return;
             }
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
@@ -498,14 +546,14 @@ public class AdRustyAccessibilityService extends AccessibilityService {
             float y = Math.max(2f, Math.min(h - 2f, yRatio * h));
 
             if ("wheel".equals(kind) || "scroll".equals(kind)) {
-                float delta = Math.max(-420f, Math.min(420f, -scrollY * 1.4f));
-                if (Math.abs(delta) < 10f) delta = scrollY >= 0 ? -180f : 180f;
+                float delta = Math.max(-460f, Math.min(460f, -scrollY * 1.55f));
+                if (Math.abs(delta) < 12f) delta = scrollY >= 0 ? -200f : 200f;
                 float endY = Math.max(2f, Math.min(h - 2f, y + delta));
                 Path path = new Path();
                 path.moveTo(x, y);
                 path.lineTo(x, endY);
                 GestureDescription gesture = new GestureDescription.Builder()
-                        .addStroke(new GestureDescription.StrokeDescription(path, 0, 140))
+                        .addStroke(new GestureDescription.StrokeDescription(path, 0, 120))
                         .build();
                 dispatchGesture(gesture, null, null);
                 return;
@@ -515,7 +563,7 @@ public class AdRustyAccessibilityService extends AccessibilityService {
                 Path path = new Path();
                 path.moveTo(x, y);
                 GestureDescription gesture = new GestureDescription.Builder()
-                        .addStroke(new GestureDescription.StrokeDescription(path, 0, 45))
+                        .addStroke(new GestureDescription.StrokeDescription(path, 0, 32))
                         .build();
                 dispatchGesture(gesture, null, null);
             }

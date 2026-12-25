@@ -39,6 +39,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     active,
     incomingShareRequest,
     remoteFrameUrl,
+    mjpegStreamUrl,
     muted,
     volume,
     rotation,
@@ -57,6 +58,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     declineIncomingShare,
     sendAbsoluteClick,
     sendAbsoluteMove,
+    sendSwipe,
     sendScroll,
     sendNav,
   } = useMirrorStream();
@@ -68,10 +70,50 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
   const [floatPos, setFloatPos] = useState({ x: 40, y: 84 });
 
   const mainVideoElRef = useRef<HTMLVideoElement | null>(null);
+  const mainImgElRef = useRef<HTMLImageElement | null>(null);
   const volumePopoverRef = useRef<HTMLDivElement | null>(null);
   const dragOriginRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const lastTapRef = useRef<{ ts: number; x: number; y: number }>({ ts: 0, x: 0, y: 0 });
   const touchScrollRef = useRef<number | null>(null);
+  const pointerSwipeRef = useRef<{
+    clientX: number;
+    clientY: number;
+    xRatio: number;
+    yRatio: number;
+    time: number;
+    swiped: boolean;
+  } | null>(null);
+
+  const liveImgSrc = mjpegStreamUrl || remoteFrameUrl;
+  const pairedPhonePeer = (session.state?.peers ?? []).find((p) => p.role === 'mobile');
+
+  const openPopoutPhoneFrame = useCallback(async () => {
+    const isDesktopNative =
+      typeof window !== 'undefined' &&
+      (new URLSearchParams(window.location.search).get('native_app') === 'desktop' ||
+        '__TAURI_INTERNALS__' in window ||
+        '__TAURI__' in window ||
+        sessionStorage.getItem('ad_rusty_native_desktop_v1') === '1');
+    if (isDesktopNative && session.roomId) {
+      try {
+        const res = await fetch(`${session.serverOrigin || ''}/api/window/mirror-frame`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'open',
+            roomId: session.roomId,
+            token: session.token || '',
+            brand: pairedPhonePeer?.deviceBrand || '',
+            name: pairedPhonePeer?.name || 'Phone',
+          }),
+        });
+        if (res.ok) return;
+      } catch {
+        // Fallback to in-app floating frame
+      }
+    }
+    setFloating((f) => !f);
+  }, [pairedPhonePeer?.deviceBrand, pairedPhonePeer?.name, session.roomId, session.serverOrigin, session.token]);
 
   const exitFullscreenMode = useCallback(() => {
     setIsFullscreen(false);
@@ -124,10 +166,44 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     clientX: number,
     clientY: number,
     container: HTMLDivElement
-  ): { xRatio: number; yRatio: number } => {
+  ): { xRatio: number; yRatio: number; inside: boolean } => {
     const rect = container.getBoundingClientRect();
-    let rx = (clientX - rect.left) / Math.max(1, rect.width);
-    let ry = (clientY - rect.top) / Math.max(1, rect.height);
+    let contentLeft = rect.left;
+    let contentTop = rect.top;
+    let contentW = rect.width;
+    let contentH = rect.height;
+
+    if (fillMode === 'contain') {
+      const img = container.querySelector('img') as HTMLImageElement | null;
+      const vid = container.querySelector('video') as HTMLVideoElement | null;
+      let natW = 0;
+      let natH = 0;
+      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        natW = img.naturalWidth;
+        natH = img.naturalHeight;
+      } else if (vid && vid.videoWidth > 0 && vid.videoHeight > 0) {
+        natW = vid.videoWidth;
+        natH = vid.videoHeight;
+      }
+      if (natW > 0 && natH > 0) {
+        const effW = rotation === 90 || rotation === 270 ? natH : natW;
+        const effH = rotation === 90 || rotation === 270 ? natW : natH;
+        const mediaRatio = effW / effH;
+        const boxRatio = rect.width / Math.max(1, rect.height);
+        if (mediaRatio > boxRatio) {
+          contentH = rect.width / mediaRatio;
+          contentTop = rect.top + (rect.height - contentH) / 2;
+        } else {
+          contentW = rect.height * mediaRatio;
+          contentLeft = rect.left + (rect.width - contentW) / 2;
+        }
+      }
+    }
+
+    let rx = (clientX - contentLeft) / Math.max(1, contentW);
+    let ry = (clientY - contentTop) / Math.max(1, contentH);
+    const inside = rx >= -0.02 && rx <= 1.02 && ry >= -0.02 && ry <= 1.02;
+
     if (rotation === 90) {
       const nx = ry;
       const ny = 1 - rx;
@@ -145,32 +221,71 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     return {
       xRatio: Math.max(0, Math.min(1, rx)),
       yRatio: Math.max(0, Math.min(1, ry)),
+      inside,
     };
+  };
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!active || e.button !== 0) return;
+    if (selfRole === 'mobile' && !interactiveControl) return;
+    const pt = computeNormalizedCoords(e.clientX, e.clientY, e.currentTarget);
+    if (!pt.inside) return;
+    pointerSwipeRef.current = {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      xRatio: pt.xRatio,
+      yRatio: pt.yRatio,
+      time: Date.now(),
+      swiped: false,
+    };
+  };
+
+  const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = pointerSwipeRef.current;
+    if (!start) return;
+    const dist = Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY);
+    if (dist >= 12) {
+      start.swiped = true;
+      const endPt = computeNormalizedCoords(e.clientX, e.clientY, e.currentTarget);
+      const elapsed = Math.max(50, Math.min(700, Date.now() - start.time));
+      sendSwipe(start.xRatio, start.yRatio, endPt.xRatio, endPt.yRatio, elapsed);
+      window.setTimeout(() => {
+        pointerSwipeRef.current = null;
+      }, 40);
+    } else {
+      pointerSwipeRef.current = null;
+    }
   };
 
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>, inFullscreen = false) => {
     if (!active) return;
+    if (pointerSwipeRef.current?.swiped) {
+      pointerSwipeRef.current = null;
+      return;
+    }
 
     if (selfRole === 'mobile' && !interactiveControl) {
       if (inFullscreen) setHudVisible((v) => !v);
       return;
     }
 
-    const { xRatio, yRatio } = computeNormalizedCoords(e.clientX, e.clientY, e.currentTarget);
+    const pt = computeNormalizedCoords(e.clientX, e.clientY, e.currentTarget);
+    if (!pt.inside) return;
     const now = Date.now();
     const isDouble =
       now - lastTapRef.current.ts < 300 &&
-      Math.hypot(xRatio - lastTapRef.current.x, yRatio - lastTapRef.current.y) < 0.05;
-    lastTapRef.current = { ts: now, x: xRatio, y: yRatio };
+      Math.hypot(pt.xRatio - lastTapRef.current.x, pt.yRatio - lastTapRef.current.y) < 0.05;
+    lastTapRef.current = { ts: now, x: pt.xRatio, y: pt.yRatio };
 
-    sendAbsoluteClick(xRatio, yRatio, isDouble ? 'double' : 'left');
+    sendAbsoluteClick(pt.xRatio, pt.yRatio, isDouble ? 'double' : 'left');
   };
 
   const handleStageContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!active || !interactiveControl) return;
     e.preventDefault();
-    const { xRatio, yRatio } = computeNormalizedCoords(e.clientX, e.clientY, e.currentTarget);
-    sendAbsoluteClick(xRatio, yRatio, 'right');
+    const pt = computeNormalizedCoords(e.clientX, e.clientY, e.currentTarget);
+    if (!pt.inside) return;
+    sendAbsoluteClick(pt.xRatio, pt.yRatio, 'right');
   };
 
   const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
@@ -254,6 +369,8 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     <div className="max-w-4xl mx-auto space-y-4 select-none">
       {/* Main Interactive Mirror Stage (video wrapper is absolute inset-0 so idle state is ALWAYS dead-center) */}
       <div
+        onPointerDown={handleStagePointerDown}
+        onPointerUp={handleStagePointerUp}
         onClick={(e) => handleStageClick(e, false)}
         onContextMenu={handleStageContextMenu}
         onWheel={handleStageWheel}
@@ -269,13 +386,15 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           }}
           className="absolute inset-0 flex items-center justify-center"
         >
-          {active && remoteFrameUrl ? (
+          {active && liveImgSrc ? (
             <img
-              src={remoteFrameUrl}
+              ref={mainImgElRef}
+              src={liveImgSrc}
               alt="Live phone screen"
+              draggable={false}
               className={`w-full h-full ${
                 fillMode === 'cover' ? 'object-cover' : 'object-contain'
-              } bg-black`}
+              } bg-black select-none`}
             />
           ) : (
             <video
@@ -335,12 +454,12 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             onClick={(e) => e.stopPropagation()}
             className="relative z-10 w-full flex flex-col items-center justify-center gap-4 px-6 py-8 text-center"
           >
-            <div className="w-12 h-12 rounded-2xl bg-[#EA580C]/16 text-[#FF9442] flex items-center justify-center">
-              <Radio className="w-6 h-6 animate-pulse" />
+            <div className="w-11 h-11 rounded-2xl bg-white/[0.06] border border-white/10 text-zinc-200 flex items-center justify-center">
+              <Radio className="w-5 h-5" />
             </div>
             <div className="space-y-1 max-w-sm">
               <p className="text-sm font-semibold text-zinc-100">Phone is sharing screen</p>
-              <p className="text-xs text-zinc-400">Accept to view your phone live on this PC</p>
+              <p className="text-xs text-zinc-400">Accept to view and control your phone live on this PC</p>
             </div>
             <div className="flex items-center justify-center gap-2.5">
               <RustButton variant="primary" size="md" onClick={acceptIncomingShare}>
@@ -390,7 +509,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
         {tapDot && (
           <span
             style={{ left: `${tapDot.x}%`, top: `${tapDot.y}%` }}
-            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full border-2 border-[#EA580C] bg-[#EA580C]/20"
+            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full border border-white/40 bg-white/10"
           />
         )}
       </div>
@@ -490,9 +609,9 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           </RustButton>
 
           {selfRole === 'pc' && (
-            <RustButton variant="secondary" size="sm" onClick={() => setFloating((f) => !f)}>
+            <RustButton variant="secondary" size="sm" onClick={() => void openPopoutPhoneFrame()}>
               {floating ? <Minimize2 className="w-3.5 h-3.5" /> : <PictureInPicture2 className="w-3.5 h-3.5" />}
-              {floating ? 'Dock' : 'Float'}
+              {floating ? 'Dock' : 'Phone Frame'}
             </RustButton>
           )}
 
@@ -509,6 +628,8 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
       {isFullscreen && (
         <div className="fixed inset-0 z-[80] bg-black text-white flex flex-col items-center justify-center overflow-hidden select-none">
           <div
+            onPointerDown={handleStagePointerDown}
+            onPointerUp={handleStagePointerUp}
             onClick={(e) => handleStageClick(e, true)}
             onContextMenu={handleStageContextMenu}
             onWheel={handleStageWheel}
@@ -526,13 +647,14 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
               }}
               className="flex items-center justify-center shrink-0"
             >
-              {active && remoteFrameUrl ? (
+              {active && liveImgSrc ? (
                 <img
-                  src={remoteFrameUrl}
+                  src={liveImgSrc}
                   alt="Live phone screen"
+                  draggable={false}
                   className={`w-full h-full ${
                     fillMode === 'cover' ? 'object-cover' : 'object-contain'
-                  } bg-black`}
+                  } bg-black select-none`}
                 />
               ) : (
                 <video
@@ -566,7 +688,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             {tapDot && (
               <span
                 style={{ left: `${tapDot.x}%`, top: `${tapDot.y}%` }}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full border-2 border-[#EA580C] bg-[#EA580C]/20"
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border border-white/40 bg-white/10"
               />
             )}
           </div>
@@ -747,15 +869,19 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           </div>
 
           <div
+            onPointerDown={handleStagePointerDown}
+            onPointerUp={handleStagePointerUp}
             onClick={(e) => handleStageClick(e, false)}
-            className="relative w-full aspect-[9/16] max-h-[460px] bg-black flex items-center justify-center cursor-pointer overflow-hidden"
+            onWheel={handleStageWheel}
+            className="relative w-full aspect-[9/16] max-h-[460px] bg-black flex items-center justify-center cursor-pointer overflow-hidden touch-none"
           >
-            {active && remoteFrameUrl ? (
+            {active && liveImgSrc ? (
               <img
-                src={remoteFrameUrl}
+                src={liveImgSrc}
                 alt="Live phone screen"
+                draggable={false}
                 style={{ transform: `rotate(${rotation}deg)` }}
-                className="w-full h-full object-contain transition-transform bg-black"
+                className="w-full h-full object-contain transition-transform bg-black select-none"
               />
             ) : (
               <video
@@ -777,7 +903,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             {tapDot && (
               <span
                 style={{ left: `${tapDot.x}%`, top: `${tapDot.y}%` }}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 border-[#EA580C] bg-[#EA580C]/20"
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border border-white/40 bg-white/10"
               />
             )}
           </div>

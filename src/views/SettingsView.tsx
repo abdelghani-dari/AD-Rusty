@@ -38,12 +38,15 @@ import {
 } from '../hooks/useAppPreferences';
 import {
   checkBiometricAvailable,
+  getAppLockTriggerMode,
   getBiometricAppLockEnabled,
   getBiometricCapability,
   needsNativeApkUpgrade,
   promptNativeBiometric,
+  setAppLockTriggerMode,
   setBiometricAppLockEnabled,
   useAppPermissions,
+  type AppLockTriggerMode,
   type PermissionKey,
 } from '../lib/nativePermissions';
 import { useSharedUpdater } from '../lib/appVersion';
@@ -208,6 +211,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   // Mobile Fingerprint App Lock
   const [bioLockEnabled, setBioLockEnabled] = useState<boolean>(() => getBiometricAppLockEnabled());
+  const [appLockMode, setAppLockMode] = useState<AppLockTriggerMode>(() => getAppLockTriggerMode());
   const [bioStatusMsg, setBioStatusMsg] = useState<string | null>(null);
   const bioAvail = checkBiometricAvailable();
 
@@ -793,16 +797,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         >
           <div className="space-y-3.5">
             {isMobile && (
-              <div className="space-y-1.5">
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Fingerprint className="w-4 h-4 text-[#EA580C] shrink-0" />
+                    <Fingerprint className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
                     <div className="min-w-0">
                       <p className="text-[13px] font-medium text-[var(--text-primary)] leading-tight">
                         Fingerprint App Lock
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
-                        Ask on launch, resume &amp; PC unlock
+                        {appLockMode === 'cold_only'
+                          ? 'Ask only when reopened after full close'
+                          : appLockMode === 'after_1m'
+                            ? 'Ask after 1 minute away from app'
+                            : appLockMode === 'after_5m'
+                              ? 'Ask after 5 minutes away from app'
+                              : 'Ask every time you return to app'}
                       </p>
                     </div>
                   </div>
@@ -812,6 +822,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     label="Toggle fingerprint app lock"
                   />
                 </div>
+
+                {bioLockEnabled && (
+                  <div className="pl-6.5 space-y-1.5">
+                    <p className="text-[11px] font-medium text-[var(--text-muted)]">
+                      Ask for fingerprint
+                    </p>
+                    <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
+                      {(
+                        [
+                          { id: 'cold_only', label: 'Full Close' },
+                          { id: 'after_1m', label: '1 min' },
+                          { id: 'after_5m', label: '5 min' },
+                          { id: 'always', label: 'Always' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = appLockMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setAppLockMode(opt.id);
+                              setAppLockTriggerMode(opt.id);
+                            }}
+                            className={`h-7 px-1.5 rounded-lg text-[11px] font-medium transition-colors truncate ${
+                              active
+                                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs border border-[var(--border-hairline)]'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {bioStatusMsg && (
                   <div className="pl-6.5 space-y-2">
                     <p className="text-[11px] text-amber-400">{bioStatusMsg}</p>

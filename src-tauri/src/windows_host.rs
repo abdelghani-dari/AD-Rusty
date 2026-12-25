@@ -172,6 +172,26 @@ mod win {
 
     const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x0000_0008;
 
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct FileTime {
+        dw_low: u32,
+        dw_high: u32,
+    }
+
+    #[repr(C)]
+    struct MemoryStatusEx {
+        dw_length: u32,
+        dw_memory_load: u32,
+        ull_total_phys: u64,
+        ull_avail_phys: u64,
+        ull_total_page_file: u64,
+        ull_avail_page_file: u64,
+        ull_total_virtual: u64,
+        ull_avail_virtual: u64,
+        ull_avail_extended_virtual: u64,
+    }
+
     #[link(name = "kernel32")]
     extern "system" {
         fn GlobalAlloc(u_flags: u32, dw_bytes: usize) -> *mut c_void;
@@ -186,6 +206,12 @@ mod win {
             dw_flags: u32,
         ) -> *mut c_void;
         fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const u8) -> *mut c_void;
+        fn GetSystemTimes(
+            lp_idle_time: *mut FileTime,
+            lp_kernel_time: *mut FileTime,
+            lp_user_time: *mut FileTime,
+        ) -> i32;
+        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
     }
 
     #[link(name = "wininet")]
@@ -415,27 +441,47 @@ mod win {
         }
     }
 
+    static CLIPBOARD_SUPPRESS_UNTIL_MS: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+    static TYPING_PASTE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+    fn now_epoch_ms() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
+
+    pub fn is_clipboard_watch_suppressed() -> bool {
+        now_epoch_ms() < CLIPBOARD_SUPPRESS_UNTIL_MS.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn suppress_clipboard_watcher(duration_ms: u64) {
+        let target = now_epoch_ms().saturating_add(duration_ms);
+        CLIPBOARD_SUPPRESS_UNTIL_MS.store(target, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn make_vk_event(vk: u16, flags: u32) -> InputEvent {
         let mut ev: InputEvent = unsafe { std::mem::zeroed() };
         let scan = unsafe { MapVirtualKeyW(vk as u32, 0) as u16 };
         ev.r#type = INPUT_KEYBOARD;
-        ev.u = InputUnion {
-            ki: KeybdInput {
+        unsafe {
+            ev.u.ki = KeybdInput {
                 w_vk: vk,
                 w_scan: scan,
                 dw_flags: flags,
                 time: 0,
                 dw_extra_info: 0,
-            },
-        };
+            };
+        }
         ev
     }
 
     fn make_unicode_event(code_unit: u16, up: bool) -> InputEvent {
         let mut ev: InputEvent = unsafe { std::mem::zeroed() };
         ev.r#type = INPUT_KEYBOARD;
-        ev.u = InputUnion {
-            ki: KeybdInput {
+        unsafe {
+            ev.u.ki = KeybdInput {
                 w_vk: 0,
                 w_scan: code_unit,
                 dw_flags: if up {
@@ -445,8 +491,8 @@ mod win {
                 },
                 time: 0,
                 dw_extra_info: 0,
-            },
-        };
+            };
+        }
         ev
     }
 
@@ -468,39 +514,113 @@ mod win {
         sent_total
     }
 
+    fn paste_text_atomically(text: &str) -> bool {
+        let lock = TYPING_PASTE_LOCK.get_or_init(|| Mutex::new(()));
+        let _guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+
+        suppress_clipboard_watcher(600);
+        let prev_clip = read_clipboard_text();
+
+        let mut wrote = false;
+        for _ in 0..5 {
+            if write_clipboard_text(text) {
+                wrote = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(6));
+        }
+        if !wrote {
+            return false;
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(8));
+        // Release any stuck Shift/Alt/Win keys before sending Ctrl+V so target app always pastes cleanly
+        let paste_seq = [
+            make_vk_event(0x10, KEYEVENTF_KEYUP),
+            make_vk_event(0x12, KEYEVENTF_KEYUP),
+            make_vk_event(0x5B, KEYEVENTF_KEYUP),
+            make_vk_event(0x11, 0),
+            make_vk_event(0x56, 0),
+            make_vk_event(0x56, KEYEVENTF_KEYUP),
+            make_vk_event(0x11, KEYEVENTF_KEYUP),
+        ];
+        let sent = dispatch_inputs(&paste_seq);
+        if sent == 0 {
+            unsafe {
+                keybd_event(0x11, 0, 0, 0);
+                keybd_event(0x56, 0, 0, 0);
+                keybd_event(0x56, 0, KEYEVENTF_KEYUP, 0);
+                keybd_event(0x11, 0, KEYEVENTF_KEYUP, 0);
+            }
+        }
+
+        // Wait briefly for the focused app to consume CF_UNICODETEXT before restoring original clipboard
+        std::thread::sleep(std::time::Duration::from_millis(38));
+        suppress_clipboard_watcher(450);
+        if let Some(prev) = prev_clip {
+            for _ in 0..3 {
+                if write_clipboard_text(&prev) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        true
+    }
+
     pub fn send_unicode_text(text: &str) {
         if text.is_empty() {
             return;
         }
-        let mut events: Vec<InputEvent> = Vec::with_capacity(text.len().min(512) * 4);
-        for ch in text.chars().take(512) {
+        let cleaned: String = text.chars().filter(|&c| c != '\r').take(512).collect();
+        if cleaned.is_empty() {
+            return;
+        }
+
+        // ANY non-ASCII (Arabic, accented French éàçù, Cyrillic, CJK, emojis) or special punctuation symbol
+        // uses Atomic Zero-Echo UTF-16 Clipboard Paste so it works with 100% accuracy in Chrome, WhatsApp,
+        // Word, VS Code, Notepad, Electron & every Windows keyboard layout (QWERTY / AZERTY / Arabic).
+        let needs_atomic_unicode = cleaned
+            .chars()
+            .any(|c| !c.is_ascii_alphanumeric() && !matches!(c, ' ' | '\n' | '\t'));
+
+        if needs_atomic_unicode {
+            if paste_text_atomically(&cleaned) {
+                return;
+            }
+        }
+
+        // Ultra-fast 0ms direct SendInput path for plain ASCII letters, digits & whitespace
+        for ch in cleaned.chars() {
             match ch {
-                '\r' => continue,
                 '\n' => {
-                    events.push(make_vk_event(0x0D, 0));
-                    events.push(make_vk_event(0x0D, KEYEVENTF_KEYUP));
+                    let pair = [make_vk_event(0x0D, 0), make_vk_event(0x0D, KEYEVENTF_KEYUP)];
+                    let _ = dispatch_inputs(&pair);
                 }
                 '\t' => {
-                    events.push(make_vk_event(0x09, 0));
-                    events.push(make_vk_event(0x09, KEYEVENTF_KEYUP));
+                    let pair = [make_vk_event(0x09, 0), make_vk_event(0x09, KEYEVENTF_KEYUP)];
+                    let _ = dispatch_inputs(&pair);
                 }
                 ' ' => {
-                    events.push(make_vk_event(0x20, 0));
-                    events.push(make_vk_event(0x20, KEYEVENTF_KEYUP));
+                    let pair = [make_vk_event(0x20, 0), make_vk_event(0x20, KEYEVENTF_KEYUP)];
+                    let _ = dispatch_inputs(&pair);
                 }
                 _ => {
-                    // Use pure layout-independent KEYEVENTF_UNICODE for ALL printable characters
-                    // so English, French (éàçù), Arabic (مرحبا), symbols & emojis type instantaneously
-                    // regardless of the active Windows keyboard layout (QWERTY / AZERTY / Arabic).
                     let mut buf = [0u16; 2];
                     for unit in ch.encode_utf16(&mut buf).iter().copied() {
-                        events.push(make_unicode_event(unit, false));
-                        events.push(make_unicode_event(unit, true));
+                        let pair = [make_unicode_event(unit, false), make_unicode_event(unit, true)];
+                        if dispatch_inputs(&pair) == 0 {
+                            let s = ch.to_string();
+                            let _ = paste_text_atomically(&s);
+                            break;
+                        }
                     }
                 }
             }
         }
-        let _ = dispatch_inputs(&events);
     }
 
     pub fn send_keyboard_key(
@@ -760,6 +880,15 @@ public static class WinlogonUnlocker {{
     [DllImport("user32.dll", SetLastError = true)]
     static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+    [DllImport("user32.dll")]
+    static extern short VkKeyScanW(char ch);
+
+    [DllImport("user32.dll")]
+    static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
+
+    [DllImport("user32.dll")]
+    static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+
     [StructLayout(LayoutKind.Sequential)]
     struct INPUT {{
         public uint type;
@@ -787,47 +916,86 @@ public static class WinlogonUnlocker {{
     const uint KEYEVENTF_UNICODE = 0x0004;
 
     static void SendVk(ushort vk) {{
+        ushort scan = (ushort)MapVirtualKeyW(vk, 0);
         var arr = new INPUT[2];
         arr[0].type = INPUT_KEYBOARD;
         arr[0].U.ki.wVk = vk;
+        arr[0].U.ki.wScan = scan;
         arr[1].type = INPUT_KEYBOARD;
         arr[1].U.ki.wVk = vk;
+        arr[1].U.ki.wScan = scan;
         arr[1].U.ki.dwFlags = KEYEVENTF_KEYUP;
         SendInput(2, arr, Marshal.SizeOf(typeof(INPUT)));
     }}
 
-    static void SendText(string text) {{
-        var list = new System.Collections.Generic.List<INPUT>();
-        foreach (char c in text) {{
-            var down = new INPUT {{ type = INPUT_KEYBOARD }};
-            down.U.ki.wScan = c;
-            down.U.ki.dwFlags = KEYEVENTF_UNICODE;
-            var up = new INPUT {{ type = INPUT_KEYBOARD }};
-            up.U.ki.wScan = c;
-            up.U.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-            list.Add(down);
-            list.Add(up);
+    static void SendCombo(ushort modVk, ushort keyVk) {{
+        ushort modScan = (ushort)MapVirtualKeyW(modVk, 0);
+        ushort keyScan = (ushort)MapVirtualKeyW(keyVk, 0);
+        var arr = new INPUT[4];
+        arr[0].type = INPUT_KEYBOARD; arr[0].U.ki.wVk = modVk; arr[0].U.ki.wScan = modScan;
+        arr[1].type = INPUT_KEYBOARD; arr[1].U.ki.wVk = keyVk; arr[1].U.ki.wScan = keyScan;
+        arr[2].type = INPUT_KEYBOARD; arr[2].U.ki.wVk = keyVk; arr[2].U.ki.wScan = keyScan; arr[2].U.ki.dwFlags = KEYEVENTF_KEYUP;
+        arr[3].type = INPUT_KEYBOARD; arr[3].U.ki.wVk = modVk; arr[3].U.ki.wScan = modScan; arr[3].U.ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(4, arr, Marshal.SizeOf(typeof(INPUT)));
+    }}
+
+    static void SendCharReliably(char c) {{
+        // Windows 11 Hello PIN & Password boxes work 100% reliably with real VK+ScanCode for ASCII
+        if (c >= 0x20 && c <= 0x7E) {{
+            short vkScan = VkKeyScanW(c);
+            if (vkScan != -1) {{
+                ushort vk = (ushort)(vkScan & 0xFF);
+                int shiftState = (vkScan >> 8) & 0xFF;
+                bool needShift = (shiftState & 1) != 0;
+                bool needCtrl = (shiftState & 2) != 0;
+                bool needAlt = (shiftState & 4) != 0;
+                var seq = new System.Collections.Generic.List<INPUT>();
+                if (needCtrl) {{ var k = new INPUT {{ type = INPUT_KEYBOARD }}; k.U.ki.wVk = 0x11; k.U.ki.wScan = (ushort)MapVirtualKeyW(0x11, 0); seq.Add(k); }}
+                if (needAlt) {{ var k = new INPUT {{ type = INPUT_KEYBOARD }}; k.U.ki.wVk = 0x12; k.U.ki.wScan = (ushort)MapVirtualKeyW(0x12, 0); seq.Add(k); }}
+                if (needShift) {{ var k = new INPUT {{ type = INPUT_KEYBOARD }}; k.U.ki.wVk = 0x10; k.U.ki.wScan = (ushort)MapVirtualKeyW(0x10, 0); seq.Add(k); }}
+                ushort scan = (ushort)MapVirtualKeyW(vk, 0);
+                var down = new INPUT {{ type = INPUT_KEYBOARD }}; down.U.ki.wVk = vk; down.U.ki.wScan = scan; seq.Add(down);
+                var up = new INPUT {{ type = INPUT_KEYBOARD }}; up.U.ki.wVk = vk; up.U.ki.wScan = scan; up.U.ki.dwFlags = KEYEVENTF_KEYUP; seq.Add(up);
+                if (needShift) {{ var k = new INPUT {{ type = INPUT_KEYBOARD }}; k.U.ki.wVk = 0x10; k.U.ki.wScan = (ushort)MapVirtualKeyW(0x10, 0); k.U.ki.dwFlags = KEYEVENTF_KEYUP; seq.Add(k); }}
+                if (needAlt) {{ var k = new INPUT {{ type = INPUT_KEYBOARD }}; k.U.ki.wVk = 0x12; k.U.ki.wScan = (ushort)MapVirtualKeyW(0x12, 0); k.U.ki.dwFlags = KEYEVENTF_KEYUP; seq.Add(k); }}
+                if (needCtrl) {{ var k = new INPUT {{ type = INPUT_KEYBOARD }}; k.U.ki.wVk = 0x11; k.U.ki.wScan = (ushort)MapVirtualKeyW(0x11, 0); k.U.ki.dwFlags = KEYEVENTF_KEYUP; seq.Add(k); }}
+                SendInput((uint)seq.Count, seq.ToArray(), Marshal.SizeOf(typeof(INPUT)));
+                return;
+            }}
         }}
-        if (list.Count > 0) {{
-            SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf(typeof(INPUT)));
-        }}
+        var uni = new INPUT[2];
+        uni[0].type = INPUT_KEYBOARD; uni[0].U.ki.wScan = c; uni[0].U.ki.dwFlags = KEYEVENTF_UNICODE;
+        uni[1].type = INPUT_KEYBOARD; uni[1].U.ki.wScan = c; uni[1].U.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+        SendInput(2, uni, Marshal.SizeOf(typeof(INPUT)));
     }}
 
     public static void Unlock(string password) {{
         // Wake monitor & keep active
         SetThreadExecutionState(0x80000003);
+        mouse_event(0x0001, 2, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(260);
         IntPtr hDesk = OpenDesktop("Winlogon", 0, false, 0x01FF);
         if (hDesk != IntPtr.Zero) {{
             SetThreadDesktop(hDesk);
         }}
         try {{
-            // Dismiss lock curtain to reveal credential input box
-            SendVk(0x20);
-            Thread.Sleep(550);
-            // Clear any stray characters and enter password/PIN
-            SendText(password);
-            Thread.Sleep(120);
-            SendVk(0x0D);
+            // Dismiss screen saver / lock curtain cleanly to focus the Windows Hello PIN / Password input box
+            SendVk(0x1B); // Esc clears any dismissed banner
+            Thread.Sleep(180);
+            SendVk(0x20); // Space lifts lock screen curtain
+            Thread.Sleep(680);
+            // Clear any stray character in the password/PIN box
+            SendCombo(0x11, 0x41); // Ctrl+A
+            Thread.Sleep(40);
+            SendVk(0x08); // Backspace
+            Thread.Sleep(80);
+            // Type each character individually with pacing so PIN/Password box captures 100% of chars
+            foreach (char c in password) {{
+                SendCharReliably(c);
+                Thread.Sleep(24);
+            }}
+            Thread.Sleep(180);
+            SendVk(0x0D); // Enter
         }} finally {{
             if (hDesk != IntPtr.Zero) {{
                 CloseDesktop(hDesk);
@@ -1149,52 +1317,132 @@ $procs | ConvertTo-Json -Compress
         }
     }
 
-    pub fn get_system_metrics() -> Value {
-        let script = r#"
+    #[derive(Clone, Default)]
+    struct AuxMetricsCache {
+        gpu_percent: f64,
+        net_kbps: f64,
+        ssh_connections: u64,
+    }
+
+    static PREV_CPU_TIMES: OnceLock<Mutex<(u64, u64, u64)>> = OnceLock::new();
+    static AUX_METRICS_CACHE: OnceLock<Mutex<AuxMetricsCache>> = OnceLock::new();
+    static AUX_SAMPLER_STARTED: OnceLock<()> = OnceLock::new();
+
+    fn ft_to_u64(ft: FileTime) -> u64 {
+        ((ft.dw_high as u64) << 32) | (ft.dw_low as u64)
+    }
+
+    fn sample_cpu_percent_native() -> f64 {
+        let mut idle = FileTime::default();
+        let mut kernel = FileTime::default();
+        let mut user = FileTime::default();
+        let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
+        if ok == 0 {
+            return 0.0;
+        }
+        let i = ft_to_u64(idle);
+        let k = ft_to_u64(kernel);
+        let u = ft_to_u64(user);
+        let lock = PREV_CPU_TIMES.get_or_init(|| Mutex::new((i, k, u)));
+        if let Ok(mut prev) = lock.lock() {
+            let (pi, pk, pu) = *prev;
+            *prev = (i, k, u);
+            let di = i.saturating_sub(pi);
+            let dk = k.saturating_sub(pk);
+            let du = u.saturating_sub(pu);
+            let total = dk.saturating_add(du);
+            if total > 0 {
+                let busy = total.saturating_sub(di);
+                return ((busy as f64 / total as f64) * 100.0).clamp(0.0, 100.0);
+            }
+        }
+        0.0
+    }
+
+    fn sample_memory_native() -> (f64, f64, f64) {
+        let mut mem = MemoryStatusEx {
+            dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+            dw_memory_load: 0,
+            ull_total_phys: 0,
+            ull_avail_phys: 0,
+            ull_total_page_file: 0,
+            ull_avail_page_file: 0,
+            ull_total_virtual: 0,
+            ull_avail_virtual: 0,
+            ull_avail_extended_virtual: 0,
+        };
+        let ok = unsafe { GlobalMemoryStatusEx(&mut mem) };
+        if ok == 0 || mem.ull_total_phys == 0 {
+            return (0.0, 0.0, 0.0);
+        }
+        let used = mem.ull_total_phys.saturating_sub(mem.ull_avail_phys);
+        let pct = ((used as f64 / mem.ull_total_phys as f64) * 100.0).clamp(0.0, 100.0);
+        let gb = 1024.0 * 1024.0 * 1024.0;
+        let used_gb = ((used as f64 / gb) * 10.0).round() / 10.0;
+        let total_gb = ((mem.ull_total_phys as f64 / gb) * 10.0).round() / 10.0;
+        (((pct * 10.0).round() / 10.0), used_gb, total_gb)
+    }
+
+    fn ensure_aux_metrics_sampler() {
+        AUX_SAMPLER_STARTED.get_or_init(|| {
+            std::thread::spawn(|| {
+                let script = r#"
 $ErrorActionPreference='SilentlyContinue'
-$cpu = 0
-try {
-  $c = (Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 1 -MaxSamples 1).CounterSamples[0].CookedValue
-  $cpu = [Math]::Min(100, [Math]::Max(0, [Math]::Round($c, 1)))
-} catch {
-  $w = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
-  if ($null -ne $w) { $cpu = [Math]::Round($w, 1) }
-}
 $gpu = 0
 try {
-  $g = ((Get-Counter '\GPU Engine(*engtype_3D)\Utilization Percentage').CounterSamples | Measure-Object -Property CookedValue -Sum).Sum
-  if ($null -ne $g) { $gpu = [Math]::Min(100, [Math]::Max(0, [Math]::Round($g, 1))) }
+  $g = (Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine | Where-Object { $_.Name -like '*engtype_3D*' -or $_.Name -like '*engtype_VideoDecode*' } | Measure-Object -Property UtilizationPercentage -Sum).Sum
+  if ($null -ne $g) { $gpu = [Math]::Min(100, [Math]::Max(0, [Math]::Round([double]$g, 1))) }
 } catch {}
-$ram = 0
+$net = 0
 try {
-  $os = Get-CimInstance Win32_OperatingSystem
-  if ($os -and $os.TotalVisibleMemorySize -gt 0) {
-    $used = $os.TotalVisibleMemorySize - $os.FreePhysicalMemory
-    $ram = [Math]::Min(100, [Math]::Max(0, [Math]::Round(($used / $os.TotalVisibleMemorySize) * 100, 1)))
-  }
-} catch {}
-$netKbps = 0
-try {
-  $n = ((Get-Counter '\Network Interface(*)\Bytes Total/sec').CounterSamples | Measure-Object -Property CookedValue -Sum).Sum
-  if ($null -ne $n) { $netKbps = [Math]::Round($n / 1024, 1) }
+  $n = (Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface | Measure-Object -Property BytesTotalPersec -Sum).Sum
+  if ($null -ne $n) { $net = [Math]::Round([double]$n / 1024, 1) }
 } catch {}
 $ssh = 0
 try {
   $ssh = @(Get-NetTCPConnection -State Established | Where-Object { $_.RemotePort -eq 22 -or $_.LocalPort -eq 22 }).Count
 } catch {}
-[PSCustomObject]@{
-  cpuPercent = $cpu
-  gpuPercent = $gpu
-  ramPercent = $ram
-  netKbps = $netKbps
-  sshConnections = $ssh
-} | ConvertTo-Json -Compress
+Write-Output "$gpu|$net|$ssh"
 "#;
-        let Some(raw) = run_powershell_silent(script) else {
-            return json!({ "cpuPercent": 0, "gpuPercent": 0, "ramPercent": 0, "netKbps": 0, "sshConnections": 0 });
-        };
-        serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| {
-            json!({ "cpuPercent": 0, "gpuPercent": 0, "ramPercent": 0, "netKbps": 0, "sshConnections": 0 })
+                loop {
+                    if let Some(raw) = run_powershell_silent(script) {
+                        let parts: Vec<&str> = raw.trim().split('|').collect();
+                        if parts.len() >= 3 {
+                            let gpu = parts[0].trim().parse::<f64>().unwrap_or(0.0).clamp(0.0, 100.0);
+                            let net = parts[1].trim().parse::<f64>().unwrap_or(0.0).max(0.0);
+                            let ssh = parts[2].trim().parse::<u64>().unwrap_or(0);
+                            let cache = AUX_METRICS_CACHE.get_or_init(|| Mutex::new(AuxMetricsCache::default()));
+                            if let Ok(mut g) = cache.lock() {
+                                g.gpu_percent = gpu;
+                                g.net_kbps = net;
+                                g.ssh_connections = ssh;
+                            }
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2400));
+                }
+            });
+        });
+    }
+
+    pub fn get_system_metrics() -> Value {
+        ensure_aux_metrics_sampler();
+        let cpu = (sample_cpu_percent_native() * 10.0).round() / 10.0;
+        let (ram, ram_used_gb, ram_total_gb) = sample_memory_native();
+        let aux = AUX_METRICS_CACHE
+            .get_or_init(|| Mutex::new(AuxMetricsCache::default()))
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        json!({
+            "cpuPercent": cpu,
+            "gpuPercent": aux.gpu_percent,
+            "ramPercent": ram,
+            "ramUsedGb": ram_used_gb,
+            "ramTotalGb": ram_total_gb,
+            "netKbps": aux.net_kbps,
+            "sshConnections": aux.ssh_connections,
+            "ts": now_epoch_ms()
         })
     }
 
@@ -2742,19 +2990,17 @@ public class AdRustyAudio {
                                 target_mac,
                             );
                         } else if rule.blocked || rule.speed_limit_percent == 0 {
-                            // Aggressive 300ms refresh keeps Android/iOS & strict Fibre routers completely cut
-                            if tick % 2 == 0 {
-                                send_cut_packets(
-                                    npcap,
-                                    open_handle,
-                                    local_mac,
-                                    sink_mac,
-                                    gw_ip,
-                                    gw_mac,
-                                    target_ip,
-                                    target_mac,
-                                );
-                            }
+                            // Forceful 150ms continuous bidirectional ARP cut keeps Android/iOS & strict routers fully disconnected
+                            send_cut_packets(
+                                npcap,
+                                open_handle,
+                                local_mac,
+                                sink_mac,
+                                gw_ip,
+                                gw_mac,
+                                target_ip,
+                                target_mac,
+                            );
                         } else if rule.speed_limit_percent < 100 {
                             let allow_slots =
                                 (((rule.speed_limit_percent as u64) * 8) / 100).clamp(1, 7);
@@ -3103,7 +3349,24 @@ if ($bt) {{
         if safe_ip.is_empty() {
             return json!({ "ok": false, "enforced": "none", "npcapAvailable": is_npcap_present() });
         }
-        let clean_mac = mac.trim().to_ascii_uppercase();
+        let mut clean_mac = mac.trim().to_ascii_uppercase().replace('-', ":");
+        if clean_mac.is_empty() {
+            // Resolve missing MAC from Windows ARP table so Mobile requests with IP-only still cut forcefully
+            if let Ok(out) = Command::new("arp")
+                .args(["-a", &safe_ip])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                for token in stdout.split_whitespace() {
+                    let norm = token.trim().to_ascii_uppercase().replace('-', ":");
+                    if parse_mac_bytes(&norm).is_some() {
+                        clean_mac = norm;
+                        break;
+                    }
+                }
+            }
+        }
         let pct = if blocked { 0 } else { speed_limit_percent.min(100) };
         let is_cut = blocked || pct == 0;
         let key = if !clean_mac.is_empty() {
@@ -3156,6 +3419,55 @@ if ($bt) {{
         let npcap_ok = is_npcap_present();
         if npcap_ok {
             ensure_arp_worker_running();
+            // Fire an immediate synchronous 4-packet cut/restore burst so target drops or recovers in < 0.5s
+            if let (Some(t_ip), Some(t_mac)) =
+                (parse_ipv4_bytes(&safe_ip), parse_mac_bytes(&clean_mac))
+            {
+                let ctx = NET_CTX
+                    .get_or_init(|| Mutex::new(NetContext::default()))
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                if let (Some(npcap), Some(local_mac), Some(gw_ip), Some(gw_mac)) = (
+                    load_npcap_fns(),
+                    parse_mac_bytes(&ctx.local_mac),
+                    parse_ipv4_bytes(&ctx.gateway_ip),
+                    parse_mac_bytes(&ctx.gateway_mac),
+                ) {
+                    if let Some(dev_name) = resolve_npcap_device_name(&npcap, &ctx.interface_guid) {
+                        if let Ok(c_dev) = std::ffi::CString::new(dev_name) {
+                            let mut errbuf = [0 as std::os::raw::c_char; 256];
+                            let handle = unsafe {
+                                (npcap.open_live)(c_dev.as_ptr(), 128, 1, 10, errbuf.as_mut_ptr())
+                            };
+                            if !handle.is_null() {
+                                let sink_mac: [u8; 6] = [
+                                    0x02,
+                                    local_mac[1] ^ 0x5A,
+                                    local_mac[2],
+                                    local_mac[3],
+                                    local_mac[4],
+                                    local_mac[5] ^ 0xA5,
+                                ];
+                                for _ in 0..4 {
+                                    if is_cut {
+                                        send_cut_packets(
+                                            &npcap, handle, local_mac, sink_mac, gw_ip, gw_mac,
+                                            t_ip, t_mac,
+                                        );
+                                    } else if pct >= 100 {
+                                        send_restore_packets(
+                                            &npcap, handle, gw_ip, gw_mac, t_ip, t_mac,
+                                        );
+                                    }
+                                    std::thread::sleep(std::time::Duration::from_millis(20));
+                                }
+                                unsafe { (npcap.close)(handle) };
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Defense-in-depth: also apply Windows Firewall block + NetQosPolicy for PC <-> target traffic
@@ -3473,6 +3785,9 @@ mod win {
     pub fn write_clipboard_text(_text: &str) -> bool {
         false
     }
+    pub fn is_clipboard_watch_suppressed() -> bool {
+        false
+    }
     pub fn scan_installed_apps() -> Vec<Value> {
         Vec::new()
     }
@@ -3571,15 +3886,15 @@ pub use win::{
     apply_device_network_control, clear_pc_unlock_password, download_and_apply_web_ota,
     download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
     get_bluetooth_enabled, get_pc_unlock_status, get_system_metrics, https_get_string,
-    install_npcap_engine, is_npcap_present, kill_process, launch_app, launch_scrcpy,
-    list_running_processes, load_saved_network_controls, lock_workstation, mouse_click,
-    mouse_scroll, move_mouse_absolute, move_mouse_relative, open_external_url, read_clipboard_text,
-    restore_all_network_controls_sync, save_pc_unlock_password, scan_installed_apps, scan_wifi_network, send_hotkey,
+    install_npcap_engine, is_clipboard_watch_suppressed, is_npcap_present, kill_process,
+    launch_app, launch_scrcpy, list_running_processes, load_saved_network_controls,
+    lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
+    open_external_url, read_clipboard_text, restore_all_network_controls_sync,
+    save_pc_unlock_password, scan_installed_apps, scan_wifi_network, send_hotkey,
     send_keyboard_key, send_media_key, send_unicode_text, set_app_channel_volume,
     set_bluetooth_enabled, set_brightness, set_default_audio_device, set_master_volume,
     set_mic_mute, setup_pc_unlock_helper, start_wasapi_loopback_relay, stop_wasapi_loopback_relay,
-    trigger_pc_unlock, try_acquire_single_instance,
-    web_ota_dir, write_clipboard_text,
+    trigger_pc_unlock, try_acquire_single_instance, web_ota_dir, write_clipboard_text,
 };
 
 pub fn handle_keyboard_payload(payload: &Value) {
@@ -3609,6 +3924,7 @@ pub fn handle_keyboard_payload(payload: &Value) {
         "text" => {
             if delete_count > 0 {
                 send_keyboard_key("Backspace", false, false, false, false, delete_count);
+                std::thread::sleep(std::time::Duration::from_millis(12));
             }
             if !text.is_empty() {
                 if (ctrl || alt || meta) && text.chars().count() == 1 {

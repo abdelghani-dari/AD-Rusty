@@ -92,6 +92,7 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean systemAudioRunning = false;
     private String pendingShareText = null;
     private boolean wentToBackground = false;
+    private long lastBackgroundMs = 0L;
     private boolean biometricPromptActive = false;
     private boolean systemDialogActive = false;
     private boolean pendingAudioCaptureAfterMicPerm = false;
@@ -100,7 +101,14 @@ public class MainActivity extends BridgeActivity {
     private int pendingAudioResultCode = 0;
     private Intent pendingAudioData = null;
     private String pendingCredentialRequestId = null;
+    private final Object mirrorFrameLock = new Object();
+    private volatile byte[] pendingMirrorJpeg = null;
+    private volatile boolean mirrorUploaderRunning = false;
+    private Thread mirrorUploaderThread = null;
+    private volatile boolean mirrorDirectUploadOk = false;
+    private long lastFallbackWebViewFrameMs = 0L;
     private static final String KEY_APP_LOCK_ENABLED = "biometric_app_lock_enabled";
+    private static final String KEY_APP_LOCK_MODE = "biometric_app_lock_mode";
 
     public static class ScreenCastService extends Service {
         public interface ErrorCallback {
@@ -767,9 +775,11 @@ public class MainActivity extends BridgeActivity {
             }
             DisplayMetrics dm = new DisplayMetrics();
             getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-            int width = Math.min(480, Math.max(320, dm.widthPixels / 2)) & ~1;
-            int height = Math.max(480, (int) Math.round((double) width * dm.heightPixels / Math.max(1, dm.widthPixels))) & ~1;
+            int width = Math.min(540, Math.max(360, dm.widthPixels / 2)) & ~1;
+            int height = Math.max(540, (int) Math.round((double) width * dm.heightPixels / Math.max(1, dm.widthPixels))) & ~1;
             int density = Math.max(120, dm.densityDpi);
+
+            startMirrorUploaderThread();
 
             screenCastThread = new HandlerThread("AdRustyScreenCast");
             screenCastThread.start();
@@ -786,7 +796,7 @@ public class MainActivity extends BridgeActivity {
                 }
             }, handler);
 
-            screenImageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+            screenImageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
             screenImageReader.setOnImageAvailableListener(reader -> {
                 Image img = null;
                 Bitmap rawBmp = null;
@@ -795,7 +805,8 @@ public class MainActivity extends BridgeActivity {
                     img = reader.acquireLatestImage();
                     if (img == null) return;
                     long now = System.currentTimeMillis();
-                    if (now - lastScreenFrameMs < 95) return;
+                    // ~35 FPS cap for buttery-smooth, ultra-low-latency streaming
+                    if (now - lastScreenFrameMs < 28) return;
                     lastScreenFrameMs = now;
 
                     Image.Plane[] planes = img.getPlanes();
@@ -832,17 +843,29 @@ public class MainActivity extends BridgeActivity {
                         return;
                     }
 
-                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 55, baos);
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream(32768);
+                    cropped.compress(Bitmap.CompressFormat.JPEG, 66, baos);
                     cropped.recycle();
                     cropped = null;
-                    String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
-                    final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-screen-frame',{detail:\"data:image/jpeg;base64," + b64 + "\"}));";
-                    runOnUiThread(() -> {
-                        if (getBridge() != null && getBridge().getWebView() != null) {
-                            getBridge().getWebView().evaluateJavascript(js, null);
-                        }
-                    });
+                    byte[] jpegBytes = baos.toByteArray();
+
+                    // Primary ultra-fast path: hand raw JPEG directly to single-slot LAN binary uploader (0 WebView overhead!)
+                    synchronized (mirrorFrameLock) {
+                        pendingMirrorJpeg = jpegBytes;
+                        mirrorFrameLock.notifyAll();
+                    }
+
+                    // Fallback WebView preview path ONLY if direct LAN upload hasn't succeeded yet (throttled to ~10fps)
+                    if (!mirrorDirectUploadOk && now - lastFallbackWebViewFrameMs >= 95) {
+                        lastFallbackWebViewFrameMs = now;
+                        String b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
+                        final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-screen-frame',{detail:\"data:image/jpeg;base64," + b64 + "\"}));";
+                        runOnUiThread(() -> {
+                            if (getBridge() != null && getBridge().getWebView() != null) {
+                                getBridge().getWebView().evaluateJavascript(js, null);
+                            }
+                        });
+                    }
                 } catch (Throwable ignored) {
                 } finally {
                     if (rawBmp != null && !rawBmp.isRecycled()) rawBmp.recycle();
@@ -870,11 +893,86 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void startMirrorUploaderThread() {
+        stopMirrorUploaderThread();
+        mirrorDirectUploadOk = false;
+        mirrorUploaderRunning = true;
+        mirrorUploaderThread = new Thread(() -> {
+            while (mirrorUploaderRunning && !Thread.currentThread().isInterrupted()) {
+                byte[] frame = null;
+                synchronized (mirrorFrameLock) {
+                    while (mirrorUploaderRunning && pendingMirrorJpeg == null) {
+                        try {
+                            mirrorFrameLock.wait(500);
+                        } catch (InterruptedException ie) {
+                            return;
+                        }
+                    }
+                    frame = pendingMirrorJpeg;
+                    pendingMirrorJpeg = null;
+                }
+                if (!mirrorUploaderRunning || frame == null || frame.length == 0) continue;
+
+                HttpURLConnection conn = null;
+                try {
+                    SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                    String origin = prefs.getString("remote_kb_origin", "");
+                    String roomId = prefs.getString("remote_kb_room", "");
+                    String token = prefs.getString("remote_kb_token", "");
+                    if (TextUtils.isEmpty(origin) || TextUtils.isEmpty(roomId)) {
+                        mirrorDirectUploadOk = false;
+                        continue;
+                    }
+                    String base = origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
+                    String urlStr = base + "/api/mirror/frame?roomId="
+                            + java.net.URLEncoder.encode(roomId, "UTF-8")
+                            + "&token=" + java.net.URLEncoder.encode(token != null ? token : "", "UTF-8");
+                    conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(1500);
+                    conn.setReadTimeout(1500);
+                    conn.setFixedLengthStreamingMode(frame.length);
+                    conn.setRequestProperty("Content-Type", "image/jpeg");
+                    conn.setRequestProperty("Connection", "Keep-Alive");
+                    try (java.io.OutputStream os = conn.getOutputStream()) {
+                        os.write(frame);
+                        os.flush();
+                    }
+                    int code = conn.getResponseCode();
+                    mirrorDirectUploadOk = (code >= 200 && code < 300);
+                } catch (Throwable ignored) {
+                    mirrorDirectUploadOk = false;
+                } finally {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Throwable ignored) {}
+                    }
+                }
+            }
+        }, "AdRustyMirrorUpload");
+        mirrorUploaderThread.setDaemon(true);
+        mirrorUploaderThread.start();
+    }
+
+    private void stopMirrorUploaderThread() {
+        mirrorUploaderRunning = false;
+        mirrorDirectUploadOk = false;
+        synchronized (mirrorFrameLock) {
+            pendingMirrorJpeg = null;
+            mirrorFrameLock.notifyAll();
+        }
+        if (mirrorUploaderThread != null) {
+            mirrorUploaderThread.interrupt();
+            mirrorUploaderThread = null;
+        }
+    }
+
     private void stopMediaProjectionCapture() {
         stopMediaProjectionCapture(true);
     }
 
     private void stopMediaProjectionCapture(boolean stopSvc) {
+        stopMirrorUploaderThread();
         try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Throwable ignored) {}
         virtualDisplay = null;
         try { if (screenImageReader != null) screenImageReader.close(); } catch (Throwable ignored) {}
@@ -1016,6 +1114,7 @@ public class MainActivity extends BridgeActivity {
         super.onStop();
         if (!biometricPromptActive && !systemDialogActive) {
             wentToBackground = true;
+            lastBackgroundMs = System.currentTimeMillis();
         }
     }
 
@@ -1026,10 +1125,23 @@ public class MainActivity extends BridgeActivity {
         notifyWebPermissionsChanged();
         if (wentToBackground) {
             wentToBackground = false;
-            boolean lockOn = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .getBoolean(KEY_APP_LOCK_ENABLED, false);
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            boolean lockOn = prefs.getBoolean(KEY_APP_LOCK_ENABLED, false);
             if (lockOn && !biometricPromptActive && !systemDialogActive) {
-                dispatchAppLockNeeded();
+                String mode = prefs.getString(KEY_APP_LOCK_MODE, "cold_only");
+                long elapsed = Math.max(0L, System.currentTimeMillis() - lastBackgroundMs);
+                boolean shouldLock = false;
+                if ("always".equals(mode)) {
+                    shouldLock = elapsed >= 1500L;
+                } else if ("after_1m".equals(mode)) {
+                    shouldLock = elapsed >= 60_000L;
+                } else if ("after_5m".equals(mode)) {
+                    shouldLock = elapsed >= 300_000L;
+                }
+                // "cold_only" intentionally skips resume re-lock so switching apps by mistake never nags
+                if (shouldLock) {
+                    dispatchAppLockNeeded();
+                }
             }
         }
     }
@@ -2051,8 +2163,39 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String getAppLockMode() {
+            return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .getString(KEY_APP_LOCK_MODE, "cold_only");
+        }
+
+        @JavascriptInterface
+        public void setAppLockMode(String mode) {
+            String clean = "cold_only";
+            if ("always".equals(mode) || "after_1m".equals(mode) || "after_5m".equals(mode)) {
+                clean = mode;
+            }
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_APP_LOCK_MODE, clean)
+                    .apply();
+        }
+
+        @JavascriptInterface
         public boolean dispatchRemoteTouch(float xRatio, float yRatio, String kind, float scrollY) {
             return AdRustyAccessibilityService.dispatchRemoteTouch(xRatio, yRatio, kind, scrollY);
+        }
+
+        @JavascriptInterface
+        public boolean dispatchRemoteSwipe(
+                float x1Ratio,
+                float y1Ratio,
+                float x2Ratio,
+                float y2Ratio,
+                int durationMs
+        ) {
+            return AdRustyAccessibilityService.dispatchRemoteSwipe(
+                    x1Ratio, y1Ratio, x2Ratio, y2Ratio, durationMs
+            );
         }
 
         @JavascriptInterface

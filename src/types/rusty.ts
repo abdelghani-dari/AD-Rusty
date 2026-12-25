@@ -214,9 +214,12 @@ export interface PcUnlockStatus {
 }
 
 export interface MirrorControlPayload {
-  kind: 'tap' | 'move' | 'click' | 'scroll' | 'nav';
+  kind: 'tap' | 'move' | 'click' | 'scroll' | 'nav' | 'swipe';
   xRatio?: number;
   yRatio?: number;
+  endXRatio?: number;
+  endYRatio?: number;
+  durationMs?: number;
   dx?: number;
   dy?: number;
   button?: 'left' | 'right' | 'double';

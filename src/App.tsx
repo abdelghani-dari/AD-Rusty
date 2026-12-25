@@ -39,6 +39,7 @@ import { HandoffView } from './views/HandoffView';
 import { OtpMirrorView } from './views/OtpMirrorView';
 import { KeyboardView } from './views/KeyboardView';
 import { LiveBridgeToasts } from './components/LiveBridgeToasts';
+import { PhoneFramePopout } from './components/PhoneFramePopout';
 
 const MOBILE_PAIR_STORAGE_KEY = 'ad_rusty_mobile_pair_v1';
 const DESKTOP_TAB_STORAGE_KEY = 'ad_rusty_desktop_active_tab_v1';
@@ -204,6 +205,18 @@ class AppErrorBoundary extends React.Component<
 }
 
 export default function App() {
+  const isPopoutMirror =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('popout') === 'mirror';
+
+  if (isPopoutMirror) {
+    return (
+      <AppErrorBoundary>
+        <PhoneFramePopout />
+      </AppErrorBoundary>
+    );
+  }
+
   return (
     <AppErrorBoundary>
       <AppPreferencesProvider>

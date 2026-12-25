@@ -32,7 +32,7 @@ fn main() {
     }
 
     let (port_tx, port_rx) = std::sync::mpsc::channel::<u16>();
-    let (win_tx, win_rx) = std::sync::mpsc::channel::<&'static str>();
+    let (win_tx, win_rx) = std::sync::mpsc::channel::<String>();
 
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -58,10 +58,12 @@ fn main() {
             let parsed = url::Url::parse(&local_url)
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
 
+            // Always start maximized on fresh launch; subsequent tray restores keep the user's last size/aspect ratio
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
                 .title("AD Rusty")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(960.0, 640.0)
+                .maximized(true)
                 .decorations(false)
                 .center()
                 .background_color(Color(8, 8, 12, 255))
@@ -70,8 +72,73 @@ fn main() {
             let handle_for_win = app.handle().clone();
             std::thread::spawn(move || {
                 while let Ok(action) = win_rx.recv() {
+                    if let Some(rest) = action.strip_prefix("mirror:") {
+                        if let Some(query) = rest.strip_prefix("open:") {
+                            if let Some(existing) = handle_for_win.get_webview_window("phone-mirror")
+                            {
+                                let _ = existing.unminimize();
+                                let _ = existing.show();
+                                let _ = existing.set_focus();
+                            } else {
+                                let pop_url = format!(
+                                    "http://127.0.0.1:{port}/?native_app=desktop&popout=mirror&{query}"
+                                );
+                                if let Ok(parsed_pop) = url::Url::parse(&pop_url) {
+                                    let _ = WebviewWindowBuilder::new(
+                                        &handle_for_win,
+                                        "phone-mirror",
+                                        WebviewUrl::External(parsed_pop),
+                                    )
+                                    .title("AD Rusty — Phone Frame")
+                                    .inner_size(384.0, 796.0)
+                                    .min_inner_size(270.0, 520.0)
+                                    .decorations(false)
+                                    .resizable(true)
+                                    .center()
+                                    .background_color(Color(10, 10, 14, 255))
+                                    .build();
+                                }
+                            }
+                            continue;
+                        }
+
+                        if let Some(mwin) = handle_for_win.get_webview_window("phone-mirror") {
+                            if rest == "close" {
+                                let _ = mwin.close();
+                            } else if rest == "drag" {
+                                let _ = mwin.start_dragging();
+                            } else if rest == "minimize" {
+                                let _ = mwin.minimize();
+                            } else if rest == "maximize" {
+                                if mwin.is_maximized().unwrap_or(false) {
+                                    let _ = mwin.unmaximize();
+                                } else {
+                                    let _ = mwin.maximize();
+                                }
+                            } else if rest == "pin:true" {
+                                let _ = mwin.set_always_on_top(true);
+                            } else if rest == "pin:false" {
+                                let _ = mwin.set_always_on_top(false);
+                            } else if let Some(dims) = rest.strip_prefix("size:") {
+                                let mut parts = dims.split(':');
+                                if let (Some(ws), Some(hs)) = (parts.next(), parts.next()) {
+                                    if let (Ok(w), Ok(h)) = (ws.parse::<f64>(), hs.parse::<f64>()) {
+                                        let _ = mwin.unmaximize();
+                                        let _ = mwin.set_size(tauri::Size::Logical(
+                                            tauri::LogicalSize::new(
+                                                w.clamp(270.0, 1600.0),
+                                                h.clamp(480.0, 1400.0),
+                                            ),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
                     if let Some(win) = handle_for_win.get_webview_window("main") {
-                        match action {
+                        match action.as_str() {
                             "minimize" => {
                                 let _ = win.minimize();
                             }
@@ -143,6 +210,9 @@ fn main() {
                         if let Some(win) = app.get_webview_window("main") {
                             let _ = win.hide();
                         }
+                        if let Some(mwin) = app.get_webview_window("phone-mirror") {
+                            let _ = mwin.close();
+                        }
                         windows_host::stop_wasapi_loopback_relay();
                         windows_host::restore_all_network_controls_sync();
                         std::process::exit(0);
@@ -169,8 +239,10 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
-                api.prevent_close();
+                if window.label() == "main" {
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
             }
         })
         .run(tauri::generate_context!())

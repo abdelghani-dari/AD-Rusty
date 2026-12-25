@@ -262,10 +262,14 @@ struct AppState {
     engine_install_status: Arc<RwLock<EngineInstallStatus>>,
     last_clipboard: Arc<RwLock<String>>,
     installed_apps_cache: Arc<RwLock<Vec<Value>>>,
-    win_tx: std::sync::mpsc::Sender<&'static str>,
+    win_tx: std::sync::mpsc::Sender<String>,
     keyboard_queue: Arc<RwLock<std::collections::VecDeque<(u64, String, Value)>>>,
     keyboard_seq: std::sync::atomic::AtomicU64,
     keyboard_notify: Arc<tokio::sync::Notify>,
+    metrics_history: Arc<RwLock<std::collections::VecDeque<Value>>>,
+    mirror_channels:
+        Arc<RwLock<HashMap<String, tokio::sync::watch::Sender<Option<(u64, axum::body::Bytes)>>>>>,
+    mirror_seq: std::sync::atomic::AtomicU64,
 }
 
 impl AppState {
@@ -3049,7 +3053,7 @@ async fn static_embed_handler(uri: Uri) -> Response {
 
 pub async fn run_lan_server(
     port_tx: std::sync::mpsc::Sender<u16>,
-    win_tx: std::sync::mpsc::Sender<&'static str>,
+    win_tx: std::sync::mpsc::Sender<String>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = match TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], DEFAULT_LAN_PORT))).await
     {
@@ -3070,11 +3074,32 @@ pub async fn run_lan_server(
         keyboard_queue: Arc::new(RwLock::new(std::collections::VecDeque::with_capacity(256))),
         keyboard_seq: std::sync::atomic::AtomicU64::new(0),
         keyboard_notify: Arc::new(tokio::sync::Notify::new()),
+        metrics_history: Arc::new(RwLock::new(std::collections::VecDeque::with_capacity(64))),
+        mirror_channels: Arc::new(RwLock::new(HashMap::new())),
+        mirror_seq: std::sync::atomic::AtomicU64::new(0),
     });
     state.load_persisted_rooms();
 
-    // Background built-in Windows Native Host worker (installed apps scan, live clipboard sync, live processes)
+    // Background built-in Windows Native Host worker (installed apps scan, live clipboard sync, live processes, instant metrics ring buffer)
     if windows_host::is_supported_platform() {
+        // Instant 1s native system metrics collector so Processes charts appear populated at 0ms on open
+        let st_metrics = state.clone();
+        std::thread::spawn(move || {
+            // Prime CPU delta immediately
+            let _ = windows_host::get_system_metrics();
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            loop {
+                let sample = windows_host::get_system_metrics();
+                if let Ok(mut hist) = st_metrics.metrics_history.write() {
+                    hist.push_back(sample);
+                    while hist.len() > 60 {
+                        hist.pop_front();
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1000));
+            }
+        });
+
         // Re-enforce persisted Wi-Fi cut/throttle rules on PC app startup
         std::thread::spawn(|| {
             std::thread::sleep(std::time::Duration::from_millis(1200));
@@ -3105,38 +3130,40 @@ pub async fn run_lan_server(
                 std::thread::sleep(std::time::Duration::from_millis(900));
                 tick = tick.wrapping_add(1);
 
-                // 1. Live Windows Clipboard Watcher
-                if let Some(current_clip) = windows_host::read_clipboard_text() {
-                    let trimmed = current_clip.trim();
-                    if !trimmed.is_empty() {
-                        let changed = st_bg
-                            .last_clipboard
-                            .read()
-                            .map(|prev| prev.as_str() != current_clip.as_str())
-                            .unwrap_or(true);
-                        if changed {
-                            if let Ok(mut prev) = st_bg.last_clipboard.write() {
-                                *prev = current_clip.clone();
-                            }
-                            let now = now_ms();
-                            let mut any_updated = false;
-                            if let Ok(mut guard) = st_bg.rooms.write() {
-                                for room in guard.values_mut() {
-                                    let live = room
-                                        .state
-                                        .get("clipboard")
-                                        .and_then(|c| c.get("liveSyncEnabled"))
-                                        .and_then(|b| b.as_bool())
-                                        .unwrap_or(true);
-                                    if live && !room.clients.is_empty() {
-                                        if push_pc_clipboard_to_room(room, &current_clip, now) {
-                                            any_updated = true;
+                // 1. Live Windows Clipboard Watcher (skipped while Atomic Unicode Typing Paste is active)
+                if !windows_host::is_clipboard_watch_suppressed() {
+                    if let Some(current_clip) = windows_host::read_clipboard_text() {
+                        let trimmed = current_clip.trim();
+                        if !trimmed.is_empty() {
+                            let changed = st_bg
+                                .last_clipboard
+                                .read()
+                                .map(|prev| prev.as_str() != current_clip.as_str())
+                                .unwrap_or(true);
+                            if changed {
+                                if let Ok(mut prev) = st_bg.last_clipboard.write() {
+                                    *prev = current_clip.clone();
+                                }
+                                let now = now_ms();
+                                let mut any_updated = false;
+                                if let Ok(mut guard) = st_bg.rooms.write() {
+                                    for room in guard.values_mut() {
+                                        let live = room
+                                            .state
+                                            .get("clipboard")
+                                            .and_then(|c| c.get("liveSyncEnabled"))
+                                            .and_then(|b| b.as_bool())
+                                            .unwrap_or(true);
+                                        if live && !room.clients.is_empty() {
+                                            if push_pc_clipboard_to_room(room, &current_clip, now) {
+                                                any_updated = true;
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            if any_updated {
-                                st_bg.persist_rooms();
+                                if any_updated {
+                                    st_bg.persist_rooms();
+                                }
                             }
                         }
                     }
@@ -3276,11 +3303,19 @@ async fn api_clipboard_write(Json(body): Json<Value>) -> Response {
     Json(json!({ "ok": ok })).into_response()
 }
 
-async fn api_system_metrics() -> Response {
-    let result = tokio::task::spawn_blocking(windows_host::get_system_metrics)
+async fn api_system_metrics(State(state): State<Arc<AppState>>) -> Response {
+    let mut latest = tokio::task::spawn_blocking(windows_host::get_system_metrics)
         .await
-        .unwrap_or_else(|_| json!({ "cpuPercent": 0, "gpuPercent": 0, "ramPercent": 0, "netKbps": 0, "sshConnections": 0 }));
-    Json(result).into_response()
+        .unwrap_or_else(|_| json!({ "cpuPercent": 0, "gpuPercent": 0, "ramPercent": 0, "ramUsedGb": 0, "ramTotalGb": 0, "netKbps": 0, "sshConnections": 0 }));
+    let history: Vec<Value> = state
+        .metrics_history
+        .read()
+        .map(|h| h.iter().cloned().collect())
+        .unwrap_or_default();
+    if let Some(obj) = latest.as_object_mut() {
+        obj.insert("history".to_string(), Value::Array(history));
+    }
+    Json(latest).into_response()
 }
 
 async fn api_network_scan(ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
@@ -3309,9 +3344,18 @@ async fn api_network_speedtest_upload(_body: axum::body::Bytes) -> Response {
     Json(json!({ "ok": true })).into_response()
 }
 
-async fn api_network_device_control(Json(body): Json<Value>) -> Response {
+async fn api_network_device_control(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> Response {
     let ip = body.get("ip").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let mac = body.get("mac").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_uppercase();
+    let mac = body
+        .get("mac")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase()
+        .replace('-', ":");
     if ip.is_empty() && mac.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response();
     }
@@ -3319,6 +3363,38 @@ async fn api_network_device_control(Json(body): Json<Value>) -> Response {
     let pct_raw = body.get("speedLimitPercent").and_then(|v| v.as_f64()).unwrap_or(100.0);
     let pct: u8 = if blocked_in { 0 } else { pct_raw.round().clamp(0.0, 100.0) as u8 };
     let blocked = blocked_in || pct == 0;
+
+    let key = if !mac.is_empty() { mac.clone() } else { ip.clone() };
+    let entry = json!({
+        "ip": ip,
+        "mac": mac,
+        "blocked": blocked,
+        "speedLimitPercent": pct,
+        "updatedAt": now_ms()
+    });
+    if let Ok(mut guard) = state.rooms.write() {
+        for room in guard.values_mut() {
+            if let Some(state_obj) = room.state.as_object_mut() {
+                let map = state_obj
+                    .entry("networkControls".to_string())
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                if let Some(m) = map.as_object_mut() {
+                    m.insert(key.clone(), entry.clone());
+                }
+            }
+            let controls = room
+                .state
+                .get("networkControls")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            broadcast_room(
+                room,
+                &json!({ "type": "network:controls_updated", "controls": controls, "changed": entry }),
+                None,
+            );
+        }
+    }
+
     let res = tokio::task::spawn_blocking(move || {
         windows_host::apply_device_network_control(&ip, &mac, blocked, pct)
     })
@@ -3648,6 +3724,175 @@ async fn api_keyboard_poll(
     Json(json!({ "ok": true, "seq": final_seq, "events": events2 })).into_response()
 }
 
+#[derive(Deserialize)]
+struct MirrorStreamQuery {
+    #[serde(rename = "roomId")]
+    room_id: Option<String>,
+    token: Option<String>,
+}
+
+fn get_or_create_mirror_tx(
+    state: &AppState,
+    room_id: &str,
+) -> tokio::sync::watch::Sender<Option<(u64, axum::body::Bytes)>> {
+    if let Ok(guard) = state.mirror_channels.read() {
+        if let Some(tx) = guard.get(room_id) {
+            return tx.clone();
+        }
+    }
+    let (tx, _rx) = tokio::sync::watch::channel(None);
+    if let Ok(mut guard) = state.mirror_channels.write() {
+        return guard.entry(room_id.to_string()).or_insert(tx).clone();
+    }
+    tx
+}
+
+async fn api_mirror_push_frame(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<MirrorStreamQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    let room_id = q.room_id.unwrap_or_default().trim().to_string();
+    let token = q.token.unwrap_or_default().trim().to_string();
+    if room_id.is_empty() || body.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response();
+    }
+    let valid = state
+        .rooms
+        .read()
+        .ok()
+        .and_then(|g| {
+            g.get(&room_id)
+                .map(|r| token.is_empty() || safe_eq(&r.token, &token))
+        })
+        .unwrap_or(false);
+    if !valid {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "ok": false }))).into_response();
+    }
+
+    let seq = state
+        .mirror_seq
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        + 1;
+    let tx = get_or_create_mirror_tx(&state, &room_id);
+    tx.send_replace(Some((seq, body)));
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn api_mirror_mjpeg_stream(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<MirrorStreamQuery>,
+) -> Response {
+    let room_id = q.room_id.unwrap_or_default().trim().to_string();
+    let token = q.token.unwrap_or_default().trim().to_string();
+    if room_id.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Missing roomId").into_response();
+    }
+    let valid = state
+        .rooms
+        .read()
+        .ok()
+        .and_then(|g| {
+            g.get(&room_id)
+                .map(|r| token.is_empty() || safe_eq(&r.token, &token))
+        })
+        .unwrap_or(false);
+    if !valid {
+        return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
+    }
+
+    let tx = get_or_create_mirror_tx(&state, &room_id);
+    let rx = tx.subscribe();
+
+    let stream = futures_util::stream::unfold((rx, 0u64), |(mut rx, mut last_seq)| async move {
+        loop {
+            let latest = rx.borrow_and_update().clone();
+            if let Some((seq, bytes)) = latest {
+                if seq != last_seq {
+                    last_seq = seq;
+                    let mut chunk = Vec::with_capacity(bytes.len() + 128);
+                    chunk.extend_from_slice(
+                        b"--adrustyframe\r\nContent-Type: image/jpeg\r\nContent-Length: ",
+                    );
+                    chunk.extend_from_slice(bytes.len().to_string().as_bytes());
+                    chunk.extend_from_slice(b"\r\n\r\n");
+                    chunk.extend_from_slice(&bytes);
+                    chunk.extend_from_slice(b"\r\n");
+                    return Some((
+                        Ok::<axum::body::Bytes, std::convert::Infallible>(
+                            axum::body::Bytes::from(chunk),
+                        ),
+                        (rx, last_seq),
+                    ));
+                }
+            }
+            if rx.changed().await.is_err() {
+                return None;
+            }
+        }
+    });
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            header::CONTENT_TYPE,
+            "multipart/x-mixed-replace; boundary=adrustyframe",
+        )
+        .header(header::CACHE_CONTROL, "no-store, no-cache, must-revalidate")
+        .header("Pragma", "no-cache")
+        .body(axum::body::Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn api_window_mirror_frame(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("open");
+    let cmd = match action {
+        "open" => {
+            let room_id = body.get("roomId").and_then(|v| v.as_str()).unwrap_or("");
+            let token = body.get("token").and_then(|v| v.as_str()).unwrap_or("");
+            let brand = body.get("brand").and_then(|v| v.as_str()).unwrap_or("");
+            let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let enc = |s: &str| -> String {
+                s.bytes()
+                    .map(|b| {
+                        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                            (b as char).to_string()
+                        } else {
+                            format!("%{:02X}", b)
+                        }
+                    })
+                    .collect()
+            };
+            format!(
+                "mirror:open:room={}&token={}&brand={}&name={}",
+                enc(room_id),
+                enc(token),
+                enc(brand),
+                enc(name)
+            )
+        }
+        "close" => "mirror:close".to_string(),
+        "drag" => "mirror:drag".to_string(),
+        "minimize" => "mirror:minimize".to_string(),
+        "maximize" => "mirror:maximize".to_string(),
+        "pin" => {
+            let pinned = body.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
+            format!("mirror:pin:{}", if pinned { "true" } else { "false" })
+        }
+        "size" => {
+            let w = body.get("width").and_then(|v| v.as_f64()).unwrap_or(384.0);
+            let h = body.get("height").and_then(|v| v.as_f64()).unwrap_or(796.0);
+            format!("mirror:size:{w}:{h}")
+        }
+        _ => return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response(),
+    };
+    let _ = state.win_tx.send(cmd);
+    Json(json!({ "ok": true })).into_response()
+}
+
 async fn api_window_action(
     State(state): State<Arc<AppState>>,
     Path(action): Path<String>,
@@ -3661,7 +3906,7 @@ async fn api_window_action(
         _ => None,
     };
     if let Some(cmd) = mapped {
-        let _ = state.win_tx.send(cmd);
+        let _ = state.win_tx.send(cmd.to_string());
         return Json(json!({ "ok": true })).into_response();
     }
     (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response()
@@ -3669,7 +3914,10 @@ async fn api_window_action(
 
     let app = Router::new()
         .route("/api/host/info", get(api_host_info))
+        .route("/api/window/mirror-frame", post(api_window_mirror_frame))
         .route("/api/window/:action", post(api_window_action))
+        .route("/api/mirror/frame", post(api_mirror_push_frame))
+        .route("/api/mirror/stream", get(api_mirror_mjpeg_stream))
         .route("/api/clipboard/write", post(api_clipboard_write))
         .route("/api/handoff/open", post(api_handoff_open))
         .route("/api/keyboard/event", post(api_keyboard_event))

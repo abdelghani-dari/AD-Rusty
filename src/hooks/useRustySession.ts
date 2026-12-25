@@ -21,6 +21,7 @@ import {
 } from '../lib/deviceInfo';
 import {
   commitRemoteKeyboardToAndroid,
+  dispatchAndroidRemoteSwipe,
   dispatchAndroidRemoteTouch,
   getAndroidNativeBridge,
   sanitizeServerOrigin,
@@ -1572,16 +1573,30 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 const payload = msg.payload as MirrorControlPayload;
                 const actor = typeof msg.actor === 'string' ? msg.actor : '';
                 if (payload && role === 'mobile' && actor !== 'mobile') {
-                  const gestureKind =
-                    payload.kind === 'nav' && payload.navAction
-                      ? payload.navAction
-                      : payload.kind || 'click';
-                  dispatchAndroidRemoteTouch(
-                    payload.xRatio ?? 0.5,
-                    payload.yRatio ?? 0.5,
-                    gestureKind,
-                    payload.scrollY ?? 0
-                  );
+                  if (
+                    payload.kind === 'swipe' &&
+                    typeof payload.endXRatio === 'number' &&
+                    typeof payload.endYRatio === 'number'
+                  ) {
+                    dispatchAndroidRemoteSwipe(
+                      payload.xRatio ?? 0.5,
+                      payload.yRatio ?? 0.5,
+                      payload.endXRatio,
+                      payload.endYRatio,
+                      payload.durationMs ?? 180
+                    );
+                  } else {
+                    const gestureKind =
+                      payload.kind === 'nav' && payload.navAction
+                        ? payload.navAction
+                        : payload.kind || 'click';
+                    dispatchAndroidRemoteTouch(
+                      payload.xRatio ?? 0.5,
+                      payload.yRatio ?? 0.5,
+                      gestureKind,
+                      payload.scrollY ?? 0
+                    );
+                  }
                 }
                 mirrorListenersRef.current.forEach((fn) => fn(payload));
                 break;

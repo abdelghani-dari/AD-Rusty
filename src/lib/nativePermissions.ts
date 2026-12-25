@@ -38,10 +38,19 @@ export interface AndroidNativeBridge {
   authenticateBiometric?: (requestId: string, title: string, subtitle: string) => void;
   isAppLockEnabled?: () => boolean;
   setAppLockEnabled?: (enabled: boolean) => boolean;
+  getAppLockMode?: () => string;
+  setAppLockMode?: (mode: string) => void;
   getNativeBridgeVersion?: () => number;
   isAccessibilityControlEnabled?: () => boolean;
   openAccessibilitySettings?: () => void;
   dispatchRemoteTouch?: (xRatio: number, yRatio: number, kind: string, scrollY: number) => boolean;
+  dispatchRemoteSwipe?: (
+    x1Ratio: number,
+    y1Ratio: number,
+    x2Ratio: number,
+    y2Ratio: number,
+    durationMs: number
+  ) => boolean;
   isRemoteKeyboardEnabled?: () => boolean;
   isRemoteKeyboardSelected?: () => boolean;
   openKeyboardSettings?: () => void;
@@ -428,6 +437,46 @@ export function getBiometricAppLockEnabled(): boolean {
   }
 }
 
+export type AppLockTriggerMode = 'cold_only' | 'after_1m' | 'after_5m' | 'always';
+const BIOMETRIC_LOCK_MODE_KEY = 'ad_rusty_biometric_lock_mode_v1';
+
+export function getAppLockTriggerMode(): AppLockTriggerMode {
+  const bridge = getAndroidNativeBridge();
+  if (bridge?.getAppLockMode) {
+    try {
+      const m = String(bridge.getAppLockMode() || '');
+      if (m === 'cold_only' || m === 'after_1m' || m === 'after_5m' || m === 'always') {
+        return m;
+      }
+    } catch {
+      // Fall through
+    }
+  }
+  try {
+    const saved = localStorage.getItem(BIOMETRIC_LOCK_MODE_KEY);
+    if (saved === 'cold_only' || saved === 'after_1m' || saved === 'after_5m' || saved === 'always') {
+      return saved;
+    }
+  } catch {
+    // Ignore
+  }
+  return 'cold_only';
+}
+
+export function setAppLockTriggerMode(mode: AppLockTriggerMode): void {
+  try {
+    localStorage.setItem(BIOMETRIC_LOCK_MODE_KEY, mode);
+  } catch {
+    // Ignore
+  }
+  const bridge = getAndroidNativeBridge();
+  try {
+    bridge?.setAppLockMode?.(mode);
+  } catch {
+    // Ignore
+  }
+}
+
 export function setBiometricAppLockEnabled(enabled: boolean): void {
   try {
     localStorage.setItem(BIOMETRIC_LOCK_STORAGE_KEY, enabled ? '1' : '0');
@@ -646,6 +695,29 @@ export function dispatchAndroidRemoteTouch(
   } catch {
     return false;
   }
+}
+
+export function dispatchAndroidRemoteSwipe(
+  x1Ratio: number,
+  y1Ratio: number,
+  x2Ratio: number,
+  y2Ratio: number,
+  durationMs = 180
+): boolean {
+  const bridge = getAndroidNativeBridge();
+  if (bridge?.dispatchRemoteSwipe) {
+    try {
+      return Boolean(bridge.dispatchRemoteSwipe(x1Ratio, y1Ratio, x2Ratio, y2Ratio, durationMs));
+    } catch {
+      return false;
+    }
+  }
+  // Fallback for older APKs: convert vertical swipe into scroll gesture
+  const dy = y2Ratio - y1Ratio;
+  if (Math.abs(dy) > 0.04) {
+    return dispatchAndroidRemoteTouch(x1Ratio, y1Ratio, 'scroll', -dy * 600);
+  }
+  return dispatchAndroidRemoteTouch(x1Ratio, y1Ratio, 'click', 0);
 }
 
 export function commitRemoteKeyboardToAndroid(ev: KeyboardEventPayload): boolean {

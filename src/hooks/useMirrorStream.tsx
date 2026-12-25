@@ -28,6 +28,7 @@ interface MirrorStreamContextValue {
   tapDot: { x: number; y: number } | null;
   hasStream: boolean;
   remoteFrameUrl: string;
+  mjpegStreamUrl: string;
   setMuted: React.Dispatch<React.SetStateAction<boolean>>;
   setVolume: (vol: number) => void;
   setRotation: React.Dispatch<React.SetStateAction<MirrorRotationAngle>>;
@@ -41,6 +42,7 @@ interface MirrorStreamContextValue {
   declineIncomingShare: () => void;
   sendAbsoluteClick: (xRatio: number, yRatio: number, button?: 'left' | 'right' | 'double') => void;
   sendAbsoluteMove: (xRatio: number, yRatio: number) => void;
+  sendSwipe: (x1: number, y1: number, x2: number, y2: number, durationMs?: number) => void;
   sendScroll: (scrollY: number) => void;
   sendNav: (navAction: 'back' | 'home' | 'recents') => void;
 }
@@ -70,6 +72,7 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
   const [incomingShareRequest, setIncomingShareRequest] =
     useState<IncomingMirrorShareRequest | null>(null);
   const [remoteFrameUrl, setRemoteFrameUrl] = useState<string>('');
+  const [mjpegEpoch, setMjpegEpoch] = useState<number>(0);
   const [muted, setMuted] = useState(false);
   const [volume, setVolumeState] = useState(1);
   const [rotation, setRotation] = useState<MirrorRotationAngle>(0);
@@ -173,6 +176,7 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     streamRef.current = null;
     syncStreamToAllVideos(null);
     setRemoteFrameUrl('');
+    setMjpegEpoch(0);
     setStreaming(false);
     setReceiving(false);
     setIncomingShareRequest(null);
@@ -239,6 +243,7 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
           const isNewShare = !receivingRef.current;
           setReceiving(true);
           receivingRef.current = true;
+          setMjpegEpoch(Date.now());
           if (selfRole === 'pc' && isNewShare) {
             shareAcceptedRef.current = false;
             setShareAccepted(false);
@@ -507,6 +512,25 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     });
   }, []);
 
+  const sendSwipe = useCallback(
+    (x1: number, y1: number, x2: number, y2: number, durationMs = 180) => {
+      const cx1 = Math.max(0, Math.min(1, x1));
+      const cy1 = Math.max(0, Math.min(1, y1));
+      const cx2 = Math.max(0, Math.min(1, x2));
+      const cy2 = Math.max(0, Math.min(1, y2));
+      sessionRef.current.sendMirrorControl({
+        kind: 'swipe',
+        xRatio: Number(cx1.toFixed(4)),
+        yRatio: Number(cy1.toFixed(4)),
+        endXRatio: Number(cx2.toFixed(4)),
+        endYRatio: Number(cy2.toFixed(4)),
+        durationMs: Math.round(Math.max(45, Math.min(800, durationMs))),
+        timestamp: Date.now(),
+      });
+    },
+    []
+  );
+
   const sendScroll = useCallback((scrollY: number) => {
     sessionRef.current.sendMirrorControl({
       kind: 'scroll',
@@ -519,7 +543,20 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     sessionRef.current.sendMirrorControl({ kind: 'nav', navAction, timestamp: Date.now() });
   }, []);
 
-  const active = streaming || ((receiving || Boolean(remoteFrameUrl)) && shareAccepted);
+  const mjpegStreamUrl =
+    selfRole === 'pc' &&
+    receiving &&
+    shareAccepted &&
+    !streamRef.current &&
+    session.roomId &&
+    mjpegEpoch > 0
+      ? `${session.serverOrigin || ''}/api/mirror/stream?roomId=${encodeURIComponent(
+          session.roomId
+        )}&token=${encodeURIComponent(session.token || '')}&t=${mjpegEpoch}`
+      : '';
+
+  const active =
+    streaming || ((receiving || Boolean(remoteFrameUrl) || Boolean(mjpegStreamUrl)) && shareAccepted);
 
   return (
     <MirrorStreamContext.Provider
@@ -530,6 +567,7 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
         shareAccepted,
         incomingShareRequest,
         remoteFrameUrl,
+        mjpegStreamUrl,
         muted,
         volume,
         rotation,
@@ -550,6 +588,7 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
         declineIncomingShare,
         sendAbsoluteClick,
         sendAbsoluteMove,
+        sendSwipe,
         sendScroll,
         sendNav,
       }}
