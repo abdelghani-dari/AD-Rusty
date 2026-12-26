@@ -183,9 +183,6 @@ fn main() {
 
                     if let Some(prompt_cmd) = action.strip_prefix("prompt:") {
                         if let Some(encoded_data) = prompt_cmd.strip_prefix("open:") {
-                            if let Some(existing) = handle_for_win.get_webview_window("desktop-prompt") {
-                                let _ = existing.close();
-                            }
                             let w = 368.0_f64;
                             let h = 148.0_f64;
                             let (px, py) = if let Some(Ok(Some(mon))) = handle_for_win
@@ -205,20 +202,25 @@ fn main() {
                                 "http://127.0.0.1:{port}/?native_app=desktop&popout=prompt&data={encoded_data}"
                             );
                             if let Ok(parsed_prompt) = url::Url::parse(&prompt_url) {
-                                let _ = WebviewWindowBuilder::new(
-                                    &handle_for_win,
-                                    "desktop-prompt",
-                                    WebviewUrl::External(parsed_prompt),
-                                )
-                                .title("AD Rusty Request")
-                                .inner_size(w, h)
-                                .position(px, py)
-                                .decorations(false)
-                                .resizable(false)
-                                .skip_taskbar(true)
-                                .always_on_top(true)
-                                .background_color(Color(13, 15, 22, 255))
-                                .build();
+                                if let Some(existing) = handle_for_win.get_webview_window("desktop-prompt") {
+                                    let _ = existing.navigate(parsed_prompt);
+                                    let _ = existing.show();
+                                } else {
+                                    let _ = WebviewWindowBuilder::new(
+                                        &handle_for_win,
+                                        "desktop-prompt",
+                                        WebviewUrl::External(parsed_prompt),
+                                    )
+                                    .title("AD Rusty Request")
+                                    .inner_size(w, h)
+                                    .position(px, py)
+                                    .decorations(false)
+                                    .resizable(false)
+                                    .skip_taskbar(true)
+                                    .always_on_top(true)
+                                    .background_color(Color(13, 15, 22, 255))
+                                    .build();
+                                }
                             }
                             continue;
                         }

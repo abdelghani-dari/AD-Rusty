@@ -469,9 +469,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const composerInputRef = useRef<HTMLInputElement | null>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   const isMobileRole = selfRole === 'mobile';
-  const [mobileComposerKbUnlocked, setMobileComposerKbUnlocked] = useState(false);
+  const [composerScrolling, setComposerScrolling] = useState(false);
+  const composerScrollTimerRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const hasAnchoredInitialRef = useRef(false);
   const mountedAtRef = useRef<number>(Date.now());
@@ -480,8 +481,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const restoringScrollRef = useRef<{ prevHeight: number; prevTop: number } | null>(null);
   const messageNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
 
-  // Auto-focus Message input on enter: live focus on Desktop, silent caret (inputMode="none") on Mobile so soft keyboard never pops automatically
+  // Auto-focus Message input on enter ONLY on Desktop (never silent-focus on Mobile)
   useEffect(() => {
+    if (isMobileRole) return;
     const t = window.setTimeout(() => {
       const el = composerInputRef.current;
       if (!el) return;
@@ -490,7 +492,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       el.focus({ preventScroll: true });
     }, 90);
     return () => window.clearTimeout(t);
-  }, []);
+  }, [isMobileRole]);
 
   const messages = session.state?.messages ?? EMPTY_MESSAGES;
   const transfers = session.activeTransfers;
@@ -727,14 +729,31 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     return items;
   }, [visibleMessages]);
 
+  const scrollChatToBottom = useCallback(() => {
+    isNearBottomRef.current = true;
+    requestAnimationFrame(() => {
+      const el = scrollRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+  }, []);
+
   const handleSendText = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const cleaned = draft.trim();
     if (!cleaned) return;
+    const hadFocus = document.activeElement === composerInputRef.current;
     setDraft('');
+    if (composerInputRef.current) {
+      composerInputRef.current.style.height = 'auto';
+      if (hadFocus || isMobileRole) {
+        composerInputRef.current.focus({ preventScroll: true });
+      }
+    }
     const activeReply = replyTo || undefined;
     setReplyTo(null);
+    scrollChatToBottom();
     await session.sendChatMessage(cleaned, { replyTo: activeReply });
+    scrollChatToBottom();
   };
 
   const handleFilesSelected = async (files: FileList | File[] | null, forceHd?: boolean) => {
@@ -744,11 +763,13 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     const activeReply = replyTo || undefined;
     setReplyTo(null);
     setAttachSheetOpen(false);
+    scrollChatToBottom();
     for (const file of list) {
       await session.sendMediaFile(file, {
         hdQuality: forceHd ?? hdQuality,
         replyTo: activeReply,
       });
+      scrollChatToBottom();
     }
   };
 
@@ -1593,23 +1614,25 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         </div>
       )}
 
-      {/* Quoted Reply Banner */}
+      {/* Quoted Reply Banner — matched to composer input theme */}
       {replyTo && (
-        <div className="relative z-20 px-3 sm:px-5 py-2 app-header border-t flex items-center justify-between gap-3 shrink-0">
-          <div className={`min-w-0 border-l-[3px] ${activeChatTheme.replyBorder} pl-2.5`}>
-            <p className={`text-[11.5px] font-semibold truncate ${activeChatTheme.replyName}`}>
-              {replyTo.senderName}
-            </p>
-            <p className="text-xs text-[var(--text-muted)] truncate">{replyTo.text}</p>
+        <div className="relative z-20 px-2.5 sm:px-4 pt-1.5 shrink-0">
+          <div className={`rounded-2xl px-3.5 py-2 flex items-center justify-between gap-3 ${activeChatTheme.composerClass}`}>
+            <div className={`min-w-0 border-l-[3px] ${activeChatTheme.replyBorder} pl-2.5`}>
+              <p className={`text-[11.5px] font-semibold truncate ${activeChatTheme.replyName}`}>
+                {replyTo.senderName}
+              </p>
+              <p className="text-xs text-[var(--text-muted)] truncate">{replyTo.text}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReplyTo(null)}
+              aria-label="Cancel reply"
+              className="w-7 h-7 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setReplyTo(null)}
-            aria-label="Cancel reply"
-            className="w-7 h-7 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
       )}
 
@@ -1651,51 +1674,60 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         }}
       />
 
-      {/* WhatsApp-Exact Pill Composer Bar + Circular Send Button */}
+      {/* WhatsApp-Exact Auto-Growing Pill Composer Bar + Circular Send Button */}
       <form
         onSubmit={handleSendText}
         autoComplete="off"
-        className="relative z-20 px-2.5 sm:px-4 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] flex items-center gap-2 shrink-0"
+        className="relative z-20 px-2.5 sm:px-4 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] flex items-end gap-2 shrink-0"
       >
         <div
           data-snow-frost="input"
-          className={`relative overflow-hidden flex-1 min-w-0 flex items-center gap-1 rounded-full pl-4 pr-2 h-[46px] transition-colors ${activeChatTheme.composerClass}`}
+          className={`relative overflow-hidden flex-1 min-w-0 flex items-end gap-1 rounded-[24px] pl-4 pr-2 py-1.5 min-h-[46px] transition-colors ${activeChatTheme.composerClass}`}
         >
-          <input
+          <textarea
             ref={composerInputRef}
-            type="text"
             dir="auto"
             name="ad_chat_body"
+            rows={1}
             autoComplete="off"
             autoCorrect="on"
             spellCheck={true}
-            inputMode={isMobileRole && !mobileComposerKbUnlocked ? 'none' : 'text'}
-            enterKeyHint="send"
+            inputMode="text"
+            enterKeyHint={isMobileRole ? 'enter' : 'send'}
             data-form-type="other"
             data-lpignore="true"
             value={draft}
-            onPointerDown={() => {
-              if (isMobileRole && !mobileComposerKbUnlocked && composerInputRef.current) {
-                composerInputRef.current.inputMode = 'text';
-                setMobileComposerKbUnlocked(true);
+            onChange={(e) => {
+              setDraft(e.target.value);
+              const ta = e.currentTarget;
+              ta.style.height = 'auto';
+              ta.style.height = `${Math.min(168, Math.max(24, ta.scrollHeight))}px`;
+            }}
+            onKeyDown={(e) => {
+              if (!isMobileRole && e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void handleSendText();
               }
             }}
-            onTouchStart={() => {
-              if (isMobileRole && !mobileComposerKbUnlocked && composerInputRef.current) {
-                composerInputRef.current.inputMode = 'text';
-                setMobileComposerKbUnlocked(true);
+            onScroll={() => {
+              setComposerScrolling(true);
+              if (composerScrollTimerRef.current) {
+                window.clearTimeout(composerScrollTimerRef.current);
               }
+              composerScrollTimerRef.current = window.setTimeout(() => {
+                setComposerScrolling(false);
+              }, 1000);
             }}
-            onBlur={() => {
-              if (isMobileRole) setMobileComposerKbUnlocked(false);
-            }}
-            onChange={(e) => setDraft(e.target.value)}
             placeholder="Message"
-            className="flex-1 min-w-0 h-full bg-transparent text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            style={{ maxHeight: '168px' }}
+            className={`flex-1 min-w-0 py-1.5 bg-transparent text-[15px] leading-[22px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none overflow-y-auto ${
+              composerScrolling ? 'desktop-scroll-pane' : 'no-scrollbar'
+            }`}
           />
 
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setAttachSheetOpen(true)}
             aria-label="Attach files or media"
             className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 transition-transform active:scale-90"
@@ -1706,6 +1738,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           {!draft.trim() && (
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => setCameraOpen(true)}
               aria-label="Camera"
               className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 transition-transform active:scale-90"
@@ -1718,6 +1751,8 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         <button
           type="submit"
           disabled={!draft.trim()}
+          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           aria-label="Send message"
           className="btn-primary-rust w-[46px] h-[46px] rounded-full text-white flex items-center justify-center shrink-0 disabled:opacity-40 disabled:pointer-events-none active:scale-95 transition-transform"
         >
@@ -1902,7 +1937,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               <span className="relative z-10 w-9 h-9 rounded-[11px] bg-white/[0.12] backdrop-blur-md text-white flex items-center justify-center">
                 <FolderOpen className="w-[18px] h-[18px]" />
               </span>
-              <p className="relative z-10 font-display text-[14px] font-semibold text-white">All Files</p>
+              <p className="relative z-10 font-display text-[14px] font-semibold text-white">Documents</p>
             </button>
           </div>
 

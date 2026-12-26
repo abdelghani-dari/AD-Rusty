@@ -107,7 +107,16 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     Array<{ id: number; name: string; thumbDataUrl: string }>
   >([]);
   const camSwipeStartXRef = useRef<number | null>(null);
+  const camSwipeStartYRef = useRef<number | null>(null);
   const galleryPickRef = useRef<HTMLInputElement | null>(null);
+  const [gallerySheetOpen, setGallerySheetOpen] = useState(false);
+  const [allPhotos, setAllPhotos] = useState<
+    Array<{ id: number; name: string; thumbDataUrl: string }>
+  >([]);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdTriggeredRef = useRef(false);
+  const [holdRecording, setHoldRecording] = useState(false);
+  const [holdProgress, setHoldProgress] = useState(0);
 
   const [capturedPhoto, setCapturedPhoto] = useState<CapturedPhoto | null>(null);
   const [capturedVideo, setCapturedVideo] = useState<CapturedVideo | null>(null);
@@ -191,6 +200,9 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
       setCropMode(false);
       setSending(false);
       setVideoReady(false);
+      setGallerySheetOpen(false);
+      setHoldRecording(false);
+      setHoldProgress(0);
     }
   }, [open]);
 
@@ -396,7 +408,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     };
     raf = window.requestAnimationFrame(draw);
     return () => window.cancelAnimationFrame(raf);
-  }, [open, snowFilter, reviewing, naturalAspect]);
+  }, [open, snowFilter, reviewing, naturalAspect, videoReady]);
 
   const applyPresetRect = useCallback(
     (preset: CropPreset, imgW: number, imgH: number) => {
@@ -646,30 +658,85 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     handleClose();
   };
 
-  const toggleVideoRecord = () => {
-    if (recording) {
-      recorderRef.current?.stop();
-      setRecording(false);
-      return;
-    }
+  const startVideoRecording = useCallback(() => {
     const stream = streamRef.current;
     if (!stream || typeof MediaRecorder === 'undefined') return;
     chunksRef.current = [];
-    const mr = new MediaRecorder(stream);
+    const preferredTypes = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+    const supportedType = preferredTypes.find((t) => MediaRecorder.isTypeSupported?.(t));
+    const mr = new MediaRecorder(stream, {
+      ...(supportedType ? { mimeType: supportedType } : {}),
+      videoBitsPerSecond: 2_500_000,
+    });
     recorderRef.current = mr;
     mr.ondataavailable = (e) => {
       if (e.data.size > 0) chunksRef.current.push(e.data);
     };
     mr.onstop = () => {
-      const blob = new Blob(chunksRef.current, { type: 'video/webm' });
+      const mime = mr.mimeType || 'video/webm';
+      const blob = new Blob(chunksRef.current, { type: mime });
       if (blob.size > 0) {
         const url = URL.createObjectURL(blob);
         setCapturedVideo({ blob, url });
       }
+      setHoldRecording(false);
+      setHoldProgress(0);
     };
-    mr.start();
+    mr.start(250);
     setRecording(true);
+  }, []);
+
+  const stopVideoRecording = useCallback(() => {
+    try {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
+    } catch {
+      // Ignore
+    }
+    setRecording(false);
+    setHoldRecording(false);
+    setHoldProgress(0);
+  }, []);
+
+  const toggleVideoRecord = () => {
+    if (recording) {
+      stopVideoRecording();
+      return;
+    }
+    startVideoRecording();
   };
+
+  useEffect(() => {
+    if (!holdRecording) return;
+    const startAt = Date.now();
+    const MAX_MS = 25000;
+    const iv = window.setInterval(() => {
+      const p = Math.min(1, (Date.now() - startAt) / MAX_MS);
+      setHoldProgress(p);
+      if (p >= 1) {
+        stopVideoRecording();
+      }
+    }, 50);
+    return () => window.clearInterval(iv);
+  }, [holdRecording, stopVideoRecording]);
+
+  const openFullGallerySheet = useCallback(() => {
+    setGallerySheetOpen(true);
+    try {
+      const raw = getAndroidNativeBridge()?.getRecentMediaThumbnails?.(80);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Array<{
+          id: number;
+          name: string;
+          thumbDataUrl: string;
+        }>;
+        if (Array.isArray(parsed)) setAllPhotos(parsed);
+      }
+    } catch {
+      // Fallback to recentPhotos
+    }
+  }, []);
 
   const retakeCapture = () => {
     if (capturedVideo?.url) URL.revokeObjectURL(capturedVideo.url);
@@ -924,12 +991,20 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
       <div
         onPointerDown={(e) => {
           camSwipeStartXRef.current = e.clientX;
+          camSwipeStartYRef.current = e.clientY;
         }}
         onPointerUp={(e) => {
           const sx = camSwipeStartXRef.current;
+          const sy = camSwipeStartYRef.current;
           camSwipeStartXRef.current = null;
-          if (sx === null || recording) return;
+          camSwipeStartYRef.current = null;
+          if (sx === null || sy === null || recording) return;
           const dx = e.clientX - sx;
+          const dy = e.clientY - sy;
+          if (dy < -64 && Math.abs(dy) > Math.abs(dx)) {
+            openFullGallerySheet();
+            return;
+          }
           if (dx < -48 && mode === 'photo') setMode('video');
           else if (dx > 48 && mode === 'video') setMode('photo');
         }}
@@ -947,18 +1022,10 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             onLoadedMetadata={syncNaturalAspect}
             onLoadedData={syncNaturalAspect}
             onPlaying={syncNaturalAspect}
-            className={`w-full h-full object-cover transition-opacity duration-200 ${
+            className={`w-full h-full object-cover transition-opacity duration-150 ${
               videoReady ? 'opacity-100' : 'opacity-0'
             } ${facing === 'user' ? '-scale-x-100' : ''}`}
           />
-          {!videoReady && (
-            <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-white/[0.06] flex items-center justify-center">
-                <Camera className="w-6 h-6 text-white/55" />
-              </div>
-              <ArcSpinner size={20} className="text-[#EA580C]" />
-            </div>
-          )}
           {snowFilter && videoReady && (
             <canvas
               ref={canvasRef}
@@ -1018,7 +1085,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
           )}
         </div>
 
-        {/* Floating Recent 10 Photos Strip + Transparent Shutter Row */}
+        {/* Floating Recent Photos Strip + Transparent Shutter Row */}
         <div className="absolute bottom-0 inset-x-0 z-20 pb-4 pt-6 bg-gradient-to-t from-black/75 via-black/30 to-transparent space-y-3.5">
           {recentPhotos.length > 0 && !recording && (
             <div className="px-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
@@ -1027,7 +1094,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => openRecentPhoto(item)}
-                  className="w-14 h-14 rounded-[8px] overflow-hidden shrink-0 bg-zinc-900 active:scale-95 transition-transform cursor-pointer"
+                  className="w-[58px] h-[58px] rounded-[6px] overflow-hidden shrink-0 bg-zinc-900 active:scale-95 transition-transform cursor-pointer"
                 >
                   <img
                     src={item.thumbDataUrl}
@@ -1044,7 +1111,10 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
               <button
                 type="button"
                 aria-label="Open gallery"
-                onClick={() => galleryPickRef.current?.click()}
+                onClick={() => {
+                  if (recentPhotos.length > 0) openFullGallerySheet();
+                  else galleryPickRef.current?.click();
+                }}
                 className="w-11 h-11 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform backdrop-blur-sm"
               >
                 <ImageIcon className="w-5 h-5" />
@@ -1066,21 +1136,82 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             <button
               type="button"
               disabled={!videoReady}
-              aria-label={mode === 'photo' ? 'Take photo' : 'Record video'}
-              onClick={() => (mode === 'photo' ? void capturePhoto() : toggleVideoRecord())}
-              className="w-[74px] h-[74px] rounded-full border-[3.5px] border-white p-[5px] flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-50"
+              aria-label={mode === 'photo' ? 'Take photo or hold for video' : 'Record video'}
+              onPointerDown={() => {
+                if (!videoReady || mode !== 'photo') return;
+                holdTriggeredRef.current = false;
+                holdTimerRef.current = window.setTimeout(() => {
+                  holdTriggeredRef.current = true;
+                  setHoldRecording(true);
+                  startVideoRecording();
+                }, 320);
+              }}
+              onPointerUp={() => {
+                if (holdTimerRef.current) {
+                  window.clearTimeout(holdTimerRef.current);
+                  holdTimerRef.current = null;
+                }
+                if (mode === 'photo' && holdTriggeredRef.current) {
+                  holdTriggeredRef.current = false;
+                  stopVideoRecording();
+                }
+              }}
+              onPointerCancel={() => {
+                if (holdTimerRef.current) {
+                  window.clearTimeout(holdTimerRef.current);
+                  holdTimerRef.current = null;
+                }
+                if (holdRecording) stopVideoRecording();
+              }}
+              onClick={() => {
+                if (mode === 'photo') {
+                  if (holdTriggeredRef.current) return;
+                  void capturePhoto();
+                } else {
+                  toggleVideoRecord();
+                }
+              }}
+              className={`relative w-[76px] h-[76px] rounded-full p-[5px] flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-50 ${
+                mode === 'photo' && !holdRecording
+                  ? 'border-[3.5px] border-[#C2410C]'
+                  : 'border-[3.5px] border-[#DC2626]'
+              }`}
             >
+              {holdRecording && (
+                <svg
+                  className="pointer-events-none absolute -inset-[3.5px] w-[76px] h-[76px] -rotate-90"
+                  viewBox="0 0 76 76"
+                >
+                  <circle
+                    cx="38"
+                    cy="38"
+                    r="35"
+                    fill="none"
+                    stroke="#DC2626"
+                    strokeWidth="4"
+                    strokeDasharray={2 * Math.PI * 35}
+                    strokeDashoffset={2 * Math.PI * 35 * (1 - holdProgress)}
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
               {mode === 'photo' ? (
-                <span className="w-full h-full rounded-full bg-[#EA580C] shadow-lg" />
+                <span
+                  className={`transition-all ${
+                    holdRecording
+                      ? 'w-7 h-7 rounded-md bg-[#DC2626]'
+                      : 'w-full h-full rounded-full bg-gradient-to-br from-[#FF853D] to-[#EA580C] shadow-lg'
+                  }`}
+                />
               ) : (
                 <span
                   className={`transition-all flex items-center justify-center ${
                     recording
-                      ? 'w-7 h-7 rounded-md bg-[#EA580C]'
-                      : 'w-full h-full rounded-full bg-[#EA580C] text-white'
+                      ? 'w-7 h-7 rounded-md bg-[#DC2626]'
+                      : 'w-full h-full rounded-full bg-[#DC2626] text-white'
                   }`}
                 >
-                  {!recording && <Video className="w-5 h-5" />}
+                  {!recording && <Video className="w-6 h-6" />}
                 </span>
               )}
             </button>
@@ -1124,6 +1255,54 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
           Video
         </button>
       </div>
+
+      {/* Swipe-Up Fullscreen Phone Gallery Drawer */}
+      {gallerySheetOpen && (
+        <div className="fixed inset-0 z-[95] bg-[#0B0C10] flex flex-col animate-backdrop mobile-status-safe-top">
+          <div className="h-13 px-4 flex items-center justify-between border-b border-white/10 shrink-0">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setGallerySheetOpen(false)}
+                aria-label="Close gallery"
+                className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <span className="text-sm font-semibold text-white">Recent Photos</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setGallerySheetOpen(false);
+                galleryPickRef.current?.click();
+              }}
+              className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium text-white cursor-pointer"
+            >
+              Browse All
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-1.5 grid grid-cols-3 sm:grid-cols-4 gap-1">
+            {(allPhotos.length > 0 ? allPhotos : recentPhotos).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setGallerySheetOpen(false);
+                  openRecentPhoto(item);
+                }}
+                className="aspect-square overflow-hidden bg-zinc-900 rounded-[4px] active:scale-95 transition-transform cursor-pointer"
+              >
+                <img
+                  src={item.thumbDataUrl}
+                  alt={item.name}
+                  className="w-full h-full object-cover"
+                />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

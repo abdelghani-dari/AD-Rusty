@@ -580,6 +580,18 @@ mod win {
             return;
         }
 
+        let has_arabic = cleaned.chars().any(|c| {
+            ('\u{0600}'..='\u{06FF}').contains(&c)
+                || ('\u{0750}'..='\u{077F}').contains(&c)
+                || ('\u{08A0}'..='\u{08FF}').contains(&c)
+                || ('\u{FB50}'..='\u{FDFF}').contains(&c)
+                || ('\u{FE70}'..='\u{FEFF}').contains(&c)
+        });
+        if has_arabic {
+            let _ = paste_text_atomically(&cleaned);
+            return;
+        }
+
         let has_non_ascii = cleaned.chars().any(|c| !c.is_ascii());
 
         // For Arabic, French accented letters (é, è, à, ç, ê, ô, ù, œ), and emojis:
@@ -1218,21 +1230,21 @@ public static class WinlogonUnlocker {{
             // Dismiss lock screen curtain cleanly & focus Windows Hello PIN / Password input box
             SlideLockCurtainUp();
             Thread.Sleep(240);
-            SendVk(0x1B); // Escape dismisses clock/notifications if focused
-            Thread.Sleep(120);
-            SendVk(0x20); // Space lifts lock curtain cleanly
-            Thread.Sleep(680);
-            // Clear any stray character in the PIN/Password field
+            SendVk(0x20); // Space lifts lock curtain if still up
+            Thread.Sleep(720);
+            // Guarantee empty PIN/Password field (clear any stray key from waking the curtain)
             SendCombo(0x11, 0x41); // Ctrl+A
             Thread.Sleep(45);
             SendVk(0x08); // Backspace
+            Thread.Sleep(35);
+            SendVk(0x2E); // Delete
             Thread.Sleep(90);
             foreach (char c in password) {{
                 SendCharReliably(c);
                 Thread.Sleep(32);
             }}
             Thread.Sleep(220);
-            SendVk(0x0D); // Enter (submits password; harmless if Windows Hello PIN already auto-submitted)
+            SendVk(0x0D); // Enter
             return attachedWinlogon ? "typed_winlogon" : "typed_default_desktop";
         }} finally {{
             if (hDesk != IntPtr.Zero) {{

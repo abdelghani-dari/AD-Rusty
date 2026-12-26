@@ -2210,7 +2210,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public String getRecentMediaThumbnails(int limit) {
-            int maxItems = Math.max(1, Math.min(20, limit));
+            int maxItems = Math.max(1, Math.min(120, limit));
             StringBuilder sb = new StringBuilder("[");
             boolean first = true;
             Uri collection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q

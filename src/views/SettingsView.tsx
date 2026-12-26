@@ -819,7 +819,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             );
           })}
-          {permissions.isNativeAndroid && (
+          {permissions.isNativeAndroid && grantedPermCount < totalPermCount && (
             <div className="pt-2.5 mt-1 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-[12.5px] font-medium text-[var(--text-primary)] leading-tight">

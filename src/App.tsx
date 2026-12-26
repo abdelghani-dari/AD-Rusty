@@ -631,7 +631,7 @@ const DesktopWorkspaceInner: React.FC<{
     );
     if (mobileMessages.length === 0) return;
     const isUnfocused = document.hidden || !document.hasFocus();
-    if (!isUnfocused && activeTab === 'drop') return;
+    if (!isUnfocused) return;
     const latest = mobileMessages[mobileMessages.length - 1];
     if (!latest || lastDesktopNotifiedMsgIdRef.current === latest.id) return;
     lastDesktopNotifiedMsgIdRef.current = latest.id;
