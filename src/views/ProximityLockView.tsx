@@ -242,13 +242,6 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
               {targetLocked ? `${targetLabel} is locked` : `${targetLabel} is unlocked`}
             </p>
           </div>
-          <span
-            className={`text-[11px] font-semibold ${
-              targetLocked ? 'text-[#EA580C]' : 'text-emerald-400'
-            }`}
-          >
-            {targetLocked ? 'Locked' : 'Ready'}
-          </span>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5">

@@ -191,31 +191,6 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
       const addedChars = nextChars.slice(prefix, nextChars.length - suffix);
       const added = addedChars.join('');
 
-      // Guard against Android Gboard/Honor/Samsung IME wiping an entire Arabic composing sentence on a single Backspace tap
-      const recentBefore = lastBeforeInputRef.current;
-      const isSingleBackspaceTap =
-        recentBefore.inputType === 'deleteContentBackward' &&
-        recentBefore.selectionLen === 0 &&
-        Date.now() - recentBefore.ts < 180;
-
-      if (isSingleBackspaceTap && added.length === 0 && deleteCount > 1 && suffix === 0) {
-        const safeNextChars = prevChars.slice(0, Math.max(0, prevChars.length - 1));
-        const safeNext = safeNextChars.join('');
-        emitKey({ action: 'backspace', deleteCount: 1 });
-        prevValueRef.current = safeNext;
-        setHasDraft(safeNext.length > 0);
-        const targetEl = el ?? inputRef.current;
-        if (targetEl && targetEl.value !== safeNext) {
-          targetEl.value = safeNext;
-          try {
-            targetEl.setSelectionRange(safeNext.length, safeNext.length);
-          } catch {
-            // Ignore
-          }
-        }
-        return;
-      }
-
       if (deleteCount > 0 && added.length === 0) {
         emitKey({ action: 'backspace', deleteCount });
       } else if (added.length > 0) {

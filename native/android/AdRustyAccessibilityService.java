@@ -393,13 +393,18 @@ public class AdRustyAccessibilityService extends AccessibilityService {
     private String readNodeText(AccessibilityNodeInfo node) {
         CharSequence raw = node.getText();
         boolean isHint = false;
+        CharSequence hint = null;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 isHint = node.isShowingHintText();
+                hint = node.getHintText();
             } catch (Throwable ignored) {
             }
         }
-        return (raw == null || isHint) ? "" : raw.toString();
+        if (raw == null || isHint) return "";
+        String s = raw.toString();
+        if (hint != null && s.equals(hint.toString())) return "";
+        return s;
     }
 
     private void replaceSelectionText(AccessibilityNodeInfo node, String insert, int deleteBefore) {

@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
@@ -57,6 +58,7 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
   const [hasNotifAccess, setHasNotifAccess] = useState<boolean>(() =>
     Boolean(getAndroidNativeBridge()?.hasNotificationAccess?.())
   );
+  const [listenerTooltipOpen, setListenerTooltipOpen] = useState(false);
 
   const isNativeAndroid = Boolean(getAndroidNativeBridge());
   const feed = session.state?.otpFeed || [];
@@ -237,13 +239,22 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
           </button>
 
           {isNativeAndroid && hasNotifAccess && (
-            <button
-              type="button"
-              onClick={() => getAndroidNativeBridge()?.openNotificationAccessSettings?.()}
-              className="text-[11.5px] font-medium text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
-            >
-              Listener Active
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setListenerTooltipOpen((v) => !v)}
+                aria-label="Listener Active"
+                title="Listener Active"
+                className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] text-emerald-400 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+              </button>
+              {listenerTooltipOpen && (
+                <div className="absolute right-0 bottom-10 z-30 px-2.5 py-1 rounded-lg surface-elevated border border-[var(--border-subtle)] shadow-xl text-[11px] font-medium text-emerald-400 whitespace-nowrap">
+                  Listener Active
+                </div>
+              )}
+            </div>
           )}
         </div>
       </section>

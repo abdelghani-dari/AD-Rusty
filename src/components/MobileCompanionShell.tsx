@@ -291,7 +291,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
     return (
       <div
         key="tool-settings-unpaired"
-        className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
+        className="h-full w-full app-canvas flex flex-col overflow-hidden section-transition"
       >
         <header className="shrink-0 z-30 mobile-status-safe-top app-header rounded-b-[18px] no-mobile-select">
           <div className="h-[52px] px-3 flex items-center justify-between gap-3">
@@ -746,7 +746,7 @@ const PairedMobileWorkspaceInner: React.FC<
       </div>
 
       {activeTool === 'drop' && (
-        <div key="tool-drop" className="h-dvh w-full app-canvas section-transition overflow-hidden">
+        <div key="tool-drop" className="h-full w-full app-canvas section-transition overflow-hidden">
           <DropChatView
             session={session}
             selfRole="mobile"
@@ -759,7 +759,7 @@ const PairedMobileWorkspaceInner: React.FC<
       {activeTool !== null && activeTool !== 'drop' && (
         <div
           key={`tool-${activeTool}`}
-          className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
+          className="h-full w-full app-canvas flex flex-col overflow-hidden section-transition"
         >
           <header className="shrink-0 z-30 mobile-status-safe-top app-header rounded-b-[18px] no-mobile-select">
             <div className="h-[52px] px-3 flex items-center justify-between gap-2">
@@ -1936,7 +1936,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   };
 
   return (
-    <div className="relative h-dvh w-full app-canvas flex flex-col overflow-hidden no-mobile-select section-transition">
+    <div className="relative h-full w-full app-canvas flex flex-col overflow-hidden no-mobile-select section-transition">
       <AmbientGlowBackdrop />
 
       {/* Solid Top Status-Bar Safe-Area Shield so scrolling cards never bleed behind phone notification/status icons */}

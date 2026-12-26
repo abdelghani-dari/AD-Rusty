@@ -586,8 +586,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     if (!stream || typeof MediaRecorder === 'undefined') return;
     chunksRef.current = [];
     const preferredTypes = [
-      'video/mp4',
-      'video/webm;codecs=h264',
+      'video/webm;codecs=vp8,opus',
       'video/webm;codecs=vp8',
       'video/webm',
     ];
@@ -610,7 +609,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
       setHoldRecording(false);
       setHoldProgress(0);
     };
-    mr.start(250);
+    mr.start();
     setRecording(true);
   }, []);
 
@@ -975,6 +974,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             controls
             autoPlay
             playsInline
+            preload="auto"
             className="max-w-[92vw] max-h-[68dvh] rounded-2xl bg-black"
           />
         </div>
@@ -1217,9 +1217,11 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
                   toggleVideoRecord();
                 }
               }}
-              className={`relative w-[76px] h-[76px] rounded-full p-[5px] flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-50 ${
-                mode === 'photo' && !holdRecording
-                  ? 'border-[3.5px] border-[#C2410C]'
+              className={`relative w-[76px] h-[76px] rounded-full p-[5px] flex items-center justify-center active:scale-95 transition-transform cursor-pointer touch-none disabled:opacity-50 ${
+                mode === 'photo'
+                  ? holdRecording
+                    ? 'border-[3.5px] border-[#EA580C]/25'
+                    : 'border-[3.5px] border-[#C2410C]'
                   : 'border-[3.5px] border-[#DC2626]'
               }`}
             >
@@ -1231,12 +1233,12 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
                   <circle
                     cx="38"
                     cy="38"
-                    r="35"
+                    r="35.5"
                     fill="none"
                     stroke="#DC2626"
-                    strokeWidth="4"
-                    strokeDasharray={2 * Math.PI * 35}
-                    strokeDashoffset={2 * Math.PI * 35 * (1 - holdProgress)}
+                    strokeWidth="3.5"
+                    strokeDasharray={2 * Math.PI * 35.5}
+                    strokeDashoffset={2 * Math.PI * 35.5 * (1 - holdProgress)}
                     strokeLinecap="round"
                   />
                 </svg>
@@ -1315,58 +1317,69 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
         </button>
       </div>
 
-      {/* Swipe-Up Fullscreen Phone Gallery Drawer */}
+      {/* Swipe-Up Bottom Sheet Recent Photos Drawer (90% height, rounded top, smooth slide-up) */}
       {gallerySheetOpen && (
-        <div className="fixed inset-0 z-[95] bg-[#0B0C10] flex flex-col animate-backdrop mobile-status-safe-top">
-          <div className="h-13 px-4 flex items-center justify-between border-b border-white/10 shrink-0">
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setGallerySheetOpen(false)}
-                aria-label="Close gallery"
-                className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-              <span className="text-sm font-semibold text-white">Recent Photos</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setGallerySheetOpen(false);
-                galleryPickRef.current?.click();
-              }}
-              className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium text-white cursor-pointer"
-            >
-              Browse All
-            </button>
-          </div>
+        <div
+          onClick={() => setGallerySheetOpen(false)}
+          className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-xs flex items-end justify-center animate-backdrop"
+        >
           <div
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              if (el.scrollHeight - el.scrollTop - el.clientHeight < 260) {
-                loadMoreGalleryPhotos();
-              }
-            }}
-            className="flex-1 min-h-0 overflow-y-auto p-1.5 grid grid-cols-3 sm:grid-cols-4 gap-1 content-start auto-rows-max"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full h-[90dvh] rounded-t-[24px] bg-[#13141B] border-t border-white/10 flex flex-col overflow-hidden animate-sheet-up shadow-2xl"
           >
-            {(allPhotos.length > 0 ? allPhotos : recentPhotos).map((item) => (
+            <div className="pt-2.5 pb-1 flex justify-center shrink-0">
+              <span className="w-10 h-1 rounded-full bg-white/20" />
+            </div>
+            <div className="h-12 px-4 flex items-center justify-between border-b border-white/10 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setGallerySheetOpen(false)}
+                  aria-label="Close gallery"
+                  className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+                <span className="text-sm font-semibold text-white">Recent Photos</span>
+              </div>
               <button
-                key={item.id}
                 type="button"
                 onClick={() => {
                   setGallerySheetOpen(false);
-                  openRecentPhoto(item);
+                  galleryPickRef.current?.click();
                 }}
-                className="w-full aspect-square overflow-hidden bg-zinc-900 rounded-[4px] active:scale-95 transition-transform cursor-pointer"
+                className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium text-white cursor-pointer"
               >
-                <img
-                  src={item.thumbDataUrl}
-                  alt={item.name}
-                  className="w-full h-full object-cover"
-                />
+                Browse All
               </button>
-            ))}
+            </div>
+            <div
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (el.scrollHeight - el.scrollTop - el.clientHeight < 260) {
+                  loadMoreGalleryPhotos();
+                }
+              }}
+              className="flex-1 min-h-0 overflow-y-auto p-1.5 grid grid-cols-3 sm:grid-cols-4 gap-1 content-start auto-rows-max"
+            >
+              {(allPhotos.length > 0 ? allPhotos : recentPhotos).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setGallerySheetOpen(false);
+                    openRecentPhoto(item);
+                  }}
+                  className="w-full aspect-square overflow-hidden bg-zinc-900 rounded-[4px] active:scale-95 transition-transform cursor-pointer"
+                >
+                  <img
+                    src={item.thumbDataUrl}
+                    alt={item.name}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}

@@ -462,15 +462,16 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
   }
 
   return (
-    <video
-      src={`${src}#t=0.4`}
-      playsInline
-      muted
-      preload="metadata"
-      onLoadedMetadata={onLoadedMetadata}
-      style={style}
-      className={className}
-    />
+    <div style={style} className={`${className || ''} relative bg-zinc-900 overflow-hidden`}>
+      <video
+        src={`${src}#t=0.4`}
+        playsInline
+        muted
+        preload="metadata"
+        onLoadedMetadata={onLoadedMetadata}
+        className="w-full h-full object-cover opacity-0"
+      />
+    </div>
   );
 };
 
@@ -1981,6 +1982,28 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
             <button
               type="button"
               data-snow-frost="card"
+              onClick={() => void handleOpenAllFilesDirect()}
+              className="group relative w-full h-[76px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-r from-[#0D9488]/25 via-[#103237]/78 to-[#0E1218]/95 px-4 flex items-center gap-3.5 text-left"
+            >
+              <img
+                src="/src/assets/images/art_clipboard_sync_1797972793591.jpg"
+                alt=""
+                referrerPolicy="no-referrer"
+                className="absolute inset-y-0 right-0 w-[55%] h-full object-cover art-fade-right opacity-55"
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#0A0A10]/92 via-[#0A0A10]/55 to-transparent" />
+              <span className="relative z-10 w-10 h-10 rounded-[12px] bg-white/[0.12] backdrop-blur-md text-white flex items-center justify-center shrink-0">
+                <FolderOpen className="w-5 h-5" />
+              </span>
+              <div className="relative z-10 min-w-0">
+                <p className="font-display text-[14.5px] font-semibold text-white">Documents</p>
+                <p className="text-[11.5px] text-white/65">PDF, archives, audio &amp; files</p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              data-snow-frost="card"
               onClick={() => {
                 setAttachSheetOpen(false);
                 setCameraOpen(true);
@@ -2000,28 +2023,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               <div className="relative z-10 min-w-0">
                 <p className="font-display text-[14.5px] font-semibold text-white">Camera</p>
                 <p className="text-[11.5px] text-white/65">Take photo or record video</p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              data-snow-frost="card"
-              onClick={() => void handleOpenAllFilesDirect()}
-              className="group relative w-full h-[76px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-r from-[#0D9488]/25 via-[#103237]/78 to-[#0E1218]/95 px-4 flex items-center gap-3.5 text-left"
-            >
-              <img
-                src="/src/assets/images/art_clipboard_sync_1797972793591.jpg"
-                alt=""
-                referrerPolicy="no-referrer"
-                className="absolute inset-y-0 right-0 w-[55%] h-full object-cover art-fade-right opacity-55"
-              />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#0A0A10]/92 via-[#0A0A10]/55 to-transparent" />
-              <span className="relative z-10 w-10 h-10 rounded-[12px] bg-white/[0.12] backdrop-blur-md text-white flex items-center justify-center shrink-0">
-                <FolderOpen className="w-5 h-5" />
-              </span>
-              <div className="relative z-10 min-w-0">
-                <p className="font-display text-[14.5px] font-semibold text-white">Documents</p>
-                <p className="text-[11.5px] text-white/65">PDF, archives, audio &amp; files</p>
               </div>
             </button>
           </div>

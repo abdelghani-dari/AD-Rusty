@@ -183,6 +183,11 @@ fn main() {
 
                     if let Some(prompt_cmd) = action.strip_prefix("prompt:") {
                         if let Some(encoded_data) = prompt_cmd.strip_prefix("open:") {
+                            if let Some(mwin) = handle_for_win.get_webview_window("main") {
+                                if mwin.is_visible().unwrap_or(false) && mwin.is_focused().unwrap_or(false) {
+                                    continue;
+                                }
+                            }
                             let w = 368.0_f64;
                             let h = 148.0_f64;
                             let (px, py) = if let Some(Ok(Some(mon))) = handle_for_win
