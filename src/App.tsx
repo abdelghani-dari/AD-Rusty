@@ -680,13 +680,13 @@ const DesktopWorkspaceInner: React.FC<{
             if ((e.target as HTMLElement).closest('button')) return;
             void fetch('/api/window/drag', { method: 'POST' }).catch(() => {});
           }}
-          className="fixed top-2 right-3 z-50 flex items-center gap-1"
+          className="fixed top-2 right-4 z-50 h-[44px] flex items-center gap-1 pl-2"
         >
           <button
             type="button"
             aria-label="Minimize"
             onClick={() => void fetch('/api/window/minimize', { method: 'POST' }).catch(() => {})}
-            className="w-8 h-7 rounded-lg hover:bg-white/[0.08] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-lg hover:bg-white/[0.08] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
           >
             <Minus className="w-3.5 h-3.5" strokeWidth={2.2} />
           </button>
@@ -694,7 +694,7 @@ const DesktopWorkspaceInner: React.FC<{
             type="button"
             aria-label="Maximize"
             onClick={() => void fetch('/api/window/maximize', { method: 'POST' }).catch(() => {})}
-            className="w-8 h-7 rounded-lg hover:bg-white/[0.08] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-lg hover:bg-white/[0.08] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
           >
             <Square className="w-3 h-3" strokeWidth={2} />
           </button>
@@ -702,7 +702,7 @@ const DesktopWorkspaceInner: React.FC<{
             type="button"
             aria-label="Close to tray"
             onClick={() => void fetch('/api/window/close', { method: 'POST' }).catch(() => {})}
-            className="w-8 h-7 rounded-lg hover:bg-[#DC2626] text-[var(--text-secondary)] hover:text-white flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-lg hover:bg-[#DC2626] text-[var(--text-secondary)] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
           >
             <X className="w-3.5 h-3.5" strokeWidth={2.2} />
           </button>
@@ -743,7 +743,9 @@ const DesktopWorkspaceInner: React.FC<{
                 if ((e.target as HTMLElement).closest('button, a, input')) return;
                 void fetch('/api/window/maximize', { method: 'POST' }).catch(() => {});
               }}
-              className="shrink-0 z-30 h-[54px] px-6 app-header rounded-b-[18px] flex items-center justify-between gap-4"
+              className={`shrink-0 z-30 h-[54px] pl-6 ${
+                isNativeDesktop ? 'pr-[132px]' : 'pr-6'
+              } app-header rounded-b-[18px] flex items-center justify-between gap-4`}
             >
               <h1 className="font-display text-[15px] font-semibold tracking-tight truncate">
                 {ALL_TAB_LABELS[activeTab]}

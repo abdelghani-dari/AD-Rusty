@@ -983,7 +983,16 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
       {/* Slim Clean Top Navbar — Peer Name Only + WhatsApp 3-Vertical-Dots Menu */}
       <header className="relative z-20 app-header rounded-b-[18px] shrink-0 no-mobile-select">
-        <div className="h-[54px] px-3 sm:px-5 flex items-center justify-between gap-2.5">
+        <div
+          className={`h-[54px] pl-3 sm:pl-5 flex items-center justify-between gap-2.5 ${
+            selfRole === 'pc' &&
+            typeof window !== 'undefined' &&
+            (new URLSearchParams(window.location.search).get('native_app') === 'desktop' ||
+              '__TAURI_INTERNALS__' in window)
+              ? 'pr-[132px]'
+              : 'pr-3 sm:pr-5'
+          }`}
+        >
           {searchOpen ? (
             <div className="flex items-center gap-2 w-full">
               <button
