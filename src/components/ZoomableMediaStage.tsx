@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 interface ZoomableMediaStageProps {
   src: string;
@@ -18,10 +18,9 @@ interface ZoomableMediaStageProps {
 const SLIDE_GAP_PX = 16;
 
 /**
- * Apple/Android Photos-style edge-to-edge zoom & tape-sliding media stage:
- * - Pinch-to-zoom (1x–5x), double-tap zoom, mouse-wheel zoom, and full-edge panning.
- * - At 1x scale, horizontal dragging moves a 3-slot tape (prev | current | next with 16px gap)
- *   and snaps with smooth spring easing before advancing.
+ * Zero-blink Apple/Android Photos-style zoom & tape-sliding media stage:
+ * - Uses direct DOM manipulation + useLayoutEffect reset so swapping src NEVER blinks 1-2 frames.
+ * - Supports pinch-to-zoom (1x-5x), double-tap zoom, mouse-wheel zoom, and smooth 3-slot tape swiping.
  */
 export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
   src,
@@ -39,11 +38,12 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
 }) => {
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const [swipeX, setSwipeX] = useState(0);
-  const [animating, setAnimating] = useState(false);
+  const [swipeActive, setSwipeActive] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const tapeRef = useRef<HTMLDivElement | null>(null);
   const mediaRef = useRef<HTMLElement | null>(null);
+  const swipeXRef = useRef(0);
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{
     startDist: number;
@@ -60,19 +60,30 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
   const lastTapRef = useRef<number>(0);
   const commitTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
+  const applyTapeTransform = useCallback((x: number, withTransition: boolean) => {
+    swipeXRef.current = x;
+    const el = tapeRef.current;
+    if (!el) return;
+    el.style.transition = withTransition
+      ? 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
+      : 'none';
+    el.style.transform = `translate3d(${x}px, 0, 0)`;
+  }, []);
+
+  // Synchronous pre-paint reset when src changes -> zero blink!
+  useLayoutEffect(() => {
     if (commitTimerRef.current) {
       window.clearTimeout(commitTimerRef.current);
       commitTimerRef.current = null;
     }
+    applyTapeTransform(0, false);
+    setSwipeActive(false);
     setScale(1);
     setOffset({ x: 0, y: 0 });
-    setSwipeX(0);
-    setAnimating(false);
     pointersRef.current.clear();
     pinchRef.current = null;
     panRef.current = null;
-  }, [src]);
+  }, [src, applyTapeTransform]);
 
   useEffect(() => {
     return () => {
@@ -121,19 +132,18 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
       // Ignore synthetic events
     }
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    setAnimating(false);
 
     if (pointersRef.current.size === 2) {
       const pts = Array.from(pointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       pinchRef.current = { startDist: Math.max(10, dist), startScale: scale };
       panRef.current = null;
-      setSwipeX(0);
+      applyTapeTransform(0, false);
+      setSwipeActive(false);
     } else if (pointersRef.current.size === 1) {
       const now = Date.now();
       if (now - lastTapRef.current < 280) {
         lastTapRef.current = 0;
-        setAnimating(true);
         if (scale > 1.15) {
           setScale(1);
           setOffset({ x: 0, y: 0 });
@@ -184,11 +194,12 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
       if (panRef.current.mode === 'pan' && scale > 1.02) {
         setOffset(clampOffset(panRef.current.origX + dx, panRef.current.origY + dy, scale));
       } else if (panRef.current.mode === 'swipe' && (canSwipePrev || canSwipeNext)) {
-        if (Math.abs(dx) > Math.abs(dy) * 0.8) {
+        if (Math.abs(dx) > 4 && Math.abs(dx) > Math.abs(dy) * 0.8) {
           let resisted = dx;
           if (dx > 0 && !canSwipePrev) resisted = dx * 0.22;
           if (dx < 0 && !canSwipeNext) resisted = dx * 0.22;
-          setSwipeX(resisted);
+          if (!swipeActive) setSwipeActive(true);
+          applyTapeTransform(resisted, false);
         }
       }
     }
@@ -211,8 +222,7 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
         const shouldSlide = Math.abs(dx) > 54 || (Math.abs(dx) > 24 && velocity > 0.32);
 
         if (shouldSlide && dx < 0 && canSwipeNext && onSwipeNext) {
-          setAnimating(true);
-          setSwipeX(-(stageW + SLIDE_GAP_PX));
+          applyTapeTransform(-(stageW + SLIDE_GAP_PX), true);
           commitTimerRef.current = window.setTimeout(() => {
             commitTimerRef.current = null;
             onSwipeNext();
@@ -220,20 +230,20 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
           return;
         }
         if (shouldSlide && dx > 0 && canSwipePrev && onSwipePrev) {
-          setAnimating(true);
-          setSwipeX(stageW + SLIDE_GAP_PX);
+          applyTapeTransform(stageW + SLIDE_GAP_PX, true);
           commitTimerRef.current = window.setTimeout(() => {
             commitTimerRef.current = null;
             onSwipePrev();
           }, 195);
           return;
         }
-        setAnimating(true);
-        setSwipeX(0);
+        applyTapeTransform(0, true);
+        window.setTimeout(() => {
+          if (swipeXRef.current === 0) setSwipeActive(false);
+        }, 205);
       }
 
       if (scale <= 1.03) {
-        setAnimating(true);
         setScale(1);
         setOffset({ x: 0, y: 0 });
       }
@@ -242,18 +252,10 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.stopPropagation();
-    setAnimating(false);
     const next = clampScale(scale + (e.deltaY < 0 ? 0.32 : -0.32));
     setScale(next);
     setOffset((prev) => clampOffset(prev.x, prev.y, next));
   };
-
-  const isSwipingTape = scale <= 1.02 && swipeX !== 0;
-  const tx = scale > 1.02 ? offset.x : swipeX;
-  const ty = scale > 1.02 ? offset.y : 0;
-  const transitionCss = animating
-    ? 'transform 205ms cubic-bezier(0.22, 1, 0.36, 1)'
-    : 'none';
 
   return (
     <div
@@ -265,86 +267,85 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
       onWheel={handleWheel}
       className="relative w-full h-full flex items-center justify-center overflow-hidden touch-none select-none"
     >
-      {/* Left adjacent tape slide (visible during horizontal swipe) */}
-      {isSwipingTape && canSwipePrev && prevSrc && (
-        <div
-          style={{
-            transform: `translate3d(calc(-100% - ${SLIDE_GAP_PX}px + ${swipeX}px), 0, 0)`,
-            transition: transitionCss,
-          }}
-          className="absolute inset-0 flex items-center justify-center pointer-events-none"
-        >
-          {prevIsVideo ? (
-            <video src={prevSrc} muted playsInline className={className} />
-          ) : (
-            <img
-              src={prevSrc}
-              alt=""
-              draggable={false}
-              referrerPolicy="no-referrer"
-              className={className}
-            />
-          )}
-        </div>
-      )}
+      <div
+        ref={tapeRef}
+        className="relative w-full h-full flex items-center justify-center will-change-transform"
+      >
+        {/* Left adjacent tape slide */}
+        {swipeActive && canSwipePrev && prevSrc && (
+          <div
+            style={{ transform: `translate3d(calc(-100% - ${SLIDE_GAP_PX}px), 0, 0)` }}
+            className="absolute inset-0 flex items-center justify-center pointer-events-none"
+          >
+            {prevIsVideo ? (
+              <video src={prevSrc} muted playsInline className={className} />
+            ) : (
+              <img
+                src={prevSrc}
+                alt=""
+                draggable={false}
+                referrerPolicy="no-referrer"
+                className={className}
+              />
+            )}
+          </div>
+        )}
 
-      {/* Active Center Slide */}
-      {isVideo ? (
-        <video
-          ref={(el) => {
-            mediaRef.current = el;
-          }}
-          src={src}
-          controls
-          autoPlay
-          playsInline
-          style={{
-            transform: `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`,
-            transition: transitionCss,
-            willChange: 'transform',
-          }}
-          className={className}
-        />
-      ) : (
-        <img
-          ref={(el) => {
-            mediaRef.current = el;
-          }}
-          src={src}
-          alt={alt}
-          draggable={false}
-          referrerPolicy="no-referrer"
-          style={{
-            transform: `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`,
-            transition: transitionCss,
-            willChange: 'transform',
-          }}
-          className={className}
-        />
-      )}
+        {/* Center active slide */}
+        {isVideo ? (
+          <video
+            key={src}
+            ref={(el) => {
+              mediaRef.current = el;
+            }}
+            src={src}
+            controls
+            autoPlay
+            playsInline
+            style={{
+              transform: scale > 1.02 ? `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})` : undefined,
+              willChange: 'transform',
+            }}
+            className={className}
+          />
+        ) : (
+          <img
+            key={src}
+            ref={(el) => {
+              mediaRef.current = el;
+            }}
+            src={src}
+            alt={alt}
+            draggable={false}
+            referrerPolicy="no-referrer"
+            style={{
+              transform: scale > 1.02 ? `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})` : undefined,
+              willChange: 'transform',
+            }}
+            className={className}
+          />
+        )}
 
-      {/* Right adjacent tape slide (visible during horizontal swipe) */}
-      {isSwipingTape && canSwipeNext && nextSrc && (
-        <div
-          style={{
-            transform: `translate3d(calc(100% + ${SLIDE_GAP_PX}px + ${swipeX}px), 0, 0)`,
-            transition: transitionCss,
-          }}
-          className="absolute inset-0 flex items-center justify-center pointer-events-none"
-        >
-          {nextIsVideo ? (
-            <video src={nextSrc} muted playsInline className={className} />
-          ) : (
-            <img
-              src={nextSrc}
-              alt=""
-              draggable={false}
-              referrerPolicy="no-referrer"
-              className={className}
-            />
-          )}
-        </div>
-      )}
+        {/* Right adjacent tape slide */}
+        {swipeActive && canSwipeNext && nextSrc && (
+          <div
+            style={{ transform: `translate3d(calc(100% + ${SLIDE_GAP_PX}px), 0, 0)` }}
+            className="absolute inset-0 flex items-center justify-center pointer-events-none"
+          >
+            {nextIsVideo ? (
+              <video src={nextSrc} muted playsInline className={className} />
+            ) : (
+              <img
+                src={nextSrc}
+                alt=""
+                draggable={false}
+                referrerPolicy="no-referrer"
+                className={className}
+              />
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

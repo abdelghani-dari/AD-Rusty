@@ -1164,9 +1164,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setDisconnectConfirmOpen(true)}
-                  className="w-full h-11 px-4 rounded-[13px] bg-red-500/10 hover:bg-red-500/18 border border-red-500/18 text-[13.5px] font-semibold text-red-400 flex items-center justify-center gap-2 transition-colors active:scale-[0.985] cursor-pointer"
+                  className="w-full h-11 px-4 rounded-[13px] bg-red-500/18 hover:bg-red-500/26 text-[13.5px] font-semibold text-zinc-100 flex items-center justify-center gap-2 transition-colors active:scale-[0.985] cursor-pointer"
                 >
-                  <Power className="w-4 h-4" />
+                  <Power className="w-4 h-4 text-red-300" />
                   Disconnect
                 </button>
               )}

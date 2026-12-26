@@ -12,9 +12,9 @@ interface LiquidSwitchProps {
 
 /**
  * Unified AD Rusty liquid-motion switch:
- * - Fast pure-CSS liquid droplet stretch animation (zero JS re-render lag)
- * - Muted warm orange tone with subtle low-opacity edge highlight (never overly shiny)
- * - Vertically centered thumb in both ON & OFF states, zero focus/tap outline
+ * - Pure-CSS liquid droplet stretch animation (zero JS lag)
+ * - Perfectly centered thumb (3px top/bottom margin inside 28px/24px track)
+ * - Lower matte warm orange tone, zero white shine, zero focus/tap outline
  */
 export const LiquidSwitch: React.FC<LiquidSwitchProps> = ({
   checked,
@@ -37,15 +37,15 @@ export const LiquidSwitch: React.FC<LiquidSwitchProps> = ({
 
   const trackClass = `relative inline-flex ${trackSize} shrink-0 items-center rounded-full select-none outline-none focus:outline-none focus-visible:outline-none ring-0 focus:ring-0 [-webkit-tap-highlight-color:transparent] transition-colors duration-200 ease-out ${
     checked
-      ? 'bg-[#C44B1A] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),inset_0_0_0_1px_rgba(255,255,255,0.06)]'
-      : 'bg-zinc-500/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),inset_0_0_0_1px_rgba(255,255,255,0.07)]'
+      ? 'bg-[#B54618]'
+      : 'bg-zinc-500/32'
   } ${disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`;
 
   const inner = (
     <span
       data-state={checked ? 'on' : 'off'}
       style={{ '--thumb-d': `${thumbD}px` } as React.CSSProperties}
-      className={`liquid-switch-thumb pointer-events-none absolute top-1/2 -translate-y-1/2 ${thumbSize} ${thumbPos} rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.32)] transition-[left] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)]`}
+      className={`liquid-switch-thumb pointer-events-none absolute top-[3px] ${thumbSize} ${thumbPos} rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.28)] transition-[left] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)]`}
     />
   );
 

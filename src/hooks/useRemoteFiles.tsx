@@ -28,7 +28,7 @@ type FileHandleLike = {
   getFile: () => Promise<File>;
 };
 
-const MAX_REMOTE_FILE_BYTES = 18 * 1024 * 1024;
+const MAX_REMOTE_FILE_BYTES = 40 * 1024 * 1024;
 export const GALLERY_FILTER_SENTINEL = '__gallery__';
 
 function classifyMediaKind(name: string, mimeType: string): MediaKind {
@@ -104,10 +104,26 @@ async function buildVideoThumbnailDataUrl(file: File, maxDim = 260): Promise<str
     video.playsInline = true;
     video.src = objectUrl;
     await new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(() => reject(new Error('Video thumb timeout')), 3500);
-      video.onloadeddata = () => {
+      const timer = window.setTimeout(() => reject(new Error('Video thumb timeout')), 4500);
+      video.onloadedmetadata = () => {
+        const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 3;
+        const target = Math.min(dur * 0.9, Math.max(0.4, dur * 0.1));
+        try {
+          video.currentTime = target;
+        } catch {
+          window.clearTimeout(timer);
+          resolve();
+        }
+      };
+      video.onseeked = () => {
         window.clearTimeout(timer);
         resolve();
+      };
+      video.onloadeddata = () => {
+        if (!Number.isFinite(video.duration) || video.duration <= 0) {
+          window.clearTimeout(timer);
+          resolve();
+        }
       };
       video.onerror = () => {
         window.clearTimeout(timer);
@@ -196,6 +212,7 @@ interface RemoteFilesContextValue {
   fullCache: Record<string, { dataUrl: string; mimeType: string; name: string }>;
   loadingFilePath: string | null;
   downloadProgress: Record<string, number>;
+  hdProgress: Record<string, number>;
   savedPaths: Record<string, boolean>;
   gallerySelectMode: boolean;
   setGallerySelectMode: React.Dispatch<React.SetStateAction<boolean>>;
@@ -268,6 +285,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
   const pendingDownloadsRef = useRef<Set<string>>(new Set());
   const [loadingFilePath, setLoadingFilePath] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
+  const [hdProgress, setHdProgress] = useState<Record<string, number>>({});
   const [savedPaths, setSavedPaths] = useState<Record<string, boolean>>({});
   const [gallerySelectMode, setGallerySelectMode] = useState(false);
   const [galleryFilter, setGalleryFilter] = useState<'all' | 'gallery'>('all');
@@ -745,6 +763,8 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         if (autoDownload) {
           pendingDownloadsRef.current.add(entry.path);
           setDownloadProgress((prev) => ({ ...prev, [entry.path]: 14 }));
+        } else if (hd) {
+          setHdProgress((prev) => ({ ...prev, [entry.path]: 16 }));
         }
       } else {
         if (fullCache[entry.path] || previewCache[entry.path]) return;
@@ -766,9 +786,9 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
     [fullCache, markSavedPath, peerRole, previewCache, selfRole, session, thumbCache]
   );
 
-  // Smooth progress ticker for active pending downloads
+  // Smooth progress ticker for active pending downloads & HD preloads
   useEffect(() => {
-    const activeKeys = Object.keys(downloadProgress);
+    const activeKeys = [...Object.keys(downloadProgress), ...Object.keys(hdProgress)];
     if (activeKeys.length === 0) return;
     const timer = window.setInterval(() => {
       setDownloadProgress((prev) => {
@@ -784,9 +804,22 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         }
         return changed ? next : prev;
       });
+      setHdProgress((prev) => {
+        const next: Record<string, number> = {};
+        let changed = false;
+        for (const [k, v] of Object.entries(prev)) {
+          if (v < 90) {
+            next[k] = Math.min(90, v + Math.max(5, Math.round((90 - v) * 0.26)));
+            changed = true;
+          } else {
+            next[k] = v;
+          }
+        }
+        return changed ? next : prev;
+      });
     }, 180);
     return () => window.clearInterval(timer);
-  }, [downloadProgress]);
+  }, [downloadProgress, hdProgress]);
 
   // Global real-time files:signal listener (works regardless of active tab!)
   useEffect(() => {
@@ -994,6 +1027,11 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
               delete next[path];
               return next;
             });
+            setHdProgress((prev) => {
+              const next = { ...prev };
+              delete next[path];
+              return next;
+            });
             if (!payload.thumbnail) {
               session.pushToast('File transfer failed', payload.error, 'warning');
             }
@@ -1012,6 +1050,12 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
           } else {
             const name = payload.fileName || path.split('/').pop() || 'file';
             const mimeType = payload.mimeType || 'application/octet-stream';
+            setHdProgress((prev) => {
+              if (prev[path] === undefined) return prev;
+              const next = { ...prev };
+              delete next[path];
+              return next;
+            });
             setFullCache((prev) => ({
               ...prev,
               [path]: { dataUrl: payload.dataUrl!, mimeType, name },
@@ -1083,6 +1127,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         fullCache,
         loadingFilePath,
         downloadProgress,
+        hdProgress,
         savedPaths,
         gallerySelectMode,
         setGallerySelectMode,

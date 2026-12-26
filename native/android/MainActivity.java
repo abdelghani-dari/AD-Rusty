@@ -2112,7 +2112,7 @@ public class MainActivity extends BridgeActivity {
 
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
                 long total = 0L;
-                long maxBytes = 18L * 1024L * 1024L;
+                long maxBytes = 40L * 1024L * 1024L;
                 try (InputStream in = getContentResolver().openInputStream(docUri)) {
                     if (in == null) return "{\"ok\":false,\"error\":\"Could not open file\"}";
                     byte[] buf = new byte[16384];
@@ -2155,7 +2155,14 @@ public class MainActivity extends BridgeActivity {
                     android.media.MediaMetadataRetriever mmr = new android.media.MediaMetadataRetriever();
                     try {
                         mmr.setDataSource(MainActivity.this, docUri);
-                        bmp = mmr.getFrameAtTime(500_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        String durStr = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+                        long durMs = 0L;
+                        if (durStr != null) {
+                            try { durMs = Long.parseLong(durStr.trim()); } catch (NumberFormatException ignored) {}
+                        }
+                        long targetUs = durMs > 0L ? Math.max(400_000L, (durMs * 1000L) / 10L) : 1_000_000L;
+                        bmp = mmr.getFrameAtTime(targetUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        if (bmp == null) bmp = mmr.getFrameAtTime(500_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
                         if (bmp == null) bmp = mmr.getFrameAtTime(0L);
                     } catch (Exception ignored) {
                     } finally {

@@ -918,30 +918,30 @@ input[type="range"].rusty-audio-slider.rusty-audio-slider-muted::-moz-range-thum
 @keyframes liquidThumbOn {
   0% {
     width: var(--thumb-d);
-    transform: translateY(-50%) scaleX(1);
+    transform: scaleX(1);
   }
   42% {
-    width: calc(var(--thumb-d) + 7px);
-    transform: translateY(-50%) scaleX(1.06);
+    width: calc(var(--thumb-d) + 6px);
+    transform: scaleX(1.05);
   }
   100% {
     width: var(--thumb-d);
-    transform: translateY(-50%) scaleX(1);
+    transform: scaleX(1);
   }
 }
 
 @keyframes liquidThumbOff {
   0% {
     width: var(--thumb-d);
-    transform: translateY(-50%) scaleX(1);
+    transform: scaleX(1);
   }
   42% {
-    width: calc(var(--thumb-d) + 7px);
-    transform: translateY(-50%) scaleX(1.06);
+    width: calc(var(--thumb-d) + 6px);
+    transform: scaleX(1.05);
   }
   100% {
     width: var(--thumb-d);
-    transform: translateY(-50%) scaleX(1);
+    transform: scaleX(1);
   }
 }
 

@@ -2270,9 +2270,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 type="button"
                 onClick={() => setLightboxMedia(null)}
                 aria-label="Close"
-                className="w-9 h-9 rounded-xl bg-white/12 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-xl bg-transparent hover:bg-white/10 text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4.5 h-4.5" />
               </button>
             </div>
           </div>

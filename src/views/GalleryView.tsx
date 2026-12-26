@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -229,7 +229,11 @@ const SquareDownloadButton: React.FC<{
         </svg>
       )}
       {isDownloading ? (
-        <span className="text-[8.5px] font-bold tabular-nums text-[#FF9442] leading-none">
+        <span
+          className={`text-[8.5px] font-bold tabular-nums leading-none ${
+            isGrid ? 'text-white' : 'text-[#FF9442]'
+          }`}
+        >
           {pct}%
         </span>
       ) : saved ? (
@@ -262,6 +266,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
     fullCache,
     loadingFilePath,
     downloadProgress,
+    hdProgress,
     savedPaths,
     gallerySelectMode: selectMode,
     setGallerySelectMode: setSelectMode,
@@ -288,6 +293,81 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
   // Multi-select bulk download state
   const [selectedPaths, setSelectedPaths] = useState<Record<string, boolean>>({});
   const [bulkQueue, setBulkQueue] = useState<string[]>([]);
+  const [videoBlobUrls, setVideoBlobUrls] = useState<Record<string, string>>({});
+  const videoBlobUrlsRef = useRef<Record<string, string>>({});
+  videoBlobUrlsRef.current = videoBlobUrls;
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressMovedRef = useRef(false);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      Object.values(videoBlobUrlsRef.current).forEach((u) => {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          // Ignore
+        }
+      });
+    };
+  }, []);
+
+  // Convert full video dataUrls to Blob ObjectURLs so Android WebView <video> plays them reliably
+  useEffect(() => {
+    if (!lightboxEntry || lightboxEntry.mediaKind !== 'video') return;
+    const cached = fullCache[lightboxEntry.path];
+    if (!cached?.dataUrl || videoBlobUrls[lightboxEntry.path]) return;
+    try {
+      const comma = cached.dataUrl.indexOf(',');
+      const b64 = comma !== -1 ? cached.dataUrl.slice(comma + 1) : cached.dataUrl;
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: cached.mimeType || 'video/mp4' });
+      const blobUrl = URL.createObjectURL(blob);
+      setVideoBlobUrls((prev) => ({ ...prev, [lightboxEntry.path]: blobUrl }));
+    } catch {
+      // Fallback to dataUrl
+    }
+  }, [fullCache, lightboxEntry, videoBlobUrls]);
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  };
+
+  const handleFilePointerDown = (entry: RemoteFileEntry, e: React.PointerEvent) => {
+    if (entry.kind !== 'file' || selectMode) return;
+    longPressMovedRef.current = false;
+    longPressTriggeredRef.current = false;
+    longPressStartRef.current = { x: e.clientX, y: e.clientY };
+    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      if (longPressMovedRef.current) return;
+      longPressTriggeredRef.current = true;
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // Ignore
+      }
+      setSelectMode(true);
+      setSelectedPaths({ [entry.path]: true });
+    }, 450);
+  };
+
+  const handleFilePointerMove = (e: React.PointerEvent) => {
+    const start = longPressStartRef.current;
+    if (!start) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) {
+      longPressMovedRef.current = true;
+      cancelLongPress();
+    }
+  };
 
   useEffect(() => {
     if (!selectMode) setSelectedPaths({});
@@ -478,6 +558,10 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
   }, [fullCache, hdMode, lightboxEntry, lightboxIndex, mediaEntries, previewCache, requestRemoteFile]);
 
   const openEntry = (entry: RemoteFileEntry) => {
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
     if (selectMode && entry.kind === 'file') {
       toggleSelectEntry(entry);
       return;
@@ -543,7 +627,12 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
   const resolveSlideSrc = (entry: RemoteFileEntry | undefined): string | null => {
     if (!entry) return null;
     if (entry.mediaKind === 'video') {
-      return fullCache[entry.path]?.dataUrl || thumbCache[entry.path] || null;
+      return (
+        videoBlobUrls[entry.path] ||
+        fullCache[entry.path]?.dataUrl ||
+        thumbCache[entry.path] ||
+        null
+      );
     }
     if (hdMode) {
       return (
@@ -907,6 +996,10 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                   return (
                     <div
                       key={entry.path}
+                      onPointerDown={(e) => handleFilePointerDown(entry, e)}
+                      onPointerMove={handleFilePointerMove}
+                      onPointerUp={cancelLongPress}
+                      onPointerCancel={cancelLongPress}
                       className={`group relative aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-surface)] ${
                         isSelected ? 'ring-2 ring-[#EA580C]' : ''
                       }`}
@@ -994,6 +1087,10 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                   return (
                     <div
                       key={entry.path}
+                      onPointerDown={(e) => handleFilePointerDown(entry, e)}
+                      onPointerMove={handleFilePointerMove}
+                      onPointerUp={cancelLongPress}
+                      onPointerCancel={cancelLongPress}
                       className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-white/[0.02] transition-colors"
                     >
                       <button
@@ -1120,7 +1217,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
 
       {/* Bulk Multi-Select Floating Bar pinned directly at bottom of screen */}
       {(selectMode || bulkTotal > 0) && scopeTab === 'remote' && remoteAccessStatus === 'granted' && (
-        <div className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 w-[min(92vw,440px)] rounded-[18px] bg-[var(--bg-elevated)]/94 backdrop-blur-xl border border-[var(--border-hairline)] shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
+        <div className="fixed bottom-[max(0.5rem,calc(env(safe-area-inset-bottom)-0.35rem))] left-1/2 -translate-x-1/2 z-40 w-[min(92vw,440px)] rounded-[18px] bg-[var(--bg-elevated)]/94 backdrop-blur-xl border border-[var(--border-hairline)] shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
           {bulkTotal > 0 ? (
             <div className="flex-1 min-w-0 space-y-1.5">
               <div className="flex items-center justify-between text-xs font-semibold">
@@ -1185,22 +1282,38 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
             className="flex items-center justify-end gap-2 px-4 sm:px-6 pb-3 pt-4 bg-gradient-to-b from-black/80 via-black/40 to-transparent mobile-status-safe-top"
             onClick={(e) => e.stopPropagation()}
           >
-            {lightboxEntry.mediaKind === 'image' && (
-              <button
-                type="button"
-                onClick={handleToggleHd}
-                aria-label={hdMode ? 'HD original quality active' : 'Switch to full HD quality'}
-                className={`h-9 w-9 rounded-[10px] flex items-center justify-center transition-colors cursor-pointer ${
-                  hdMode
-                    ? 'bg-white text-black shadow-sm'
-                    : 'bg-white/10 text-white/75 hover:bg-white/18 hover:text-white'
-                }`}
-              >
-                <span className="text-[10.5px] font-extrabold tracking-tight leading-none">
-                  HD
-                </span>
-              </button>
-            )}
+            {lightboxEntry.mediaKind === 'image' && (() => {
+              const isHdReady = hdMode && Boolean(fullCache[lightboxEntry.path]);
+              const activeHdPct = hdProgress[lightboxEntry.path];
+              const waterPct = !hdMode
+                ? 0
+                : isHdReady
+                  ? 100
+                  : activeHdPct ?? 20;
+              return (
+                <button
+                  type="button"
+                  onClick={handleToggleHd}
+                  aria-label={hdMode ? 'HD original quality active' : 'Switch to full HD quality'}
+                  className={`relative h-9 w-9 rounded-[10px] overflow-hidden flex items-center justify-center transition-colors cursor-pointer ${
+                    isHdReady
+                      ? 'bg-white text-black shadow-sm'
+                      : 'bg-white/12 text-white/85 hover:bg-white/18 hover:text-white'
+                  }`}
+                >
+                  {!isHdReady && (
+                    <span
+                      aria-hidden="true"
+                      style={{ height: `${waterPct}%` }}
+                      className="pointer-events-none absolute inset-x-0 bottom-0 bg-white/32 transition-[height] duration-200 ease-out"
+                    />
+                  )}
+                  <span className="relative z-10 text-[10.5px] font-extrabold tracking-tight leading-none">
+                    HD
+                  </span>
+                </button>
+              );
+            })()}
 
             <button
               type="button"
@@ -1209,7 +1322,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
               className="relative h-9 px-3.5 rounded-[10px] bg-white/12 hover:bg-white/20 text-xs font-semibold text-white flex items-center gap-1.5 overflow-hidden transition-colors cursor-pointer"
             >
               {lightboxIsSaving ? (
-                <span className="text-[11px] font-bold tabular-nums text-[#FF9442]">
+                <span className="text-[11px] font-bold tabular-nums text-white">
                   {Math.min(99, Math.max(8, Math.round(lightboxDownloadPct ?? 24)))}%
                 </span>
               ) : lightboxIsSaved ? (
@@ -1224,9 +1337,9 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
               type="button"
               onClick={() => setLightboxEntry(null)}
               aria-label="Close"
-              className="w-9 h-9 rounded-[10px] bg-white/12 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-[10px] bg-transparent hover:bg-white/10 text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4.5 h-4.5" />
             </button>
           </div>
 
