@@ -21,7 +21,6 @@ import {
   Images,
   Laptop,
   Rows3,
-  Search,
   Smartphone,
   Square,
   Unlink2,
@@ -153,12 +152,18 @@ const SquareDownloadButton: React.FC<{
   saved?: boolean;
   busy?: boolean;
   size?: 'sm' | 'md';
+  variant?: 'default' | 'grid';
   onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
   label: string;
-}> = ({ progress, saved, busy, size = 'md', onClick, label }) => {
+}> = ({ progress, saved, busy, size = 'md', variant = 'default', onClick, label }) => {
   const isDownloading = progress !== undefined || busy;
   const pct = progress !== undefined ? Math.min(99, Math.max(4, Math.round(progress))) : 28;
-  const dim = size === 'sm' ? 'w-8 h-8' : 'w-9 h-9';
+  const isGrid = variant === 'grid';
+  const dim = isGrid ? 'w-7 h-7' : size === 'sm' ? 'w-8 h-8' : 'w-9 h-9';
+  const radius = isGrid ? 'rounded-full' : 'rounded-[10px]';
+  const bgClass = isGrid
+    ? 'bg-black/48 backdrop-blur-sm text-white hover:bg-black/68'
+    : 'bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-primary)]';
 
   return (
     <button
@@ -166,7 +171,7 @@ const SquareDownloadButton: React.FC<{
       onClick={onClick}
       disabled={isDownloading}
       aria-label={label}
-      className={`relative ${dim} rounded-[10px] bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-95 cursor-pointer`}
+      className={`relative ${dim} ${radius} ${bgClass} flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-95 cursor-pointer`}
     >
       {isDownloading && (
         <svg
@@ -174,43 +179,65 @@ const SquareDownloadButton: React.FC<{
           className="absolute inset-0 w-full h-full pointer-events-none"
           aria-hidden="true"
         >
-          <rect
-            x="1.5"
-            y="1.5"
-            width="33"
-            height="33"
-            rx="9"
-            ry="9"
-            fill="none"
-            stroke="rgba(255,255,255,0.12)"
-            strokeWidth="2.2"
-          />
-          <rect
-            x="1.5"
-            y="1.5"
-            width="33"
-            height="33"
-            rx="9"
-            ry="9"
-            fill="none"
-            stroke="#EA580C"
-            strokeWidth="2.3"
-            strokeLinecap="round"
-            pathLength={100}
-            strokeDasharray="100"
-            strokeDashoffset={100 - pct}
-            className="transition-[stroke-dashoffset] duration-150 ease-out"
-          />
+          {isGrid ? (
+            <>
+              <circle cx="18" cy="18" r="15.5" fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth="2.4" />
+              <circle
+                cx="18"
+                cy="18"
+                r="15.5"
+                fill="none"
+                stroke="#EA580C"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                pathLength={100}
+                strokeDasharray="100"
+                strokeDashoffset={100 - pct}
+                transform="rotate(-90 18 18)"
+                className="transition-[stroke-dashoffset] duration-150 ease-out"
+              />
+            </>
+          ) : (
+            <>
+              <rect
+                x="1.5"
+                y="1.5"
+                width="33"
+                height="33"
+                rx="9"
+                ry="9"
+                fill="none"
+                stroke="rgba(255,255,255,0.12)"
+                strokeWidth="2.2"
+              />
+              <rect
+                x="1.5"
+                y="1.5"
+                width="33"
+                height="33"
+                rx="9"
+                ry="9"
+                fill="none"
+                stroke="#EA580C"
+                strokeWidth="2.3"
+                strokeLinecap="round"
+                pathLength={100}
+                strokeDasharray="100"
+                strokeDashoffset={100 - pct}
+                className="transition-[stroke-dashoffset] duration-150 ease-out"
+              />
+            </>
+          )}
         </svg>
       )}
       {isDownloading ? (
-        <span className="text-[9.5px] font-bold tabular-nums text-[#FF9442] leading-none">
+        <span className="text-[8.5px] font-bold tabular-nums text-[#FF9442] leading-none">
           {pct}%
         </span>
       ) : saved ? (
-        <Check className="w-4 h-4 text-[#FF9442]" strokeWidth={2.7} />
+        <Check className={`${isGrid ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[#FF9442]`} strokeWidth={2.7} />
       ) : (
-        <Download className="w-4 h-4" />
+        <Download className={isGrid ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
       )}
     </button>
   );
@@ -250,7 +277,6 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
   const [scopeTab, setScopeTab] = useState<'remote' | 'shared'>('remote');
   const [viewFilter, setViewFilter] = useState<'all' | 'gallery'>('all');
   const [layoutMode, setLayoutMode] = useState<FilesLayoutMode>('list');
-  const [searchQuery, setSearchQuery] = useState('');
   const [lightboxEntry, setLightboxEntry] = useState<RemoteFileEntry | null>(null);
   const [hdMode, setHdMode] = useState(false);
 
@@ -263,28 +289,53 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
   const [selectedPaths, setSelectedPaths] = useState<Record<string, boolean>>({});
   const [bulkQueue, setBulkQueue] = useState<string[]>([]);
 
-  // Hardware Back button closes fullscreen media lightbox, text viewer, or selection cleanly
-  useBackHandler(Boolean(lightboxEntry), () => setLightboxEntry(null));
-  useBackHandler(Boolean(textPreviewEntry), () => setTextPreviewEntry(null));
+  // Hardware Back button priority: Subfolder -> Gallery filter -> Multi-Select -> Text Viewer -> Lightbox
+  useBackHandler(
+    scopeTab === 'remote' &&
+      remoteAccessStatus === 'granted' &&
+      Boolean(remoteDirPath) &&
+      viewFilter === 'all' &&
+      !lightboxEntry &&
+      !textPreviewEntry &&
+      !selectMode,
+    () => {
+      const parent = remoteDirPath.includes('/')
+        ? remoteDirPath.slice(0, remoteDirPath.lastIndexOf('/'))
+        : '';
+      requestRemoteList(parent);
+    }
+  );
+  useBackHandler(
+    scopeTab === 'remote' &&
+      remoteAccessStatus === 'granted' &&
+      viewFilter === 'gallery' &&
+      !lightboxEntry &&
+      !textPreviewEntry &&
+      !selectMode,
+    () => {
+      setViewFilter('all');
+      requestRemoteList(remoteDirPath);
+    }
+  );
   useBackHandler(selectMode && !lightboxEntry && !textPreviewEntry, () => {
     setSelectMode(false);
     setSelectedPaths({});
   });
+  useBackHandler(Boolean(textPreviewEntry), () => setTextPreviewEntry(null));
+  useBackHandler(Boolean(lightboxEntry), () => setLightboxEntry(null));
 
   const triggerDownload = (entry: RemoteFileEntry) => {
     requestRemoteFile(entry, false, true, true);
   };
 
   const visibleRemoteEntries = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return remoteEntries.filter((entry) => {
       if (viewFilter === 'gallery' && entry.mediaKind !== 'image' && entry.mediaKind !== 'video') {
         return false;
       }
-      if (q && !entry.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [remoteEntries, searchQuery, viewFilter]);
+  }, [remoteEntries, viewFilter]);
 
   useEffect(() => {
     if (remoteAccessStatus !== 'granted' || scopeTab !== 'remote') return;
@@ -453,9 +504,10 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
   const activeLightboxMedia = lightboxEntry
     ? hdMode
       ? fullCache[lightboxEntry.path]
-      : fullCache[lightboxEntry.path] || previewCache[lightboxEntry.path]
+      : previewCache[lightboxEntry.path] || fullCache[lightboxEntry.path]
     : null;
-  const activeLightboxThumb = lightboxEntry ? thumbCache[lightboxEntry.path] : null;
+  const activeLightboxThumb =
+    lightboxEntry && !hdMode ? thumbCache[lightboxEntry.path] : null;
   const lightboxDownloadPct = lightboxEntry ? downloadProgress[lightboxEntry.path] : undefined;
   const lightboxIsSaving =
     lightboxDownloadPct !== undefined ||
@@ -591,7 +643,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
             onClick={() => setScopeTab('remote')}
             className={`h-9 px-3.5 rounded-[10px] text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
               scopeTab === 'remote'
-                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm'
+                ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)] shadow-sm'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
@@ -607,7 +659,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
             onClick={() => setScopeTab('shared')}
             className={`h-9 px-3.5 rounded-[10px] text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
               scopeTab === 'shared'
-                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm'
+                ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)] shadow-sm'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
@@ -624,7 +676,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 onClick={() => handleToggleViewFilter('all')}
                 className={`h-8 px-3 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors ${
                   viewFilter === 'all'
-                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                    ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -636,7 +688,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 onClick={() => handleToggleViewFilter('gallery')}
                 className={`h-8 px-3 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors ${
                   viewFilter === 'gallery'
-                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                    ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -654,15 +706,14 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                   setSelectMode((v) => !v);
                   setSelectedPaths({});
                 }}
-                aria-label="Toggle multi-select"
-                className={`h-9 px-3 rounded-[11px] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                aria-label={selectMode ? 'Cancel selection' : 'Select multiple'}
+                className={`w-9 h-9 rounded-[11px] flex items-center justify-center transition-colors cursor-pointer ${
                   selectMode
-                    ? 'bg-[#EA580C] text-white'
+                    ? 'bg-[var(--text-primary)]/[0.18] text-[#FF9442]'
                     : 'bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:brightness-110'
                 }`}
               >
-                <CheckSquare className="w-3.5 h-3.5" />
-                <span>{selectMode ? 'Cancel' : 'Select'}</span>
+                <CheckSquare className="w-4 h-4" />
               </button>
             )}
 
@@ -740,99 +791,56 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
           </div>
         ) : (
           <div className="space-y-3">
-            {/* Breadcrumb, Search & Quick Layout Pills */}
-            <div className="surface-card rounded-[16px] p-2.5 flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0">
-                {remoteDirPath && viewFilter === 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const parent = remoteDirPath.includes('/')
-                        ? remoteDirPath.slice(0, remoteDirPath.lastIndexOf('/'))
-                        : '';
-                      requestRemoteList(parent);
-                    }}
-                    aria-label="Go up one folder"
-                    className="w-8 h-8 rounded-[10px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] shrink-0"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                  </button>
-                )}
-
+            {/* Compact Breadcrumb Bar (no search clutter or inline layout pills) */}
+            <div className="surface-card rounded-[14px] px-2.5 py-1.5 flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+              {remoteDirPath && viewFilter === 'all' && (
                 <button
                   type="button"
                   onClick={() => {
-                    setViewFilter('all');
-                    requestRemoteList('');
+                    const parent = remoteDirPath.includes('/')
+                      ? remoteDirPath.slice(0, remoteDirPath.lastIndexOf('/'))
+                      : '';
+                    requestRemoteList(parent);
                   }}
-                  className="h-8 px-2.5 rounded-[9px] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] shrink-0"
+                  aria-label="Go up one folder"
+                  className="w-6 h-6 rounded-[7px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] shrink-0 mr-1"
                 >
-                  {remoteRootName}
+                  <ArrowLeft className="w-3 h-3" />
                 </button>
+              )}
 
-                {breadcrumbs.map((crumb) => (
-                  <React.Fragment key={crumb.path}>
-                    <span className="text-[var(--text-muted)] text-xs">/</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setViewFilter('all');
-                        requestRemoteList(crumb.path);
-                      }}
-                      className="h-8 px-2 rounded-[9px] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] shrink-0"
-                    >
-                      {crumb.name}
-                    </button>
-                  </React.Fragment>
-                ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setViewFilter('all');
+                  requestRemoteList('');
+                }}
+                className="h-6 px-1.5 rounded-[6px] text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] shrink-0"
+              >
+                {remoteRootName}
+              </button>
 
-                {viewFilter === 'gallery' && (
-                  <span className="text-[11px] font-medium text-[#EA580C] px-1 shrink-0">
-                    · All Media
-                  </span>
-                )}
-              </div>
+              {breadcrumbs.map((crumb) => (
+                <React.Fragment key={crumb.path}>
+                  <span className="text-[var(--text-muted)] text-[10px] leading-none">/</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewFilter('all');
+                      requestRemoteList(crumb.path);
+                    }}
+                    className="h-6 px-1 rounded-[6px] text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] shrink-0"
+                  >
+                    {crumb.name}
+                  </button>
+                </React.Fragment>
+              ))}
 
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                <div className="relative flex-1 sm:w-44">
-                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filter files..."
-                    className="w-full h-8 pl-8 pr-3 rounded-[10px] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                  />
-                </div>
-
-                {/* Compact Layout Toggle (List / Small Grid / Big Grid) */}
-                <div className="inline-flex p-0.5 rounded-[10px] bg-[var(--bg-input)] shrink-0">
-                  {(
-                    [
-                      { id: 'list', label: 'List view', Icon: Rows3 },
-                      { id: 'smallGrid', label: 'Small grid', Icon: Grid3x3 },
-                      { id: 'bigGrid', label: 'Big grid', Icon: Grid2x2 },
-                    ] as const
-                  ).map(({ id, label, Icon }) => {
-                    const active = effectiveGridLayout === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setLayoutMode(id)}
-                        aria-label={label}
-                        className={`w-7 h-7 rounded-[8px] flex items-center justify-center transition-colors ${
-                          active
-                            ? 'bg-[var(--bg-elevated)] text-[#EA580C]'
-                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        <Icon className="w-3.5 h-3.5" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              {viewFilter === 'gallery' && (
+                <span className="text-[10.5px] font-medium text-[#EA580C] pl-1 shrink-0">
+                  · Media
+                </span>
+              )}
             </div>
 
             {remoteLoading ? (
@@ -927,11 +935,11 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                         </div>
                       ) : (
                         <div
-                          className="absolute top-2 right-2"
+                          className="absolute top-1.5 right-1.5"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <SquareDownloadButton
-                            size="sm"
+                            variant="grid"
                             progress={pct}
                             saved={savedPaths[entry.path]}
                             busy={isBusy && pct === undefined && lightboxEntry?.path !== entry.path}
@@ -1134,68 +1142,59 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
         </div>
       )}
 
-      {/* Fullscreen Media Lightbox — Safe-area top bar, HD toggle, swipe slide on mobile */}
+      {/* Fullscreen Media Lightbox — Safe-area top bar, HD icon toggle, bottom-left low-opacity title */}
       {lightboxEntry && (
         <div
           className="fixed inset-0 z-[70] bg-black/95 flex flex-col justify-between animate-backdrop"
           onClick={() => setLightboxEntry(null)}
         >
           <div
-            className="flex items-center justify-between gap-3 px-4 sm:px-6 pb-3 pt-4 bg-gradient-to-b from-black/85 via-black/45 to-transparent mobile-status-safe-top"
+            className="flex items-center justify-end gap-2 px-4 sm:px-6 pb-3 pt-4 bg-gradient-to-b from-black/80 via-black/40 to-transparent mobile-status-safe-top"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-white truncate">{lightboxEntry.name}</p>
-              <p className="text-[11px] text-zinc-400 tabular-nums">
-                {formatBytes(lightboxEntry.sizeBytes)}
-                {mediaEntries.length > 1 && lightboxIndex !== -1
-                  ? ` · ${lightboxIndex + 1}/${mediaEntries.length}`
-                  : ''}
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {lightboxEntry.mediaKind === 'image' && (
-                <button
-                  type="button"
-                  onClick={handleToggleHd}
-                  aria-label={hdMode ? 'HD original quality active' : 'Load full HD quality'}
-                  className={`h-9 px-2.5 rounded-[10px] text-[11px] font-bold tracking-tight flex items-center justify-center transition-all cursor-pointer ${
-                    hdMode
-                      ? 'bg-[#EA580C] text-white shadow-[0_2px_10px_rgba(234,88,12,0.45)]'
-                      : 'border border-white/40 text-white/85 hover:bg-white/10'
-                  }`}
-                >
+            {lightboxEntry.mediaKind === 'image' && (
+              <button
+                type="button"
+                onClick={handleToggleHd}
+                aria-label={hdMode ? 'HD original quality active' : 'Switch to full HD quality'}
+                className={`h-9 w-9 rounded-[10px] flex items-center justify-center transition-all cursor-pointer ${
+                  hdMode
+                    ? 'bg-white text-black shadow-sm'
+                    : 'bg-white/10 text-white/75 hover:bg-white/18 hover:text-white'
+                }`}
+              >
+                <span className="text-[10.5px] font-extrabold tracking-tight leading-none">
                   HD
-                </button>
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => triggerDownload(lightboxEntry)}
+              disabled={lightboxIsSaving}
+              className="relative h-9 px-3.5 rounded-[10px] bg-white/12 hover:bg-white/20 text-xs font-semibold text-white flex items-center gap-1.5 overflow-hidden transition-colors cursor-pointer"
+            >
+              {lightboxIsSaving ? (
+                <span className="text-[11px] font-bold tabular-nums text-[#FF9442]">
+                  {Math.min(99, Math.max(8, Math.round(lightboxDownloadPct ?? 24)))}%
+                </span>
+              ) : lightboxIsSaved ? (
+                <Check className="w-3.5 h-3.5 text-[#FF9442]" strokeWidth={2.7} />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
               )}
+              <span>{lightboxIsSaved ? 'Saved' : 'Download'}</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => triggerDownload(lightboxEntry)}
-                disabled={lightboxIsSaving}
-                className="relative h-9 px-3.5 rounded-[10px] bg-white/12 hover:bg-white/20 text-xs font-semibold text-white flex items-center gap-1.5 overflow-hidden transition-colors cursor-pointer"
-              >
-                {lightboxIsSaving ? (
-                  <span className="text-[11px] font-bold tabular-nums text-[#FF9442]">
-                    {Math.min(99, Math.max(8, Math.round(lightboxDownloadPct ?? 24)))}%
-                  </span>
-                ) : lightboxIsSaved ? (
-                  <Check className="w-3.5 h-3.5 text-[#FF9442]" strokeWidth={2.7} />
-                ) : (
-                  <Download className="w-3.5 h-3.5" />
-                )}
-                <span>{lightboxIsSaved ? 'Saved' : 'Download'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setLightboxEntry(null)}
-                aria-label="Close"
-                className="w-9 h-9 rounded-[10px] bg-white/12 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setLightboxEntry(null)}
+              aria-label="Close"
+              className="w-9 h-9 rounded-[10px] bg-white/12 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
           <div className="relative flex-1 flex items-center justify-center px-2 pb-4 min-h-0">
@@ -1251,7 +1250,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
             ) : (
               <div className="flex flex-col items-center gap-3 text-zinc-300 pointer-events-none">
                 <ArcSpinner size={28} className="opacity-65" />
-                <p className="text-xs">Loading photo from {peerLabel}</p>
+                <p className="text-xs">{hdMode ? `Loading HD from ${peerLabel}` : `Loading photo from ${peerLabel}`}</p>
               </div>
             )}
 
@@ -1268,6 +1267,23 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 <ChevronRight className="w-5 h-5" />
               </button>
             )}
+          </div>
+
+          {/* Low-opacity bottom-left file info */}
+          <div
+            className="pointer-events-none fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 right-4 z-20 flex items-center justify-between gap-3"
+          >
+            <div className="min-w-0 max-w-[78%] px-2.5 py-1 rounded-lg bg-black/30 backdrop-blur-sm">
+              <p className="text-[11px] font-medium text-white/55 truncate">
+                {lightboxEntry.name}
+              </p>
+              <p className="text-[10px] text-white/40 tabular-nums">
+                {formatBytes(lightboxEntry.sizeBytes)}
+                {mediaEntries.length > 1 && lightboxIndex !== -1
+                  ? ` · ${lightboxIndex + 1}/${mediaEntries.length}`
+                  : ''}
+              </p>
+            </div>
           </div>
         </div>
       )}

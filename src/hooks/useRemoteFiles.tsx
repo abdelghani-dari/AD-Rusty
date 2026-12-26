@@ -779,41 +779,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         return changed ? next : prev;
       });
     }, 180);
-    const pickLocalFolderRef = useRef(pickLocalFolder);
-  pickLocalFolderRef.current = pickLocalFolder;
-
-  useEffect(() => {
-    if (selfRole !== 'pc') return;
-    const onPromptDecision = (ev: Event) => {
-      try {
-        const raw = (ev as CustomEvent<string>).detail;
-        if (!raw) return;
-        const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
-        const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
-        const parsed = JSON.parse(atob(b64 + pad)) as {
-          kind?: string;
-          accepted?: boolean | null;
-        };
-        if (parsed.kind !== 'files') return;
-        setIncomingRequest(null);
-        if (parsed.accepted === true) {
-          void pickLocalFolderRef.current();
-        } else if (parsed.accepted === false) {
-          session.sendFilesSignal({
-            action: 'access_denied',
-            fromRole: selfRole,
-            targetRole: peerRole,
-          });
-        }
-      } catch {
-        // Ignore malformed prompt decision
-      }
-    };
-    window.addEventListener('ad-rusty-prompt-decision', onPromptDecision);
-    return () => window.removeEventListener('ad-rusty-prompt-decision', onPromptDecision);
-  }, [peerRole, selfRole, session]);
-
-  return () => window.clearInterval(timer);
+    return () => window.clearInterval(timer);
   }, [downloadProgress]);
 
   // Global real-time files:signal listener (works regardless of active tab!)

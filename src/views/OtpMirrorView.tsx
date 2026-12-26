@@ -288,7 +288,7 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
 
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <RustButton
-              variant="primary"
+              variant="secondary"
               size="sm"
               onClick={() => getAndroidNativeBridge()?.openNotificationAccessSettings?.()}
             >

@@ -31,6 +31,7 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [swipeX, setSwipeX] = useState(0);
   const [animating, setAnimating] = useState(false);
+  const [fadingIn, setFadingIn] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const mediaRef = useRef<HTMLElement | null>(null);
@@ -54,9 +55,12 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
     setOffset({ x: 0, y: 0 });
     setSwipeX(0);
     setAnimating(false);
+    setFadingIn(true);
+    const raf = window.requestAnimationFrame(() => setFadingIn(false));
     pointersRef.current.clear();
     pinchRef.current = null;
     panRef.current = null;
+    return () => window.cancelAnimationFrame(raf);
   }, [src]);
 
   const clampScale = (next: number) => Math.max(1, Math.min(5, next));
@@ -243,8 +247,11 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
           playsInline
           style={{
             transform: `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`,
-            transition: animating ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
-            willChange: 'transform',
+            opacity: fadingIn ? 0.35 : 1,
+            transition: animating
+              ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out'
+              : 'opacity 180ms ease-out',
+            willChange: 'transform, opacity',
           }}
           className={className}
         />
@@ -259,8 +266,11 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
           referrerPolicy="no-referrer"
           style={{
             transform: `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`,
-            transition: animating ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
-            willChange: 'transform',
+            opacity: fadingIn ? 0.35 : 1,
+            transition: animating
+              ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out'
+              : 'opacity 180ms ease-out',
+            willChange: 'transform, opacity',
           }}
           className={className}
         />

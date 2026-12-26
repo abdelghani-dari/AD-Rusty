@@ -2194,19 +2194,23 @@ Write-Output "$gpu|$net|$ssh"
         let script_body = format!(
             "$ErrorActionPreference = 'SilentlyContinue'\n\
              $pidToWait = {pid}\n\
-             for ($i = 0; $i -lt 20; $i++) {{\n\
+             for ($i = 0; $i -lt 25; $i++) {{\n\
                if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}\n\
                Start-Sleep -Milliseconds 120\n\
              }}\n\
              foreach ($procName in @('ad-rusty', 'AD Rusty', '{exe_stem}')) {{\n\
                if ($procName) {{ Get-Process -Name $procName -ErrorAction SilentlyContinue | Stop-Process -Force }}\n\
              }}\n\
-             Start-Sleep -Milliseconds 450\n\
+             Start-Sleep -Milliseconds 700\n\
              if (Test-Path '{ota_dir}') {{ Remove-Item -Recurse -Force '{ota_dir}' -ErrorAction SilentlyContinue }}\n\
              $installer = '{installer}'\n\
              $appExe = '{app_exe}'\n\
              Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait | Out-Null\n\
-             Start-Sleep -Milliseconds 450\n\
+             Start-Sleep -Milliseconds 750\n\
+             foreach ($procName in @('ad-rusty', 'AD Rusty', '{exe_stem}')) {{\n\
+               if ($procName) {{ Get-Process -Name $procName -ErrorAction SilentlyContinue | Stop-Process -Force }}\n\
+             }}\n\
+             Start-Sleep -Milliseconds 250\n\
              $launchCandidates = @(\n\
                $appExe,\n\
                (Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'),\n\

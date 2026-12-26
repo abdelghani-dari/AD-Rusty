@@ -586,13 +586,21 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             </ol>
           )}
 
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <RustButton variant="secondary" size="sm" onClick={openAndroidAccessibilitySettings}>
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <button
+              type="button"
+              onClick={openAndroidAccessibilitySettings}
+              className="px-2.5 py-1 rounded-lg bg-[var(--bg-active-row)] hover:brightness-110 text-[11px] font-medium text-[var(--text-primary)] transition-all cursor-pointer"
+            >
               1. Remote Control
-            </RustButton>
-            <RustButton variant="secondary" size="sm" onClick={openAndroidAppInfoSettings}>
+            </button>
+            <button
+              type="button"
+              onClick={openAndroidAppInfoSettings}
+              className="px-2.5 py-1 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 text-[11px] font-medium text-[var(--text-primary)] transition-all cursor-pointer"
+            >
               2. App Info (⋮)
-            </RustButton>
+            </button>
           </div>
         </div>
       )}

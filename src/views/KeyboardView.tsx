@@ -630,18 +630,18 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             </ol>
           )}
 
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             <button
               type="button"
               onClick={openAndroidAccessibilitySettings}
-              className="px-3 py-1.5 rounded-lg bg-[var(--bg-active-row)] hover:brightness-110 text-[11.5px] font-medium text-[var(--text-primary)] transition-all cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-[var(--bg-active-row)] hover:brightness-110 text-[11px] font-medium text-[var(--text-primary)] transition-all cursor-pointer"
             >
               1. Accessibility
             </button>
             <button
               type="button"
               onClick={openAndroidAppInfoSettings}
-              className="px-3 py-1.5 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 text-[11.5px] font-medium text-[var(--text-primary)] transition-all cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 text-[11px] font-medium text-[var(--text-primary)] transition-all cursor-pointer"
             >
               2. App Info (⋮)
             </button>

@@ -3013,7 +3013,7 @@ async fn static_embed_handler(uri: Uri) -> Response {
             if candidate.is_file() {
                 if let Ok(bytes) = std::fs::read(&candidate) {
                     let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
-                    let cache = if path == "index.html" {
+                    let cache = if path == "index.html" || path == "sw.js" || path == "manifest.webmanifest" {
                         "no-cache, no-store, must-revalidate"
                     } else {
                         "public, max-age=31536000, immutable"
@@ -3046,7 +3046,7 @@ async fn static_embed_handler(uri: Uri) -> Response {
     // 2. Compiled embedded assets fallback
     if let Some(content) = DistAssets::get(path) {
         let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
-        let cache = if path == "index.html" {
+        let cache = if path == "index.html" || path == "sw.js" || path == "manifest.webmanifest" {
             "no-cache, no-store, must-revalidate"
         } else {
             "public, max-age=3600"

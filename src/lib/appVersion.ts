@@ -348,7 +348,6 @@ export function useAppUpdater(
             url: targetInfo.windowsExeUrl,
             webZipUrl: targetInfo.webZipUrl,
             latestVersion: targetInfo.latestVersion,
-            ...(selfRole === 'pc' ? { mode: 'native' } : {}),
           }),
         });
         if (!res.ok) {
@@ -376,8 +375,24 @@ export function useAppUpdater(
               }
               setCurrentVersion(targetInfo.latestVersion);
               window.setTimeout(() => {
-                window.location.reload();
-              }, 450);
+                void (async () => {
+                  try {
+                    if ('serviceWorker' in navigator) {
+                      const regs = await navigator.serviceWorker.getRegistrations();
+                      await Promise.all(regs.map((r) => r.unregister()));
+                    }
+                    if ('caches' in window) {
+                      const keys = await caches.keys();
+                      await Promise.all(keys.map((k) => caches.delete(k)));
+                    }
+                  } catch {
+                    // Ignore cache cleanup errors
+                  }
+                  const u = new URL(window.location.href);
+                  u.searchParams.set('v', String(Date.now()));
+                  window.location.replace(u.toString());
+                })();
+              }, 300);
               return;
             }
             if (st.status === 'error' || st.status === 'idle') {
