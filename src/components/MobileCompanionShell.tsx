@@ -954,8 +954,7 @@ const PairedMobileWorkspaceInner: React.FC<
         onClose={() => setDisconnectConfirmOpen(false)}
         onConfirm={() => {
           session.disconnectSession();
-          // Keep user on current page; also suppress auto-relogin if they close & reopen
-          void onDisconnect;
+          onDisconnect?.();
         }}
         isMobile
         peerName={pcPeer?.name}

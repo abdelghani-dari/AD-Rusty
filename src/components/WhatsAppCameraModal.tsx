@@ -17,6 +17,7 @@ import {
 import { useBackHandler } from '../hooks/useBackStack';
 import { getAndroidNativeBridge } from '../lib/nativePermissions';
 import { ArcSpinner } from './CustomIcons';
+import { ActionSheet } from './ActionSheet';
 
 interface WhatsAppCameraModalProps {
   open: boolean;
@@ -138,23 +139,13 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     onCloseRef.current();
   }, [capturedVideo]);
 
-  useBackHandler(open, () => {
-    if (gallerySheetOpen) {
-      setGallerySheetOpen(false);
-      return;
-    }
-    if (cropMode) {
-      setCropMode(false);
-      return;
-    }
-    if (reviewing) {
-      if (capturedVideo?.url) URL.revokeObjectURL(capturedVideo.url);
-      setCapturedPhoto(null);
-      setCapturedVideo(null);
-      return;
-    }
-    handleClose();
+  useBackHandler(open && !reviewing && !cropMode && !gallerySheetOpen, handleClose);
+  useBackHandler(open && reviewing && !cropMode, () => {
+    if (capturedVideo?.url) URL.revokeObjectURL(capturedVideo.url);
+    setCapturedPhoto(null);
+    setCapturedVideo(null);
   });
+  useBackHandler(open && cropMode, () => setCropMode(false));
 
   // Load recent phone gallery thumbnails when camera opens (WhatsApp-style bottom strip)
   useEffect(() => {
@@ -1317,72 +1308,65 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
         </button>
       </div>
 
-      {/* Swipe-Up Bottom Sheet Recent Photos Drawer (90% height, rounded top, smooth slide-up) */}
-      {gallerySheetOpen && (
-        <div
-          onClick={() => setGallerySheetOpen(false)}
-          className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-xs flex items-end justify-center animate-backdrop"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full h-[90dvh] rounded-t-[24px] bg-[#13141B] border-t border-white/10 flex flex-col overflow-hidden animate-sheet-up shadow-2xl"
-          >
-            <div className="pt-2.5 pb-1 flex justify-center shrink-0">
-              <span className="w-10 h-1 rounded-full bg-white/20" />
-            </div>
-            <div className="h-12 px-4 flex items-center justify-between border-b border-white/10 shrink-0">
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setGallerySheetOpen(false)}
-                  aria-label="Close gallery"
-                  className="w-9 h-9 rounded-full hover:bg-white/10 text-white flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-                <span className="text-sm font-semibold text-white">Recent Photos</span>
-              </div>
+      {/* Swipe-Up Animated Bottom Sheet Recent Photos Drawer (90% height) */}
+      <ActionSheet
+        open={gallerySheetOpen}
+        onClose={() => setGallerySheetOpen(false)}
+        tall
+      >
+        <div className="flex flex-col h-full min-h-0">
+          <div className="pb-2.5 flex items-center justify-between border-b border-[var(--border-hairline)] shrink-0">
+            <div className="flex items-center gap-2">
               <button
+                type="button"
+                onClick={() => setGallerySheetOpen(false)}
+                aria-label="Close gallery"
+                className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <span className="text-sm font-semibold text-[var(--text-primary)]">Recent Photos</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setGallerySheetOpen(false);
+                galleryPickRef.current?.click();
+              }}
+              className="px-3 py-1.5 rounded-full bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+            >
+              Browse All
+            </button>
+          </div>
+          <div
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 260) {
+                loadMoreGalleryPhotos();
+              }
+            }}
+            className="flex-1 min-h-0 overflow-y-auto pt-2 grid grid-cols-3 sm:grid-cols-4 gap-1 content-start auto-rows-max"
+          >
+            {(allPhotos.length > 0 ? allPhotos : recentPhotos).map((item) => (
+              <button
+                key={item.id}
                 type="button"
                 onClick={() => {
                   setGallerySheetOpen(false);
-                  galleryPickRef.current?.click();
+                  openRecentPhoto(item);
                 }}
-                className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium text-white cursor-pointer"
+                className="w-full aspect-square overflow-hidden bg-zinc-900 rounded-[4px] active:scale-95 transition-transform cursor-pointer"
               >
-                Browse All
+                <img
+                  src={item.thumbDataUrl}
+                  alt={item.name}
+                  className="w-full h-full object-cover"
+                />
               </button>
-            </div>
-            <div
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                if (el.scrollHeight - el.scrollTop - el.clientHeight < 260) {
-                  loadMoreGalleryPhotos();
-                }
-              }}
-              className="flex-1 min-h-0 overflow-y-auto p-1.5 grid grid-cols-3 sm:grid-cols-4 gap-1 content-start auto-rows-max"
-            >
-              {(allPhotos.length > 0 ? allPhotos : recentPhotos).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setGallerySheetOpen(false);
-                    openRecentPhoto(item);
-                  }}
-                  className="w-full aspect-square overflow-hidden bg-zinc-900 rounded-[4px] active:scale-95 transition-transform cursor-pointer"
-                >
-                  <img
-                    src={item.thumbDataUrl}
-                    alt={item.name}
-                    className="w-full h-full object-cover"
-                  />
-                </button>
-              ))}
-            </div>
+            ))}
           </div>
         </div>
-      )}
+      </ActionSheet>
     </div>
   );
 };

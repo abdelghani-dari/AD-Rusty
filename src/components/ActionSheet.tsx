@@ -12,6 +12,8 @@ interface ActionSheetProps {
   subtitle?: string;
   /** Keep bottom sheets clean & headerless by default (WhatsApp/native style). */
   showHeader?: boolean;
+  /** Optional tall 90dvh sheet layout for media/gallery pickers. */
+  tall?: boolean;
   children: React.ReactNode;
 }
 
@@ -28,6 +30,7 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
   title,
   subtitle,
   showHeader = false,
+  tall = false,
   children,
 }) => {
   const [rendered, setRendered] = useState(open);
@@ -123,7 +126,12 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 
     const shouldIgnoreTarget = (target: EventTarget | null) => {
       const el = target as HTMLElement | null;
-      return Boolean(el && el.closest('input, textarea, select, [data-no-sheet-drag="true"]'));
+      return Boolean(
+        el &&
+          el.closest(
+            'input, textarea, select, canvas, [role="slider"], [data-no-sheet-drag="true"]'
+          )
+      );
     };
 
     const setDirectDragVisual = (y: number) => {
@@ -166,10 +174,13 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
       const dy = clientY - startYRef.current;
 
       if (!engagedRef.current) {
-        const scrollTop = contentRef.current?.scrollTop ?? 0;
-        if (scrollTop > 1) {
-          trackingRef.current = false;
-          return;
+        const contentEl = contentRef.current;
+        if (contentEl) {
+          const isScrollable = contentEl.scrollHeight > contentEl.clientHeight + 2;
+          if (isScrollable || contentEl.scrollTop > 1) {
+            trackingRef.current = false;
+            return;
+          }
         }
         if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
           trackingRef.current = false;
@@ -329,7 +340,9 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 
         <div
           ref={contentRef}
-          className="px-4 pt-2 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 max-h-[78dvh] overflow-y-auto overflow-x-hidden no-scrollbar"
+          className={`px-4 pt-2 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 ${
+            tall ? 'h-[82dvh]' : 'max-h-[78dvh]'
+          } overflow-y-auto overflow-x-hidden no-scrollbar`}
         >
           {children}
         </div>

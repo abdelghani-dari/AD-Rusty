@@ -1770,19 +1770,11 @@ fn handle_ws_message(
             if !pin_grant.is_empty() {
                 room.pin_grants.remove(pin_grant);
             }
-            let mutual = room
-                .state
-                .get("security")
-                .and_then(|s| s.get("mutualDisconnect"))
-                .and_then(|b| b.as_bool())
-                .unwrap_or(false);
-            if mutual {
-                broadcast_room(
-                    room,
-                    &json!({ "type": "session:mutual_disconnect", "actor": peer_name }),
-                    Some(client_id),
-                );
-            }
+            broadcast_room(
+                room,
+                &json!({ "type": "session:mutual_disconnect", "actor": peer_name }),
+                Some(client_id),
+            );
             persist = true;
         }
         "chat:send" => {

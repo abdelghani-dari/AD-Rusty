@@ -521,6 +521,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
+  const manualDisconnectedRef = useRef<boolean>(false);
   const ecdhIdentityRef = useRef<LocalEcdhIdentity | null>(null);
   const ecdhKeyRef = useRef<CryptoKey | null>(null);
   const roomKeyRef = useRef<CryptoKey | null>(null);
@@ -1091,9 +1092,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
               case 'session:mutual_disconnect': {
                 disposed = true;
+                manualDisconnectedRef.current = true;
                 clearSavedPinGrant(roomId);
                 setPinGrant('');
                 setPhase('disconnected');
+                setState((prev) =>
+                  prev ? { ...prev, peers: prev.peers.filter((p) => p.role === role) } : prev
+                );
                 pushToast('Disconnected', `${msg.actor || 'Paired device'} ended the session`, 'warning');
                 break;
               }
@@ -1756,7 +1761,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
             setPhase('pin_required');
             return;
           }
-          if (ev.code === 4010) {
+          if (ev.code === 4010 || manualDisconnectedRef.current) {
             setPhase('disconnected');
             return;
           }
@@ -1825,7 +1830,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
             }
           })();
         }
-      } else if (!cur || cur.readyState === WebSocket.CLOSED) {
+      } else if (!manualDisconnectedRef.current && (!cur || cur.readyState === WebSocket.CLOSED)) {
         if (reconnectTimerRef.current) {
           window.clearTimeout(reconnectTimerRef.current);
           reconnectTimerRef.current = null;
@@ -2298,6 +2303,11 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   );
 
   const disconnectSession = useCallback(() => {
+    manualDisconnectedRef.current = true;
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     clearSavedPinGrant(roomId);
     setPinGrant('');
     sendRaw({ type: 'session:disconnect' });
@@ -2328,6 +2338,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   }, [phase]);
 
   const reconnectSession = useCallback(() => {
+    manualDisconnectedRef.current = false;
     setPhase('initializing');
   }, []);
 
