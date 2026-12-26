@@ -576,6 +576,78 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     img.src = capturedPhoto.originalUrl;
   };
 
+  const startVideoRecording = useCallback(() => {
+    const stream = streamRef.current;
+    if (!stream || typeof MediaRecorder === 'undefined') return;
+    chunksRef.current = [];
+    const preferredTypes = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+    const supportedType = preferredTypes.find((t) => MediaRecorder.isTypeSupported?.(t));
+    const mr = new MediaRecorder(stream, {
+      ...(supportedType ? { mimeType: supportedType } : {}),
+      videoBitsPerSecond: 2_500_000,
+    });
+    recorderRef.current = mr;
+    mr.ondataavailable = (e) => {
+      if (e.data.size > 0) chunksRef.current.push(e.data);
+    };
+    mr.onstop = () => {
+      const mime = mr.mimeType || 'video/webm';
+      const blob = new Blob(chunksRef.current, { type: mime });
+      if (blob.size > 0) {
+        const url = URL.createObjectURL(blob);
+        setCapturedVideo({ blob, url });
+      }
+      setHoldRecording(false);
+      setHoldProgress(0);
+    };
+    mr.start(250);
+    setRecording(true);
+  }, []);
+
+  const stopVideoRecording = useCallback(() => {
+    try {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
+    } catch {
+      // Ignore
+    }
+    setRecording(false);
+    setHoldRecording(false);
+    setHoldProgress(0);
+  }, []);
+
+  useEffect(() => {
+    if (!holdRecording) return;
+    const startAt = Date.now();
+    const MAX_MS = 25000;
+    const iv = window.setInterval(() => {
+      const p = Math.min(1, (Date.now() - startAt) / MAX_MS);
+      setHoldProgress(p);
+      if (p >= 1) {
+        stopVideoRecording();
+      }
+    }, 50);
+    return () => window.clearInterval(iv);
+  }, [holdRecording, stopVideoRecording]);
+
+  const openFullGallerySheet = useCallback(() => {
+    setGallerySheetOpen(true);
+    try {
+      const raw = getAndroidNativeBridge()?.getRecentMediaThumbnails?.(80);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Array<{
+          id: number;
+          name: string;
+          thumbDataUrl: string;
+        }>;
+        if (Array.isArray(parsed)) setAllPhotos(parsed);
+      }
+    } catch {
+      // Fallback to recentPhotos
+    }
+  }, []);
+
   if (!open) return null;
 
   const syncNaturalAspect = () => {
@@ -658,47 +730,6 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     handleClose();
   };
 
-  const startVideoRecording = useCallback(() => {
-    const stream = streamRef.current;
-    if (!stream || typeof MediaRecorder === 'undefined') return;
-    chunksRef.current = [];
-    const preferredTypes = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
-    const supportedType = preferredTypes.find((t) => MediaRecorder.isTypeSupported?.(t));
-    const mr = new MediaRecorder(stream, {
-      ...(supportedType ? { mimeType: supportedType } : {}),
-      videoBitsPerSecond: 2_500_000,
-    });
-    recorderRef.current = mr;
-    mr.ondataavailable = (e) => {
-      if (e.data.size > 0) chunksRef.current.push(e.data);
-    };
-    mr.onstop = () => {
-      const mime = mr.mimeType || 'video/webm';
-      const blob = new Blob(chunksRef.current, { type: mime });
-      if (blob.size > 0) {
-        const url = URL.createObjectURL(blob);
-        setCapturedVideo({ blob, url });
-      }
-      setHoldRecording(false);
-      setHoldProgress(0);
-    };
-    mr.start(250);
-    setRecording(true);
-  }, []);
-
-  const stopVideoRecording = useCallback(() => {
-    try {
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-        recorderRef.current.stop();
-      }
-    } catch {
-      // Ignore
-    }
-    setRecording(false);
-    setHoldRecording(false);
-    setHoldProgress(0);
-  }, []);
-
   const toggleVideoRecord = () => {
     if (recording) {
       stopVideoRecording();
@@ -706,37 +737,6 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     }
     startVideoRecording();
   };
-
-  useEffect(() => {
-    if (!holdRecording) return;
-    const startAt = Date.now();
-    const MAX_MS = 25000;
-    const iv = window.setInterval(() => {
-      const p = Math.min(1, (Date.now() - startAt) / MAX_MS);
-      setHoldProgress(p);
-      if (p >= 1) {
-        stopVideoRecording();
-      }
-    }, 50);
-    return () => window.clearInterval(iv);
-  }, [holdRecording, stopVideoRecording]);
-
-  const openFullGallerySheet = useCallback(() => {
-    setGallerySheetOpen(true);
-    try {
-      const raw = getAndroidNativeBridge()?.getRecentMediaThumbnails?.(80);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Array<{
-          id: number;
-          name: string;
-          thumbDataUrl: string;
-        }>;
-        if (Array.isArray(parsed)) setAllPhotos(parsed);
-      }
-    } catch {
-      // Fallback to recentPhotos
-    }
-  }, []);
 
   const retakeCapture = () => {
     if (capturedVideo?.url) URL.revokeObjectURL(capturedVideo.url);
