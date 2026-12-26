@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Lock } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { ArcSpinner } from './CustomIcons';
 import { useBackHandler } from '../hooks/useBackStack';
 
@@ -137,11 +137,30 @@ export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
 
       <main className="flex-1 flex flex-col items-center justify-center px-5 py-8">
         <div className="w-full max-w-[340px] surface-card rounded-[22px] p-6 text-center space-y-6">
-          <div className="w-12 h-12 mx-auto rounded-[15px] bg-[var(--bg-subtle)] flex items-center justify-center">
+          <div className="w-12 h-12 mx-auto flex items-center justify-center">
             {submitting ? (
-              <ArcSpinner className="w-5 h-5 text-[#EA580C]" />
+              <ArcSpinner className="w-6 h-6 text-[#EA580C]" />
             ) : (
-              <Lock className="w-5 h-5 text-[var(--text-primary)]" />
+              <svg viewBox="0 0 28 28" className="w-9 h-9" fill="none" aria-hidden="true">
+                <path
+                  d="M9.5 12V8.8a4.5 4.5 0 0 1 9 0V12"
+                  stroke="currentColor"
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                  className="text-[var(--text-primary)] opacity-85"
+                />
+                <rect
+                  x="6"
+                  y="12"
+                  width="16"
+                  height="11.5"
+                  rx="3.5"
+                  fill="rgba(234,88,12,0.18)"
+                  stroke="#EA580C"
+                  strokeWidth="1.9"
+                />
+                <circle cx="14" cy="17.6" r="1.4" fill="#FF9442" />
+              </svg>
             )}
           </div>
 

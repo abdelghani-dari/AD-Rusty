@@ -26,7 +26,7 @@ export const RustButton: React.FC<RustButtonProps> = ({
     variant === 'primary'
       ? 'btn-primary-rust text-white font-semibold'
       : variant === 'danger'
-        ? 'bg-[#991B1B]/90 hover:bg-[#B91C1C] text-white font-semibold border border-red-300/20'
+        ? 'bg-red-500/20 hover:bg-red-500/28 text-zinc-100 font-semibold'
         : variant === 'ghost'
           ? 'bg-transparent hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium'
           : 'btn-specular font-medium';

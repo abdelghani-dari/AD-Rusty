@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Check, FolderOpen, MonitorSmartphone, Tv, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
 interface PromptPayload {
@@ -38,7 +38,7 @@ function decodePromptPayload(): PromptPayload {
 
 /**
  * Frameless Windows taskbar notification card styled identically to AD Rusty.
- * Shown bottom-right when the desktop app is hidden in tray/background.
+ * Flush edge-to-edge so Windows 11 DWM handles the single crisp rounded corner cleanly.
  */
 export const DesktopPermissionToastWindow: React.FC = () => {
   const payload = useMemo(() => decodePromptPayload(), []);
@@ -55,25 +55,15 @@ export const DesktopPermissionToastWindow: React.FC = () => {
     }).catch(() => {});
   };
 
-  const KindIcon =
-    payload.kind === 'mirror'
-      ? MonitorSmartphone
-      : payload.kind === 'pip'
-        ? Tv
-        : FolderOpen;
-
   return (
-    <div className="w-screen h-screen bg-[#0D0F16] text-white border border-white/[0.12] rounded-[16px] p-3.5 flex flex-col justify-between overflow-hidden select-none shadow-2xl">
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-[11px] bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
-            <BrandLogo size={22} />
+    <div className="w-screen h-screen bg-[#0D0F16] text-white border border-white/[0.08] p-4 flex flex-col justify-between overflow-hidden select-none">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="shrink-0 flex items-center justify-center">
+            <BrandLogo size={32} />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <KindIcon className="w-3.5 h-3.5 text-[#FF9442] shrink-0" />
-              <p className="text-[12.5px] font-semibold text-white truncate">{payload.title}</p>
-            </div>
+            <p className="text-[13px] font-semibold text-white truncate">{payload.title}</p>
             <p className="text-[11px] text-zinc-400 truncate mt-0.5">{payload.subtitle}</p>
           </div>
         </div>
@@ -82,13 +72,13 @@ export const DesktopPermissionToastWindow: React.FC = () => {
           type="button"
           onClick={() => sendDecision(null)}
           aria-label="Dismiss"
-          className="w-6 h-6 rounded-lg hover:bg-white/[0.1] text-zinc-400 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+          className="w-7 h-7 rounded-lg hover:bg-white/[0.1] text-zinc-400 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 pt-2">
+      <div className="grid grid-cols-2 gap-2.5 pt-2">
         <button
           type="button"
           onClick={() => sendDecision(false)}
@@ -99,10 +89,9 @@ export const DesktopPermissionToastWindow: React.FC = () => {
         <button
           type="button"
           onClick={() => sendDecision(true)}
-          className="h-9 rounded-[10px] btn-primary-rust text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+          className="h-9 rounded-[10px] btn-primary-rust text-xs font-semibold text-white flex items-center justify-center transition-all cursor-pointer"
         >
-          <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
-          <span>Accept</span>
+          Accept
         </button>
       </div>
     </div>

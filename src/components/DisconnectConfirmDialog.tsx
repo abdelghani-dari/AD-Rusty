@@ -52,7 +52,7 @@ export const DisconnectConfirmDialog: React.FC<DisconnectConfirmDialogProps> = (
             onClose();
             onConfirm();
           }}
-          className="h-11 rounded-[13px] bg-red-500/12 hover:bg-red-500/20 border border-red-500/18 text-[13.5px] font-semibold text-red-400 transition-colors active:scale-[0.985] cursor-pointer"
+          className="h-11 rounded-[13px] bg-red-500/20 hover:bg-red-500/28 text-[13.5px] font-semibold text-zinc-100 transition-colors active:scale-[0.985] cursor-pointer"
         >
           Disconnect
         </button>

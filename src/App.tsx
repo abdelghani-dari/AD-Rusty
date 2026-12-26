@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AppWindow, Link2, Minus, MoreVertical, Play, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
+import { AppWindow, CheckSquare, Link2, Minus, MoreVertical, Play, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
+import { RefreshArcIcon } from './components/CustomIcons';
 import { useRustySession, type RustySessionApi } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider, useAppPreferences } from './hooks/useAppPreferences';
@@ -771,6 +772,39 @@ const DesktopWorkspaceInner: React.FC<{
                 >
                   <Link2 className="w-[18px] h-[18px]" strokeWidth={2.2} />
                 </button>
+              )}
+
+              {activeTab === 'gallery' && remoteFiles.remoteAccessStatus === 'granted' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => remoteFiles.setGallerySelectMode((v) => !v)}
+                    aria-label={remoteFiles.gallerySelectMode ? 'Cancel selection' : 'Select multiple'}
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                      remoteFiles.gallerySelectMode
+                        ? 'bg-[var(--text-primary)]/[0.16] text-[#FF9442]'
+                        : 'btn-specular'
+                    }`}
+                  >
+                    <CheckSquare className="w-[17px] h-[17px]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      remoteFiles.requestRemoteList(
+                        remoteFiles.galleryFilter === 'gallery'
+                          ? remoteFiles.remoteDirPath
+                            ? `__gallery__:${remoteFiles.remoteDirPath}`
+                            : '__gallery__'
+                          : remoteFiles.remoteDirPath
+                      )
+                    }
+                    aria-label="Refresh folder"
+                    className="btn-specular w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer"
+                  >
+                    <RefreshArcIcon size={16} spinning={remoteFiles.remoteLoading} />
+                  </button>
+                </>
               )}
 
               {hasToolSheet && (

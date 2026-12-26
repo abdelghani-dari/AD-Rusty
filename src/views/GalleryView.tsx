@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
-  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -20,9 +19,9 @@ import {
   Image as ImageIcon,
   Images,
   Laptop,
+  Play,
   Rows3,
   Smartphone,
-  Square,
   Unlink2,
   X,
 } from 'lucide-react';
@@ -33,7 +32,7 @@ import { useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { ViewportModal } from '../components/ViewportModal';
 import { RustButton } from '../components/RustButton';
-import { ArcSpinner, OrangeCheckCircle, RefreshArcIcon } from '../components/CustomIcons';
+import { ArcSpinner, OrangeCheckCircle } from '../components/CustomIcons';
 import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
 
 interface GalleryViewProps {
@@ -85,7 +84,10 @@ function formatPreviewContent(
   name: string,
   rawText: string
 ): { formatted: string; isJson: boolean } {
-  const isJson = name.toLowerCase().endsWith('.json') || rawText.trimStart().startsWith('{') || rawText.trimStart().startsWith('[');
+  const isJson =
+    name.toLowerCase().endsWith('.json') ||
+    rawText.trimStart().startsWith('{') ||
+    rawText.trimStart().startsWith('[');
   if (isJson) {
     try {
       const parsed = JSON.parse(rawText);
@@ -143,10 +145,6 @@ function formatTime24(ts: number): string {
   });
 }
 
-/**
- * Rounded-square Download button with live perimeter border stroke progression + centered %.
- * Shows crisp orange checkmark on completion (matching app theme, never green).
- */
 const SquareDownloadButton: React.FC<{
   progress?: number;
   saved?: boolean;
@@ -265,6 +263,10 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
     loadingFilePath,
     downloadProgress,
     savedPaths,
+    gallerySelectMode: selectMode,
+    setGallerySelectMode: setSelectMode,
+    galleryFilter: viewFilter,
+    setGalleryFilter: setViewFilter,
     pickLocalFolder,
     revokeLocalShare,
     requestRemoteAccess,
@@ -275,7 +277,6 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
   const isMobile = selfRole === 'mobile';
 
   const [scopeTab, setScopeTab] = useState<'remote' | 'shared'>('remote');
-  const [viewFilter, setViewFilter] = useState<'all' | 'gallery'>('all');
   const [layoutMode, setLayoutMode] = useState<FilesLayoutMode>('list');
   const [lightboxEntry, setLightboxEntry] = useState<RemoteFileEntry | null>(null);
   const [hdMode, setHdMode] = useState(false);
@@ -285,11 +286,14 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
   const [textCopied, setTextCopied] = useState(false);
 
   // Multi-select bulk download state
-  const [selectMode, setSelectMode] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<Record<string, boolean>>({});
   const [bulkQueue, setBulkQueue] = useState<string[]>([]);
 
-  // Hardware Back button priority: Subfolder -> Gallery filter -> Multi-Select -> Text Viewer -> Lightbox
+  useEffect(() => {
+    if (!selectMode) setSelectedPaths({});
+  }, [selectMode]);
+
+  // Hardware Back priority: Subfolder -> Gallery filter -> Multi-Select -> Text Viewer -> Lightbox
   useBackHandler(
     scopeTab === 'remote' &&
       remoteAccessStatus === 'granted' &&
@@ -416,7 +420,62 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
       }, 2000);
       return () => window.clearTimeout(t);
     }
-  }, [bulkCompleted, bulkTotal]);
+  }, [bulkCompleted, bulkTotal, setSelectMode]);
+
+  const lightboxIndex = lightboxEntry
+    ? mediaEntries.findIndex((m) => m.path === lightboxEntry.path)
+    : -1;
+
+  // Prioritized preloading when HD mode is ON:
+  // Priority 0: current -> Priority 1: next(+1) & prev(-1) -> Priority 2: +2 & -2
+  useEffect(() => {
+    if (!lightboxEntry || lightboxIndex === -1 || mediaEntries.length === 0) return;
+    if (!hdMode) {
+      if (lightboxEntry.mediaKind === 'video' && !fullCache[lightboxEntry.path]) {
+        requestRemoteFile(lightboxEntry, false, false, true);
+      }
+      return;
+    }
+
+    const ensureEntryHd = (entry: RemoteFileEntry | undefined) => {
+      if (!entry) return;
+      if (entry.mediaKind === 'image' && !previewCache[entry.path] && !fullCache[entry.path]) {
+        requestRemoteFile(entry, false, false, false);
+      }
+      if (!fullCache[entry.path]) {
+        requestRemoteFile(entry, false, false, true);
+      }
+    };
+
+    ensureEntryHd(lightboxEntry);
+
+    const n = mediaEntries.length;
+    const timers: number[] = [];
+    if (n > 1) {
+      const next1 = mediaEntries[(lightboxIndex + 1) % n];
+      const prev1 = mediaEntries[(lightboxIndex - 1 + n) % n];
+      timers.push(
+        window.setTimeout(() => {
+          ensureEntryHd(next1);
+          ensureEntryHd(prev1);
+        }, 90)
+      );
+    }
+    if (n > 3) {
+      const next2 = mediaEntries[(lightboxIndex + 2) % n];
+      const prev2 = mediaEntries[(lightboxIndex - 2 + n) % n];
+      timers.push(
+        window.setTimeout(() => {
+          ensureEntryHd(next2);
+          ensureEntryHd(prev2);
+        }, 260)
+      );
+    }
+
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, [fullCache, hdMode, lightboxEntry, lightboxIndex, mediaEntries, previewCache, requestRemoteFile]);
 
   const openEntry = (entry: RemoteFileEntry) => {
     if (selectMode && entry.kind === 'file') {
@@ -430,12 +489,6 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
     }
     if (entry.mediaKind === 'image' || entry.mediaKind === 'video') {
       setLightboxEntry(entry);
-      const needsFull = entry.mediaKind === 'video' || hdMode;
-      if (needsFull) {
-        if (!fullCache[entry.path]) requestRemoteFile(entry, false, false, true);
-      } else if (!previewCache[entry.path] && !fullCache[entry.path]) {
-        requestRemoteFile(entry, false, false, false);
-      }
       return;
     }
     if (isTextOrCodeEntry(entry)) {
@@ -448,30 +501,16 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
     triggerDownload(entry);
   };
 
-  const lightboxIndex = lightboxEntry
-    ? mediaEntries.findIndex((m) => m.path === lightboxEntry.path)
-    : -1;
-
   const stepLightbox = (delta: number) => {
     if (mediaEntries.length === 0 || lightboxIndex === -1) return;
     const nextIdx = (lightboxIndex + delta + mediaEntries.length) % mediaEntries.length;
     const next = mediaEntries[nextIdx];
     if (!next) return;
     setLightboxEntry(next);
-    const needsFull = next.mediaKind === 'video' || hdMode;
-    if (needsFull) {
-      if (!fullCache[next.path]) requestRemoteFile(next, false, false, true);
-    } else if (!previewCache[next.path] && !fullCache[next.path]) {
-      requestRemoteFile(next, false, false, false);
-    }
   };
 
   const handleToggleHd = () => {
-    const nextHd = !hdMode;
-    setHdMode(nextHd);
-    if (nextHd && lightboxEntry && !fullCache[lightboxEntry.path]) {
-      requestRemoteFile(lightboxEntry, false, false, true);
-    }
+    setHdMode((v) => !v);
   };
 
   useEffect(() => {
@@ -501,13 +540,32 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
     }));
   }, [remoteDirPath]);
 
-  const activeLightboxMedia = lightboxEntry
-    ? hdMode
-      ? fullCache[lightboxEntry.path]
-      : previewCache[lightboxEntry.path] || fullCache[lightboxEntry.path]
-    : null;
-  const activeLightboxThumb =
-    lightboxEntry && !hdMode ? thumbCache[lightboxEntry.path] : null;
+  const resolveSlideSrc = (entry: RemoteFileEntry | undefined): string | null => {
+    if (!entry) return null;
+    if (entry.mediaKind === 'video') {
+      return fullCache[entry.path]?.dataUrl || thumbCache[entry.path] || null;
+    }
+    if (hdMode) {
+      return (
+        fullCache[entry.path]?.dataUrl ||
+        previewCache[entry.path]?.dataUrl ||
+        thumbCache[entry.path] ||
+        null
+      );
+    }
+    return thumbCache[entry.path] || previewCache[entry.path]?.dataUrl || null;
+  };
+
+  const activeSlideSrc = lightboxEntry ? resolveSlideSrc(lightboxEntry) : null;
+  const prevSlideEntry =
+    lightboxIndex !== -1 && mediaEntries.length > 1
+      ? mediaEntries[(lightboxIndex - 1 + mediaEntries.length) % mediaEntries.length]
+      : undefined;
+  const nextSlideEntry =
+    lightboxIndex !== -1 && mediaEntries.length > 1
+      ? mediaEntries[(lightboxIndex + 1) % mediaEntries.length]
+      : undefined;
+
   const lightboxDownloadPct = lightboxEntry ? downloadProgress[lightboxEntry.path] : undefined;
   const lightboxIsSaving =
     lightboxDownloadPct !== undefined ||
@@ -634,8 +692,8 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-4 pb-20">
-      {/* Top Scope Switcher + Filter + Layout Controls */}
+    <div className={`max-w-5xl mx-auto space-y-3.5 ${selectMode || bulkTotal > 0 ? 'pb-20' : 'pb-4'}`}>
+      {/* Top Scope Switcher + All Files / Gallery Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="inline-flex p-1 rounded-[14px] bg-[var(--bg-input)]">
           <button
@@ -669,65 +727,32 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
         </div>
 
         {scopeTab === 'remote' && remoteAccessStatus === 'granted' && (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex p-1 rounded-[12px] bg-[var(--bg-input)]">
-              <button
-                type="button"
-                onClick={() => handleToggleViewFilter('all')}
-                className={`h-8 px-3 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors ${
-                  viewFilter === 'all'
-                    ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Folder className={`w-3.5 h-3.5 ${viewFilter === 'all' ? 'text-[#EA580C]' : ''}`} />
-                All Files
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToggleViewFilter('gallery')}
-                className={`h-8 px-3 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors ${
-                  viewFilter === 'gallery'
-                    ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Images
-                  className={`w-3.5 h-3.5 ${viewFilter === 'gallery' ? 'text-[#EA580C]' : ''}`}
-                />
-                Gallery
-              </button>
-            </div>
-
-            {downloadableEntries.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectMode((v) => !v);
-                  setSelectedPaths({});
-                }}
-                aria-label={selectMode ? 'Cancel selection' : 'Select multiple'}
-                className={`w-9 h-9 rounded-[11px] flex items-center justify-center transition-colors cursor-pointer ${
-                  selectMode
-                    ? 'bg-[var(--text-primary)]/[0.18] text-[#FF9442]'
-                    : 'bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:brightness-110'
-                }`}
-              >
-                <CheckSquare className="w-4 h-4" />
-              </button>
-            )}
-
+          <div className="inline-flex p-1 rounded-[12px] bg-[var(--bg-input)]">
             <button
               type="button"
-              onClick={() =>
-                requestRemoteList(
-                  viewFilter === 'gallery' ? buildGallerySentinelPath(remoteDirPath) : remoteDirPath
-                )
-              }
-              aria-label="Refresh folder"
-              className="w-9 h-9 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)]"
+              onClick={() => handleToggleViewFilter('all')}
+              className={`h-8 px-3 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors ${
+                viewFilter === 'all'
+                  ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
             >
-              <RefreshArcIcon size={14} spinning={remoteLoading} />
+              <Folder className={`w-3.5 h-3.5 ${viewFilter === 'all' ? 'text-[#EA580C]' : ''}`} />
+              All Files
+            </button>
+            <button
+              type="button"
+              onClick={() => handleToggleViewFilter('gallery')}
+              className={`h-8 px-3 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors ${
+                viewFilter === 'gallery'
+                  ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Images
+                className={`w-3.5 h-3.5 ${viewFilter === 'gallery' ? 'text-[#EA580C]' : ''}`}
+              />
+              Gallery
             </button>
           </div>
         )}
@@ -791,7 +816,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
           </div>
         ) : (
           <div className="space-y-3">
-            {/* Compact Breadcrumb Bar (no search clutter or inline layout pills) */}
+            {/* Compact Breadcrumb Bar */}
             <div className="surface-card rounded-[14px] px-2.5 py-1.5 flex items-center gap-0.5 overflow-x-auto no-scrollbar">
               {remoteDirPath && viewFilter === 'all' && (
                 <button
@@ -835,12 +860,6 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                   </button>
                 </React.Fragment>
               ))}
-
-              {viewFilter === 'gallery' && (
-                <span className="text-[10.5px] font-medium text-[#EA580C] pl-1 shrink-0">
-                  · Media
-                </span>
-              )}
             </div>
 
             {remoteLoading ? (
@@ -873,7 +892,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                         key={entry.path}
                         type="button"
                         onClick={() => openEntry(entry)}
-                        className="group relative aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3 flex flex-col items-center justify-center gap-2 text-center hover:bg-[var(--bg-subtle)] transition-colors"
+                        className="group relative aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3 flex flex-col items-center justify-center gap-2 text-center hover:bg-[var(--bg-subtle)]"
                       >
                         <span className="w-11 h-11 rounded-[13px] bg-[#EA580C]/15 text-[#EA580C] flex items-center justify-center">
                           <Folder className="w-5 h-5" />
@@ -888,7 +907,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                   return (
                     <div
                       key={entry.path}
-                      className={`group relative aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-surface)] transition-all ${
+                      className={`group relative aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-surface)] ${
                         isSelected ? 'ring-2 ring-[#EA580C]' : ''
                       }`}
                     >
@@ -923,15 +942,22 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                         )}
                       </button>
 
+                      {/* Clean centered video play badge (no text label) */}
                       {entry.mediaKind === 'video' && (
-                        <span className="pointer-events-none absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-black/65 text-[9.5px] font-semibold text-white">
-                          Video
+                        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                          <span className="w-9 h-9 rounded-full bg-black/48 backdrop-blur-[2px] flex items-center justify-center">
+                            <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                          </span>
                         </span>
                       )}
 
                       {selectMode ? (
-                        <div className="pointer-events-none absolute top-2 right-2">
-                          <OrangeCheckCircle checked={isSelected} size="sm" />
+                        <div className="pointer-events-none absolute top-2 left-2">
+                          {isSelected ? (
+                            <OrangeCheckCircle checked size="sm" />
+                          ) : (
+                            <span className="w-5 h-5 rounded-full bg-black/35 border border-white/55 block" />
+                          )}
                         </div>
                       ) : (
                         <div
@@ -949,7 +975,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                         </div>
                       )}
 
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/80 via-black/30 to-transparent">
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/75 via-black/25 to-transparent">
                         <p className="text-[10.5px] font-medium text-white truncate">{entry.name}</p>
                       </div>
                     </div>
@@ -980,7 +1006,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                             {isSelected ? (
                               <OrangeCheckCircle checked size="sm" />
                             ) : (
-                              <Square className="w-4 h-4 text-[var(--text-muted)]" />
+                              <span className="w-[18px] h-[18px] rounded-full border border-[var(--text-muted)]/55 block" />
                             )}
                           </span>
                         )}
@@ -990,11 +1016,18 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                             <Folder className="w-4.5 h-4.5" />
                           </span>
                         ) : thumb ? (
-                          <img
-                            src={thumb}
-                            alt={entry.name}
-                            className="w-10 h-10 rounded-[11px] object-cover shrink-0 bg-black/30"
-                          />
+                          <div className="relative w-10 h-10 rounded-[11px] overflow-hidden shrink-0 bg-black/30">
+                            <img
+                              src={thumb}
+                              alt={entry.name}
+                              className="w-full h-full object-cover"
+                            />
+                            {entry.mediaKind === 'video' && (
+                              <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                                <Play className="w-3.5 h-3.5 text-white fill-white" />
+                              </span>
+                            )}
+                          </div>
                         ) : (
                           <span className="w-10 h-10 rounded-[11px] bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
                             {entry.mediaKind === 'image' ? (
@@ -1085,9 +1118,9 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
         </div>
       )}
 
-      {/* Bulk Multi-Select Floating Bar */}
+      {/* Bulk Multi-Select Floating Bar pinned directly at bottom of screen */}
       {(selectMode || bulkTotal > 0) && scopeTab === 'remote' && remoteAccessStatus === 'granted' && (
-        <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-5 left-1/2 -translate-x-1/2 z-40 w-[min(92vw,440px)] rounded-[18px] bg-[var(--bg-elevated)]/92 backdrop-blur-xl border border-[var(--border-hairline)] shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
+        <div className="fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 w-[min(92vw,440px)] rounded-[18px] bg-[var(--bg-elevated)]/94 backdrop-blur-xl border border-[var(--border-hairline)] shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
           {bulkTotal > 0 ? (
             <div className="flex-1 min-w-0 space-y-1.5">
               <div className="flex items-center justify-between text-xs font-semibold">
@@ -1142,7 +1175,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
         </div>
       )}
 
-      {/* Fullscreen Media Lightbox — Safe-area top bar, HD icon toggle, bottom-left low-opacity title */}
+      {/* Fullscreen Media Lightbox — Tape-sliding carousel + Preloading + HD icon toggle */}
       {lightboxEntry && (
         <div
           className="fixed inset-0 z-[70] bg-black/95 flex flex-col justify-between animate-backdrop"
@@ -1157,7 +1190,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 type="button"
                 onClick={handleToggleHd}
                 aria-label={hdMode ? 'HD original quality active' : 'Switch to full HD quality'}
-                className={`h-9 w-9 rounded-[10px] flex items-center justify-center transition-all cursor-pointer ${
+                className={`h-9 w-9 rounded-[10px] flex items-center justify-center transition-colors cursor-pointer ${
                   hdMode
                     ? 'bg-white text-black shadow-sm'
                     : 'bg-white/10 text-white/75 hover:bg-white/18 hover:text-white'
@@ -1212,34 +1245,23 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
               </button>
             )}
 
-            {lightboxEntry.mediaKind === 'video' ? (
-              activeLightboxMedia ? (
-                <div onClick={(e) => e.stopPropagation()} className="w-full h-full flex items-center justify-center">
-                  <ZoomableMediaStage
-                    src={activeLightboxMedia.dataUrl}
-                    alt={lightboxEntry.name}
-                    isVideo
-                    onSwipePrev={() => stepLightbox(-1)}
-                    onSwipeNext={() => stepLightbox(1)}
-                    canSwipePrev={mediaEntries.length > 1}
-                    canSwipeNext={mediaEntries.length > 1}
-                    className="max-h-[78vh] max-w-[94vw] rounded-xl bg-black"
-                  />
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-3 text-zinc-300 pointer-events-none">
-                  <ArcSpinner size={28} className="opacity-65" />
-                  <p className="text-xs">Loading video from {peerLabel}</p>
-                </div>
-              )
-            ) : activeLightboxMedia || activeLightboxThumb ? (
+            {activeSlideSrc ? (
               <div
                 onClick={(e) => e.stopPropagation()}
                 className="w-full h-full flex items-center justify-center"
               >
                 <ZoomableMediaStage
-                  src={activeLightboxMedia?.dataUrl || activeLightboxThumb || ''}
+                  src={activeSlideSrc}
                   alt={lightboxEntry.name}
+                  isVideo={lightboxEntry.mediaKind === 'video' && Boolean(fullCache[lightboxEntry.path])}
+                  prevSrc={resolveSlideSrc(prevSlideEntry)}
+                  prevIsVideo={Boolean(
+                    prevSlideEntry?.mediaKind === 'video' && fullCache[prevSlideEntry.path]
+                  )}
+                  nextSrc={resolveSlideSrc(nextSlideEntry)}
+                  nextIsVideo={Boolean(
+                    nextSlideEntry?.mediaKind === 'video' && fullCache[nextSlideEntry.path]
+                  )}
                   onSwipePrev={() => stepLightbox(-1)}
                   onSwipeNext={() => stepLightbox(1)}
                   canSwipePrev={mediaEntries.length > 1}
@@ -1250,7 +1272,9 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
             ) : (
               <div className="flex flex-col items-center gap-3 text-zinc-300 pointer-events-none">
                 <ArcSpinner size={28} className="opacity-65" />
-                <p className="text-xs">{hdMode ? `Loading HD from ${peerLabel}` : `Loading photo from ${peerLabel}`}</p>
+                <p className="text-xs">
+                  {hdMode ? `Loading HD from ${peerLabel}` : `Loading from ${peerLabel}`}
+                </p>
               </div>
             )}
 
@@ -1270,9 +1294,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
           </div>
 
           {/* Low-opacity bottom-left file info */}
-          <div
-            className="pointer-events-none fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 right-4 z-20 flex items-center justify-between gap-3"
-          >
+          <div className="pointer-events-none fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 right-4 z-20 flex items-center justify-between gap-3">
             <div className="min-w-0 max-w-[78%] px-2.5 py-1 rounded-lg bg-black/30 backdrop-blur-sm">
               <p className="text-[11px] font-medium text-white/55 truncate">
                 {lightboxEntry.name}
@@ -1308,101 +1330,51 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
         </ViewportModal>
       )}
 
-      {/* Clean Headerless Top-Right Menu Bottom Sheet (Layout Switcher + Actions) */}
+      {/* Clean Menu Bottom Sheet (Layout Switcher Only + Revoke if sharing — zero border animations) */}
       <ActionSheet open={menuOpen} onClose={() => onCloseMenu?.()} title="Files Options">
         <div className="space-y-3">
-          {remoteAccessStatus === 'granted' && (
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  { id: 'list', label: 'List', Icon: Rows3 },
-                  { id: 'smallGrid', label: 'Small Grid', Icon: Grid3x3 },
-                  { id: 'bigGrid', label: 'Big Grid', Icon: Grid2x2 },
-                ] as const
-              ).map(({ id, label, Icon }) => {
-                const active = effectiveGridLayout === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    data-snow-frost="card"
-                    onClick={() => {
-                      setLayoutMode(id);
-                      onCloseMenu?.();
-                    }}
-                    className={`relative overflow-hidden h-[58px] rounded-[14px] flex flex-col items-center justify-center gap-1.5 text-[11.5px] font-semibold transition-all active:scale-95 ${
-                      active
-                        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
-                        : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <Icon className={`w-[18px] h-[18px] ${active ? 'text-[#EA580C]' : ''}`} />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <SheetOptionRow
-              icon={<FolderPlus className="w-4.5 h-4.5" />}
-              label={sharedRootName ? 'Change Shared Folder' : `Share ${selfLabel} Folder`}
-              showChevron
-              onClick={() => {
-                onCloseMenu?.();
-                void pickLocalFolder();
-              }}
-            />
-
-            <SheetOptionRow
-              icon={<FolderOpen className="w-4.5 h-4.5" />}
-              label={`Request ${peerLabel} Files`}
-              showChevron
-              onClick={() => {
-                onCloseMenu?.();
-                requestRemoteAccess();
-              }}
-            />
-
-            {remoteAccessStatus === 'granted' && (
-              <>
-                <SheetOptionRow
-                  icon={<Images className="w-4.5 h-4.5" />}
-                  label={viewFilter === 'gallery' ? 'Show Folder Files' : 'Scan Media Gallery'}
-                  active={viewFilter === 'gallery'}
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'list', label: 'List', Icon: Rows3 },
+                { id: 'smallGrid', label: 'Small Grid', Icon: Grid3x3 },
+                { id: 'bigGrid', label: 'Big Grid', Icon: Grid2x2 },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const active = effectiveGridLayout === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  data-snow-frost="card"
                   onClick={() => {
-                    handleToggleViewFilter(viewFilter === 'gallery' ? 'all' : 'gallery');
+                    setLayoutMode(id);
                     onCloseMenu?.();
                   }}
-                />
-                {downloadableEntries.length > 0 && (
-                  <SheetOptionRow
-                    icon={<CheckSquare className="w-4.5 h-4.5" />}
-                    label={selectMode ? 'Exit Multi-Select' : 'Select Multiple'}
-                    active={selectMode}
-                    onClick={() => {
-                      setSelectMode((v) => !v);
-                      setSelectedPaths({});
-                      onCloseMenu?.();
-                    }}
-                  />
-                )}
-              </>
-            )}
-
-            {sharedRootName && (
-              <SheetOptionRow
-                icon={<Unlink2 className="w-4.5 h-4.5" />}
-                label="Unlink & Revoke Access"
-                danger
-                onClick={() => {
-                  revokeLocalShare();
-                  onCloseMenu?.();
-                }}
-              />
-            )}
+                  className={`relative overflow-hidden h-[58px] rounded-[14px] flex flex-col items-center justify-center gap-1.5 text-[11.5px] font-semibold active:scale-95 ${
+                    active
+                      ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Icon className={`w-[18px] h-[18px] ${active ? 'text-[#EA580C]' : ''}`} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
+
+          {sharedRootName && (
+            <SheetOptionRow
+              icon={<Unlink2 className="w-4.5 h-4.5" />}
+              label="Unlink & Revoke Access"
+              danger
+              onClick={() => {
+                revokeLocalShare();
+                onCloseMenu?.();
+              }}
+            />
+          )}
         </div>
       </ActionSheet>
     </div>

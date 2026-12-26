@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowLeft,
   Check,
+  CheckSquare,
   ChevronRight,
   Clipboard,
   Download,
@@ -61,6 +62,7 @@ import {
   ArcSpinner,
   MessagesChatIcon,
   OrangeCheckCircle,
+  RefreshArcIcon,
   TabCountBadge,
   TabDotBadge,
 } from './CustomIcons';
@@ -788,6 +790,39 @@ const PairedMobileWorkspaceInner: React.FC<
                     <QrCode className="w-4 h-4" />
                     <span>Connect</span>
                   </button>
+                )}
+
+                {activeTool === 'gallery' && remoteFiles.remoteAccessStatus === 'granted' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => remoteFiles.setGallerySelectMode((v) => !v)}
+                      aria-label={remoteFiles.gallerySelectMode ? 'Cancel selection' : 'Select multiple'}
+                      className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors shrink-0 ${
+                        remoteFiles.gallerySelectMode
+                          ? 'bg-[var(--text-primary)]/[0.16] text-[#FF9442]'
+                          : 'hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      <CheckSquare className="w-[18px] h-[18px]" strokeWidth={2.1} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        remoteFiles.requestRemoteList(
+                          remoteFiles.galleryFilter === 'gallery'
+                            ? remoteFiles.remoteDirPath
+                              ? `__gallery__:${remoteFiles.remoteDirPath}`
+                              : '__gallery__'
+                            : remoteFiles.remoteDirPath
+                        )
+                      }
+                      aria-label="Refresh folder"
+                      className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
+                    >
+                      <RefreshArcIcon size={17} spinning={remoteFiles.remoteLoading} />
+                    </button>
+                  </>
                 )}
 
                 <button

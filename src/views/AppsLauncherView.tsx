@@ -596,7 +596,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                     persistOrder([]);
                     setOptionsMenuOpen(false);
                   }}
-                  className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/10 text-[11px] font-medium text-red-400 flex items-center gap-2.5 transition-colors cursor-pointer"
+                  className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/14 text-[11px] font-medium text-[var(--text-secondary)] hover:text-zinc-100 flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset App Order</span>
@@ -907,12 +907,12 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                   persistOrder([]);
                   closeMobileOptions();
                 }}
-                className="w-full px-3.5 py-2.5 rounded-[14px] hover:bg-red-500/10 flex items-center gap-3 text-left transition-colors active:scale-[0.985]"
+                className="w-full px-3.5 py-2.5 rounded-[14px] hover:bg-red-500/14 flex items-center gap-3 text-left transition-colors active:scale-[0.985]"
               >
-                <span className="w-7 h-7 rounded-[9px] bg-red-500/12 text-red-400 flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-[9px] bg-red-500/14 text-red-300 flex items-center justify-center shrink-0">
                   <RotateCcw className="w-3.5 h-3.5" />
                 </span>
-                <span className="text-[12.5px] font-medium text-red-400">Reset App Order</span>
+                <span className="text-[12.5px] font-medium text-[var(--text-primary)]">Reset App Order</span>
               </button>
             )}
           </div>

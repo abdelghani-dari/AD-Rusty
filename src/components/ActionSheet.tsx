@@ -388,7 +388,7 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
               solidDanger
                 ? 'bg-white/15 text-white'
                 : danger
-                  ? 'bg-[var(--bg-icon-well)] text-[#EF4444]'
+                  ? 'bg-red-500/14 text-red-300'
                   : 'bg-[var(--bg-icon-well)] text-[var(--text-primary)]'
             }`}
           >
@@ -397,9 +397,7 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
         )}
         <div className="min-w-0 flex-1">
           <p
-            className={`text-[14px] font-medium leading-snug truncate ${
-              danger && !solidDanger ? 'text-[#EF4444]' : ''
-            }`}
+            className="text-[14px] font-medium leading-snug truncate"
           >
             {label}
           </p>

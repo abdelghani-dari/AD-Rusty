@@ -4,6 +4,10 @@ interface ZoomableMediaStageProps {
   src: string;
   alt: string;
   isVideo?: boolean;
+  prevSrc?: string | null;
+  prevIsVideo?: boolean;
+  nextSrc?: string | null;
+  nextIsVideo?: boolean;
   className?: string;
   onSwipePrev?: () => void;
   onSwipeNext?: () => void;
@@ -11,16 +15,22 @@ interface ZoomableMediaStageProps {
   canSwipeNext?: boolean;
 }
 
+const SLIDE_GAP_PX = 16;
+
 /**
- * True edge-to-edge full-viewport zoom & swipe media stage:
- * - Expands across 100% of screen width & height when zoomed (never clipped to initial aspect-ratio box!).
- * - Supports pinch-to-zoom (1x–5x), double-tap zoom, mouse-wheel zoom, +/- buttons, and full-edge panning.
- * - Supports smooth horizontal swipe-to-prev / swipe-to-next media when at 1x scale!
+ * Apple/Android Photos-style edge-to-edge zoom & tape-sliding media stage:
+ * - Pinch-to-zoom (1x–5x), double-tap zoom, mouse-wheel zoom, and full-edge panning.
+ * - At 1x scale, horizontal dragging moves a 3-slot tape (prev | current | next with 16px gap)
+ *   and snaps with smooth spring easing before advancing.
  */
 export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
   src,
   alt,
   isVideo = false,
+  prevSrc = null,
+  prevIsVideo = false,
+  nextSrc = null,
+  nextIsVideo = false,
   className = 'max-w-full max-h-full w-auto h-auto object-contain select-none',
   onSwipePrev,
   onSwipeNext,
@@ -31,7 +41,6 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [swipeX, setSwipeX] = useState(0);
   const [animating, setAnimating] = useState(false);
-  const [fadingIn, setFadingIn] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const mediaRef = useRef<HTMLElement | null>(null);
@@ -49,19 +58,27 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
     mode: 'pan' | 'swipe';
   } | null>(null);
   const lastTapRef = useRef<number>(0);
+  const commitTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (commitTimerRef.current) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
     setScale(1);
     setOffset({ x: 0, y: 0 });
     setSwipeX(0);
     setAnimating(false);
-    setFadingIn(true);
-    const raf = window.requestAnimationFrame(() => setFadingIn(false));
     pointersRef.current.clear();
     pinchRef.current = null;
     panRef.current = null;
-    return () => window.cancelAnimationFrame(raf);
   }, [src]);
+
+  useEffect(() => {
+    return () => {
+      if (commitTimerRef.current) window.clearTimeout(commitTimerRef.current);
+    };
+  }, []);
 
   const clampScale = (next: number) => Math.max(1, Math.min(5, next));
 
@@ -89,7 +106,7 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
   }, []);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Allow native video controls at bottom of video to remain clickable when not zoomed
+    if (commitTimerRef.current) return;
     if (isVideo && scale <= 1.02) {
       const target = e.target as HTMLElement;
       if (target.tagName === 'VIDEO') {
@@ -133,6 +150,7 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
           setScale(targetScale);
           setOffset(clampOffset(ox, oy, targetScale));
         }
+        panRef.current = null;
         return;
       }
       lastTapRef.current = now;
@@ -154,11 +172,9 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
     if (pointersRef.current.size === 2 && pinchRef.current) {
       const pts = Array.from(pointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      const nextScale = clampScale(
-        pinchRef.current.startScale * (dist / pinchRef.current.startDist)
-      );
-      setScale(nextScale);
-      setOffset((prev) => clampOffset(prev.x, prev.y, nextScale));
+      const next = clampScale(pinchRef.current.startScale * (dist / pinchRef.current.startDist));
+      setScale(next);
+      setOffset((prev) => clampOffset(prev.x, prev.y, next));
       return;
     }
 
@@ -168,7 +184,7 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
       if (panRef.current.mode === 'pan' && scale > 1.02) {
         setOffset(clampOffset(panRef.current.origX + dx, panRef.current.origY + dy, scale));
       } else if (panRef.current.mode === 'swipe' && (canSwipePrev || canSwipeNext)) {
-        if (Math.abs(dx) > Math.abs(dy) * 0.85) {
+        if (Math.abs(dx) > Math.abs(dy) * 0.8) {
           let resisted = dx;
           if (dx > 0 && !canSwipePrev) resisted = dx * 0.22;
           if (dx < 0 && !canSwipeNext) resisted = dx * 0.22;
@@ -191,16 +207,25 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
         const dx = e.clientX - pan.startX;
         const dt = Math.max(1, Date.now() - pan.startedAt);
         const velocity = Math.abs(dx) / dt;
-        const shouldSlide = Math.abs(dx) > 56 || (Math.abs(dx) > 26 && velocity > 0.35);
+        const stageW = stageRef.current?.clientWidth || window.innerWidth || 360;
+        const shouldSlide = Math.abs(dx) > 54 || (Math.abs(dx) > 24 && velocity > 0.32);
 
         if (shouldSlide && dx < 0 && canSwipeNext && onSwipeNext) {
-          setSwipeX(0);
-          onSwipeNext();
+          setAnimating(true);
+          setSwipeX(-(stageW + SLIDE_GAP_PX));
+          commitTimerRef.current = window.setTimeout(() => {
+            commitTimerRef.current = null;
+            onSwipeNext();
+          }, 195);
           return;
         }
         if (shouldSlide && dx > 0 && canSwipePrev && onSwipePrev) {
-          setSwipeX(0);
-          onSwipePrev();
+          setAnimating(true);
+          setSwipeX(stageW + SLIDE_GAP_PX);
+          commitTimerRef.current = window.setTimeout(() => {
+            commitTimerRef.current = null;
+            onSwipePrev();
+          }, 195);
           return;
         }
         setAnimating(true);
@@ -223,8 +248,12 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
     setOffset((prev) => clampOffset(prev.x, prev.y, next));
   };
 
+  const isSwipingTape = scale <= 1.02 && swipeX !== 0;
   const tx = scale > 1.02 ? offset.x : swipeX;
   const ty = scale > 1.02 ? offset.y : 0;
+  const transitionCss = animating
+    ? 'transform 205ms cubic-bezier(0.22, 1, 0.36, 1)'
+    : 'none';
 
   return (
     <div
@@ -236,6 +265,30 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
       onWheel={handleWheel}
       className="relative w-full h-full flex items-center justify-center overflow-hidden touch-none select-none"
     >
+      {/* Left adjacent tape slide (visible during horizontal swipe) */}
+      {isSwipingTape && canSwipePrev && prevSrc && (
+        <div
+          style={{
+            transform: `translate3d(calc(-100% - ${SLIDE_GAP_PX}px + ${swipeX}px), 0, 0)`,
+            transition: transitionCss,
+          }}
+          className="absolute inset-0 flex items-center justify-center pointer-events-none"
+        >
+          {prevIsVideo ? (
+            <video src={prevSrc} muted playsInline className={className} />
+          ) : (
+            <img
+              src={prevSrc}
+              alt=""
+              draggable={false}
+              referrerPolicy="no-referrer"
+              className={className}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Active Center Slide */}
       {isVideo ? (
         <video
           ref={(el) => {
@@ -247,11 +300,8 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
           playsInline
           style={{
             transform: `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`,
-            opacity: fadingIn ? 0.35 : 1,
-            transition: animating
-              ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out'
-              : 'opacity 180ms ease-out',
-            willChange: 'transform, opacity',
+            transition: transitionCss,
+            willChange: 'transform',
           }}
           className={className}
         />
@@ -266,14 +316,34 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
           referrerPolicy="no-referrer"
           style={{
             transform: `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`,
-            opacity: fadingIn ? 0.35 : 1,
-            transition: animating
-              ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out'
-              : 'opacity 180ms ease-out',
-            willChange: 'transform, opacity',
+            transition: transitionCss,
+            willChange: 'transform',
           }}
           className={className}
         />
+      )}
+
+      {/* Right adjacent tape slide (visible during horizontal swipe) */}
+      {isSwipingTape && canSwipeNext && nextSrc && (
+        <div
+          style={{
+            transform: `translate3d(calc(100% + ${SLIDE_GAP_PX}px + ${swipeX}px), 0, 0)`,
+            transition: transitionCss,
+          }}
+          className="absolute inset-0 flex items-center justify-center pointer-events-none"
+        >
+          {nextIsVideo ? (
+            <video src={nextSrc} muted playsInline className={className} />
+          ) : (
+            <img
+              src={nextSrc}
+              alt=""
+              draggable={false}
+              referrerPolicy="no-referrer"
+              className={className}
+            />
+          )}
+        </div>
       )}
     </div>
   );

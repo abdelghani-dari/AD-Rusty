@@ -2215,12 +2215,24 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           className="fixed inset-0 z-[100] bg-black animate-backdrop overflow-hidden select-none"
           onClick={() => setLightboxMedia(null)}
         >
-          {/* Edge-to-Edge 100vw × 100dvh Zoom & Swipe Stage */}
+          {/* Edge-to-Edge 100vw × 100dvh Zoom & Tape-Swipe Stage */}
           <div className="absolute inset-0 w-full h-full">
             <ZoomableMediaStage
               src={lightboxMedia.url}
               alt={lightboxMedia.name}
               isVideo={lightboxMedia.isVideo}
+              prevSrc={lightboxIndex > 0 ? chatMediaItems[lightboxIndex - 1]?.url : null}
+              prevIsVideo={lightboxIndex > 0 ? chatMediaItems[lightboxIndex - 1]?.isVideo : false}
+              nextSrc={
+                lightboxIndex >= 0 && lightboxIndex < chatMediaItems.length - 1
+                  ? chatMediaItems[lightboxIndex + 1]?.url
+                  : null
+              }
+              nextIsVideo={
+                lightboxIndex >= 0 && lightboxIndex < chatMediaItems.length - 1
+                  ? chatMediaItems[lightboxIndex + 1]?.isVideo
+                  : false
+              }
               canSwipePrev={lightboxIndex > 0}
               canSwipeNext={lightboxIndex >= 0 && lightboxIndex < chatMediaItems.length - 1}
               onSwipePrev={() => navigateLightbox(-1)}

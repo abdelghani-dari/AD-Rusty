@@ -197,6 +197,10 @@ interface RemoteFilesContextValue {
   loadingFilePath: string | null;
   downloadProgress: Record<string, number>;
   savedPaths: Record<string, boolean>;
+  gallerySelectMode: boolean;
+  setGallerySelectMode: React.Dispatch<React.SetStateAction<boolean>>;
+  galleryFilter: 'all' | 'gallery';
+  setGalleryFilter: React.Dispatch<React.SetStateAction<'all' | 'gallery'>>;
   pickLocalFolder: () => Promise<void>;
   revokeLocalShare: () => void;
   requestRemoteAccess: () => void;
@@ -265,6 +269,8 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
   const [loadingFilePath, setLoadingFilePath] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
   const [savedPaths, setSavedPaths] = useState<Record<string, boolean>>({});
+  const [gallerySelectMode, setGallerySelectMode] = useState(false);
+  const [galleryFilter, setGalleryFilter] = useState<'all' | 'gallery'>('all');
 
   const fallbackFolderInputRef = useRef<HTMLInputElement | null>(null);
   const isMobileUa =
@@ -1078,6 +1084,10 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         loadingFilePath,
         downloadProgress,
         savedPaths,
+        gallerySelectMode,
+        setGallerySelectMode,
+        galleryFilter,
+        setGalleryFilter,
         pickLocalFolder,
         revokeLocalShare,
         requestRemoteAccess,
@@ -1167,8 +1177,27 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         title="Enter 6-Digit PIN"
       >
         <div className="space-y-4 pt-1 text-center">
-          <div className="w-11 h-11 mx-auto rounded-[14px] bg-[#EA580C]/16 text-[#EA580C] flex items-center justify-center">
-            <Lock className="w-5 h-5" />
+          <div className="w-11 h-11 mx-auto flex items-center justify-center">
+            <svg viewBox="0 0 28 28" className="w-8 h-8" fill="none" aria-hidden="true">
+              <path
+                d="M9.5 12V8.8a4.5 4.5 0 0 1 9 0V12"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                className="text-[var(--text-primary)] opacity-85"
+              />
+              <rect
+                x="6"
+                y="12"
+                width="16"
+                height="11.5"
+                rx="3.5"
+                fill="rgba(234,88,12,0.18)"
+                stroke="#EA580C"
+                strokeWidth="1.9"
+              />
+              <circle cx="14" cy="17.6" r="1.4" fill="#FF9442" />
+            </svg>
           </div>
           <p className="font-display text-[15px] font-semibold">Enter PC Pairing PIN</p>
           <div
