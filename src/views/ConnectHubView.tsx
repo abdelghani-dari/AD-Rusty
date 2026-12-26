@@ -108,41 +108,43 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
       ts: number;
       tab: WorkspaceTabId;
     }> = [];
-    const msgs = session.state?.messages ?? [];
+    const msgs = Array.isArray(session.state?.messages) ? session.state.messages : [];
     for (const m of msgs.slice(-4)) {
       items.push({
         id: `msg-${m.id}`,
         icon: 'message',
         label: m.attachment ? `Sent ${m.attachment.name}` : m.text || 'Message',
         sub: m.senderRole === 'mobile' ? 'From Phone' : 'From PC',
-        ts: m.createdAt,
+        ts: m.createdAt || 0,
         tab: 'drop',
       });
     }
-    const clips = session.state?.clipboard ?? [];
+    const clips = Array.isArray(session.state?.clipboard?.entries)
+      ? session.state.clipboard.entries
+      : [];
     for (const c of clips.slice(0, 3)) {
       items.push({
         id: `clip-${c.id}`,
         icon: 'clipboard',
-        label: c.text || 'Clipboard item',
+        label: c.encrypted ? 'Encrypted clipboard item' : c.text || 'Clipboard item',
         sub: c.sourceRole === 'mobile' ? 'Phone Clipboard' : 'PC Clipboard',
-        ts: c.createdAt,
+        ts: c.createdAt || 0,
         tab: 'clipboard',
       });
     }
-    const files = session.state?.files ?? [];
-    for (const f of files.slice(0, 3)) {
+    const handoffs = Array.isArray(session.state?.handoffs) ? session.state.handoffs : [];
+    for (const h of handoffs.slice(0, 3)) {
       items.push({
-        id: `file-${f.id}`,
+        id: `handoff-${h.id}`,
         icon: 'file',
-        label: f.name,
-        sub: f.senderRole === 'mobile' ? 'Shared from Phone' : 'Shared from PC',
-        ts: f.createdAt,
-        tab: 'gallery',
+        label: h.title || h.url || 'Handoff',
+        sub: h.senderRole === 'mobile' ? 'From Phone' : 'From PC',
+        ts: h.createdAt || 0,
+        tab: 'handoff',
       });
     }
     return items.sort((a, b) => b.ts - a.ts).slice(0, 5);
-  }, [session.state?.messages, session.state?.clipboard, session.state?.files]);
+  }, [session.state?.messages, session.state?.clipboard?.entries, session.state?.handoffs]);
 
   useEffect(() => {
     try {
