@@ -176,6 +176,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setCenterNavAction,
     statusBarSpace,
     setStatusBarSpace,
+    showMessageNotifications,
+    setShowMessageNotifications,
+    showMessagePreviewInNotification,
+    setShowMessagePreviewInNotification,
+    showAccessNotifications,
+    setShowAccessNotifications,
     resetHomeLayout,
   } = useAppPreferences();
 
@@ -1068,6 +1074,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(next) => session.updateSecuritySettings({ mutualDisconnect: next })}
                 label="Mutual disconnect"
               />
+            </div>
+
+            <div className="border-t border-[var(--border-hairline)] pt-3 space-y-3">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-[var(--text-primary)] leading-tight">
+                    Message Notifications
+                  </p>
+                  <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                    Show alert when a message arrives while unfocused
+                  </p>
+                </div>
+                <ToggleSwitch
+                  checked={showMessageNotifications}
+                  onChange={setShowMessageNotifications}
+                  label="Toggle message notifications"
+                />
+              </div>
+
+              {showMessageNotifications && (
+                <div className="flex items-center justify-between gap-4 pl-3 border-l border-[var(--border-hairline)]">
+                  <div className="min-w-0">
+                    <p className="text-[12.5px] font-medium text-[var(--text-primary)] leading-tight">
+                      Show Message Content
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                      Include text or image preview in notifications
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={showMessagePreviewInNotification}
+                    onChange={setShowMessagePreviewInNotification}
+                    label="Show message content in notification"
+                  />
+                </div>
+              )}
+
+              {selfRole === 'pc' && (
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-medium text-[var(--text-primary)] leading-tight">
+                      Access Request Popups
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                      Floating Windows popup for phone access requests
+                    </p>
+                  </div>
+                  <ToggleSwitch
+                    checked={showAccessNotifications}
+                    onChange={setShowAccessNotifications}
+                    label="Toggle desktop access request notifications"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Windows Full Lock-Screen Unlock Vault */}

@@ -21,6 +21,8 @@ export interface AndroidNativeBridge {
   listSharedFolder?: (relPath: string) => string;
   readSharedFileBase64?: (relPath: string) => string;
   readSharedThumbnailBase64?: (relPath: string, maxPx?: number) => string;
+  getRecentMediaThumbnails?: (limit: number) => string;
+  readMediaStoreImageBase64?: (mediaId: number) => string;
   saveDownloadedFile?: (fileName: string, mimeType: string, base64Data: string) => boolean;
   readClipboardText?: () => string;
   writeClipboardText?: (text: string) => boolean;

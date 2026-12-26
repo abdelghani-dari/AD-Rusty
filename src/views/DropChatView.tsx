@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
+  Bell,
   Camera,
   Check,
   CheckSquare,
@@ -9,6 +10,7 @@ import {
   ChevronUp,
   Copy,
   Download,
+  Eye,
   FileText,
   Film,
   FolderOpen,
@@ -47,6 +49,7 @@ const EMPTY_PEERS: RoomPeer[] = [];
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { acquireModalScrollLock } from '../components/ViewportModal';
 import { WhatsAppCameraModal } from '../components/WhatsAppCameraModal';
+import { LiquidSwitch } from '../components/LiquidSwitch';
 import { saveDownloadedDataUrl } from '../hooks/useRemoteFiles';
 import {
   ArcSpinner,
@@ -405,6 +408,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     bubbleShape,
     setBubbleShape,
     activeBubbleShape,
+    showMessageNotifications,
+    setShowMessageNotifications,
+    showMessagePreviewInNotification,
+    setShowMessagePreviewInNotification,
   } = useAppPreferences();
 
   const [draft, setDraft] = useState('');
@@ -2158,6 +2165,32 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               trailing={<OrangeCheckCircle checked={hdQuality} size="sm" />}
               onClick={() => setHdQuality((v) => !v)}
             />
+
+            <SheetOptionRow
+              icon={<Bell className="w-[18px] h-[18px]" />}
+              label="Message Notifications"
+              description="Notify when app is unfocused"
+              trailing={<LiquidSwitch checked={showMessageNotifications} size="sm" asSpan />}
+              onClick={() => setShowMessageNotifications(!showMessageNotifications)}
+            />
+
+            {showMessageNotifications && (
+              <SheetOptionRow
+                icon={<Eye className="w-[18px] h-[18px]" />}
+                label="Show Content in Notification"
+                description={
+                  showMessagePreviewInNotification
+                    ? 'Shows text & photo preview'
+                    : 'Shows new message count only'
+                }
+                trailing={
+                  <LiquidSwitch checked={showMessagePreviewInNotification} size="sm" asSpan />
+                }
+                onClick={() =>
+                  setShowMessagePreviewInNotification(!showMessagePreviewInNotification)
+                }
+              />
+            )}
 
             {onOpenQr && (
               <SheetOptionRow

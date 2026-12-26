@@ -465,6 +465,7 @@ const PairedMobileWorkspaceInner: React.FC<
   const remoteFiles = useRemoteFiles();
   const mirror = useMirrorStream();
   const updater = useSharedUpdater('mobile');
+  const { showMessageNotifications, showMessagePreviewInNotification } = useAppPreferences();
 
   // Track unread incoming PC messages & clipboard updates while outside those tools
   const [lastSeenChatTs, setLastSeenChatTs] = useState<number>(() => Date.now());
@@ -583,7 +584,7 @@ const PairedMobileWorkspaceInner: React.FC<
   // Post native Android notification with AD Rusty app icon when a new PC message arrives outside Messages
   useEffect(() => {
     const bridge = getAndroidNativeBridge();
-    if (!bridge?.showIncomingMessageNotification) return;
+    if (!bridge?.showIncomingMessageNotification || !showMessageNotifications) return;
     const pcMessages = messages.filter(
       (m) => m.senderRole === 'pc' && m.createdAt > lastSeenChatTs
     );
@@ -591,19 +592,26 @@ const PairedMobileWorkspaceInner: React.FC<
     const latest = pcMessages[pcMessages.length - 1];
     if (!latest || prevNotifiedMsgIdRef.current === latest.id) return;
     prevNotifiedMsgIdRef.current = latest.id;
-    const preview =
-      latest.text?.trim() ||
-      (latest.attachment ? `Sent ${latest.attachment.name}` : 'New message');
+    const preview = showMessagePreviewInNotification
+      ? latest.text?.trim() ||
+        (latest.attachment ? `Sent ${latest.attachment.name}` : 'New message')
+      : `${pcMessages.length} new ${pcMessages.length === 1 ? 'message' : 'messages'}`;
     try {
       bridge.showIncomingMessageNotification(
-        latest.senderName || 'Desktop PC',
+        showMessagePreviewInNotification ? latest.senderName || 'Desktop PC' : 'New message',
         preview.slice(0, 140),
         pcMessages.length
       );
     } catch {
       // Ignore notification error
     }
-  }, [activeTool, lastSeenChatTs, messages]);
+  }, [
+    activeTool,
+    lastSeenChatTs,
+    messages,
+    showMessageNotifications,
+    showMessagePreviewInNotification,
+  ]);
 
   // Listen for live OTP / 2FA codes captured by native Android AdRustyNotificationListenerService
   const pushOtpRef = useRef(session.pushOtpNotification);

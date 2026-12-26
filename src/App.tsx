@@ -480,7 +480,12 @@ const DesktopWorkspaceInner: React.FC<{
   const remoteFiles = useRemoteFiles();
   const mirror = useMirrorStream();
   const updater = useSharedUpdater('pc');
-  const { snowMode } = useAppPreferences();
+  const {
+    snowMode,
+    showMessageNotifications,
+    showMessagePreviewInNotification,
+    showAccessNotifications,
+  } = useAppPreferences();
 
   // Desktop Escape key cleanly dismisses active popovers/sheets/banners in LIFO order
   useBackHandler(Boolean(windowStreamReq), () => setWindowStreamReq(null));
@@ -573,7 +578,11 @@ const DesktopWorkspaceInner: React.FC<{
         if (activeTab !== 'pip') {
           setPipRequestBanner(true);
         }
-        if (isNativeDesktop && (document.hidden || !document.hasFocus())) {
+        if (
+          isNativeDesktop &&
+          showAccessNotifications &&
+          (document.hidden || !document.hasFocus())
+        ) {
           void fetch('/api/window/prompt', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -588,7 +597,11 @@ const DesktopWorkspaceInner: React.FC<{
       } else if (signal.channel === 'pip' && signal.signalType === 'stop') {
         setPipRequestBanner(false);
       } else if (signal.channel === 'mirror' && signal.signalType === 'cast-start' && signal.senderRole === 'mobile') {
-        if (isNativeDesktop && (document.hidden || !document.hasFocus())) {
+        if (
+          isNativeDesktop &&
+          showAccessNotifications &&
+          (document.hidden || !document.hasFocus())
+        ) {
           void fetch('/api/window/prompt', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -607,7 +620,77 @@ const DesktopWorkspaceInner: React.FC<{
         setWindowStreamReq(signal.appName || signal.windowTitle || 'Desktop Window');
       }
     });
-  }, [activeTab, isNativeDesktop, subscribeWebRtc, triggerNativeScrcpy]);
+  }, [activeTab, isNativeDesktop, showAccessNotifications, subscribeWebRtc, triggerNativeScrcpy]);
+
+  // Background desktop message notification in bottom-right corner when unfocused
+  const lastDesktopNotifiedMsgIdRef = React.useRef<string | null>(null);
+  useEffect(() => {
+    if (!isNativeDesktop || !showMessageNotifications) return;
+    const mobileMessages = messages.filter(
+      (m) => m.senderRole === 'mobile' && m.createdAt > lastSeenChatTs
+    );
+    if (mobileMessages.length === 0) return;
+    const isUnfocused = document.hidden || !document.hasFocus();
+    if (!isUnfocused && activeTab === 'drop') return;
+    const latest = mobileMessages[mobileMessages.length - 1];
+    if (!latest || lastDesktopNotifiedMsgIdRef.current === latest.id) return;
+    lastDesktopNotifiedMsgIdRef.current = latest.id;
+
+    const count = mobileMessages.length;
+    const countText = `${count} new ${count === 1 ? 'message' : 'messages'}`;
+    const senderTitle = latest.senderName || 'Phone';
+
+    const sendPopup = (thumbDataUrl = '') => {
+      const previewText = showMessagePreviewInNotification
+        ? latest.text?.trim() ||
+          (latest.attachment ? `Sent ${latest.attachment.name}` : 'New message')
+        : 'You have a new message';
+      void fetch('/api/window/prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'open',
+          kind: 'message',
+          title: showMessagePreviewInNotification ? senderTitle : 'New message',
+          countText,
+          subtitle: previewText.slice(0, 120),
+          thumbDataUrl: showMessagePreviewInNotification ? thumbDataUrl : '',
+        }),
+      }).catch(() => {});
+    };
+
+    if (
+      showMessagePreviewInNotification &&
+      latest.attachment?.isImage &&
+      latest.attachment.dataUrl
+    ) {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          const ratio = Math.min(1, 96 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+          canvas.width = Math.max(1, Math.round((img.naturalWidth || 96) * ratio));
+          canvas.height = Math.max(1, Math.round((img.naturalHeight || 96) * ratio));
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+          sendPopup(canvas.toDataURL('image/jpeg', 0.65));
+        } catch {
+          sendPopup('');
+        }
+      };
+      img.onerror = () => sendPopup('');
+      img.src = latest.attachment.dataUrl;
+    } else {
+      sendPopup('');
+    }
+  }, [
+    activeTab,
+    isNativeDesktop,
+    lastSeenChatTs,
+    messages,
+    showMessageNotifications,
+    showMessagePreviewInNotification,
+  ]);
 
   useEffect(() => {
     if (!isNativeDesktop) return;
@@ -633,6 +716,10 @@ const DesktopWorkspaceInner: React.FC<{
           if (parsed.accepted === true) {
             setActiveTab('pip');
             setAutoStartPip(true);
+          }
+        } else if (parsed.kind === 'message') {
+          if (parsed.accepted === true) {
+            setActiveTab('drop');
           }
         }
       } catch {

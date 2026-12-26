@@ -10,6 +10,7 @@ import { FolderOpen, Lock } from 'lucide-react';
 import type { RustySessionApi } from './useRustySession';
 import type { MediaKind, PeerRole, RemoteFileEntry, RemoteFilesSignal } from '../types/rusty';
 import { getAndroidNativeBridge } from '../lib/nativePermissions';
+import { useAppPreferences } from './useAppPreferences';
 import { ActionSheet } from '../components/ActionSheet';
 import { ArcSpinner } from '../components/CustomIcons';
 import { RustButton } from '../components/RustButton';
@@ -252,6 +253,9 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
   const peerRole: PeerRole = selfRole === 'pc' ? 'mobile' : 'pc';
   const peerLabel = peerRole === 'pc' ? 'PC' : 'Phone';
   const selfLabel = selfRole === 'pc' ? 'PC' : 'Phone';
+  const { showAccessNotifications } = useAppPreferences();
+  const showAccessNotificationsRef = useRef(showAccessNotifications);
+  showAccessNotificationsRef.current = showAccessNotifications;
 
   const [remoteAccessStatus, setRemoteAccessStatus] = useState<RemoteAccessStatus>('idle');
   const [remoteRootName, setRemoteRootName] = useState('');
@@ -834,7 +838,12 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
           const isTauri =
             typeof window !== 'undefined' &&
             Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-          if (selfRole === 'pc' && isTauri && (document.hidden || !document.hasFocus())) {
+          if (
+            selfRole === 'pc' &&
+            isTauri &&
+            showAccessNotificationsRef.current &&
+            (document.hidden || !document.hasFocus())
+          ) {
             void fetch('/api/window/prompt', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },

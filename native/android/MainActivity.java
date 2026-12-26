@@ -2209,6 +2209,89 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public String getRecentMediaThumbnails(int limit) {
+            int maxItems = Math.max(1, Math.min(20, limit));
+            StringBuilder sb = new StringBuilder("[");
+            boolean first = true;
+            String[] proj = new String[]{
+                android.provider.MediaStore.Images.Media._ID,
+                android.provider.MediaStore.Images.Media.DISPLAY_NAME
+            };
+            try (Cursor c = getContentResolver().query(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    proj,
+                    null,
+                    null,
+                    android.provider.MediaStore.Images.Media.DATE_ADDED + " DESC")) {
+                if (c != null) {
+                    int count = 0;
+                    while (c.moveToNext() && count < maxItems) {
+                        long id = c.getLong(0);
+                        String name = c.getString(1);
+                        Uri uri = android.content.ContentUris.withAppendedId(
+                                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
+                        BitmapFactory.Options bounds = new BitmapFactory.Options();
+                        bounds.inJustDecodeBounds = true;
+                        try (InputStream in1 = getContentResolver().openInputStream(uri)) {
+                            if (in1 != null) BitmapFactory.decodeStream(in1, null, bounds);
+                        } catch (Exception ignored) {}
+                        int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+                        int sample = 1;
+                        while (maxDim / sample > 220) sample *= 2;
+                        BitmapFactory.Options opts = new BitmapFactory.Options();
+                        opts.inSampleSize = sample;
+                        Bitmap bmp = null;
+                        try (InputStream in2 = getContentResolver().openInputStream(uri)) {
+                            if (in2 != null) bmp = BitmapFactory.decodeStream(in2, null, opts);
+                        } catch (Exception ignored) {}
+                        if (bmp == null) continue;
+                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 68, baos);
+                        bmp.recycle();
+                        String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                        if (!first) sb.append(",");
+                        first = false;
+                        sb.append("{")
+                            .append("\"id\":").append(id).append(",")
+                            .append("\"name\":\"").append(escapeJsString(name != null ? name : "photo.jpg")).append("\",")
+                            .append("\"thumbDataUrl\":\"data:image/jpeg;base64,").append(b64).append("\"")
+                            .append("}");
+                        count++;
+                    }
+                }
+            } catch (Exception ignored) {}
+            sb.append("]");
+            return sb.toString();
+        }
+
+        @JavascriptInterface
+        public String readMediaStoreImageBase64(long mediaId) {
+            try {
+                Uri uri = android.content.ContentUris.withAppendedId(
+                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaId);
+                String mime = getContentResolver().getType(uri);
+                if (mime == null || mime.isEmpty()) mime = "image/jpeg";
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                long total = 0L;
+                long maxBytes = 16L * 1024L * 1024L;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) return "";
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        total += n;
+                        if (total > maxBytes) break;
+                        baos.write(buf, 0, n);
+                    }
+                }
+                String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                return "data:" + mime + ";base64," + b64;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
         public boolean saveDownloadedFile(String fileName, String mimeType, String base64Data) {
             if (fileName == null || fileName.isEmpty() || base64Data == null || base64Data.isEmpty()) {
                 return false;

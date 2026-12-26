@@ -337,6 +337,9 @@ interface StoredPrefs {
   snowShakeEnabled: boolean;
   hideCardDescriptions: boolean;
   statusBarSpace: boolean;
+  showMessageNotifications: boolean;
+  showMessagePreviewInNotification: boolean;
+  showAccessNotifications: boolean;
   homeViewMode: HomeViewMode;
   centerNavAction: CenterNavAction;
   bentoLayout: BentoTileConfig[];
@@ -612,6 +615,18 @@ function readStoredPrefs(): StoredPrefs {
           typeof parsed.hideCardDescriptions === 'boolean' ? parsed.hideCardDescriptions : false,
         statusBarSpace:
           typeof parsed.statusBarSpace === 'boolean' ? parsed.statusBarSpace : true,
+        showMessageNotifications:
+          typeof parsed.showMessageNotifications === 'boolean'
+            ? parsed.showMessageNotifications
+            : true,
+        showMessagePreviewInNotification:
+          typeof parsed.showMessagePreviewInNotification === 'boolean'
+            ? parsed.showMessagePreviewInNotification
+            : true,
+        showAccessNotifications:
+          typeof parsed.showAccessNotifications === 'boolean'
+            ? parsed.showAccessNotifications
+            : true,
         homeViewMode,
         centerNavAction,
         bentoLayout,
@@ -633,6 +648,9 @@ function readStoredPrefs(): StoredPrefs {
     snowShakeEnabled: true,
     hideCardDescriptions: false,
     statusBarSpace: true,
+    showMessageNotifications: true,
+    showMessagePreviewInNotification: true,
+    showAccessNotifications: true,
     homeViewMode: 'bento',
     centerNavAction: 'home',
     bentoLayout: DEFAULT_BENTO_LAYOUT,
@@ -663,6 +681,9 @@ interface AppPreferencesContextValue extends StoredPrefs {
   setSnowShakeEnabled: (enabled: boolean) => void;
   setHideCardDescriptions: (enabled: boolean) => void;
   setStatusBarSpace: (enabled: boolean) => void;
+  setShowMessageNotifications: (enabled: boolean) => void;
+  setShowMessagePreviewInNotification: (enabled: boolean) => void;
+  setShowAccessNotifications: (enabled: boolean) => void;
   setHomeViewMode: (mode: HomeViewMode) => void;
   setCenterNavAction: (action: CenterNavAction) => void;
   reorderBentoCards: (fromId: ToolCardId, toId: ToolCardId) => void;
@@ -814,6 +835,21 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
     setPrefs((prev) => ({ ...prev, statusBarSpace }));
   }, []);
 
+  const setShowMessageNotifications = useCallback((showMessageNotifications: boolean) => {
+    setPrefs((prev) => ({ ...prev, showMessageNotifications }));
+  }, []);
+
+  const setShowMessagePreviewInNotification = useCallback(
+    (showMessagePreviewInNotification: boolean) => {
+      setPrefs((prev) => ({ ...prev, showMessagePreviewInNotification }));
+    },
+    []
+  );
+
+  const setShowAccessNotifications = useCallback((showAccessNotifications: boolean) => {
+    setPrefs((prev) => ({ ...prev, showAccessNotifications }));
+  }, []);
+
   const setHomeViewMode = useCallback((homeViewMode: HomeViewMode) => {
     setPrefs((prev) => ({ ...prev, homeViewMode }));
   }, []);
@@ -952,6 +988,9 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setSnowShakeEnabled,
       setHideCardDescriptions,
       setStatusBarSpace,
+      setShowMessageNotifications,
+      setShowMessagePreviewInNotification,
+      setShowAccessNotifications,
       setHomeViewMode,
       setCenterNavAction,
       reorderBentoCards,
@@ -978,6 +1017,9 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setSnowShakeEnabled,
       setHideCardDescriptions,
       setStatusBarSpace,
+      setShowMessageNotifications,
+      setShowMessagePreviewInNotification,
+      setShowAccessNotifications,
       setHomeViewMode,
       setCenterNavAction,
       reorderBentoCards,

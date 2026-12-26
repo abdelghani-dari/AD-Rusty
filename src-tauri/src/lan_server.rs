@@ -4054,10 +4054,17 @@ async fn api_window_prompt(
         .get("subtitle")
         .and_then(|v| v.as_str())
         .unwrap_or("Respond from desktop popup");
+    let count_text = body.get("countText").and_then(|v| v.as_str()).unwrap_or("");
+    let thumb_data_url = body
+        .get("thumbDataUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let payload_json = json!({
         "kind": kind,
         "title": title,
-        "subtitle": subtitle
+        "subtitle": subtitle,
+        "countText": count_text,
+        "thumbDataUrl": thumb_data_url
     })
     .to_string();
     let encoded = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());

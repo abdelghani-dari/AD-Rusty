@@ -3,9 +3,11 @@ import { X } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
 interface PromptPayload {
-  kind: 'files' | 'mirror' | 'pip' | 'window-stream';
+  kind: 'files' | 'mirror' | 'pip' | 'window-stream' | 'message';
   title: string;
   subtitle: string;
+  countText?: string;
+  thumbDataUrl?: string;
 }
 
 function decodePromptPayload(): PromptPayload {
@@ -23,6 +25,8 @@ function decodePromptPayload(): PromptPayload {
           kind: decoded.kind || 'files',
           title: decoded.title,
           subtitle: decoded.subtitle || 'Connected phone sent a request',
+          countText: decoded.countText || undefined,
+          thumbDataUrl: decoded.thumbDataUrl || undefined,
         };
       }
     }
@@ -38,10 +42,11 @@ function decodePromptPayload(): PromptPayload {
 
 /**
  * Frameless Windows taskbar notification card styled identically to AD Rusty.
- * Flush edge-to-edge so Windows 11 DWM handles the single crisp rounded corner cleanly.
+ * Supports both access/permission requests and incoming message alerts with optional preview.
  */
 export const DesktopPermissionToastWindow: React.FC = () => {
   const payload = useMemo(() => decodePromptPayload(), []);
+  const isMessage = payload.kind === 'message';
 
   const sendDecision = (accepted: boolean | null) => {
     void fetch('/api/window/prompt', {
@@ -57,15 +62,31 @@ export const DesktopPermissionToastWindow: React.FC = () => {
 
   return (
     <div className="w-screen h-screen bg-[#0D0F16] text-white border border-white/[0.08] p-4 flex flex-col justify-between overflow-hidden select-none">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="shrink-0 flex items-center justify-center">
             <BrandLogo size={32} />
           </div>
-          <div className="min-w-0">
-            <p className="text-[13px] font-semibold text-white truncate">{payload.title}</p>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[13px] font-semibold text-white truncate">{payload.title}</p>
+            </div>
+            {payload.countText && (
+              <p className="text-[10.5px] font-medium text-[#FF9442] truncate mt-0.5">
+                {payload.countText}
+              </p>
+            )}
             <p className="text-[11px] text-zinc-400 truncate mt-0.5">{payload.subtitle}</p>
           </div>
+
+          {isMessage && payload.thumbDataUrl && (
+            <img
+              src={payload.thumbDataUrl}
+              alt=""
+              className="w-11 h-11 rounded-[10px] object-cover shrink-0 bg-black/40"
+            />
+          )}
         </div>
 
         <button
@@ -84,14 +105,14 @@ export const DesktopPermissionToastWindow: React.FC = () => {
           onClick={() => sendDecision(false)}
           className="h-9 rounded-[10px] bg-white/[0.08] hover:bg-white/[0.13] text-xs font-medium text-zinc-200 transition-colors cursor-pointer"
         >
-          Refuse
+          {isMessage ? 'Close' : 'Refuse'}
         </button>
         <button
           type="button"
           onClick={() => sendDecision(true)}
           className="h-9 rounded-[10px] btn-primary-rust text-xs font-semibold text-white flex items-center justify-center transition-all cursor-pointer"
         >
-          Accept
+          {isMessage ? 'View in App' : 'Accept'}
         </button>
       </div>
     </div>
