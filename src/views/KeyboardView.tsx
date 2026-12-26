@@ -12,7 +12,6 @@ import {
   Settings2,
   ShieldCheck,
   Smartphone,
-  Undo2,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { KeyboardEventPayload, PeerRole } from '../types/rusty';
@@ -49,7 +48,6 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
 
   const [focused, setFocused] = useState(false);
   const [hasDraft, setHasDraft] = useState(false);
-  const [mods, setMods] = useState({ ctrl: false, alt: false, shift: false, meta: false });
   const [imeStatus, setImeStatus] = useState(() => getAndroidRemoteKeyboardStatus());
   const [a11yAvailable, setA11yAvailable] = useState(() => hasAndroidAccessibilityBridge());
   const [a11yEnabled, setA11yEnabled] = useState(() => isAndroidAccessibilityEnabled());
@@ -107,19 +105,13 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
 
   const emitKey = useCallback(
     (payload: Omit<KeyboardEventPayload, 'direction' | 'timestamp'>) => {
-      const hasSticky = mods.ctrl || mods.alt || mods.shift || mods.meta;
-      const mergedMods = payload.modifiers || (hasSticky ? { ...mods } : undefined);
       session.sendKeyboardEvent({
         direction,
         ...payload,
-        modifiers: mergedMods,
         timestamp: Date.now(),
       });
-      if (hasSticky && !payload.modifiers) {
-        setMods({ ctrl: false, alt: false, shift: false, meta: false });
-      }
     },
-    [direction, mods, session]
+    [direction, session]
   );
 
   const focusInput = useCallback((unlockMobileSoftKeyboard = false) => {
@@ -278,42 +270,72 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const ctrlOrMeta = e.ctrlKey || e.metaKey;
+    const el = e.currentTarget;
     if (ctrlOrMeta && !e.altKey) {
       const low = e.key.toLowerCase();
-      if (low === 'a' || low === 'c' || low === 'v' || low === 'x' || low === 'z') {
-        e.preventDefault();
-        if (low === 'v') {
-          void navigator.clipboard
-            ?.readText()
-            .then((text) => {
-              if (!text) {
-                emitKey({ action: 'combo', key: 'paste' });
-                return;
-              }
-              emitKey({ action: 'text', text });
-              const next = (prevValueRef.current + text).slice(-MAX_BUFFER_LEN);
-              prevValueRef.current = next;
-              setHasDraft(next.length > 0);
-              if (inputRef.current) {
-                inputRef.current.value = next;
-              }
-            })
-            .catch(() => emitKey({ action: 'combo', key: 'paste' }));
-          return;
+      if (low === 'a') {
+        try {
+          el.setSelectionRange(0, el.value.length);
+        } catch {
+          // Ignore
         }
-        const map: Record<string, string> = {
-          a: 'select_all',
-          c: 'copy',
-          x: 'cut',
-          z: 'undo',
-        };
-        emitKey({ action: 'combo', key: map[low] });
+        emitKey({ action: 'combo', key: 'select_all' });
+        return;
+      }
+      if (low === 'c') {
+        emitKey({ action: 'combo', key: 'copy' });
+        return;
+      }
+      if (low === 'x') {
+        const start = el.selectionStart ?? 0;
+        const end = el.selectionEnd ?? 0;
+        if (end > start) {
+          const selected = el.value.slice(start, end);
+          void navigator.clipboard?.writeText(selected).catch(() => {});
+          el.setRangeText('', start, end, 'end');
+          prevValueRef.current = el.value;
+          setHasDraft(el.value.length > 0);
+        }
+        e.preventDefault();
+        emitKey({ action: 'combo', key: 'cut' });
+        return;
+      }
+      if (low === 'v') {
+        e.preventDefault();
+        void navigator.clipboard
+          ?.readText()
+          .then((text) => {
+            if (!text) {
+              emitKey({ action: 'combo', key: 'paste' });
+              return;
+            }
+            const start = el.selectionStart ?? el.value.length;
+            const end = el.selectionEnd ?? el.value.length;
+            const replacedCount = Math.max(0, end - start);
+            emitKey({
+              action: 'text',
+              text,
+              ...(replacedCount > 0 ? { deleteCount: replacedCount } : {}),
+            });
+            el.setRangeText(text, start, end, 'end');
+            const next = el.value.slice(-MAX_BUFFER_LEN);
+            if (next !== el.value) {
+              el.value = next;
+            }
+            prevValueRef.current = el.value;
+            setHasDraft(el.value.length > 0);
+          })
+          .catch(() => emitKey({ action: 'combo', key: 'paste' }));
+        return;
+      }
+      if (low === 'z') {
+        e.preventDefault();
+        emitKey({ action: 'combo', key: 'undo' });
         return;
       }
     }
 
     if (e.key === 'Backspace') {
-      const el = e.currentTarget;
       lastBeforeInputRef.current = {
         inputType: 'deleteContentBackward',
         selectionLen: Math.abs((el.selectionEnd ?? 0) - (el.selectionStart ?? 0)),
@@ -329,17 +351,15 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
     if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
       emitKey({ action: 'key', key: 'Enter' });
-      const next = prevValueRef.current + '\n';
-      prevValueRef.current = next;
-      setHasDraft(next.length > 0);
-      if (inputRef.current) {
-        inputRef.current.value = next;
-        try {
-          inputRef.current.setSelectionRange(next.length, next.length);
-        } catch {
-          // Ignore
-        }
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? el.value.length;
+      el.setRangeText('\n', start, end, 'end');
+      const next = el.value.slice(-MAX_BUFFER_LEN);
+      if (next !== el.value) {
+        el.value = next;
       }
+      prevValueRef.current = el.value;
+      setHasDraft(el.value.length > 0);
       return;
     }
 
@@ -381,17 +401,6 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
   const handleTakeControl = () => {
     session.sendKeyboardFocus(true);
     window.setTimeout(() => focusInput(isMobile), 20);
-  };
-
-  const toggleMod = (key: 'ctrl' | 'alt' | 'shift' | 'meta') => {
-    if (key === 'meta' && mods.meta) {
-      setMods((prev) => ({ ...prev, meta: false }));
-      emitKey({ action: 'key', key: 'Meta', modifiers: { ctrl: false, alt: false, shift: false, meta: true } });
-      focusInput(false);
-      return;
-    }
-    setMods((prev) => ({ ...prev, [key]: !prev[key] }));
-    focusInput(false);
   };
 
   return (
@@ -521,64 +530,14 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         </div>
       </div>
 
-      {/* Compact Essential Keys Bar */}
-      <div className="rounded-[16px] surface-card p-3 space-y-2.5 overflow-hidden select-none">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => emitKey({ action: 'key', key: 'Escape' })}
-            className="min-h-[38px] px-2.5 rounded-[10px] bg-[var(--bg-subtle)] text-[11.5px] font-medium text-[var(--text-primary)] whitespace-nowrap active:scale-95 transition-transform"
-          >
-            Esc
-          </button>
-          <button
-            type="button"
-            onClick={() => emitKey({ action: 'key', key: 'Tab' })}
-            className="min-h-[38px] px-2.5 rounded-[10px] bg-[var(--bg-subtle)] text-[11.5px] font-medium text-[var(--text-primary)] whitespace-nowrap active:scale-95 transition-transform"
-          >
-            Tab
-          </button>
-
-          {isMobile &&
-            (['ctrl', 'alt', 'shift', 'meta'] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => toggleMod(m)}
-                className={`min-h-[38px] px-2.5 rounded-[10px] text-[11.5px] font-semibold whitespace-nowrap active:scale-95 transition-all ${
-                  mods[m]
-                    ? 'bg-[#EA580C] text-white'
-                    : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
-                }`}
-              >
-                {m === 'meta' ? 'Win' : m[0].toUpperCase() + m.slice(1)}
-              </button>
-            ))}
-
-          <button
-            type="button"
-            onClick={() => emitKey({ action: 'combo', key: 'select_all' })}
-            className="min-h-[38px] px-2.5 rounded-[10px] bg-[var(--bg-subtle)] text-[11.5px] font-medium text-[var(--text-primary)] whitespace-nowrap active:scale-95 transition-transform"
-          >
-            Select All
-          </button>
-          <button
-            type="button"
-            onClick={() => emitKey({ action: 'combo', key: 'undo' })}
-            aria-label="Undo"
-            className="min-h-[38px] px-2.5 rounded-[10px] bg-[var(--bg-subtle)] text-[11.5px] font-medium text-[var(--text-primary)] flex items-center gap-1 whitespace-nowrap active:scale-95 transition-transform"
-          >
-            <Undo2 className="w-3.5 h-3.5 shrink-0" />
-            <span>Undo</span>
-          </button>
-        </div>
-
+      {/* Single Compact Navigation + Backspace Row */}
+      <div className="rounded-[16px] surface-card p-2.5 overflow-hidden select-none">
         <div className="grid grid-cols-5 gap-1.5">
           <button
             type="button"
             aria-label="Arrow Left"
             onClick={() => emitKey({ action: 'key', key: 'ArrowLeft' })}
-            className="min-h-[44px] h-11 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
+            className="min-h-[42px] h-[42px] rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -586,7 +545,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             type="button"
             aria-label="Arrow Up"
             onClick={() => emitKey({ action: 'key', key: 'ArrowUp' })}
-            className="min-h-[44px] h-11 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
+            className="min-h-[42px] h-[42px] rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
           >
             <ArrowUp className="w-4 h-4" />
           </button>
@@ -594,7 +553,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             type="button"
             aria-label="Arrow Down"
             onClick={() => emitKey({ action: 'key', key: 'ArrowDown' })}
-            className="min-h-[44px] h-11 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
+            className="min-h-[42px] h-[42px] rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
           >
             <ArrowDown className="w-4 h-4" />
           </button>
@@ -602,7 +561,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             type="button"
             aria-label="Arrow Right"
             onClick={() => emitKey({ action: 'key', key: 'ArrowRight' })}
-            className="min-h-[44px] h-11 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
+            className="min-h-[42px] h-[42px] rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
           >
             <ArrowRight className="w-4 h-4" />
           </button>
@@ -620,7 +579,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
                 inputRef.current.value = next;
               }
             }}
-            className="min-h-[44px] h-11 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
+            className="min-h-[42px] h-[42px] rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
           >
             <Delete className="w-4 h-4" />
           </button>
@@ -675,7 +634,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             <button
               type="button"
               onClick={openAndroidAccessibilitySettings}
-              className="px-3 py-1.5 rounded-lg bg-[#EA580C] hover:bg-[#F97316] text-[11.5px] font-semibold text-white transition-colors cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-[var(--bg-active-row)] hover:brightness-110 text-[11.5px] font-medium text-[var(--text-primary)] transition-all cursor-pointer"
             >
               1. Accessibility
             </button>

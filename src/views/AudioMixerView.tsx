@@ -19,6 +19,7 @@ import { needsNativeApkUpgrade } from '../lib/nativePermissions';
 import { useSharedUpdater } from '../lib/appVersion';
 import type { AudioDevice, PeerRole } from '../types/rusty';
 import { RefreshArcIcon } from '../components/CustomIcons';
+import { LiquidSwitch } from '../components/LiquidSwitch';
 import { RustButton } from '../components/RustButton';
 import { VerticalControlPill } from '../components/VerticalControlPill';
 import { ViewportModal } from '../components/ViewportModal';
@@ -478,26 +479,15 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             </button>
 
             <div className="flex items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                role="switch"
+              <LiquidSwitch
+                checked={relayActive}
                 disabled={busy}
-                aria-checked={relayActive}
-                aria-label={resolvedRole === 'phone' ? 'Toggle Phone audio stream' : 'Toggle PC audio receiver'}
-                onClick={(e) => {
-                  e.stopPropagation();
+                stopPropagation
+                label={resolvedRole === 'phone' ? 'Toggle Phone audio stream' : 'Toggle PC audio receiver'}
+                onChange={() => {
                   void (resolvedRole === 'phone' ? toggleMobileStream() : togglePcReceiver());
                 }}
-                className={`relative inline-flex h-[24px] w-11 shrink-0 rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-                  relayActive ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
-                }`}
-              >
-                <span
-                  className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow transform transition-transform mt-[3px] ${
-                    relayActive ? 'translate-x-[23px]' : 'translate-x-[3px]'
-                  }`}
-                />
-              </button>
+              />
 
               <button
                 type="button"

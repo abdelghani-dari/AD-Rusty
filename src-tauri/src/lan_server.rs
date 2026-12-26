@@ -3328,6 +3328,41 @@ async fn api_clipboard_write(Json(body): Json<Value>) -> Response {
     Json(json!({ "ok": ok })).into_response()
 }
 
+async fn api_files_save_download(Json(body): Json<Value>) -> Response {
+    let file_name = body
+        .get("fileName")
+        .or_else(|| body.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("download.bin")
+        .to_string();
+    let b64 = body
+        .get("base64")
+        .or_else(|| body.get("dataUrl"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if b64.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Missing file payload" })),
+        )
+            .into_response();
+    }
+    match tokio::task::spawn_blocking(move || windows_host::save_download_file(&file_name, &b64)).await {
+        Ok(Ok(path)) => Json(json!({ "ok": true, "path": path })).into_response(),
+        Ok(Err(err)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "Save download failed" })),
+        )
+            .into_response(),
+    }
+}
+
 async fn api_system_metrics(State(state): State<Arc<AppState>>) -> Response {
     let mut latest = tokio::task::spawn_blocking(windows_host::get_system_metrics)
         .await
@@ -3989,6 +4024,47 @@ async fn api_window_action(
     (StatusCode::BAD_REQUEST, Json(json!({ "ok": false }))).into_response()
 }
 
+async fn api_window_prompt(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("open");
+    if action == "close" {
+        let _ = state.win_tx.send("prompt:close".to_string());
+        return Json(json!({ "ok": true })).into_response();
+    }
+    if action == "decide" {
+        let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("files");
+        let accepted = body.get("accepted").and_then(|v| v.as_bool());
+        let decision_json = json!({ "kind": kind, "accepted": accepted }).to_string();
+        let encoded = URL_SAFE_NO_PAD.encode(decision_json.as_bytes());
+        let show_suffix = if accepted == Some(true) { ":show" } else { "" };
+        let _ = state
+            .win_tx
+            .send(format!("prompt:decide:{encoded}{show_suffix}"));
+        return Json(json!({ "ok": true })).into_response();
+    }
+
+    let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("files");
+    let title = body
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Phone permission request");
+    let subtitle = body
+        .get("subtitle")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Respond from desktop popup");
+    let payload_json = json!({
+        "kind": kind,
+        "title": title,
+        "subtitle": subtitle
+    })
+    .to_string();
+    let encoded = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());
+    let _ = state.win_tx.send(format!("prompt:open:{encoded}"));
+    Json(json!({ "ok": true })).into_response()
+}
+
 async fn api_audio_bridge_qr() -> Response {
     let data = tokio::task::spawn_blocking(audio_bridge::get_qr_data)
         .await
@@ -4106,10 +4182,16 @@ async fn api_audio_bridge_stats() -> Response {
     let app = Router::new()
         .route("/api/host/info", get(api_host_info))
         .route("/api/window/mirror-frame", post(api_window_mirror_frame))
+        .route("/api/window/prompt", post(api_window_prompt))
         .route("/api/window/:action", post(api_window_action))
         .route("/api/mirror/frame", post(api_mirror_push_frame))
         .route("/api/mirror/stream", get(api_mirror_mjpeg_stream))
         .route("/api/clipboard/write", post(api_clipboard_write))
+        .route(
+            "/api/files/save-download",
+            post(api_files_save_download)
+                .layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
         .route("/api/handoff/open", post(api_handoff_open))
         .route("/api/keyboard/event", post(api_keyboard_event))
         .route("/api/keyboard/poll", get(api_keyboard_poll))

@@ -26,6 +26,7 @@ import type { RustySessionApi } from '../hooks/useRustySession';
 import type { PeerRole } from '../types/rusty';
 import { useMirrorStream } from '../hooks/useMirrorStream';
 import { RustButton } from '../components/RustButton';
+import { LiquidSwitch } from '../components/LiquidSwitch';
 import { VerticalControlPill } from '../components/VerticalControlPill';
 import { useBackHandler } from '../hooks/useBackStack';
 import {
@@ -52,6 +53,8 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     setMirrorQuality,
     muted,
     volume,
+    shareAudioOnCast,
+    setShareAudioOnCast,
     rotation,
     fillMode,
     interactiveControl,
@@ -526,6 +529,17 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 </RustButton>
               )}
             </div>
+            {selfRole === 'mobile' && hasAndroidPermissionBridge() && (
+              <label className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/10 text-xs text-zinc-300 cursor-pointer">
+                <span>Include phone audio (muted by default)</span>
+                <LiquidSwitch
+                  checked={shareAudioOnCast}
+                  onChange={setShareAudioOnCast}
+                  size="sm"
+                  label="Include phone audio during screen share"
+                />
+              </label>
+            )}
           </div>
         )}
 
@@ -573,7 +587,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           )}
 
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <RustButton variant="primary" size="sm" onClick={openAndroidAccessibilitySettings}>
+            <RustButton variant="secondary" size="sm" onClick={openAndroidAccessibilitySettings}>
               1. Remote Control
             </RustButton>
             <RustButton variant="secondary" size="sm" onClick={openAndroidAppInfoSettings}>

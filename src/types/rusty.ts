@@ -373,6 +373,8 @@ export interface RemoteFilesSignal {
   totalCount?: number;
   dataUrl?: string;
   thumbnail?: boolean;
+  preview?: boolean;
+  hd?: boolean;
   mimeType?: string;
   fileName?: string;
   error?: string;

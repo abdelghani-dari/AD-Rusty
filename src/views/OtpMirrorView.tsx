@@ -13,6 +13,7 @@ import {
   openAndroidAppInfoSettings,
 } from '../lib/nativePermissions';
 import { RustButton } from '../components/RustButton';
+import { LiquidSwitch } from '../components/LiquidSwitch';
 
 interface OtpMirrorViewProps {
   session: RustySessionApi;
@@ -231,17 +232,7 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
             onClick={toggleAutoCopy}
             className="flex items-center gap-2.5 text-left cursor-pointer"
           >
-            <span
-              className={`relative inline-flex h-[22px] w-10 shrink-0 rounded-full transition-colors ${
-                autoCopy ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
-              }`}
-            >
-              <span
-                className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow transform transition-transform mt-0.5 ${
-                  autoCopy ? 'translate-x-[20px]' : 'translate-x-0.5'
-                }`}
-              />
-            </span>
+            <LiquidSwitch checked={autoCopy} size="sm" asSpan />
             <span className="text-xs text-[var(--text-secondary)]">Auto-copy to PC</span>
           </button>
 

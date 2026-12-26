@@ -54,6 +54,7 @@ import {
 import { useSharedUpdater } from '../lib/appVersion';
 import { BrandLogo } from '../components/BrandLogo';
 import { RustButton } from '../components/RustButton';
+import { LiquidSwitch } from '../components/LiquidSwitch';
 import { LoadingButtonLabel, OrangeCheckCircle, RefreshArcIcon } from '../components/CustomIcons';
 import { useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet } from '../components/ActionSheet';
@@ -81,22 +82,7 @@ const ToggleSwitch: React.FC<{
   onChange: (next: boolean) => void;
   label: string;
 }> = ({ checked, onChange, label }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    aria-label={label}
-    onClick={() => onChange(!checked)}
-    className={`relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors ${
-      checked ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
-    }`}
-  >
-    <span
-      className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform mt-0.5 ${
-        checked ? 'translate-x-5.5' : 'translate-x-0.5'
-      }`}
-    />
-  </button>
+  <LiquidSwitch checked={checked} onChange={onChange} label={label} />
 );
 
 interface AccordionSectionProps {

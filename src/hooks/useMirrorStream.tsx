@@ -22,6 +22,8 @@ interface MirrorStreamContextValue {
   incomingShareRequest: IncomingMirrorShareRequest | null;
   muted: boolean;
   volume: number;
+  shareAudioOnCast: boolean;
+  setShareAudioOnCast: (next: boolean) => void;
   rotation: MirrorRotationAngle;
   fillMode: 'contain' | 'cover';
   interactiveControl: boolean;
@@ -75,8 +77,18 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
     useState<IncomingMirrorShareRequest | null>(null);
   const [remoteFrameUrl, setRemoteFrameUrl] = useState<string>('');
   const [mjpegEpoch, setMjpegEpoch] = useState<number>(0);
-  const [muted, setMuted] = useState(false);
+const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
+
+  const [muted, setMuted] = useState(true);
   const [volume, setVolumeState] = useState(1);
+  const [shareAudioOnCast, setShareAudioOnCastState] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(SHARE_AUDIO_ON_CAST_KEY);
+      return saved === null ? true : saved !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [rotation, setRotation] = useState<MirrorRotationAngle>(0);
   const [fillMode, setFillMode] = useState<'contain' | 'cover'>('contain');
   const [interactiveControl, setInteractiveControl] = useState(true);
@@ -92,7 +104,9 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const mountedVideosRef = useRef<Set<HTMLVideoElement>>(new Set());
   const volumeRef = useRef(1);
-  const mutedRef = useRef(false);
+  const mutedRef = useRef(true);
+  const shareAudioOnCastRef = useRef(shareAudioOnCast);
+  const mirrorAutoAudioRef = useRef(false);
   const streamingRef = useRef(false);
   const receivingRef = useRef(false);
   const shareAcceptedRef = useRef(true);
@@ -100,9 +114,20 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
 
   volumeRef.current = volume;
   mutedRef.current = muted;
+  shareAudioOnCastRef.current = shareAudioOnCast;
   streamingRef.current = streaming;
   receivingRef.current = receiving;
   shareAcceptedRef.current = shareAccepted;
+
+  const setShareAudioOnCast = useCallback((next: boolean) => {
+    setShareAudioOnCastState(next);
+    shareAudioOnCastRef.current = next;
+    try {
+      localStorage.setItem(SHARE_AUDIO_ON_CAST_KEY, String(next));
+    } catch {
+      // Ignore
+    }
+  }, []);
 
   const syncStreamToAllVideos = useCallback((stream: MediaStream | null) => {
     mountedVideosRef.current.forEach((v) => {
@@ -147,7 +172,20 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
         // Ignore
       }
     });
-  }, [muted, streaming, volume]);
+    if (selfRole === 'pc' && receiving && mjpegEpoch > 0) {
+      const origin = sessionRef.current.serverOrigin || '';
+      void fetch(`${origin}/api/audio-bridge/muted`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ muted }),
+      }).catch(() => {});
+      void fetch(`${origin}/api/audio-bridge/volume`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ volume }),
+      }).catch(() => {});
+    }
+  }, [mjpegEpoch, muted, receiving, selfRole, streaming, volume]);
 
   const attachVideo = useCallback((el: HTMLVideoElement | null) => {
     if (!el) return;
@@ -361,8 +399,47 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
           senderRole: 'mobile',
         });
         sessionRef.current.pushToast('Sharing screen to PC', 'Waiting for PC to view', 'accent');
+        // Auto-link simultaneous Phone System Audio (muted on PC by default) using the same MediaProjection
+        const bridge = getAndroidNativeBridge();
+        if (shareAudioOnCastRef.current && bridge?.startUdpAudioBridge) {
+          const origin = sessionRef.current.serverOrigin || '';
+          void (async () => {
+            try {
+              const startRes = await fetch(`${origin}/api/audio-bridge/start`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}',
+              });
+              const startJson = (await startRes.json()) as {
+                ok?: boolean;
+                data?: { json?: string };
+              };
+              if (startJson.ok && startJson.data?.json) {
+                await fetch(`${origin}/api/audio-bridge/muted`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ muted: mutedRef.current }),
+                }).catch(() => {});
+                mirrorAutoAudioRef.current = true;
+                bridge.startUdpAudioBridge?.(startJson.data.json, false);
+              }
+            } catch {
+              // Non-fatal if audio bridge start unavailable
+            }
+          })();
+        }
       } else {
         setRemoteFrameUrl('');
+        if (mirrorAutoAudioRef.current) {
+          mirrorAutoAudioRef.current = false;
+          getAndroidNativeBridge()?.stopUdpAudioBridge?.();
+          const origin = sessionRef.current.serverOrigin || '';
+          void fetch(`${origin}/api/audio-bridge/stop`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          }).catch(() => {});
+        }
         sessionRef.current.sendWebRtcSignal({
           channel: 'mirror',
           signalType: 'stop',
@@ -457,6 +534,10 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
   const stopMirror = useCallback(() => {
     if (selfRole === 'mobile') {
       getAndroidNativeBridge()?.stopScreenCast?.();
+      if (mirrorAutoAudioRef.current) {
+        mirrorAutoAudioRef.current = false;
+        getAndroidNativeBridge()?.stopUdpAudioBridge?.();
+      }
     }
     sessionRef.current.sendWebRtcSignal({
       channel: 'mirror',
@@ -588,6 +669,8 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
         setMirrorQuality,
         muted,
         volume,
+        shareAudioOnCast,
+        setShareAudioOnCast,
         rotation,
         fillMode,
         interactiveControl,

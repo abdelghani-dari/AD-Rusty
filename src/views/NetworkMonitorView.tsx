@@ -18,6 +18,7 @@ import {
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { NetworkDeviceControl } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
+import { LiquidSwitch } from '../components/LiquidSwitch';
 import { ArcSpinner, LoadingButtonLabel } from '../components/CustomIcons';
 import { ActionSheet } from '../components/ActionSheet';
 import { ViewportModal } from '../components/ViewportModal';
@@ -847,12 +848,10 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                   )}
                   <span className="text-xs font-semibold truncate">Internet Access</span>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={internetOn}
-                  aria-label="Toggle internet access for device"
-                  onClick={() => {
+                <LiquidSwitch
+                  checked={internetOn}
+                  label="Toggle internet access for device"
+                  onChange={() => {
                     if (internetOn) {
                       setDraftBlocked(true);
                       setDraftSpeedPct(0);
@@ -861,16 +860,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                       setDraftSpeedPct((prev) => (prev > 0 ? prev : 100));
                     }
                   }}
-                  className={`relative inline-flex h-[24px] w-11 shrink-0 rounded-full transition-colors cursor-pointer ${
-                    internetOn ? 'bg-[#EA580C]' : 'bg-zinc-500/35'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform mt-0.5 ${
-                      internetOn ? 'translate-x-[22px]' : 'translate-x-0.5'
-                    }`}
-                  />
-                </button>
+                />
               </div>
 
               <div className="space-y-0.5">

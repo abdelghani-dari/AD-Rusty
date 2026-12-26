@@ -4275,6 +4275,66 @@ Add-Type -TypeDefinition $code -Language CSharp
 
         true
     }
+
+    pub fn save_download_file(file_name: &str, base64_data: &str) -> Result<String, String> {
+        use base64::Engine as _;
+        let raw = base64_data.trim();
+        let clean_b64 = match raw.find(',') {
+            Some(idx) if raw[..idx].contains("base64") => &raw[idx + 1..],
+            _ => raw,
+        };
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(clean_b64)
+            .map_err(|e| format!("Invalid base64 payload: {e}"))?;
+
+        let sanitized: String = file_name
+            .chars()
+            .map(|c| match c {
+                '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+                _ => c,
+            })
+            .collect();
+        let final_name = if sanitized.trim().is_empty() {
+            "download.bin".to_string()
+        } else {
+            sanitized
+        };
+
+        let downloads_dir = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .map(|p| p.join("Downloads"))
+            .unwrap_or_else(app_local_data_dir);
+        let target_dir = downloads_dir.join("AD-Rusty");
+        std::fs::create_dir_all(&target_dir)
+            .map_err(|e| format!("Could not create AD-Rusty folder: {e}"))?;
+
+        let mut candidate = target_dir.join(&final_name);
+        if candidate.exists() {
+            let path_obj = std::path::Path::new(&final_name);
+            let stem = path_obj
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("file");
+            let ext = path_obj
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| format!(".{e}"))
+                .unwrap_or_default();
+            for n in 1..=999 {
+                let try_path = target_dir.join(format!("{stem} ({n}){ext}"));
+                if !try_path.exists() {
+                    candidate = try_path;
+                    break;
+                }
+            }
+        }
+
+        let mut f = File::create(&candidate).map_err(|e| format!("Failed to write file: {e}"))?;
+        f.write_all(&bytes)
+            .map_err(|e| format!("Failed to flush file: {e}"))?;
+        Ok(candidate.to_string_lossy().to_string())
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -4422,6 +4482,9 @@ mod win {
     }
     pub fn stop_wasapi_loopback_relay() {}
     pub fn run_post_update_self_heal(_current_version: &str) {}
+    pub fn save_download_file(_file_name: &str, _base64_data: &str) -> Result<String, String> {
+        Err("Local PC download folder is only available on Windows".to_string())
+    }
     pub fn uninstall_desktop_app(_remove_data: bool) -> Value {
         json!({ "ok": false, "error": "Desktop uninstall is only available on Windows" })
     }
@@ -4435,7 +4498,8 @@ pub use win::{
     kill_process, launch_app, launch_scrcpy, list_running_processes, load_saved_network_controls,
     lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
     open_external_url, read_clipboard_text, restore_all_network_controls_sync,
-    run_post_update_self_heal, save_pc_unlock_password, scan_installed_apps, scan_wifi_network,
+    restore_all_network_controls_sync, run_post_update_self_heal, save_download_file,
+    save_pc_unlock_password, scan_installed_apps, scan_wifi_network, send_hotkey,
     send_hotkey, send_keyboard_key, send_media_key, send_unicode_text, set_app_channel_volume,
     set_bluetooth_enabled, set_brightness, set_default_audio_device, set_master_volume,
     set_mic_mute, set_startup_tray_enabled, setup_pc_unlock_helper, start_wasapi_loopback_relay,

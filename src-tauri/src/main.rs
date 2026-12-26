@@ -170,6 +170,73 @@ fn main() {
                         continue;
                     }
 
+                    if let Some(prompt_cmd) = action.strip_prefix("prompt:") {
+                        if let Some(encoded_data) = prompt_cmd.strip_prefix("open:") {
+                            if let Some(existing) = handle_for_win.get_webview_window("desktop-prompt") {
+                                let _ = existing.close();
+                            }
+                            let w = 368.0_f64;
+                            let h = 148.0_f64;
+                            let (px, py) = if let Some(Ok(Some(mon))) = handle_for_win
+                                .get_webview_window("main")
+                                .map(|mw| mw.primary_monitor())
+                            {
+                                let sf = mon.scale_factor();
+                                let sw = (mon.size().width as f64) / sf;
+                                let sh = (mon.size().height as f64) / sf;
+                                let mx = (mon.position().x as f64) / sf;
+                                let my = (mon.position().y as f64) / sf;
+                                (mx + sw - w - 18.0, my + sh - h - 62.0)
+                            } else {
+                                (120.0, 120.0)
+                            };
+                            let prompt_url = format!(
+                                "http://127.0.0.1:{port}/?native_app=desktop&popout=prompt&data={encoded_data}"
+                            );
+                            if let Ok(parsed_prompt) = url::Url::parse(&prompt_url) {
+                                let _ = WebviewWindowBuilder::new(
+                                    &handle_for_win,
+                                    "desktop-prompt",
+                                    WebviewUrl::External(parsed_prompt),
+                                )
+                                .title("AD Rusty Request")
+                                .inner_size(w, h)
+                                .position(px, py)
+                                .decorations(false)
+                                .resizable(false)
+                                .skip_taskbar(true)
+                                .always_on_top(true)
+                                .background_color(Color(13, 15, 22, 255))
+                                .build();
+                            }
+                            continue;
+                        }
+                        if prompt_cmd == "close" {
+                            if let Some(pwin) = handle_for_win.get_webview_window("desktop-prompt") {
+                                let _ = pwin.close();
+                            }
+                            continue;
+                        }
+                        if let Some(decide_b64) = prompt_cmd.strip_prefix("decide:") {
+                            if let Some(pwin) = handle_for_win.get_webview_window("desktop-prompt") {
+                                let _ = pwin.close();
+                            }
+                            let show_main = decide_b64.contains(":show");
+                            let clean_payload = decide_b64.trim_end_matches(":show");
+                            if show_main {
+                                show_main_window(&handle_for_win);
+                            }
+                            if let Some(mwin) = handle_for_win.get_webview_window("main") {
+                                let js = format!(
+                                    "window.dispatchEvent(new CustomEvent('ad-rusty-prompt-decision',{{detail:'{}'}}));",
+                                    clean_payload
+                                );
+                                let _ = mwin.eval(&js);
+                            }
+                            continue;
+                        }
+                    }
+
                     if let Some(win) = handle_for_win.get_webview_window("main") {
                         match action.as_str() {
                             "minimize" => {
@@ -243,6 +310,9 @@ fn main() {
                         }
                         if let Some(mwin) = app.get_webview_window("phone-mirror") {
                             let _ = mwin.close();
+                        }
+                        if let Some(pwin) = app.get_webview_window("desktop-prompt") {
+                            let _ = pwin.close();
                         }
                         audio_bridge::stop_receiver();
                         windows_host::stop_wasapi_loopback_relay();

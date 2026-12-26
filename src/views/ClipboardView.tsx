@@ -14,6 +14,7 @@ import type { ClipboardEntry, PeerRole } from '../types/rusty';
 import { ActionSheet } from '../components/ActionSheet';
 import { LoadingButtonLabel } from '../components/CustomIcons';
 import { RustButton } from '../components/RustButton';
+import { LiquidSwitch } from '../components/LiquidSwitch';
 
 interface ClipboardViewProps {
   session: RustySessionApi;
@@ -177,19 +178,9 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
           <button
             type="button"
             onClick={() => session.toggleLiveClipboard(!liveSync)}
-            className="flex items-center gap-2.5 text-left min-w-0"
+            className="flex items-center gap-2.5 text-left min-w-0 cursor-pointer"
           >
-            <span
-              className={`relative inline-flex h-[22px] w-10 shrink-0 rounded-full transition-colors ${
-                liveSync ? 'bg-[#EA580C]' : 'bg-zinc-500/30'
-              }`}
-            >
-              <span
-                className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow transform transition-transform mt-0.5 ${
-                  liveSync ? 'translate-x-[20px]' : 'translate-x-0.5'
-                }`}
-              />
-            </span>
+            <LiquidSwitch checked={liveSync} size="sm" asSpan />
             <div className="min-w-0">
               <p className="text-xs font-semibold text-[var(--text-primary)] truncate">Live Sync</p>
               <p className="text-[10.5px] text-[var(--text-muted)] truncate">

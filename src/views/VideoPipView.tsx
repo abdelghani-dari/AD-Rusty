@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Expand,
   Maximize2,
   Minimize2,
   PictureInPicture2,
   Play,
   RotateCw,
+  Shrink,
   StopCircle,
   Tv,
   Upload,
@@ -12,6 +14,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
+import { useVideoPip } from '../hooks/useVideoPip';
 import { useBackHandler } from '../hooks/useBackStack';
 import type { PeerRole } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
@@ -24,29 +27,37 @@ interface VideoPipViewProps {
   onAutoStartHandled?: () => void;
 }
 
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-};
-
 export const VideoPipView: React.FC<VideoPipViewProps> = ({
-  session,
   selfRole,
   autoStartCapture = false,
   onAutoStartHandled,
 }) => {
-  const [streaming, setStreaming] = useState(false);
-  const [receiving, setReceiving] = useState(false);
-  const [requestingFromPc, setRequestingFromPc] = useState(false);
-  const [incomingPhoneRequest, setIncomingPhoneRequest] = useState(false);
-  const [muted, setMuted] = useState(false);
-  const [localVideoUrl, setLocalVideoUrl] = useState<string | null>(null);
+  const {
+    streaming,
+    receiving,
+    requestingFromPc,
+    incomingPhoneRequest,
+    muted,
+    cropFill,
+    localVideoUrl,
+    hasVideo,
+    floatingOpen,
+    setMuted,
+    setCropFill,
+    setLocalVideoUrl,
+    setFloatingOpen,
+    attachVideo,
+    startTabCast,
+    startLocalVideoStream,
+    requestPcVideoFromPhone,
+    stopCast,
+  } = useVideoPip();
+
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [rotated, setRotated] = useState(false);
   const [showHud, setShowHud] = useState(true);
 
-  const pcRef = useRef<RTCPeerConnection | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const inlineVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   useBackHandler(isFullscreen, () => {
@@ -54,155 +65,23 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
     setRotated(false);
   });
 
-  const cleanup = useCallback(() => {
-    pcRef.current?.close();
-    pcRef.current = null;
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setStreaming(false);
-    setReceiving(false);
-    setRequestingFromPc(false);
-    setIncomingPhoneRequest(false);
-  }, []);
-
-  useEffect(() => cleanup, [cleanup]);
-
-  const startCast = useCallback(async () => {
-    cleanup();
-    try {
-      if (!navigator.mediaDevices?.getDisplayMedia) {
-        session.pushToast('Browser tab capture unavailable here', undefined, 'warning');
-        return;
-      }
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 60 } },
-        audio: true,
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        void videoRef.current.play().catch(() => {});
-      }
-      const pc = new RTCPeerConnection(RTC_CONFIG);
-      pcRef.current = pc;
-      stream.getTracks().forEach((t) => pc.addTrack(t, stream));
-      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
-        session.sendWebRtcSignal({ channel: 'pip', signalType: 'stop', senderRole: selfRole });
-        cleanup();
-      });
-      pc.onicecandidate = (e) => {
-        if (e.candidate) {
-          session.sendWebRtcSignal({
-            channel: 'pip',
-            signalType: 'ice',
-            candidate: e.candidate.toJSON(),
-            senderRole: selfRole,
-          });
-        }
-      };
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      session.sendWebRtcSignal({
-        channel: 'pip',
-        signalType: 'offer',
-        sdp: offer,
-        senderRole: selfRole,
-      });
-      setStreaming(true);
-      setIncomingPhoneRequest(false);
-    } catch {
-      // Cancelled by user
-    }
-  }, [cleanup, selfRole, session]);
-
   useEffect(() => {
     if (autoStartCapture && selfRole === 'pc') {
       onAutoStartHandled?.();
-      void startCast();
+      void startTabCast();
     }
-  }, [autoStartCapture, onAutoStartHandled, selfRole, startCast]);
+  }, [autoStartCapture, onAutoStartHandled, selfRole, startTabCast]);
 
-  useEffect(() => {
-    return session.subscribeWebRtc(async (signal) => {
-      if (signal.channel !== 'pip') return;
-      try {
-        if (signal.signalType === 'stop') {
-          cleanup();
-          return;
-        }
-        if (signal.signalType === 'request' && selfRole === 'pc') {
-          setIncomingPhoneRequest(true);
-          return;
-        }
-        if (signal.signalType === 'offer' && signal.sdp) {
-          cleanup();
-          const pc = new RTCPeerConnection(RTC_CONFIG);
-          pcRef.current = pc;
-          pc.onicecandidate = (e) => {
-            if (e.candidate) {
-              session.sendWebRtcSignal({
-                channel: 'pip',
-                signalType: 'ice',
-                candidate: e.candidate.toJSON(),
-                senderRole: selfRole,
-              });
-            }
-          };
-          pc.ontrack = (e) => {
-            const [remote] = e.streams;
-            if (videoRef.current && remote) {
-              videoRef.current.srcObject = remote;
-              void videoRef.current.play().catch(() => {});
-              setReceiving(true);
-              setRequestingFromPc(false);
-            }
-          };
-          await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          session.sendWebRtcSignal({
-            channel: 'pip',
-            signalType: 'answer',
-            sdp: answer,
-            senderRole: selfRole,
-          });
-        } else if (signal.signalType === 'answer' && signal.sdp && pcRef.current) {
-          await pcRef.current.setRemoteDescription(new RTCSessionDescription(signal.sdp));
-        } else if (signal.signalType === 'ice' && signal.candidate && pcRef.current) {
-          await pcRef.current.addIceCandidate(new RTCIceCandidate(signal.candidate));
-        }
-      } catch {
-        // Ignore transient ICE states
-      }
-    });
-  }, [session, selfRole, cleanup]);
-
-  const requestPcVideoFromPhone = () => {
-    setRequestingFromPc(true);
-    session.sendWebRtcSignal({ channel: 'pip', signalType: 'request', senderRole: 'mobile' });
-  };
-
-  const stopCast = () => {
-    session.sendWebRtcSignal({ channel: 'pip', signalType: 'stop', senderRole: selfRole });
-    cleanup();
-  };
-
-  const togglePiP = async () => {
-    const v = videoRef.current;
-    if (!v) return;
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-      } else if (typeof v.requestPictureInPicture === 'function') {
-        await v.requestPictureInPicture();
-      }
-    } catch {
-      session.pushToast('Start a video stream first', undefined, 'warning');
+  const handleToggleFloatingPip = async () => {
+    if (!hasVideo) return;
+    if (floatingOpen) {
+      setFloatingOpen(false);
+      return;
     }
+    setIsFullscreen(false);
+    setRotated(false);
+    setFloatingOpen(true);
   };
-
-  const hasVideo = streaming || receiving || Boolean(localVideoUrl);
 
   return (
     <div className="max-w-4xl mx-auto space-y-4 select-none">
@@ -215,18 +94,18 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
             <div className="min-w-0">
               <p className="text-xs font-semibold">Phone requested Video PiP</p>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Pick a playing tab or video window to cast live
+                Pick a playing tab/window or drop a local video to cast at 60fps
               </p>
             </div>
           </div>
-          <RustButton variant="primary" size="sm" onClick={() => void startCast()}>
+          <RustButton variant="primary" size="sm" onClick={() => void startTabCast()}>
             <Play className="w-3.5 h-3.5" />
             Pick Video Tab
           </RustButton>
         </div>
       )}
 
-      {/* Responsive Stage: Roomy vertical card on mobile idle (zero cramming/overflow), 16:9 when playing */}
+      {/* Responsive Stage: Ultra-low-latency 60fps video player + Fill/Crop theater mode */}
       <div
         onClick={() => {
           if (isFullscreen) setShowHud((v) => !v);
@@ -240,7 +119,10 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
         }
       >
         <video
-          ref={videoRef}
+          ref={(el) => {
+            inlineVideoRef.current = el;
+            attachVideo(el);
+          }}
           src={localVideoUrl || undefined}
           autoPlay
           playsInline
@@ -257,10 +139,22 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
                 }
               : undefined
           }
-          className={`bg-black object-contain transition-transform duration-200 w-full h-full ${
-            hasVideo ? 'block' : 'hidden'
-          }`}
+          className={`bg-black transition-transform duration-200 w-full h-full ${
+            cropFill ? 'object-cover' : 'object-contain'
+          } ${hasVideo && !floatingOpen ? 'block' : 'hidden'}`}
         />
+
+        {hasVideo && floatingOpen && (
+          <div className="flex flex-col items-center justify-center gap-2 text-center px-6 py-8">
+            <PictureInPicture2 className="w-7 h-7 text-[#FF9442]" />
+            <p className="text-xs font-medium text-zinc-300">
+              Playing in floating window across all tabs
+            </p>
+            <RustButton variant="secondary" size="sm" onClick={() => setFloatingOpen(false)}>
+              Return to Stage
+            </RustButton>
+          </div>
+        )}
 
         {/* Floating Fullscreen Controls */}
         {isFullscreen && showHud && (
@@ -280,6 +174,16 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setCropFill((c) => !c)}
+              aria-label="Crop to fill screen"
+              className={`w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center ${
+                cropFill ? 'text-[#FF853D]' : 'text-white'
+              }`}
+            >
+              {cropFill ? <Shrink className="w-4 h-4" /> : <Expand className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
               onClick={() => setRotated((r) => !r)}
               aria-label="Rotate screen"
               className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
@@ -288,8 +192,8 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => void togglePiP()}
-              aria-label="Pop out PiP"
+              onClick={() => void handleToggleFloatingPip()}
+              aria-label="Pop out floating PiP"
               className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
             >
               <PictureInPicture2 className="w-4 h-4" />
@@ -322,14 +226,14 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
               <p className="text-[15px] font-semibold text-[var(--text-primary)]">
                 {selfRole === 'mobile'
                   ? requestingFromPc
-                    ? 'Waiting for PC tab'
+                    ? 'Waiting for PC video'
                     : 'Watch PC Video in PiP'
-                  : 'Cast Video Tab to Phone'}
+                  : 'Cast Video to Phone (60fps)'}
               </p>
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
                 {selfRole === 'mobile'
-                  ? 'Stream any playing PC tab in floating PiP'
-                  : 'Share a single browser tab or video window'}
+                  ? 'Low-latency stream with floating resizable PiP window across tabs'
+                  : 'Pick a playing browser tab, window, or direct local video'}
               </p>
             </div>
 
@@ -353,7 +257,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
                 <RustButton
                   variant="primary"
                   size="md"
-                  onClick={() => void startCast()}
+                  onClick={() => void startTabCast()}
                   className="w-full sm:w-auto"
                 >
                   <Play className="w-4 h-4" />
@@ -368,7 +272,10 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (f) setLocalVideoUrl(URL.createObjectURL(f));
+                  if (f) {
+                    const objUrl = URL.createObjectURL(f);
+                    setLocalVideoUrl(objUrl);
+                  }
                   e.target.value = '';
                 }}
               />
@@ -395,23 +302,56 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
           </RustButton>
 
           {hasVideo && (
+            <>
+              <RustButton
+                variant="secondary"
+                size="sm"
+                onClick={() => setCropFill((c) => !c)}
+              >
+                {cropFill ? <Shrink className="w-3.5 h-3.5 text-[#EA580C]" /> : <Expand className="w-3.5 h-3.5" />}
+                {cropFill ? 'Fit' : 'Crop Fill'}
+              </RustButton>
+
+              <RustButton
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setFloatingOpen(false);
+                  setShowHud(true);
+                  setIsFullscreen(true);
+                }}
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                Fullscreen
+              </RustButton>
+            </>
+          )}
+
+          {selfRole === 'pc' && localVideoUrl && !streaming && (
             <RustButton
-              variant="secondary"
+              variant="primary"
               size="sm"
               onClick={() => {
-                setShowHud(true);
-                setIsFullscreen(true);
+                if (inlineVideoRef.current) {
+                  void startLocalVideoStream(inlineVideoRef.current);
+                }
               }}
             >
-              <Maximize2 className="w-3.5 h-3.5" />
-              Fullscreen
+              <Tv className="w-3.5 h-3.5" />
+              Stream to Phone
             </RustButton>
           )}
 
-          <RustButton variant="secondary" size="sm" onClick={() => void togglePiP()}>
-            <PictureInPicture2 className="w-3.5 h-3.5" />
-            Pop Out PiP
-          </RustButton>
+          {hasVideo && (
+            <RustButton
+              variant={floatingOpen ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={() => void handleToggleFloatingPip()}
+            >
+              <PictureInPicture2 className="w-3.5 h-3.5" />
+              {floatingOpen ? 'Dock PiP' : 'Pop Out PiP'}
+            </RustButton>
+          )}
         </div>
 
         {streaming || receiving ? (
@@ -422,7 +362,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
         ) : (
           selfRole === 'pc' &&
           hasVideo && (
-            <RustButton variant="secondary" size="sm" onClick={() => void startCast()}>
+            <RustButton variant="secondary" size="sm" onClick={() => void startTabCast()}>
               <Play className="w-3.5 h-3.5" />
               Switch Tab
             </RustButton>

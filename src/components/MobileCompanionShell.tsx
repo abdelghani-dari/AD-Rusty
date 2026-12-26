@@ -45,12 +45,14 @@ import {
 import { RemoteFilesProvider, useRemoteFiles } from '../hooks/useRemoteFiles';
 import { MirrorStreamProvider, useMirrorStream } from '../hooks/useMirrorStream';
 import { AudioRelayProvider } from '../hooks/useAudioRelay';
+import { VideoPipProvider } from '../hooks/useVideoPip';
 import type { ChatMessage, ClipboardEntry, RoomPeer, WorkspaceTabId } from '../types/rusty';
 
 const EMPTY_MESSAGES: ChatMessage[] = [];
 const EMPTY_CLIP_ENTRIES: ClipboardEntry[] = [];
 import { BrandLogo } from './BrandLogo';
 import { RealisticSnowOverlay } from './RealisticSnowOverlay';
+import { FloatingPipWindow } from './FloatingPipWindow';
 import { RustButton } from './RustButton';
 import { ActionSheet, SheetOptionRow } from './ActionSheet';
 import { MobileQrScanner } from './MobileQrScanner';
@@ -428,7 +430,9 @@ const PairedMobileWorkspace: React.FC<PairedMobileWorkspaceProps> = (props) => {
     <RemoteFilesProvider session={session} selfRole="mobile">
       <MirrorStreamProvider session={session} selfRole="mobile">
         <AudioRelayProvider session={session} selfRole="mobile">
-          <PairedMobileWorkspaceInner {...props} session={session} />
+          <VideoPipProvider session={session} selfRole="mobile">
+            <PairedMobileWorkspaceInner {...props} session={session} />
+          </VideoPipProvider>
         </AudioRelayProvider>
       </MirrorStreamProvider>
     </RemoteFilesProvider>
@@ -865,6 +869,7 @@ const PairedMobileWorkspaceInner: React.FC<
         </div>
       )}
       <LiveBridgeToasts selfRole="mobile" apiBase={session.serverOrigin} />
+      <FloatingPipWindow onExpandToPip={() => openTool('pip')} />
       <DisconnectConfirmDialog
         open={disconnectConfirmOpen}
         onClose={() => setDisconnectConfirmOpen(false)}

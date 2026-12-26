@@ -47,6 +47,7 @@ const EMPTY_PEERS: RoomPeer[] = [];
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { acquireModalScrollLock } from '../components/ViewportModal';
 import { WhatsAppCameraModal } from '../components/WhatsAppCameraModal';
+import { saveDownloadedDataUrl } from '../hooks/useRemoteFiles';
 import {
   ArcSpinner,
   DoubleCheckIcon,
@@ -917,14 +918,16 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const handleLightboxDownload = () => {
     if (!lightboxMedia || lightboxDownloadState === 'saving') return;
     setLightboxDownloadState('saving');
-    const a = document.createElement('a');
-    a.href = lightboxMedia.url;
-    a.download = lightboxMedia.name;
-    a.click();
+    saveDownloadedDataUrl(
+      lightboxMedia.url,
+      lightboxMedia.name,
+      lightboxMedia.kind === 'video' ? 'video/mp4' : 'image/jpeg',
+      selfRole === 'pc'
+    );
     window.setTimeout(() => {
       setLightboxDownloadState('saved');
       window.setTimeout(() => setLightboxDownloadState('idle'), 1800);
-    }, 450);
+    }, 350);
   };
 
   const jumpToStarredMessage = (id: string) => {
@@ -1770,15 +1773,19 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
             )}
 
             {desktopPopover.msg.attachment?.dataUrl && (
-              <a
-                href={desktopPopover.msg.attachment.dataUrl}
-                download={desktopPopover.msg.attachment.name}
-                onClick={() => setDesktopPopover(null)}
+              <button
+                type="button"
+                onClick={() => {
+                  const att = desktopPopover.msg.attachment!;
+                  saveDownloadedDataUrl(att.dataUrl!, att.name, att.mimeType || 'application/octet-stream', selfRole === 'pc');
+                  setDesktopPopover(null);
+                  session.pushToast('Saved to AD-Rusty', att.name, 'accent');
+                }}
                 className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium flex items-center gap-2.5 text-left transition-colors"
               >
                 <Download className="w-4 h-4 text-[var(--text-secondary)]" />
                 <span>Download</span>
-              </a>
+              </button>
             )}
 
             <button
@@ -1926,9 +1933,12 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               <SheetOptionRow
                 icon={<Download className="w-[18px] h-[18px]" />}
                 label="Download"
-                href={contextMsg.attachment.dataUrl}
-                download={contextMsg.attachment.name}
-                onClick={() => setContextMsg(null)}
+                onClick={() => {
+                  const att = contextMsg.attachment!;
+                  saveDownloadedDataUrl(att.dataUrl!, att.name, att.mimeType || 'application/octet-stream', selfRole === 'pc');
+                  setContextMsg(null);
+                  session.pushToast('Saved to AD-Rusty', att.name, 'accent');
+                }}
               />
             )}
 
@@ -2238,7 +2248,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 {lightboxDownloadState === 'saving' ? (
                   <ArcSpinner size={14} />
                 ) : lightboxDownloadState === 'saved' ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2.6} />
+                  <Check className="w-3.5 h-3.5 text-[#FF9442]" strokeWidth={2.6} />
                 ) : (
                   <Download className="w-3.5 h-3.5" />
                 )}

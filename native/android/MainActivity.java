@@ -89,6 +89,7 @@ public class MainActivity extends BridgeActivity {
     private static final String MSG_CHANNEL_ID = "ad_rusty_messages";
     private static final int MSG_NOTIFICATION_ID = 48730;
     private static volatile MainActivity activeInstance = null;
+    public static volatile MediaProjection sharedActiveProjection = null;
     private static final List<String> pendingNativeOtpJs = new ArrayList<>();
 
     private PermissionRequest pendingWebViewRequest = null;
@@ -704,7 +705,7 @@ public class MainActivity extends BridgeActivity {
                 final int rc = resultCode;
                 final Intent projIntent = data;
                 getWindow().getDecorView().postDelayed(() -> {
-                    launchUdpAudioService(cfg, false, rc, projIntent);
+                    launchUdpAudioService(cfg, false, rc, projIntent, false);
                 }, 80);
             } else {
                 notifyUdpAudioBridgeState(false, false, "Audio capture permission cancelled");
@@ -747,14 +748,16 @@ public class MainActivity extends BridgeActivity {
             PacketBuilder.PairingConfig cfg,
             boolean useMic,
             int projCode,
-            Intent projData
+            Intent projData,
+            boolean reuseMainProjection
     ) {
         try {
             Intent svc = new Intent(this, AudioBridgeService.class);
             svc.setAction(AudioBridgeService.ACTION_START);
             svc.putExtra(AudioBridgeService.EXTRA_CONFIG, cfg);
             svc.putExtra(AudioBridgeService.EXTRA_USE_MIC, useMic);
-            if (!useMic && projData != null) {
+            svc.putExtra(AudioBridgeService.EXTRA_REUSE_MAIN_PROJECTION, reuseMainProjection);
+            if (!useMic && !reuseMainProjection && projData != null) {
                 svc.putExtra(AudioBridgeService.EXTRA_PROJECTION_RESULT_CODE, projCode);
                 svc.putExtra(AudioBridgeService.EXTRA_PROJECTION_DATA, projData);
             }
@@ -769,12 +772,17 @@ public class MainActivity extends BridgeActivity {
         runOnUiThread(() -> {
             if (useMic) {
                 pendingUdpAudioConfig = null;
-                launchUdpAudioService(cfg, true, Activity.RESULT_CANCELED, null);
+                launchUdpAudioService(cfg, true, Activity.RESULT_CANCELED, null, false);
                 return;
             }
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 pendingUdpAudioConfig = null;
                 notifyUdpAudioBridgeState(false, false, "System audio requires Android 10 or newer");
+                return;
+            }
+            if (sharedActiveProjection != null) {
+                pendingUdpAudioConfig = null;
+                launchUdpAudioService(cfg, false, Activity.RESULT_CANCELED, null, true);
                 return;
             }
             try {
@@ -1036,6 +1044,7 @@ public class MainActivity extends BridgeActivity {
                 notifyScreenCastState(false, "Screen share permission was not granted");
                 return;
             }
+            sharedActiveProjection = mediaProjection;
             DisplayMetrics dm = new DisplayMetrics();
             getWindowManager().getDefaultDisplay().getRealMetrics(dm);
             final int targetW = Math.min(mirrorTargetWidth, Math.max(360, dm.widthPixels));
@@ -1271,6 +1280,15 @@ public class MainActivity extends BridgeActivity {
 
     private void stopMediaProjectionCapture(boolean stopSvc) {
         stopMirrorUploaderThread();
+        boolean wasSharingProjection = (sharedActiveProjection != null);
+        sharedActiveProjection = null;
+        if (wasSharingProjection && AudioBridgeService.isReusingMainProjection) {
+            try {
+                Intent svc = new Intent(this, AudioBridgeService.class);
+                svc.setAction(AudioBridgeService.ACTION_STOP);
+                startService(svc);
+            } catch (Throwable ignored) {}
+        }
         try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Throwable ignored) {}
         virtualDisplay = null;
         try { if (screenImageReader != null) screenImageReader.close(); } catch (Throwable ignored) {}
@@ -1371,7 +1389,7 @@ public class MainActivity extends BridgeActivity {
         int depth,
         List<String> outJson
     ) {
-        if (depth > 3 || outJson.size() >= 180) return;
+        if (depth > 5 || outJson.size() >= 320) return;
         Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirDocId);
         String[] proj = new String[]{
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -1382,7 +1400,7 @@ public class MainActivity extends BridgeActivity {
         };
         try (Cursor c = getContentResolver().query(childrenUri, proj, null, null, null)) {
             if (c == null) return;
-            while (c.moveToNext() && outJson.size() < 180) {
+            while (c.moveToNext() && outJson.size() < 320) {
                 String docId = c.getString(0);
                 String name = c.getString(1);
                 String mime = c.getString(2);
@@ -2009,12 +2027,20 @@ public class MainActivity extends BridgeActivity {
         public String listSharedFolder(String relPath) {
             if (sharedTreeUri == null) return "[]";
             try {
-                if ("__gallery__".equals(relPath)) {
+                if (relPath != null && relPath.startsWith("__gallery__")) {
+                    String baseRel = relPath.startsWith("__gallery__:")
+                        ? relPath.substring("__gallery__:".length())
+                        : "";
+                    String startDocId = resolveDocIdForRelPath(sharedTreeUri, baseRel);
+                    if (startDocId == null) {
+                        startDocId = DocumentsContract.getTreeDocumentId(sharedTreeUri);
+                        baseRel = "";
+                    }
                     List<String> items = new ArrayList<>();
                     collectGalleryEntries(
                         sharedTreeUri,
-                        DocumentsContract.getTreeDocumentId(sharedTreeUri),
-                        "",
+                        startDocId,
+                        baseRel,
                         0,
                         items
                     );
@@ -2181,7 +2207,9 @@ public class MainActivity extends BridgeActivity {
                 return false;
             }
             try {
-                byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+                int commaIdx = base64Data.indexOf(',');
+                String cleanB64 = commaIdx != -1 ? base64Data.substring(commaIdx + 1) : base64Data;
+                byte[] bytes = Base64.decode(cleanB64, Base64.DEFAULT);
                 String safeName = fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
                 String safeMime = (mimeType == null || mimeType.isEmpty()) ? "application/octet-stream" : mimeType;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -2189,7 +2217,7 @@ public class MainActivity extends BridgeActivity {
                     values.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, safeName);
                     values.put(android.provider.MediaStore.Downloads.MIME_TYPE, safeMime);
                     values.put(android.provider.MediaStore.Downloads.RELATIVE_PATH,
-                            android.os.Environment.DIRECTORY_DOWNLOADS + "/AD Rusty");
+                            android.os.Environment.DIRECTORY_DOWNLOADS + "/AD-Rusty");
                     Uri uri = getContentResolver().insert(
                             android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
                     if (uri == null) return false;
@@ -2202,7 +2230,7 @@ public class MainActivity extends BridgeActivity {
                     java.io.File dir = new java.io.File(
                             android.os.Environment.getExternalStoragePublicDirectory(
                                     android.os.Environment.DIRECTORY_DOWNLOADS),
-                            "AD Rusty");
+                            "AD-Rusty");
                     if (!dir.exists()) dir.mkdirs();
                     java.io.File outFile = new java.io.File(dir, safeName);
                     try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {

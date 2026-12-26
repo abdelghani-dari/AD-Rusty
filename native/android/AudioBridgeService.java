@@ -39,16 +39,19 @@ public class AudioBridgeService extends Service {
     public static final String EXTRA_USE_MIC = "extra_use_mic";
     public static final String EXTRA_PROJECTION_RESULT_CODE = "extra_proj_code";
     public static final String EXTRA_PROJECTION_DATA = "extra_proj_data";
+    public static final String EXTRA_REUSE_MAIN_PROJECTION = "extra_reuse_main_projection";
 
     private static final String CHANNEL_ID = "audio_bridge_silent_v2";
     private static final int NOTIFICATION_ID = 48720;
 
     public static volatile boolean isStreaming = false;
     public static volatile boolean isUsingMic = false;
+    public static volatile boolean isReusingMainProjection = false;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private Thread workerThread = null;
     private MediaProjection mediaProjection = null;
+    private boolean ownsProjection = false;
     private WifiManager.WifiLock wifiLock = null;
     private PowerManager.WakeLock wakeLock = null;
 
@@ -78,16 +81,17 @@ public class AudioBridgeService extends Service {
                 return START_NOT_STICKY;
             }
             boolean useMic = intent.getBooleanExtra(EXTRA_USE_MIC, false);
+            boolean reuseMain = intent.getBooleanExtra(EXTRA_REUSE_MAIN_PROJECTION, false);
             int projCode = intent.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, Activity.RESULT_CANCELED);
             Intent projData = intent.getParcelableExtra(EXTRA_PROJECTION_DATA);
-            startForegroundCompat(config, useMic);
+            startForegroundCompat(config, useMic, reuseMain);
             stopPipeline();
-            startPipeline(config, useMic, projCode, projData);
+            startPipeline(config, useMic, projCode, projData, reuseMain);
         }
         return START_NOT_STICKY;
     }
 
-    private void startForegroundCompat(PacketBuilder.PairingConfig config, boolean useMic) {
+    private void startForegroundCompat(PacketBuilder.PairingConfig config, boolean useMic, boolean reuseMain) {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
@@ -132,7 +136,7 @@ public class AudioBridgeService extends Service {
         Notification notification = builder.build();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            int fgsType = useMic
+            int fgsType = (useMic || reuseMain)
                     ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                     : ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
             startForeground(NOTIFICATION_ID, notification, fgsType);
@@ -188,7 +192,8 @@ public class AudioBridgeService extends Service {
             final PacketBuilder.PairingConfig config,
             final boolean useMic,
             int projCode,
-            Intent projData
+            Intent projData,
+            boolean reuseMain
     ) {
         final int channelMask = (config.channels == 1)
                 ? AudioFormat.CHANNEL_IN_MONO
@@ -221,29 +226,42 @@ public class AudioBridgeService extends Service {
                         .setBufferSizeInBytes(recordBufferBytes)
                         .build();
             } else {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || projData == null) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                     stopSelf();
                     return;
                 }
-                MediaProjectionManager mpm =
-                        (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-                if (mpm == null) {
-                    stopSelf();
-                    return;
-                }
-                MediaProjection projection = mpm.getMediaProjection(projCode, projData);
-                if (projection == null) {
-                    stopSelf();
-                    return;
-                }
-                projection.registerCallback(new MediaProjection.Callback() {
-                    @Override
-                    public void onStop() {
-                        stopPipeline();
-                        MainActivity.notifyUdpAudioBridgeStoppedFromService();
+                MediaProjection projection = null;
+                if (reuseMain && MainActivity.sharedActiveProjection != null) {
+                    projection = MainActivity.sharedActiveProjection;
+                    ownsProjection = false;
+                    isReusingMainProjection = true;
+                } else {
+                    if (projData == null) {
                         stopSelf();
+                        return;
                     }
-                }, new Handler(Looper.getMainLooper()));
+                    MediaProjectionManager mpm =
+                            (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                    if (mpm == null) {
+                        stopSelf();
+                        return;
+                    }
+                    projection = mpm.getMediaProjection(projCode, projData);
+                    if (projection == null) {
+                        stopSelf();
+                        return;
+                    }
+                    projection.registerCallback(new MediaProjection.Callback() {
+                        @Override
+                        public void onStop() {
+                            stopPipeline();
+                            MainActivity.notifyUdpAudioBridgeStoppedFromService();
+                            stopSelf();
+                        }
+                    }, new Handler(Looper.getMainLooper()));
+                    ownsProjection = true;
+                    isReusingMainProjection = false;
+                }
                 mediaProjection = projection;
 
                 AudioPlaybackCaptureConfiguration captureConfig =
@@ -355,8 +373,11 @@ public class AudioBridgeService extends Service {
             }
         }
         MediaProjection mp = mediaProjection;
+        boolean shouldStopMp = ownsProjection;
         mediaProjection = null;
-        if (mp != null) {
+        ownsProjection = false;
+        isReusingMainProjection = false;
+        if (mp != null && shouldStopMp) {
             try {
                 mp.stop();
             } catch (Throwable ignored) {

@@ -6,6 +6,7 @@ import { AppPreferencesProvider, useAppPreferences } from './hooks/useAppPrefere
 import { RemoteFilesProvider, useRemoteFiles } from './hooks/useRemoteFiles';
 import { MirrorStreamProvider, useMirrorStream } from './hooks/useMirrorStream';
 import { AudioRelayProvider } from './hooks/useAudioRelay';
+import { VideoPipProvider } from './hooks/useVideoPip';
 import { useBackHandler, isNativeCapacitorApp } from './hooks/useBackStack';
 import { primeStartupPermissions, sanitizeServerOrigin } from './lib/nativePermissions';
 import { AppUpdaterProvider, useSharedUpdater } from './lib/appVersion';
@@ -40,7 +41,9 @@ import { OtpMirrorView } from './views/OtpMirrorView';
 import { KeyboardView } from './views/KeyboardView';
 import { LiveBridgeToasts } from './components/LiveBridgeToasts';
 import { PhoneFramePopout } from './components/PhoneFramePopout';
+import { DesktopPermissionToastWindow } from './components/DesktopPermissionToastWindow';
 import { DisconnectConfirmDialog } from './components/DisconnectConfirmDialog';
+import { FloatingPipWindow } from './components/FloatingPipWindow';
 
 const MOBILE_PAIR_STORAGE_KEY = 'ad_rusty_mobile_pair_v1';
 const DESKTOP_TAB_STORAGE_KEY = 'ad_rusty_desktop_active_tab_v1';
@@ -206,14 +209,23 @@ class AppErrorBoundary extends React.Component<
 }
 
 export default function App() {
-  const isPopoutMirror =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('popout') === 'mirror';
+  const popout =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('popout')
+      : null;
 
-  if (isPopoutMirror) {
+  if (popout === 'mirror') {
     return (
       <AppErrorBoundary>
         <PhoneFramePopout />
+      </AppErrorBoundary>
+    );
+  }
+
+  if (popout === 'prompt') {
+    return (
+      <AppErrorBoundary>
+        <DesktopPermissionToastWindow />
       </AppErrorBoundary>
     );
   }
@@ -430,14 +442,16 @@ const DesktopWorkspace: React.FC<{
     <RemoteFilesProvider session={session} selfRole="pc">
       <MirrorStreamProvider session={session} selfRole="pc">
         <AudioRelayProvider session={session} selfRole="pc">
-          <DesktopWorkspaceInner
-            initialTab={initialTab}
-            isOnline={isOnline}
-            isNativeDesktop={isNativeDesktop}
-            onReplayWalkthrough={onReplayWalkthrough}
-            session={session}
-            pwa={pwa}
-          />
+          <VideoPipProvider session={session} selfRole="pc">
+            <DesktopWorkspaceInner
+              initialTab={initialTab}
+              isOnline={isOnline}
+              isNativeDesktop={isNativeDesktop}
+              onReplayWalkthrough={onReplayWalkthrough}
+              session={session}
+              pwa={pwa}
+            />
+          </VideoPipProvider>
         </AudioRelayProvider>
       </MirrorStreamProvider>
     </RemoteFilesProvider>
@@ -558,8 +572,33 @@ const DesktopWorkspaceInner: React.FC<{
         if (activeTab !== 'pip') {
           setPipRequestBanner(true);
         }
+        if (isNativeDesktop && (document.hidden || !document.hasFocus())) {
+          void fetch('/api/window/prompt', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'open',
+              kind: 'pip',
+              title: 'Phone requested Video PiP',
+              subtitle: 'Accept to pick a playing browser tab or video',
+            }),
+          }).catch(() => {});
+        }
       } else if (signal.channel === 'pip' && signal.signalType === 'stop') {
         setPipRequestBanner(false);
+      } else if (signal.channel === 'mirror' && signal.signalType === 'cast-start' && signal.senderRole === 'mobile') {
+        if (isNativeDesktop && (document.hidden || !document.hasFocus())) {
+          void fetch('/api/window/prompt', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'open',
+              kind: 'mirror',
+              title: 'Phone is sharing screen',
+              subtitle: 'Accept to view live mirror on desktop',
+            }),
+          }).catch(() => {});
+        }
       } else if (signal.channel === 'mirror' && signal.signalType === 'request-phone-mirror' && signal.senderRole === 'mobile') {
         setActiveTab('mirror');
         triggerNativeScrcpy();
@@ -567,7 +606,41 @@ const DesktopWorkspaceInner: React.FC<{
         setWindowStreamReq(signal.appName || signal.windowTitle || 'Desktop Window');
       }
     });
-  }, [activeTab, subscribeWebRtc, triggerNativeScrcpy]);
+  }, [activeTab, isNativeDesktop, subscribeWebRtc, triggerNativeScrcpy]);
+
+  useEffect(() => {
+    if (!isNativeDesktop) return;
+    const onPromptDecision = (ev: Event) => {
+      try {
+        const raw = (ev as CustomEvent<string>).detail;
+        if (!raw) return;
+        const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+        const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+        const parsed = JSON.parse(atob(b64 + pad)) as {
+          kind?: string;
+          accepted?: boolean | null;
+        };
+        if (parsed.kind === 'mirror') {
+          if (parsed.accepted === true) {
+            mirror.acceptIncomingShare();
+            setActiveTab('mirror');
+          } else if (parsed.accepted === false) {
+            mirror.declineIncomingShare();
+          }
+        } else if (parsed.kind === 'pip') {
+          setPipRequestBanner(false);
+          if (parsed.accepted === true) {
+            setActiveTab('pip');
+            setAutoStartPip(true);
+          }
+        }
+      } catch {
+        // Ignore malformed prompt payload
+      }
+    };
+    window.addEventListener('ad-rusty-prompt-decision', onPromptDecision);
+    return () => window.removeEventListener('ad-rusty-prompt-decision', onPromptDecision);
+  }, [isNativeDesktop, mirror]);
 
   useEffect(() => {
     const onTrayNav = (ev: Event) => {
@@ -916,6 +989,9 @@ const DesktopWorkspaceInner: React.FC<{
 
       {/* Subtle 1-Click OTP Auto-Paste & Instant Handoff Toasts */}
       <LiveBridgeToasts selfRole="pc" apiBase={session.serverOrigin} />
+
+      {/* Persistent Draggable & Resizable Custom Floating PiP Window */}
+      <FloatingPipWindow onExpandToPip={() => setActiveTab('pip')} />
 
       {/* Quiet Toast Stack */}
       {session.toasts.length > 0 && (

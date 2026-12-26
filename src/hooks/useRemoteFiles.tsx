@@ -131,7 +131,12 @@ async function buildVideoThumbnailDataUrl(file: File, maxDim = 260): Promise<str
   }
 }
 
-function saveDownloadedDataUrl(dataUrl: string, fileName: string, mimeType: string): boolean {
+export function saveDownloadedDataUrl(
+  dataUrl: string,
+  fileName: string,
+  mimeType: string,
+  preferLocalPc = false
+): boolean {
   const bridge = getAndroidNativeBridge();
   if (bridge?.saveDownloadedFile) {
     const commaIdx = dataUrl.indexOf(',');
@@ -139,6 +144,28 @@ function saveDownloadedDataUrl(dataUrl: string, fileName: string, mimeType: stri
     if (bridge.saveDownloadedFile(fileName, mimeType, b64)) {
       return true;
     }
+  }
+  const isTauriDesktop =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+  if (preferLocalPc || isTauriDesktop) {
+    void fetch('/api/files/save-download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileName, base64: dataUrl }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error('save-download failed');
+      })
+      .catch(() => {
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      });
+    return true;
   }
   const a = document.createElement('a');
   a.href = dataUrl;
@@ -165,13 +192,21 @@ interface RemoteFilesContextValue {
   sharedItemCount: number;
   hasPendingRequest: boolean;
   thumbCache: Record<string, string>;
+  previewCache: Record<string, { dataUrl: string; mimeType: string; name: string }>;
   fullCache: Record<string, { dataUrl: string; mimeType: string; name: string }>;
   loadingFilePath: string | null;
+  downloadProgress: Record<string, number>;
+  savedPaths: Record<string, boolean>;
   pickLocalFolder: () => Promise<void>;
   revokeLocalShare: () => void;
   requestRemoteAccess: () => void;
   requestRemoteList: (dirPath: string) => void;
-  requestRemoteFile: (entry: RemoteFileEntry, thumbnail: boolean, autoDownload?: boolean) => void;
+  requestRemoteFile: (
+    entry: RemoteFileEntry,
+    thumbnail: boolean,
+    autoDownload?: boolean,
+    hd?: boolean
+  ) => void;
 }
 
 const RemoteFilesContext = createContext<RemoteFilesContextValue | null>(null);
@@ -219,12 +254,17 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
   const pinInputsRef = useRef<Array<HTMLInputElement | null>>([]);
 
   const [thumbCache, setThumbCache] = useState<Record<string, string>>({});
+  const [previewCache, setPreviewCache] = useState<
+    Record<string, { dataUrl: string; mimeType: string; name: string }>
+  >({});
   const [fullCache, setFullCache] = useState<
     Record<string, { dataUrl: string; mimeType: string; name: string }>
   >({});
   const requestedThumbsRef = useRef<Set<string>>(new Set());
   const pendingDownloadsRef = useRef<Set<string>>(new Set());
   const [loadingFilePath, setLoadingFilePath] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
+  const [savedPaths, setSavedPaths] = useState<Record<string, boolean>>({});
 
   const fallbackFolderInputRef = useRef<HTMLInputElement | null>(null);
   const isMobileUa =
@@ -242,7 +282,12 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
 
   const listLocalDirectory = useCallback(async (dirPath: string): Promise<RemoteFileEntry[]> => {
     const handle = dirHandleRef.current;
-    const isGalleryMode = dirPath === GALLERY_FILTER_SENTINEL;
+    const isGalleryMode =
+      dirPath === GALLERY_FILTER_SENTINEL ||
+      dirPath.startsWith(`${GALLERY_FILTER_SENTINEL}:`);
+    const galleryBaseDir = dirPath.startsWith(`${GALLERY_FILTER_SENTINEL}:`)
+      ? dirPath.slice(GALLERY_FILTER_SENTINEL.length + 1)
+      : '';
 
     if (nativeAndroidSharedRef.current) {
       const bridge = getAndroidNativeBridge();
@@ -289,10 +334,15 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
     if (handle) {
       const results: RemoteFileEntry[] = [];
       if (isGalleryMode) {
+        let startDir = handle;
+        const baseParts = galleryBaseDir.split('/').filter(Boolean);
+        for (const part of baseParts) {
+          startDir = await startDir.getDirectoryHandle(part);
+        }
         const walk = async (dir: DirectoryHandleLike, prefix: string, depth: number) => {
-          if (results.length >= 240 || depth > 4) return;
+          if (results.length >= 320 || depth > 5) return;
           for await (const entry of dir.values()) {
-            if (results.length >= 240) break;
+            if (results.length >= 320) break;
             const entryPath = prefix ? `${prefix}/${entry.name}` : entry.name;
             if (entry.kind === 'directory') {
               await walk(entry, entryPath, depth + 1);
@@ -318,7 +368,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
             }
           }
         };
-        await walk(handle, '', 0);
+        await walk(startDir, galleryBaseDir, 0);
         return results.sort((a, b) => b.lastModified - a.lastModified);
       }
 
@@ -370,7 +420,9 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
 
     if (isGalleryMode) {
       const media: RemoteFileEntry[] = [];
+      const basePrefix = galleryBaseDir ? `${galleryBaseDir}/` : '';
       for (const [path, file] of map.entries()) {
+        if (basePrefix && !path.startsWith(basePrefix)) continue;
         const mime = guessMimeType(file.name, file.type);
         const mediaKind = classifyMediaKind(file.name, mime);
         if (mediaKind === 'image' || mediaKind === 'video') {
@@ -386,7 +438,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
             parentPath,
           });
         }
-        if (media.length >= 240) break;
+        if (media.length >= 320) break;
       }
       return media.sort((a, b) => b.lastModified - a.lastModified);
     }
@@ -648,25 +700,49 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
     [peerRole, selfRole, session]
   );
 
+  const markSavedPath = useCallback((path: string) => {
+    setDownloadProgress((prev) => {
+      const next = { ...prev };
+      delete next[path];
+      return next;
+    });
+    setSavedPaths((prev) => ({ ...prev, [path]: true }));
+    window.setTimeout(() => {
+      setSavedPaths((prev) => {
+        const next = { ...prev };
+        delete next[path];
+        return next;
+      });
+    }, 2200);
+  }, []);
+
   const requestRemoteFile = useCallback(
-    (entry: RemoteFileEntry, thumbnail: boolean, autoDownload = false) => {
+    (entry: RemoteFileEntry, thumbnail: boolean, autoDownload = false, hd = false) => {
       if (thumbnail) {
         if (requestedThumbsRef.current.has(entry.path) || thumbCache[entry.path]) return;
         requestedThumbsRef.current.add(entry.path);
-      } else {
+      } else if (autoDownload || hd) {
         if (fullCache[entry.path]) {
           if (autoDownload) {
             saveDownloadedDataUrl(
               fullCache[entry.path].dataUrl,
               entry.name,
-              fullCache[entry.path].mimeType
+              fullCache[entry.path].mimeType,
+              selfRole === 'pc'
             );
-            session.pushToast('Downloaded', entry.name, 'accent');
+            markSavedPath(entry.path);
+            session.pushToast('Saved to AD-Rusty', entry.name, 'accent');
           }
           return;
         }
         setLoadingFilePath(entry.path);
-        if (autoDownload) pendingDownloadsRef.current.add(entry.path);
+        if (autoDownload) {
+          pendingDownloadsRef.current.add(entry.path);
+          setDownloadProgress((prev) => ({ ...prev, [entry.path]: 14 }));
+        }
+      } else {
+        if (fullCache[entry.path] || previewCache[entry.path]) return;
+        setLoadingFilePath(entry.path);
       }
 
       session.sendFilesSignal({
@@ -677,10 +753,68 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         fileName: entry.name,
         mimeType: entry.mimeType,
         thumbnail,
+        preview: !thumbnail && !autoDownload && !hd && entry.mediaKind === 'image',
+        hd: Boolean(hd || autoDownload),
       });
     },
-    [fullCache, peerRole, selfRole, session, thumbCache]
+    [fullCache, markSavedPath, peerRole, previewCache, selfRole, session, thumbCache]
   );
+
+  // Smooth progress ticker for active pending downloads
+  useEffect(() => {
+    const activeKeys = Object.keys(downloadProgress);
+    if (activeKeys.length === 0) return;
+    const timer = window.setInterval(() => {
+      setDownloadProgress((prev) => {
+        const next: Record<string, number> = {};
+        let changed = false;
+        for (const [k, v] of Object.entries(prev)) {
+          if (v < 88) {
+            next[k] = Math.min(88, v + Math.max(4, Math.round((88 - v) * 0.28)));
+            changed = true;
+          } else {
+            next[k] = v;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 180);
+    const pickLocalFolderRef = useRef(pickLocalFolder);
+  pickLocalFolderRef.current = pickLocalFolder;
+
+  useEffect(() => {
+    if (selfRole !== 'pc') return;
+    const onPromptDecision = (ev: Event) => {
+      try {
+        const raw = (ev as CustomEvent<string>).detail;
+        if (!raw) return;
+        const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+        const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+        const parsed = JSON.parse(atob(b64 + pad)) as {
+          kind?: string;
+          accepted?: boolean | null;
+        };
+        if (parsed.kind !== 'files') return;
+        setIncomingRequest(null);
+        if (parsed.accepted === true) {
+          void pickLocalFolderRef.current();
+        } else if (parsed.accepted === false) {
+          session.sendFilesSignal({
+            action: 'access_denied',
+            fromRole: selfRole,
+            targetRole: peerRole,
+          });
+        }
+      } catch {
+        // Ignore malformed prompt decision
+      }
+    };
+    window.addEventListener('ad-rusty-prompt-decision', onPromptDecision);
+    return () => window.removeEventListener('ad-rusty-prompt-decision', onPromptDecision);
+  }, [peerRole, selfRole, session]);
+
+  return () => window.clearInterval(timer);
+  }, [downloadProgress]);
 
   // Global real-time files:signal listener (works regardless of active tab!)
   useEffect(() => {
@@ -690,7 +824,23 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
 
       switch (payload.action) {
         case 'access_request': {
-          setIncomingRequest({ fromName: payload.fromName || peerLabel });
+          const fromName = payload.fromName || peerLabel;
+          setIncomingRequest({ fromName });
+          const isTauri =
+            typeof window !== 'undefined' &&
+            Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+          if (selfRole === 'pc' && isTauri && (document.hidden || !document.hasFocus())) {
+            void fetch('/api/window/prompt', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'open',
+                kind: 'files',
+                title: `${fromName} requests file access`,
+                subtitle: 'Accept to share a PC folder or refuse',
+              }),
+            }).catch(() => {});
+          }
           break;
         }
 
@@ -702,6 +852,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
           setRemoteLoading(false);
           requestedThumbsRef.current.clear();
           setThumbCache({});
+          setPreviewCache({});
           setFullCache({});
           session.pushToast(`${peerLabel} shared folder`, payload.rootName, 'accent');
           break;
@@ -721,6 +872,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
           setRemoteEntries([]);
           requestedThumbsRef.current.clear();
           setThumbCache({});
+          setPreviewCache({});
           setFullCache({});
           session.pushToast(`${peerLabel} unlinked folder access`, undefined, 'neutral');
           break;
@@ -754,7 +906,11 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
 
         case 'list_res': {
           setRemoteLoading(false);
-          if (payload.dirPath !== GALLERY_FILTER_SENTINEL) {
+          if (
+            payload.dirPath !== undefined &&
+            payload.dirPath !== GALLERY_FILTER_SENTINEL &&
+            !payload.dirPath.startsWith(`${GALLERY_FILTER_SENTINEL}:`)
+          ) {
             setRemoteDirPath(payload.dirPath || '');
           }
           setRemoteEntries(payload.entries || []);
@@ -825,7 +981,9 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
                   ? await buildImageThumbnailDataUrl(file, 260)
                   : payload.thumbnail && mediaKind === 'video'
                     ? await buildVideoThumbnailDataUrl(file, 260)
-                    : await readFileAsDataUrl(file);
+                    : payload.preview && !payload.hd && mediaKind === 'image'
+                      ? await buildImageThumbnailDataUrl(file, 1280)
+                      : await readFileAsDataUrl(file);
               if (payload.thumbnail && !dataUrl) return;
 
               session.sendFilesSignal({
@@ -836,6 +994,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
                 fileName: file.name,
                 mimeType: mime,
                 thumbnail: Boolean(payload.thumbnail),
+                preview: Boolean(payload.preview && !payload.hd),
                 dataUrl,
               });
             } catch {
@@ -858,6 +1017,11 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
           setLoadingFilePath((cur) => (cur === path ? null : cur));
           if (payload.error) {
             pendingDownloadsRef.current.delete(path);
+            setDownloadProgress((prev) => {
+              const next = { ...prev };
+              delete next[path];
+              return next;
+            });
             if (!payload.thumbnail) {
               session.pushToast('File transfer failed', payload.error, 'warning');
             }
@@ -866,6 +1030,13 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
           if (!payload.dataUrl) return;
           if (payload.thumbnail) {
             setThumbCache((prev) => ({ ...prev, [path]: payload.dataUrl! }));
+          } else if (payload.preview) {
+            const name = payload.fileName || path.split('/').pop() || 'file';
+            const mimeType = payload.mimeType || 'image/jpeg';
+            setPreviewCache((prev) => ({
+              ...prev,
+              [path]: { dataUrl: payload.dataUrl!, mimeType, name },
+            }));
           } else {
             const name = payload.fileName || path.split('/').pop() || 'file';
             const mimeType = payload.mimeType || 'application/octet-stream';
@@ -875,15 +1046,50 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
             }));
             if (pendingDownloadsRef.current.has(path)) {
               pendingDownloadsRef.current.delete(path);
-              saveDownloadedDataUrl(payload.dataUrl, name, mimeType);
-              session.pushToast('Downloaded', name, 'accent');
+              saveDownloadedDataUrl(payload.dataUrl, name, mimeType, selfRole === 'pc');
+              markSavedPath(path);
+              session.pushToast('Saved to AD-Rusty', name, 'accent');
             }
           }
           break;
         }
       }
     });
-  }, [listLocalDirectory, peerLabel, peerRole, readLocalFile, selfRole, session]);
+  }, [listLocalDirectory, markSavedPath, peerLabel, peerRole, readLocalFile, selfRole, session]);
+
+  const pickLocalFolderRef = useRef(pickLocalFolder);
+  pickLocalFolderRef.current = pickLocalFolder;
+
+  useEffect(() => {
+    if (selfRole !== 'pc') return;
+    const onPromptDecision = (ev: Event) => {
+      try {
+        const raw = (ev as CustomEvent<string>).detail;
+        if (!raw) return;
+        const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+        const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+        const parsed = JSON.parse(atob(b64 + pad)) as {
+          kind?: string;
+          accepted?: boolean | null;
+        };
+        if (parsed.kind !== 'files') return;
+        setIncomingRequest(null);
+        if (parsed.accepted === true) {
+          void pickLocalFolderRef.current();
+        } else if (parsed.accepted === false) {
+          session.sendFilesSignal({
+            action: 'access_denied',
+            fromRole: selfRole,
+            targetRole: peerRole,
+          });
+        }
+      } catch {
+        // Ignore malformed prompt decision
+      }
+    };
+    window.addEventListener('ad-rusty-prompt-decision', onPromptDecision);
+    return () => window.removeEventListener('ad-rusty-prompt-decision', onPromptDecision);
+  }, [peerRole, selfRole, session]);
 
   return (
     <RemoteFilesContext.Provider
@@ -901,8 +1107,11 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         sharedItemCount,
         hasPendingRequest: Boolean(incomingRequest),
         thumbCache,
+        previewCache,
         fullCache,
         loadingFilePath,
+        downloadProgress,
+        savedPaths,
         pickLocalFolder,
         revokeLocalShare,
         requestRemoteAccess,
