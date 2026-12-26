@@ -901,6 +901,39 @@ const PairedMobileWorkspaceInner: React.FC<
           }
         />
       )}
+      {mirror.incomingScreenRequest && activeTool !== 'mirror' && (
+        <div className="fixed top-3 inset-x-3 z-50 mobile-status-safe-top">
+          <div className="mx-auto max-w-md rounded-2xl surface-elevated border border-[var(--border-subtle)] px-3.5 py-2.5 shadow-2xl flex items-center gap-3 animate-backdrop">
+            <span className="w-9 h-9 rounded-xl bg-[#EA580C]/16 text-[#FF9442] flex items-center justify-center shrink-0">
+              <MonitorSmartphone className="w-4 h-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold truncate">PC requested your screen</p>
+              <p className="text-[11px] text-[var(--text-muted)] truncate">
+                Accept to share your phone live
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTool('mirror', true);
+                void mirror.acceptPeerScreenRequest();
+              }}
+              className="btn-primary-rust h-8 px-3 rounded-lg text-xs font-semibold text-white shrink-0 cursor-pointer"
+            >
+              Accept
+            </button>
+            <button
+              type="button"
+              onClick={() => mirror.declinePeerScreenRequest()}
+              aria-label="Decline screen share"
+              className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
       {phoneLocked && (
         <PhoneLockShield onUnlock={session.unlockPhone} pcName={pcPeer?.name} />
       )}

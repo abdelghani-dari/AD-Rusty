@@ -164,21 +164,6 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     return () => window.clearTimeout(t);
   }, [open]);
 
-  // Sync hardware torch constraint when Flash toggled
-  useEffect(() => {
-    const track = streamRef.current?.getVideoTracks?.()?.[0];
-    if (!track) return;
-    try {
-      void track
-        .applyConstraints({
-          advanced: [{ torch: flashOn } as MediaTrackConstraintSet],
-        })
-        .catch(() => {});
-    } catch {
-      // Ignore if device lacks torch support
-    }
-  }, [flashOn, videoReady]);
-
   const openRecentPhoto = (item: { id: number; name: string; thumbDataUrl: string }) => {
     const bridge = getAndroidNativeBridge();
     const fullDataUrl = bridge?.readMediaStoreImageBase64?.(item.id) || item.thumbDataUrl;

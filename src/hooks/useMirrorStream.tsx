@@ -52,7 +52,7 @@ interface MirrorStreamContextValue {
   sendAbsoluteClick: (xRatio: number, yRatio: number, button?: 'left' | 'right' | 'double') => void;
   sendAbsoluteMove: (xRatio: number, yRatio: number) => void;
   sendSwipe: (x1: number, y1: number, x2: number, y2: number, durationMs?: number) => void;
-  sendScroll: (scrollY: number) => void;
+  sendScroll: (scrollY: number, xRatio?: number, yRatio?: number) => void;
   sendNav: (navAction: 'back' | 'home' | 'recents') => void;
 }
 
@@ -312,6 +312,13 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
             senderRole: signal.senderRole,
             startedAt: Date.now(),
           });
+          if (selfRole === 'mobile') {
+            getAndroidNativeBridge()?.showMessageNotification?.(
+              'PC requested your screen',
+              'Tap to open AD Rusty and accept',
+              1
+            );
+          }
           return;
         }
 
@@ -632,9 +639,13 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
     []
   );
 
-  const sendScroll = useCallback((scrollY: number) => {
+  const sendScroll = useCallback((scrollY: number, xRatio = 0.5, yRatio = 0.5) => {
+    const cx = Math.max(0, Math.min(1, xRatio));
+    const cy = Math.max(0, Math.min(1, yRatio));
     sessionRef.current.sendMirrorControl({
       kind: 'scroll',
+      xRatio: Number(cx.toFixed(4)),
+      yRatio: Number(cy.toFixed(4)),
       scrollY,
       timestamp: Date.now(),
     });

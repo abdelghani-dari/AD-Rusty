@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronLeft,
-  Circle,
   Minus,
   Pin,
   RotateCw,
@@ -435,36 +433,6 @@ export const PhoneFramePopout: React.FC = () => {
             </p>
           </div>
         )}
-      </div>
-
-      {/* Slim Android Navigation Bar */}
-      <div className="h-9 flex items-center justify-center gap-10 shrink-0 border-t border-white/[0.06] bg-[#0d0d12]">
-        <button
-          type="button"
-          aria-label="Android Back"
-          onClick={() => sendControl({ kind: 'nav', navAction: 'back', timestamp: Date.now() })}
-          className="w-9 h-6 rounded-lg hover:bg-white/10 flex items-center justify-center text-zinc-400 hover:text-white transition-colors"
-        >
-          <ChevronLeft className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          aria-label="Android Home"
-          onClick={() => sendControl({ kind: 'nav', navAction: 'home', timestamp: Date.now() })}
-          className="w-9 h-6 rounded-lg hover:bg-white/10 flex items-center justify-center text-zinc-400 hover:text-white transition-colors"
-        >
-          <Circle className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          aria-label="Android Recents"
-          onClick={() =>
-            sendControl({ kind: 'nav', navAction: 'recents', timestamp: Date.now() })
-          }
-          className="w-9 h-6 rounded-lg hover:bg-white/10 flex items-center justify-center text-zinc-400 hover:text-white transition-colors"
-        >
-          <Square className="w-3.5 h-3.5" />
-        </button>
       </div>
     </div>
   );

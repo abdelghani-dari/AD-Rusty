@@ -88,7 +88,12 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-4 select-none">
+    <div
+      onClick={() => {
+        if (menuPos) setMenuPos(null);
+      }}
+      className="w-full h-full flex flex-col min-h-0 select-none"
+    >
       {selfRole === 'pc' && incomingPhoneRequest && !streaming && (
         <div className="surface-card rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -130,7 +135,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
         className={
           isFullscreen
             ? 'fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden'
-            : 'relative w-full h-[calc(100dvh-9.25rem)] sm:h-[calc(100dvh-6.75rem)] min-h-[340px] rounded-[20px] surface-card overflow-hidden flex items-center justify-center bg-black'
+            : 'relative flex-1 min-h-0 w-full rounded-[20px] surface-card overflow-hidden flex items-center justify-center bg-black'
         }
       >
         <video

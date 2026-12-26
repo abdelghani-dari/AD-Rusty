@@ -3,15 +3,19 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Clipboard,
   Copy,
   Download,
   ExternalLink,
+  FolderOpen,
   KeyRound,
   Laptop,
   Maximize2,
+  MessageSquare,
   Palette,
   RotateCcw,
   Smartphone,
+  Unlink2,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import { APP_THEMES, useAppPreferences } from '../hooks/useAppPreferences';
@@ -94,6 +98,51 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
   const peers = session.state?.peers ?? [];
   const phonePeer = peers.find((p) => p.role === 'mobile');
   const requirePin = session.state?.security?.requirePin ?? true;
+
+  const recentActivities = React.useMemo(() => {
+    const items: Array<{
+      id: string;
+      icon: 'message' | 'clipboard' | 'file';
+      label: string;
+      sub: string;
+      ts: number;
+      tab: WorkspaceTabId;
+    }> = [];
+    const msgs = session.state?.messages ?? [];
+    for (const m of msgs.slice(-4)) {
+      items.push({
+        id: `msg-${m.id}`,
+        icon: 'message',
+        label: m.attachment ? `Sent ${m.attachment.name}` : m.text || 'Message',
+        sub: m.senderRole === 'mobile' ? 'From Phone' : 'From PC',
+        ts: m.createdAt,
+        tab: 'drop',
+      });
+    }
+    const clips = session.state?.clipboard ?? [];
+    for (const c of clips.slice(0, 3)) {
+      items.push({
+        id: `clip-${c.id}`,
+        icon: 'clipboard',
+        label: c.text || 'Clipboard item',
+        sub: c.sourceRole === 'mobile' ? 'Phone Clipboard' : 'PC Clipboard',
+        ts: c.createdAt,
+        tab: 'clipboard',
+      });
+    }
+    const files = session.state?.files ?? [];
+    for (const f of files.slice(0, 3)) {
+      items.push({
+        id: `file-${f.id}`,
+        icon: 'file',
+        label: f.name,
+        sub: f.senderRole === 'mobile' ? 'Shared from Phone' : 'Shared from PC',
+        ts: f.createdAt,
+        tab: 'gallery',
+      });
+    }
+    return items.sort((a, b) => b.ts - a.ts).slice(0, 5);
+  }, [session.state?.messages, session.state?.clipboard, session.state?.files]);
 
   useEffect(() => {
     try {
@@ -200,91 +249,188 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
   return (
     <div className="min-h-full flex items-center justify-center py-2 select-none">
       <div className="w-full max-w-[1140px] grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left: Crisp Flat Pairing Deck */}
-        <div className="lg:col-span-5 rounded-[20px] surface-card p-7 flex flex-col items-center justify-center text-center">
-          {pairingUrl && !session.regenerating ? (
-            <PremiumQrCode value={pairingUrl} size={232} />
-          ) : (
-            <div className="w-[232px] h-[232px] rounded-2xl bg-[var(--bg-subtle)] flex flex-col items-center justify-center gap-3 px-4">
-              {session.phase === 'error' ? (
-                <>
-                  <p className="text-xs font-medium text-red-400">
-                    {session.errorMsg || 'Relay not ready'}
-                  </p>
-                  <RustButton
-                    variant="primary"
-                    size="sm"
-                    onClick={() => void session.regenerateRoom()}
+        {/* Left: Connected Device + Recent Activity (when paired) OR Crisp Flat Pairing Deck */}
+        <div className="lg:col-span-5 rounded-[20px] surface-card p-6 flex flex-col justify-between text-center">
+          {phonePeer ? (
+            <div className="w-full h-full flex flex-col justify-between gap-4 text-left">
+              <div className="flex items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-2xl bg-[#EA580C]/14 text-[#EA580C] flex items-center justify-center shrink-0">
+                    <Smartphone className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                      {phonePeer.name}
+                    </p>
+                    <p className="text-xs text-[var(--text-muted)] truncate">
+                      {phonePeer.deviceBrand || 'Connected'} · Room {session.roomId || '—'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => session.disconnectSession()}
+                  title="Disconnect phone"
+                  aria-label="Disconnect phone"
+                  className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] hover:bg-red-500/15 text-[var(--text-muted)] hover:text-red-400 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                >
+                  <Unlink2 className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0 flex flex-col">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2.5">
+                  Recent Activity
+                </p>
+                {recentActivities.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {recentActivities.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => openTool(item.tab)}
+                        className="w-full px-3 py-2 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2.5 text-left transition-all cursor-pointer"
+                      >
+                        <span className="w-7 h-7 rounded-lg bg-[var(--text-primary)]/[0.06] text-[#EA580C] flex items-center justify-center shrink-0">
+                          {item.icon === 'message' ? (
+                            <MessageSquare className="w-3.5 h-3.5" />
+                          ) : item.icon === 'clipboard' ? (
+                            <Clipboard className="w-3.5 h-3.5" />
+                          ) : (
+                            <FolderOpen className="w-3.5 h-3.5" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium text-[var(--text-primary)] truncate">
+                            {item.label}
+                          </p>
+                          <p className="text-[10px] text-[var(--text-muted)] truncate">
+                            {item.sub}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex-1 flex flex-col items-center justify-center text-center py-6 px-4 rounded-2xl bg-[var(--bg-subtle)]/60">
+                    <p className="text-xs font-medium text-[var(--text-primary)]">
+                      Ready to sync with {phonePeer.name}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                      Send messages, mirror screens, or browse phone files from the cards on the right
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2">
+                {requirePin && session.localPin ? (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="px-3 py-1.5 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2 text-xs transition-all cursor-pointer"
                   >
-                    <LoadingButtonLabel loading={session.regenerating} spinnerSize={14}>
-                      Generate Code
-                    </LoadingButtonLabel>
-                  </RustButton>
-                </>
+                    <KeyRound className="w-3.5 h-3.5 text-[#EA580C]" />
+                    <span className="font-mono font-semibold tracking-[0.2em] tabular-nums text-[var(--text-primary)]">
+                      {session.localPin}
+                    </span>
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <RustButton variant="secondary" size="sm" onClick={() => setDownloadsOpen(true)}>
+                  <Download className="w-3.5 h-3.5" />
+                  Install Apps
+                </RustButton>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center my-auto">
+              {pairingUrl && !session.regenerating ? (
+                <PremiumQrCode value={pairingUrl} size={232} />
               ) : (
-                <>
-                  <ArcSpinner size={26} />
-                  <p className="text-xs text-[var(--text-muted)]">Generating secure QR</p>
-                </>
+                <div className="w-[232px] h-[232px] rounded-2xl bg-[var(--bg-subtle)] flex flex-col items-center justify-center gap-3 px-4">
+                  {session.phase === 'error' ? (
+                    <>
+                      <p className="text-xs font-medium text-red-400">
+                        {session.errorMsg || 'Relay not ready'}
+                      </p>
+                      <RustButton
+                        variant="primary"
+                        size="sm"
+                        onClick={() => void session.regenerateRoom()}
+                      >
+                        <LoadingButtonLabel loading={session.regenerating} spinnerSize={14}>
+                          Generate Code
+                        </LoadingButtonLabel>
+                      </RustButton>
+                    </>
+                  ) : (
+                    <>
+                      <ArcSpinner size={26} />
+                      <p className="text-xs text-[var(--text-muted)]">Generating secure QR</p>
+                    </>
+                  )}
+                </div>
               )}
+
+              {/* Clean Room Code & Peer Status */}
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+                <span className="font-mono font-semibold tracking-wider tabular-nums text-[var(--text-primary)]">
+                  {session.roomId || '—'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>Scan with phone</span>
+              </div>
+
+              {/* 6-Digit Pairing Password Display */}
+              {requirePin && session.localPin && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="mt-3.5 px-4 py-2 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2.5 text-xs transition-all"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-[#EA580C]" />
+                  <span className="text-[var(--text-muted)]">Code</span>
+                  <span className="font-mono font-semibold tracking-[0.22em] tabular-nums text-[var(--text-primary)]">
+                    {session.localPin}
+                  </span>
+                </button>
+              )}
+
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                <RustButton
+                  variant="secondary"
+                  size="md"
+                  disabled={!pairingUrl}
+                  onClick={handleCopy}
+                >
+                  {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                  {copied ? 'Copied' : 'Copy Link'}
+                </RustButton>
+
+                <RustButton
+                  variant="secondary"
+                  size="md"
+                  disabled={session.regenerating}
+                  onClick={() => void session.regenerateRoom()}
+                >
+                  <LoadingButtonLabel loading={session.regenerating} spinnerSize={15}>
+                    New QR
+                  </LoadingButtonLabel>
+                </RustButton>
+
+                <RustButton
+                  variant="primary"
+                  size="md"
+                  onClick={() => setDownloadsOpen(true)}
+                >
+                  <Download className="w-4 h-4" />
+                  Install Apps
+                </RustButton>
+              </div>
             </div>
           )}
-
-          {/* Clean Room Code & Peer Status */}
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
-            <span className="font-mono font-semibold tracking-wider tabular-nums text-[var(--text-primary)]">
-              {session.roomId || '—'}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>{phonePeer ? `${phonePeer.name} linked` : 'Scan with phone'}</span>
-          </div>
-
-          {/* 6-Digit Pairing Password Display */}
-          {requirePin && session.localPin && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="mt-3.5 px-4 py-2 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2.5 text-xs transition-all"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-[#EA580C]" />
-              <span className="text-[var(--text-muted)]">Code</span>
-              <span className="font-mono font-semibold tracking-[0.22em] tabular-nums text-[var(--text-primary)]">
-                {session.localPin}
-              </span>
-            </button>
-          )}
-
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-            <RustButton
-              variant="secondary"
-              size="md"
-              disabled={!pairingUrl}
-              onClick={handleCopy}
-            >
-              {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-              {copied ? 'Copied' : 'Copy Link'}
-            </RustButton>
-
-            <RustButton
-              variant="secondary"
-              size="md"
-              disabled={session.regenerating}
-              onClick={() => void session.regenerateRoom()}
-            >
-              <LoadingButtonLabel loading={session.regenerating} spinnerSize={15}>
-                New QR
-              </LoadingButtonLabel>
-            </RustButton>
-
-            <RustButton
-              variant="primary"
-              size="md"
-              onClick={() => setDownloadsOpen(true)}
-            >
-              <Download className="w-4 h-4" />
-              Install Apps
-            </RustButton>
-          </div>
         </div>
 
         {/* Right: Larger Desktop Quick-Launch Bento (Right-click any card to customize) */}

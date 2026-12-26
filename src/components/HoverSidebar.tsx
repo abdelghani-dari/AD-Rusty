@@ -4,6 +4,7 @@ import {
   Download,
   Fingerprint,
   FolderOpen,
+  Home,
   Keyboard,
   KeyRound,
   LayoutGrid,
@@ -77,6 +78,7 @@ interface HoverSidebarProps {
 export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   activeTab,
   onSelectTab,
+  remotePeer,
   badges,
   canInstallPwa,
   onInstallPwa,
@@ -143,7 +145,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         {/* Top-aligned Workspace Navigation — zero background pill on active item, icon-only orange gradient */}
         <nav className="pt-2.5 pb-1.5 px-2.5 space-y-1 overflow-y-auto overflow-x-hidden no-scrollbar">
           {WORKSPACE_TABS.map((tab) => {
-            const Icon = tab.icon;
+            const Icon = tab.id === 'connect' && remotePeer ? Home : tab.icon;
             const isActive = activeTab === tab.id;
             const badge = badges?.[tab.id];
             const badgeCount = typeof badge === 'number' ? badge : 0;

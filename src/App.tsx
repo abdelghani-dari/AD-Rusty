@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AppWindow, CheckSquare, Link2, Minus, MoreVertical, Play, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
+import { AppWindow, CheckSquare, Minus, MonitorSmartphone, MoreVertical, Play, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
 import { RefreshArcIcon } from './components/CustomIcons';
 import { useRustySession, type RustySessionApi } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
@@ -713,8 +713,11 @@ const DesktopWorkspaceInner: React.FC<{
           }
         } else if (parsed.kind === 'mirror-request') {
           if (parsed.accepted === true) {
+            void fetch('/api/window/show', { method: 'POST' }).catch(() => {});
             setActiveTab('mirror');
-            void mirror.acceptPeerScreenRequest();
+            window.setTimeout(() => {
+              void mirror.acceptPeerScreenRequest();
+            }, 150);
           } else if (parsed.accepted === false) {
             mirror.declinePeerScreenRequest();
           }
@@ -870,18 +873,6 @@ const DesktopWorkspaceInner: React.FC<{
                 </button>
               )}
 
-              {remotePeer && (
-                <button
-                  type="button"
-                  onClick={() => setDisconnectConfirmOpen(true)}
-                  title={`Connected to ${remotePeer.name} — click to disconnect`}
-                  aria-label="Disconnect device"
-                  className="w-9 h-9 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center text-emerald-500 transition-colors cursor-pointer"
-                >
-                  <Link2 className="w-[18px] h-[18px]" strokeWidth={2.2} />
-                </button>
-              )}
-
               {activeTab === 'gallery' && remoteFiles.remoteAccessStatus === 'granted' && (
                 <>
                   <button
@@ -943,7 +934,11 @@ const DesktopWorkspaceInner: React.FC<{
           {/* Stable Internal Scroll Area */}
           <main
             key={`desk-${activeTab}`}
-            className="flex-1 min-h-0 overflow-y-auto desktop-scroll-pane px-7 py-6 section-transition"
+            className={`flex-1 min-h-0 desktop-scroll-pane section-transition ${
+              activeTab === 'mirror' || activeTab === 'pip'
+                ? 'overflow-hidden px-5 py-4 flex flex-col'
+                : 'overflow-y-auto px-7 py-6'
+            }`}
           >
             {activeTab === 'connect' && (
               <ConnectHubView

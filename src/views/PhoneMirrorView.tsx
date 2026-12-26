@@ -241,6 +241,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
 
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!active || e.button !== 0) return;
+    if (selfRole === 'pc' && !receiving) return;
     if (selfRole === 'mobile' && !interactiveControl) return;
     const pt = computeNormalizedCoords(e.clientX, e.clientY, e.currentTarget);
     if (!pt.inside) return;
@@ -278,6 +279,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
       return;
     }
 
+    if (selfRole === 'pc' && !receiving) return;
     if (selfRole === 'mobile' && !interactiveControl) {
       if (inFullscreen) setHudVisible((v) => !v);
       return;
@@ -295,9 +297,12 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
   };
 
   const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!active || !interactiveControl) return;
-    const delta = e.deltaY > 0 ? -120 : 120;
-    sendScroll(delta);
+    if (!active) return;
+    if (selfRole === 'pc' && !receiving) return;
+    if (selfRole === 'mobile' && !interactiveControl) return;
+    e.preventDefault();
+    const pt = computeNormalizedCoords(e.clientX, e.clientY, e.currentTarget);
+    sendScroll(Math.round(e.deltaY), pt.xRatio, pt.yRatio);
   };
 
   const handleStageTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -377,7 +382,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
       onClick={() => {
         if (stageMenuPos) setStageMenuPos(null);
       }}
-      className="max-w-5xl mx-auto space-y-3 select-none"
+      className="w-full h-full flex flex-col min-h-0 select-none"
     >
       {/* Main Interactive Mirror Stage — full available height, edge-to-edge */}
       <div
@@ -403,7 +408,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
         onTouchStart={handleStageTouchStart}
         onTouchMove={handleStageTouchMove}
         onTouchEnd={handleStageTouchEnd}
-        className="relative w-full h-[calc(100dvh-9.25rem)] sm:h-[calc(100dvh-6.75rem)] min-h-[340px] rounded-[20px] surface-card overflow-hidden flex items-center justify-center cursor-pointer bg-[#0B0C10] touch-none"
+        className="relative flex-1 min-h-0 w-full rounded-[20px] surface-card overflow-hidden flex items-center justify-center cursor-pointer bg-[#0B0C10] touch-none"
       >
         <div
           style={{
@@ -438,12 +443,30 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           )}
         </div>
 
-        {/* Top-Right Minimal Overlays (Menu + Fullscreen) */}
+        {/* Top-Right Minimal Overlays: Pop Out (left of Fullscreen) -> Fullscreen -> Menu (far right) */}
         {active && (
           <div
             onClick={(e) => e.stopPropagation()}
             className="absolute top-3 right-3 z-20 flex items-center gap-1.5"
           >
+            {selfRole === 'pc' && (
+              <button
+                type="button"
+                onClick={() => void openPopoutPhoneFrame()}
+                aria-label="Pop out phone window"
+                className="w-9 h-9 rounded-xl bg-black/60 hover:bg-black/80 backdrop-blur-md text-white flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <PictureInPicture2 className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void enterFullscreenMode()}
+              aria-label="Enter fullscreen"
+              className="w-9 h-9 rounded-xl bg-black/60 hover:bg-black/80 backdrop-blur-md text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={(e) => {
@@ -461,14 +484,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
               className="w-9 h-9 rounded-xl bg-black/60 hover:bg-black/80 backdrop-blur-md text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               <MoreVertical className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void enterFullscreenMode()}
-              aria-label="Enter fullscreen"
-              className="w-9 h-9 rounded-xl bg-black/60 hover:bg-black/80 backdrop-blur-md text-white flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <Maximize2 className="w-4 h-4" />
             </button>
           </div>
         )}
