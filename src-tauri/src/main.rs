@@ -46,6 +46,17 @@ fn open_and_navigate(app: &tauri::AppHandle, tab: &str) {
 
 fn main() {
     if !windows_host::try_acquire_single_instance() {
+        // Wake existing tray-resident instance before exiting
+        if let Ok(mut stream) = std::net::TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], 47321)),
+            std::time::Duration::from_millis(600),
+        ) {
+            use std::io::Write;
+            let _ = stream.write_all(
+                b"POST /api/window/show HTTP/1.1\r\nHost: 127.0.0.1:47321\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            let _ = stream.flush();
+        }
         return;
     }
 

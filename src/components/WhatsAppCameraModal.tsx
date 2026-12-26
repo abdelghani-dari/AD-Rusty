@@ -3,6 +3,7 @@ import {
   Camera,
   Check,
   Crop,
+  Flashlight,
   Image as ImageIcon,
   RefreshCw,
   RotateCcw,
@@ -96,7 +97,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
 
   const [facing, setFacing] = useState<'environment' | 'user'>('environment');
   const [mode, setMode] = useState<'photo' | 'video'>('photo');
-  const [flashOn, setFlashOn] = useState(false);
+  const [flashMode, setFlashMode] = useState<'off' | 'flash' | 'torch'>('off');
   const [snowFilter, setSnowFilter] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
@@ -267,6 +268,27 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
       setRecording(false);
     };
   }, [open, facing, mode]);
+
+  const applyTorch = useCallback(async (enabled: boolean) => {
+    try {
+      const track = streamRef.current?.getVideoTracks?.()[0];
+      if (track && typeof track.applyConstraints === 'function') {
+        await track.applyConstraints({
+          advanced: [{ torch: enabled } as MediaTrackConstraintSet],
+        });
+      }
+    } catch {
+      // Torch constraint not supported on this track
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open || !videoReady || facing !== 'environment') {
+      void applyTorch(false);
+      return;
+    }
+    void applyTorch(flashMode === 'torch');
+  }, [open, videoReady, facing, flashMode, applyTorch]);
 
   // Re-attach live stream when returning from Photo/Video review back to camera viewfinder
   useEffect(() => {
@@ -567,9 +589,14 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     setVideoReady(true);
   };
 
-  const capturePhoto = () => {
+  const capturePhoto = async () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return;
+    const shouldPulseFlash = flashMode === 'flash' && facing === 'environment';
+    if (shouldPulseFlash) {
+      await applyTorch(true);
+      await new Promise((r) => window.setTimeout(r, 180));
+    }
     const maxDim = 1600;
     const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
     const outW = Math.round(video.videoWidth * scale);
@@ -578,7 +605,10 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     out.width = outW;
     out.height = outH;
     const ctx = out.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) {
+      if (shouldPulseFlash) void applyTorch(false);
+      return;
+    }
 
     if (facing === 'user') {
       ctx.translate(outW, 0);
@@ -589,6 +619,9 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
 
     if (snowFilter && canvasRef.current) {
       ctx.drawImage(canvasRef.current, 0, 0, outW, outH);
+    }
+    if (shouldPulseFlash) {
+      void applyTorch(false);
     }
 
     const dataUrl = out.toDataURL('image/jpeg', 0.92);
@@ -885,7 +918,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
 
   // --- LIVE CAMERA VIEWFINDER ---
   return (
-    <div className="fixed inset-0 z-[90] bg-black flex flex-col items-center justify-between pt-3 pb-4 px-0 sm:px-4 select-none mobile-status-safe-top">
+    <div className="fixed inset-0 z-[90] bg-black flex flex-col select-none">
       {/* Hidden local gallery picker fallback */}
       <input
         ref={galleryPickRef}
@@ -902,57 +935,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
         }}
       />
 
-      {/* Compact Top Bar */}
-      <div className="w-full max-w-[480px] px-4 sm:px-1 flex items-center justify-between mb-2">
-        <button
-          type="button"
-          onClick={handleClose}
-          aria-label="Close camera"
-          className="w-9 h-9 rounded-full bg-black/45 hover:bg-white/15 text-white flex items-center justify-center cursor-pointer"
-        >
-          <X className="w-5 h-5" />
-        </button>
-
-        {recording && (
-          <span className="px-3 py-1 rounded-full bg-red-600 text-white text-xs font-mono font-semibold flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-            {Math.floor(recSeconds / 60)}:{String(recSeconds % 60).padStart(2, '0')}
-          </span>
-        )}
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSnowFilter((s) => !s)}
-            aria-label="Toggle Snow & Ice Filter"
-            className={`h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-              snowFilter
-                ? 'bg-[#38BDF8]/25 text-[#BAE6FD] ring-1 ring-[#38BDF8]/60'
-                : 'bg-black/45 text-zinc-200 hover:bg-white/15'
-            }`}
-          >
-            <Snowflake className="w-4 h-4" />
-            Snow
-          </button>
-
-          {facing === 'environment' && (
-            <button
-              type="button"
-              onClick={() => setFlashOn((f) => !f)}
-              aria-label={flashOn ? 'Turn flash off' : 'Turn flash on'}
-              className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                flashOn
-                  ? 'bg-[#EA580C] text-white'
-                  : 'bg-black/45 text-white hover:bg-white/15'
-              }`}
-            >
-              {flashOn ? <Zap className="w-4 h-4" /> : <ZapOff className="w-4 h-4" />}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Crisp Viewfinder — swipe horizontally anywhere to switch Photo <-> Video */}
+      {/* Full-Bleed Viewfinder + Transparent Floating Overlays */}
       <div
         onPointerDown={(e) => {
           camSwipeStartXRef.current = e.clientX;
@@ -965,11 +948,11 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
           if (dx < -48 && mode === 'photo') setMode('video');
           else if (dx > 48 && mode === 'video') setMode('photo');
         }}
-        className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden touch-pan-y"
+        className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden bg-black touch-pan-y"
       >
         <div
           style={{ aspectRatio: String(naturalAspect) }}
-          className="relative max-w-full max-h-full w-auto h-full rounded-none sm:rounded-[12px] overflow-hidden bg-black flex items-center justify-center"
+          className="relative max-w-full max-h-full w-full h-full overflow-hidden bg-black flex items-center justify-center"
         >
           <video
             ref={videoRef}
@@ -979,7 +962,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             onLoadedMetadata={syncNaturalAspect}
             onLoadedData={syncNaturalAspect}
             onPlaying={syncNaturalAspect}
-            className={`w-full h-full object-contain transition-opacity duration-200 ${
+            className={`w-full h-full object-cover transition-opacity duration-200 ${
               videoReady ? 'opacity-100' : 'opacity-0'
             } ${facing === 'user' ? '-scale-x-100' : ''}`}
           />
@@ -998,97 +981,163 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             />
           )}
         </div>
-      </div>
 
-      {/* WhatsApp-Style Recent Gallery Strip + Shutter Controls + Mode Pills */}
-      <div className="w-full max-w-[480px] mt-2 space-y-3">
-        {recentPhotos.length > 0 && !recording && (
-          <div className="px-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {recentPhotos.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => openRecentPhoto(item)}
-                className="w-14 h-14 rounded-[8px] overflow-hidden shrink-0 bg-zinc-900 active:scale-95 transition-transform cursor-pointer"
-              >
-                <img
-                  src={item.thumbDataUrl}
-                  alt={item.name}
-                  className="w-full h-full object-cover"
-                />
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="px-4 flex items-center justify-between max-w-[340px] mx-auto">
+        {/* Floating Top Bar */}
+        <div className="absolute top-0 inset-x-0 z-20 px-4 pt-3 mobile-status-safe-top flex items-center justify-between">
           <button
             type="button"
-            aria-label="Open gallery"
-            onClick={() => galleryPickRef.current?.click()}
-            className="w-11 h-11 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+            onClick={handleClose}
+            aria-label="Close camera"
+            className="w-10 h-10 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer backdrop-blur-sm"
           >
-            <ImageIcon className="w-5 h-5" />
+            <X className="w-5 h-5" />
           </button>
 
-          <button
-            type="button"
-            disabled={!videoReady}
-            aria-label={mode === 'photo' ? 'Take photo' : 'Record video'}
-            onClick={() => (mode === 'photo' ? capturePhoto() : toggleVideoRecord())}
-            className={`w-[70px] h-[70px] rounded-full border-[3.5px] flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-50 ${
-              mode === 'photo' ? 'border-white' : 'border-[#EA580C]'
-            }`}
-          >
-            {mode === 'photo' ? (
-              <span className="w-[56px] h-[56px] rounded-full bg-white flex items-center justify-center shadow-lg" />
-            ) : (
-              <span
-                className={`transition-all flex items-center justify-center ${
-                  recording
-                    ? 'w-6 h-6 rounded-md bg-[#EA580C]'
-                    : 'w-[56px] h-[56px] rounded-full bg-[#EA580C] text-white'
+          {recording && (
+            <span className="px-3 py-1 rounded-full bg-red-600 text-white text-xs font-mono font-semibold flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+              {Math.floor(recSeconds / 60)}:{String(recSeconds % 60).padStart(2, '0')}
+            </span>
+          )}
+
+          {facing === 'environment' ? (
+            <button
+              type="button"
+              onClick={() =>
+                setFlashMode((m) => (m === 'off' ? 'flash' : m === 'flash' ? 'torch' : 'off'))
+              }
+              aria-label={`Flash mode: ${flashMode}`}
+              title={
+                flashMode === 'off'
+                  ? 'Flash Off'
+                  : flashMode === 'flash'
+                    ? 'Flash on Capture'
+                    : 'Torch Always On'
+              }
+              className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer backdrop-blur-sm ${
+                flashMode === 'off'
+                  ? 'bg-black/45 text-white hover:bg-black/65'
+                  : 'bg-[#EA580C] text-white'
+              }`}
+            >
+              {flashMode === 'off' ? (
+                <ZapOff className="w-4 h-4" />
+              ) : flashMode === 'flash' ? (
+                <Zap className="w-4 h-4" />
+              ) : (
+                <Flashlight className="w-4 h-4" />
+              )}
+            </button>
+          ) : (
+            <span className="w-10 h-10" />
+          )}
+        </div>
+
+        {/* Floating Recent 10 Photos Strip + Transparent Shutter Row */}
+        <div className="absolute bottom-0 inset-x-0 z-20 pb-4 pt-6 bg-gradient-to-t from-black/75 via-black/30 to-transparent space-y-3.5">
+          {recentPhotos.length > 0 && !recording && (
+            <div className="px-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {recentPhotos.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => openRecentPhoto(item)}
+                  className="w-14 h-14 rounded-[8px] overflow-hidden shrink-0 bg-zinc-900 active:scale-95 transition-transform cursor-pointer"
+                >
+                  <img
+                    src={item.thumbDataUrl}
+                    alt={item.name}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="px-5 flex items-center justify-between max-w-[420px] mx-auto">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                aria-label="Open gallery"
+                onClick={() => galleryPickRef.current?.click()}
+                className="w-11 h-11 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform backdrop-blur-sm"
+              >
+                <ImageIcon className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Toggle Snow Filter"
+                onClick={() => setSnowFilter((s) => !s)}
+                className={`w-11 h-11 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-all backdrop-blur-sm ${
+                  snowFilter
+                    ? 'bg-white text-black shadow-md'
+                    : 'bg-black/45 hover:bg-black/65 text-white'
                 }`}
               >
-                {!recording && <Video className="w-5 h-5" />}
-              </span>
-            )}
-          </button>
+                <Snowflake className="w-5 h-5" />
+              </button>
+            </div>
 
-          <button
-            type="button"
-            aria-label="Flip camera"
-            onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
-            className="w-11 h-11 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
-          >
-            <RefreshCw className="w-5 h-5" />
-          </button>
-        </div>
+            <button
+              type="button"
+              disabled={!videoReady}
+              aria-label={mode === 'photo' ? 'Take photo' : 'Record video'}
+              onClick={() => (mode === 'photo' ? void capturePhoto() : toggleVideoRecord())}
+              className="w-[74px] h-[74px] rounded-full border-[3.5px] border-white p-[5px] flex items-center justify-center active:scale-95 transition-transform cursor-pointer disabled:opacity-50"
+            >
+              {mode === 'photo' ? (
+                <span className="w-full h-full rounded-full bg-[#EA580C] shadow-lg" />
+              ) : (
+                <span
+                  className={`transition-all flex items-center justify-center ${
+                    recording
+                      ? 'w-7 h-7 rounded-md bg-[#EA580C]'
+                      : 'w-full h-full rounded-full bg-[#EA580C] text-white'
+                  }`}
+                >
+                  {!recording && <Video className="w-5 h-5" />}
+                </span>
+              )}
+            </button>
 
-        <div className="flex items-center justify-center gap-3 text-xs font-semibold pb-1">
-          <button
-            type="button"
-            onClick={() => !recording && setMode('video')}
-            className={`px-3.5 py-1.5 rounded-full transition-colors cursor-pointer ${
-              mode === 'video'
-                ? 'bg-[#EA580C]/22 text-[#FF9442]'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            Video
-          </button>
-          <button
-            type="button"
-            onClick={() => !recording && setMode('photo')}
-            className={`px-3.5 py-1.5 rounded-full transition-colors cursor-pointer ${
-              mode === 'photo'
-                ? 'bg-[#EA580C]/22 text-[#FF9442]'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            Photo
-          </button>
+            <div className="w-[98px] flex justify-end">
+              <button
+                type="button"
+                aria-label="Flip camera"
+                onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
+                className="w-11 h-11 rounded-full bg-black/45 hover:bg-black/65 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform backdrop-blur-sm"
+              >
+                <RefreshCw className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
         </div>
+      </div>
+
+      {/* Clean Black Bottom Mode Bar (Photo Left / Video Right) */}
+      <div className="w-full bg-black pt-3.5 pb-7 flex items-center justify-center gap-6 text-[13px] font-semibold shrink-0">
+        <button
+          type="button"
+          onClick={() => !recording && setMode('photo')}
+          className={`px-4 py-1.5 rounded-full transition-colors cursor-pointer ${
+            mode === 'photo'
+              ? 'bg-white/15 text-white'
+              : 'text-zinc-400 hover:text-white'
+          }`}
+        >
+          Photo
+        </button>
+        <button
+          type="button"
+          onClick={() => !recording && setMode('video')}
+          className={`px-4 py-1.5 rounded-full transition-colors cursor-pointer ${
+            mode === 'video'
+              ? 'bg-white/15 text-white'
+              : 'text-zinc-400 hover:text-white'
+          }`}
+        >
+          Video
+        </button>
       </div>
     </div>
   );

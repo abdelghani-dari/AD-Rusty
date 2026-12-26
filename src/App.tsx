@@ -596,7 +596,7 @@ const DesktopWorkspaceInner: React.FC<{
         }
       } else if (signal.channel === 'pip' && signal.signalType === 'stop') {
         setPipRequestBanner(false);
-      } else if (signal.channel === 'mirror' && signal.signalType === 'cast-start' && signal.senderRole === 'mobile') {
+      } else if (signal.channel === 'mirror' && signal.signalType === 'request-screen' && signal.senderRole === 'mobile') {
         if (
           isNativeDesktop &&
           showAccessNotifications &&
@@ -607,9 +607,9 @@ const DesktopWorkspaceInner: React.FC<{
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               action: 'open',
-              kind: 'mirror',
-              title: 'Phone is sharing screen',
-              subtitle: 'Accept to view live mirror on desktop',
+              kind: 'mirror-request',
+              title: 'Phone requested PC Screen',
+              subtitle: 'Accept to share your PC screen live',
             }),
           }).catch(() => {});
         }
@@ -710,6 +710,13 @@ const DesktopWorkspaceInner: React.FC<{
             setActiveTab('mirror');
           } else if (parsed.accepted === false) {
             mirror.declineIncomingShare();
+          }
+        } else if (parsed.kind === 'mirror-request') {
+          if (parsed.accepted === true) {
+            setActiveTab('mirror');
+            void mirror.acceptPeerScreenRequest();
+          } else if (parsed.accepted === false) {
+            mirror.declinePeerScreenRequest();
           }
         } else if (parsed.kind === 'pip') {
           setPipRequestBanner(false);
@@ -843,11 +850,23 @@ const DesktopWorkspaceInner: React.FC<{
                 <button
                   type="button"
                   onClick={() => setActiveTab('mirror')}
-                  className="h-9 px-3 rounded-xl bg-[#EA580C] hover:bg-[#FF7A33] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  title="Open live mirror"
+                  aria-label="Open live mirror"
+                  className="w-9 h-9 rounded-xl hover:bg-[var(--bg-subtle)] text-[#EA580C] flex items-center justify-center transition-colors cursor-pointer"
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                  <Radio className="w-3.5 h-3.5" />
-                  Live Mirror
+                  <MonitorSmartphone className="w-[18px] h-[18px]" strokeWidth={2.2} />
+                </button>
+              )}
+
+              {pipRequestBanner && activeTab !== 'pip' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('pip')}
+                  title="Open Video PiP"
+                  aria-label="Open Video PiP"
+                  className="w-9 h-9 rounded-xl hover:bg-[var(--bg-subtle)] text-[#EA580C] flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <Tv className="w-[18px] h-[18px]" strokeWidth={2.2} />
                 </button>
               )}
 
@@ -986,23 +1005,23 @@ const DesktopWorkspaceInner: React.FC<{
         <FloatingUpdateBadge updater={updater} positionClass="fixed bottom-6 right-6 z-40" />
       )}
 
-      {/* Floating Desktop Prompt when Phone starts Screen Sharing (Accept / Decline from ANY tab) */}
-      {mirror.incomingShareRequest && (
+      {/* Floating Desktop Prompt when Phone requests PC Screen Share (Accept / Decline from ANY tab) */}
+      {mirror.incomingScreenRequest && (
         <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated border border-[var(--border-hairline)] px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
           <span className="w-9 h-9 rounded-xl bg-[#EA580C]/16 text-[#FF9442] flex items-center justify-center shrink-0">
-            <Radio className="w-4 h-4 animate-pulse" />
+            <MonitorSmartphone className="w-4 h-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold truncate">Phone is sharing screen</p>
+            <p className="text-xs font-semibold truncate">Phone requested PC Screen</p>
             <p className="text-[11px] text-[var(--text-muted)] truncate">
-              Accept to view live mirror on PC
+              Accept to share your PC screen live
             </p>
           </div>
           <button
             type="button"
             onClick={() => {
-              mirror.acceptIncomingShare();
               setActiveTab('mirror');
+              void mirror.acceptPeerScreenRequest();
             }}
             className="btn-primary-rust h-8 px-3 rounded-lg text-xs font-semibold text-white flex items-center gap-1 shrink-0 cursor-pointer"
           >
@@ -1011,7 +1030,7 @@ const DesktopWorkspaceInner: React.FC<{
           </button>
           <button
             type="button"
-            onClick={() => mirror.declineIncomingShare()}
+            onClick={() => mirror.declinePeerScreenRequest()}
             aria-label="Decline screen share"
             className="w-7 h-7 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center shrink-0 cursor-pointer"
           >

@@ -2213,40 +2213,66 @@ public class MainActivity extends BridgeActivity {
             int maxItems = Math.max(1, Math.min(20, limit));
             StringBuilder sb = new StringBuilder("[");
             boolean first = true;
+            Uri collection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    ? android.provider.MediaStore.Images.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL)
+                    : android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
             String[] proj = new String[]{
                 android.provider.MediaStore.Images.Media._ID,
                 android.provider.MediaStore.Images.Media.DISPLAY_NAME
             };
-            try (Cursor c = getContentResolver().query(
-                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    proj,
-                    null,
-                    null,
-                    android.provider.MediaStore.Images.Media.DATE_ADDED + " DESC")) {
+            Cursor c = null;
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    android.os.Bundle queryArgs = new android.os.Bundle();
+                    queryArgs.putStringArray(
+                            android.content.ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                            new String[]{
+                                android.provider.MediaStore.Images.Media.DATE_MODIFIED,
+                                android.provider.MediaStore.Images.Media.DATE_ADDED
+                            });
+                    queryArgs.putInt(
+                            android.content.ContentResolver.QUERY_ARG_SORT_DIRECTION,
+                            android.content.ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
+                    queryArgs.putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, maxItems);
+                    c = getContentResolver().query(collection, proj, queryArgs, null);
+                } else {
+                    c = getContentResolver().query(
+                            collection,
+                            proj,
+                            null,
+                            null,
+                            android.provider.MediaStore.Images.Media.DATE_MODIFIED + " DESC");
+                }
                 if (c != null) {
                     int count = 0;
                     while (c.moveToNext() && count < maxItems) {
                         long id = c.getLong(0);
                         String name = c.getString(1);
-                        Uri uri = android.content.ContentUris.withAppendedId(
-                                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
-                        BitmapFactory.Options bounds = new BitmapFactory.Options();
-                        bounds.inJustDecodeBounds = true;
-                        try (InputStream in1 = getContentResolver().openInputStream(uri)) {
-                            if (in1 != null) BitmapFactory.decodeStream(in1, null, bounds);
-                        } catch (Exception ignored) {}
-                        int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
-                        int sample = 1;
-                        while (maxDim / sample > 220) sample *= 2;
-                        BitmapFactory.Options opts = new BitmapFactory.Options();
-                        opts.inSampleSize = sample;
+                        Uri uri = android.content.ContentUris.withAppendedId(collection, id);
                         Bitmap bmp = null;
-                        try (InputStream in2 = getContentResolver().openInputStream(uri)) {
-                            if (in2 != null) bmp = BitmapFactory.decodeStream(in2, null, opts);
-                        } catch (Exception ignored) {}
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            try {
+                                bmp = getContentResolver().loadThumbnail(uri, new android.util.Size(220, 220), null);
+                            } catch (Exception ignored) {}
+                        }
+                        if (bmp == null) {
+                            BitmapFactory.Options bounds = new BitmapFactory.Options();
+                            bounds.inJustDecodeBounds = true;
+                            try (InputStream in1 = getContentResolver().openInputStream(uri)) {
+                                if (in1 != null) BitmapFactory.decodeStream(in1, null, bounds);
+                            } catch (Exception ignored) {}
+                            int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+                            int sample = 1;
+                            while (maxDim / sample > 220) sample *= 2;
+                            BitmapFactory.Options opts = new BitmapFactory.Options();
+                            opts.inSampleSize = sample;
+                            try (InputStream in2 = getContentResolver().openInputStream(uri)) {
+                                if (in2 != null) bmp = BitmapFactory.decodeStream(in2, null, opts);
+                            } catch (Exception ignored) {}
+                        }
                         if (bmp == null) continue;
                         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 68, baos);
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 70, baos);
                         bmp.recycle();
                         String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
                         if (!first) sb.append(",");
@@ -2259,7 +2285,12 @@ public class MainActivity extends BridgeActivity {
                         count++;
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) {
+                    try { c.close(); } catch (Exception ignored) {}
+                }
+            }
             sb.append("]");
             return sb.toString();
         }

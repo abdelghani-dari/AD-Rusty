@@ -330,6 +330,8 @@ export interface WebRtcSignalPayload {
     | 'frame'
     | 'cast-start'
     | 'request-phone-mirror'
+    | 'request-screen'
+    | 'request-declined'
     | 'quality';
   sdp?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;

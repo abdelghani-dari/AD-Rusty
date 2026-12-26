@@ -694,19 +694,6 @@ const PairedMobileWorkspaceInner: React.FC<
     }
   });
 
-  const liveMirrorPill =
-    mirror.active && activeTool !== 'mirror' ? (
-      <button
-        type="button"
-        onClick={() => setActiveTool('mirror', true)}
-        className="fixed bottom-[76px] right-3.5 z-40 h-9 px-3 rounded-full bg-[#EA580C] text-white text-xs font-semibold shadow-lg flex items-center gap-1.5 active:scale-95 transition-transform"
-      >
-        <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-        <Radio className="w-3.5 h-3.5" />
-        Live Mirror
-      </button>
-    ) : null;
-
   const usesBuiltInSheet =
     activeTool === 'touchpad' || activeTool === 'apps' || activeTool === 'gallery';
 
@@ -749,6 +736,7 @@ const PairedMobileWorkspaceInner: React.FC<
           onDisconnect={() => setDisconnectConfirmOpen(true)}
           canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
           onInstallPwa={() => void pwa.install()}
+          mirrorActive={mirror.active}
         />
       </div>
 
@@ -833,6 +821,17 @@ const PairedMobileWorkspaceInner: React.FC<
                   </>
                 )}
 
+                {mirror.active && activeTool !== 'mirror' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTool('mirror', true)}
+                    aria-label="Open live mirror"
+                    className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[#EA580C] flex items-center justify-center transition-colors shrink-0"
+                  >
+                    <MonitorSmartphone className="w-5 h-5" strokeWidth={2.2} />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setMenuOpen(true)}
@@ -888,7 +887,6 @@ const PairedMobileWorkspaceInner: React.FC<
         </div>
       )}
 
-      {liveMirrorPill}
       {activeTool !== 'drop' && activeTool !== 'mirror' && activeTool !== 'settings' && (
         <FloatingUpdateBadge
           updater={updater}
@@ -1026,6 +1024,7 @@ interface MobileHomeViewProps {
   onDisconnect?: () => void;
   canInstallPwa: boolean;
   onInstallPwa: () => void;
+  mirrorActive?: boolean;
 }
 
 const MobileHomeView: React.FC<MobileHomeViewProps> = ({
@@ -1042,6 +1041,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
   onDisconnect,
   canInstallPwa,
   onInstallPwa,
+  mirrorActive,
 }) => {
   const {
     appTheme,
@@ -1966,6 +1966,17 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors active:scale-95"
                 >
                   <Download className="w-[18px] h-[18px]" strokeWidth={1.9} />
+                </button>
+              )}
+
+              {mirrorActive && (
+                <button
+                  type="button"
+                  onClick={() => onSelectTool('mirror')}
+                  aria-label="Open live mirror"
+                  className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[#EA580C] flex items-center justify-center transition-colors active:scale-95"
+                >
+                  <MonitorSmartphone className="w-[20px] h-[20px]" strokeWidth={2.2} />
                 </button>
               )}
 

@@ -2816,8 +2816,10 @@ fn handle_ws_message(
             );
         }
         "mirror:control" => {
-            if let Some(payload) = msg.get("payload") {
-                windows_host::handle_mirror_control_payload(payload);
+            if role != "pc" {
+                if let Some(payload) = msg.get("payload") {
+                    windows_host::handle_mirror_control_payload(payload);
+                }
             }
             broadcast_room(
                 room,

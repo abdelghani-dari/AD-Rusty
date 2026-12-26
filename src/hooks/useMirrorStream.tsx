@@ -20,6 +20,8 @@ interface MirrorStreamContextValue {
   active: boolean;
   shareAccepted: boolean;
   incomingShareRequest: IncomingMirrorShareRequest | null;
+  incomingScreenRequest: IncomingMirrorShareRequest | null;
+  outgoingShareRequestPending: boolean;
   muted: boolean;
   volume: number;
   shareAudioOnCast: boolean;
@@ -44,6 +46,9 @@ interface MirrorStreamContextValue {
   stopMirror: () => void;
   acceptIncomingShare: () => void;
   declineIncomingShare: () => void;
+  requestPeerScreenShare: () => void;
+  acceptPeerScreenRequest: () => Promise<void>;
+  declinePeerScreenRequest: () => void;
   sendAbsoluteClick: (xRatio: number, yRatio: number, button?: 'left' | 'right' | 'double') => void;
   sendAbsoluteMove: (xRatio: number, yRatio: number) => void;
   sendSwipe: (x1: number, y1: number, x2: number, y2: number, durationMs?: number) => void;
@@ -75,6 +80,9 @@ export const MirrorStreamProvider: React.FC<MirrorStreamProviderProps> = ({
   const [shareAccepted, setShareAccepted] = useState(true);
   const [incomingShareRequest, setIncomingShareRequest] =
     useState<IncomingMirrorShareRequest | null>(null);
+  const [incomingScreenRequest, setIncomingScreenRequest] =
+    useState<IncomingMirrorShareRequest | null>(null);
+  const [outgoingShareRequestPending, setOutgoingShareRequestPending] = useState(false);
   const [remoteFrameUrl, setRemoteFrameUrl] = useState<string>('');
   const [mjpegEpoch, setMjpegEpoch] = useState<number>(0);
 const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
@@ -221,6 +229,8 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
     setStreaming(false);
     setReceiving(false);
     setIncomingShareRequest(null);
+    setIncomingScreenRequest(null);
+    setOutgoingShareRequestPending(false);
     setShareAccepted(true);
     shareAcceptedRef.current = true;
     receivingRef.current = false;
@@ -274,46 +284,44 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
         }
 
         if (signal.signalType === 'cast-start' && signal.senderRole !== selfRole) {
-          const isNewShare = !receivingRef.current;
           setReceiving(true);
           receivingRef.current = true;
           setMjpegEpoch(Date.now());
-          if (selfRole === 'pc' && isNewShare) {
-            shareAcceptedRef.current = false;
-            setShareAccepted(false);
-            setIncomingShareRequest({
-              senderRole: signal.senderRole,
-              startedAt: Date.now(),
-            });
-            sessionRef.current.pushToast(
-              'Phone wants to share screen',
-              'Click Accept to view live mirror',
-              'accent'
-            );
-          }
+          setOutgoingShareRequestPending(false);
+          shareAcceptedRef.current = true;
+          setShareAccepted(true);
+          setIncomingShareRequest(null);
           return;
         }
 
         if (signal.signalType === 'frame' && typeof signal.frame === 'string') {
           if (signal.senderRole === selfRole) return;
-          const isNewShare = !receivingRef.current;
           lastFrameAtRef.current = Date.now();
           setReceiving(true);
           receivingRef.current = true;
+          setOutgoingShareRequestPending(false);
           setRemoteFrameUrl(signal.frame);
-          if (selfRole === 'pc' && isNewShare) {
-            shareAcceptedRef.current = false;
-            setShareAccepted(false);
-            setIncomingShareRequest({
-              senderRole: signal.senderRole,
-              startedAt: Date.now(),
-            });
-            sessionRef.current.pushToast(
-              'Phone is sharing screen',
-              'Click Accept to view live mirror',
-              'accent'
-            );
-          }
+          shareAcceptedRef.current = true;
+          setShareAccepted(true);
+          setIncomingShareRequest(null);
+          return;
+        }
+
+        if (signal.signalType === 'request-screen' && signal.senderRole !== selfRole) {
+          setIncomingScreenRequest({
+            senderRole: signal.senderRole,
+            startedAt: Date.now(),
+          });
+          return;
+        }
+
+        if (signal.signalType === 'request-declined' && signal.senderRole !== selfRole) {
+          setOutgoingShareRequestPending(false);
+          sessionRef.current.pushToast(
+            `${signal.senderRole === 'pc' ? 'PC' : 'Phone'} declined screen share`,
+            undefined,
+            'neutral'
+          );
           return;
         }
 
@@ -337,14 +345,10 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
               streamRef.current = remote;
               setReceiving(true);
               receivingRef.current = true;
-              if (selfRole === 'pc') {
-                shareAcceptedRef.current = false;
-                setShareAccepted(false);
-                setIncomingShareRequest({
-                  senderRole: signal.senderRole,
-                  startedAt: Date.now(),
-                });
-              }
+              setOutgoingShareRequestPending(false);
+              shareAcceptedRef.current = true;
+              setShareAccepted(true);
+              setIncomingShareRequest(null);
               syncStreamToAllVideos(remote);
             }
           };
@@ -549,14 +553,14 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
 
   const rotateScreen = useCallback((lockFullscreenOrientation = false) => {
     setRotation((prev) => {
-      const next = ((prev + 90) % 360) as MirrorRotationAngle;
+      const next = (prev === 0 ? 90 : 0) as MirrorRotationAngle;
       try {
         const orient = screen.orientation as unknown as {
           lock?: (mode: string) => Promise<void>;
         };
         if (lockFullscreenOrientation && orient?.lock) {
           void orient
-            .lock(next === 90 || next === 270 ? 'landscape' : 'portrait')
+            .lock(next === 90 ? 'landscape' : 'portrait')
             .catch(() => {});
         }
       } catch {
@@ -655,6 +659,34 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
   const active =
     streaming || ((receiving || Boolean(remoteFrameUrl) || Boolean(mjpegStreamUrl)) && shareAccepted);
 
+  const requestPeerScreenShare = useCallback(() => {
+    setOutgoingShareRequestPending(true);
+    sessionRef.current.sendWebRtcSignal({
+      channel: 'mirror',
+      signalType: 'request-screen',
+      senderRole: selfRole,
+    });
+    sessionRef.current.pushToast(
+      `Requested ${selfRole === 'pc' ? 'Phone' : 'PC'} Screen`,
+      'Waiting for acceptance…',
+      'neutral'
+    );
+  }, [selfRole]);
+
+  const acceptPeerScreenRequest = useCallback(async () => {
+    setIncomingScreenRequest(null);
+    await startScreenShare();
+  }, [startScreenShare]);
+
+  const declinePeerScreenRequest = useCallback(() => {
+    setIncomingScreenRequest(null);
+    sessionRef.current.sendWebRtcSignal({
+      channel: 'mirror',
+      signalType: 'request-declined',
+      senderRole: selfRole,
+    });
+  }, [selfRole]);
+
   return (
     <MirrorStreamContext.Provider
       value={{
@@ -663,6 +695,8 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
         active,
         shareAccepted,
         incomingShareRequest,
+        incomingScreenRequest,
+        outgoingShareRequestPending,
         remoteFrameUrl,
         mjpegStreamUrl,
         mirrorQuality,
@@ -687,6 +721,9 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
         stopMirror,
         acceptIncomingShare,
         declineIncomingShare,
+        requestPeerScreenShare,
+        acceptPeerScreenRequest,
+        declinePeerScreenRequest,
         sendAbsoluteClick,
         sendAbsoluteMove,
         sendSwipe,

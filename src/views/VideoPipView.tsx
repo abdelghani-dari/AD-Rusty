@@ -3,6 +3,7 @@ import {
   Expand,
   Maximize2,
   Minimize2,
+  MoreVertical,
   PictureInPicture2,
   Play,
   RotateCw,
@@ -56,9 +57,12 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [rotated, setRotated] = useState(false);
   const [showHud, setShowHud] = useState(true);
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
 
   const inlineVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useBackHandler(Boolean(menuPos), () => setMenuPos(null));
 
   useBackHandler(isFullscreen, () => {
     setIsFullscreen(false);
@@ -105,17 +109,28 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
         </div>
       )}
 
-      {/* Responsive Stage: Ultra-low-latency 60fps video player + Fill/Crop theater mode */}
+      {/* Responsive Stage: Full-height video player + right-click/menu controls */}
       <div
         onClick={() => {
+          if (menuPos) {
+            setMenuPos(null);
+            return;
+          }
           if (isFullscreen) setShowHud((v) => !v);
+        }}
+        onContextMenu={(e) => {
+          if (!hasVideo) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setMenuPos({
+            x: Math.min(window.innerWidth - 220, Math.max(12, e.clientX)),
+            y: Math.min(window.innerHeight - 260, Math.max(12, e.clientY)),
+          });
         }}
         className={
           isFullscreen
             ? 'fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden'
-            : hasVideo
-              ? 'relative w-full aspect-video rounded-[20px] surface-card overflow-hidden flex items-center justify-center bg-black'
-              : 'relative w-full min-h-[250px] sm:aspect-video rounded-[20px] surface-card overflow-hidden flex items-center justify-center'
+            : 'relative w-full h-[calc(100dvh-9.25rem)] sm:h-[calc(100dvh-6.75rem)] min-h-[340px] rounded-[20px] surface-card overflow-hidden flex items-center justify-center bg-black'
         }
       >
         <video
@@ -153,6 +168,45 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
             <RustButton variant="secondary" size="sm" onClick={() => setFloatingOpen(false)}>
               Return to Stage
             </RustButton>
+          </div>
+        )}
+
+        {/* Top-Right Minimal Overlays (Menu + Fullscreen) */}
+        {hasVideo && !isFullscreen && !floatingOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute top-3 right-3 z-20 flex items-center gap-1.5"
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenuPos((prev) =>
+                  prev
+                    ? null
+                    : {
+                        x: Math.min(window.innerWidth - 220, Math.max(12, r.right - 208)),
+                        y: Math.min(window.innerHeight - 260, r.bottom + 8),
+                      }
+                );
+              }}
+              aria-label="Video options"
+              className="w-9 h-9 rounded-xl bg-black/60 hover:bg-black/80 backdrop-blur-md text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFloatingOpen(false);
+                setShowHud(true);
+                setIsFullscreen(true);
+              }}
+              aria-label="Enter fullscreen"
+              className="w-9 h-9 rounded-xl bg-black/60 hover:bg-black/80 backdrop-blur-md text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -293,82 +347,108 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
         )}
       </div>
 
-      {/* Clean Responsive Player Controls Bar */}
-      <div className="surface-card rounded-[16px] p-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <RustButton variant="secondary" size="sm" onClick={() => setMuted((m) => !m)}>
+      {/* Right-Click / Options Popover Menu */}
+      {hasVideo && menuPos && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{ left: menuPos.x, top: menuPos.y }}
+          className="fixed z-[75] w-52 rounded-2xl surface-elevated border border-[var(--border-subtle)] shadow-2xl p-1.5 space-y-1 animate-backdrop"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setMuted((m) => !m);
+              setMenuPos(null);
+            }}
+            className="w-full h-9 px-2.5 rounded-xl hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+          >
             {muted ? <VolumeX className="w-3.5 h-3.5 text-[#EA580C]" /> : <Volume2 className="w-3.5 h-3.5" />}
-            {muted ? 'Unmute' : 'Audio'}
-          </RustButton>
+            {muted ? 'Unmute Audio' : 'Mute Audio'}
+          </button>
 
-          {hasVideo && (
-            <>
-              <RustButton
-                variant="secondary"
-                size="sm"
-                onClick={() => setCropFill((c) => !c)}
-              >
-                {cropFill ? <Shrink className="w-3.5 h-3.5 text-[#EA580C]" /> : <Expand className="w-3.5 h-3.5" />}
-                {cropFill ? 'Fit' : 'Crop Fill'}
-              </RustButton>
+          <button
+            type="button"
+            onClick={() => {
+              setCropFill((c) => !c);
+              setMenuPos(null);
+            }}
+            className="w-full h-9 px-2.5 rounded-xl hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+          >
+            {cropFill ? <Shrink className="w-3.5 h-3.5" /> : <Expand className="w-3.5 h-3.5" />}
+            {cropFill ? 'Fit Screen' : 'Crop Fill'}
+          </button>
 
-              <RustButton
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setFloatingOpen(false);
-                  setShowHud(true);
-                  setIsFullscreen(true);
-                }}
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-                Fullscreen
-              </RustButton>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setRotated((r) => !r);
+              setMenuPos(null);
+            }}
+            className="w-full h-9 px-2.5 rounded-xl hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+          >
+            <RotateCw className="w-3.5 h-3.5" />
+            Rotate
+          </button>
 
           {selfRole === 'pc' && localVideoUrl && !streaming && (
-            <RustButton
-              variant="primary"
-              size="sm"
+            <button
+              type="button"
               onClick={() => {
+                setMenuPos(null);
                 if (inlineVideoRef.current) {
                   void startLocalVideoStream(inlineVideoRef.current);
                 }
               }}
+              className="w-full h-9 px-2.5 rounded-xl hover:bg-[var(--bg-subtle)] text-xs font-medium text-[#EA580C] flex items-center gap-2 cursor-pointer"
             >
               <Tv className="w-3.5 h-3.5" />
               Stream to Phone
-            </RustButton>
+            </button>
           )}
 
-          {hasVideo && (
-            <RustButton
-              variant={floatingOpen ? 'primary' : 'secondary'}
-              size="sm"
-              onClick={() => void handleToggleFloatingPip()}
+          {selfRole === 'pc' && (
+            <button
+              type="button"
+              onClick={() => {
+                setMenuPos(null);
+                void startTabCast();
+              }}
+              className="w-full h-9 px-2.5 rounded-xl hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
             >
-              <PictureInPicture2 className="w-3.5 h-3.5" />
-              {floatingOpen ? 'Dock PiP' : 'Pop Out PiP'}
-            </RustButton>
-          )}
-        </div>
-
-        {streaming || receiving ? (
-          <RustButton variant="danger" size="sm" onClick={stopCast}>
-            <StopCircle className="w-3.5 h-3.5" />
-            Stop
-          </RustButton>
-        ) : (
-          selfRole === 'pc' &&
-          hasVideo && (
-            <RustButton variant="secondary" size="sm" onClick={() => void startTabCast()}>
               <Play className="w-3.5 h-3.5" />
               Switch Tab
-            </RustButton>
-          )
-        )}
-      </div>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setMenuPos(null);
+              void handleToggleFloatingPip();
+            }}
+            className="w-full h-9 px-2.5 rounded-xl hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+          >
+            <PictureInPicture2 className="w-3.5 h-3.5" />
+            {floatingOpen ? 'Dock PiP' : 'Pop Out PiP'}
+          </button>
+
+          {(streaming || receiving) && (
+            <div className="pt-1 border-t border-[var(--border-hairline)]">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuPos(null);
+                  stopCast();
+                }}
+                className="w-full h-9 px-2.5 rounded-xl hover:bg-red-500/15 text-xs font-semibold text-red-400 flex items-center gap-2 cursor-pointer"
+              >
+                <StopCircle className="w-3.5 h-3.5" />
+                Stop
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };
