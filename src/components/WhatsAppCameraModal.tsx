@@ -139,6 +139,10 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
   }, [capturedVideo]);
 
   useBackHandler(open, () => {
+    if (gallerySheetOpen) {
+      setGallerySheetOpen(false);
+      return;
+    }
     if (cropMode) {
       setCropMode(false);
       return;
@@ -227,8 +231,9 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: facing,
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
+            width: { ideal: mode === 'video' ? 1280 : 1920 },
+            height: { ideal: mode === 'video' ? 720 : 1080 },
+            frameRate: { ideal: 30, max: 60 },
           },
           audio: mode === 'video',
         });
@@ -580,7 +585,12 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     const stream = streamRef.current;
     if (!stream || typeof MediaRecorder === 'undefined') return;
     chunksRef.current = [];
-    const preferredTypes = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+    const preferredTypes = [
+      'video/mp4',
+      'video/webm;codecs=h264',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ];
     const supportedType = preferredTypes.find((t) => MediaRecorder.isTypeSupported?.(t));
     const mr = new MediaRecorder(stream, {
       ...(supportedType ? { mimeType: supportedType } : {}),
@@ -634,7 +644,10 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
   const openFullGallerySheet = useCallback(() => {
     setGallerySheetOpen(true);
     try {
-      const raw = getAndroidNativeBridge()?.getRecentMediaThumbnails?.(80);
+      const bridge = getAndroidNativeBridge();
+      const raw =
+        bridge?.getRecentMediaThumbnailsPaged?.(50, 0) ||
+        bridge?.getRecentMediaThumbnails?.(50);
       if (raw) {
         const parsed = JSON.parse(raw) as Array<{
           id: number;
@@ -647,6 +660,29 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
       // Fallback to recentPhotos
     }
   }, []);
+
+  const loadMoreGalleryPhotos = useCallback(() => {
+    try {
+      const bridge = getAndroidNativeBridge();
+      if (!bridge?.getRecentMediaThumbnailsPaged) return;
+      const raw = bridge.getRecentMediaThumbnailsPaged(50, allPhotos.length);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Array<{
+        id: number;
+        name: string;
+        thumbDataUrl: string;
+      }>;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        setAllPhotos((prev) => {
+          const seen = new Set(prev.map((x) => x.id));
+          const next = parsed.filter((x) => !seen.has(x.id));
+          return next.length > 0 ? [...prev, ...next] : prev;
+        });
+      }
+    } catch {
+      // Ignore
+    }
+  }, [allPhotos.length]);
 
   if (!open) return null;
 
@@ -894,9 +930,6 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
               >
                 Cancel
               </button>
-              <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
-                {capturedPhoto.width} × {capturedPhoto.height}
-              </span>
               <button
                 type="button"
                 disabled={sending}
@@ -1085,8 +1118,21 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
           )}
         </div>
 
-        {/* Floating Recent Photos Strip + Transparent Shutter Row */}
-        <div className="absolute bottom-0 inset-x-0 z-20 pb-4 pt-6 bg-gradient-to-t from-black/75 via-black/30 to-transparent space-y-3.5">
+        {/* Floating Recent Photos Strip + Transparent Shutter Row — swipe up anywhere here to open full gallery */}
+        <div
+          onTouchStart={(e) => {
+            camSwipeStartYRef.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchEnd={(e) => {
+            const sy = camSwipeStartYRef.current;
+            camSwipeStartYRef.current = null;
+            const ey = e.changedTouches[0]?.clientY ?? null;
+            if (sy !== null && ey !== null && ey - sy < -42 && !recording) {
+              openFullGallerySheet();
+            }
+          }}
+          className="absolute bottom-0 inset-x-0 z-20 pb-4 pt-6 bg-gradient-to-t from-black/75 via-black/30 to-transparent space-y-3.5"
+        >
           {recentPhotos.length > 0 && !recording && (
             <div className="px-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {recentPhotos.map((item) => (
@@ -1230,8 +1276,21 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
         </div>
       </div>
 
-      {/* Clean Black Bottom Mode Bar (Photo Left / Video Right) */}
-      <div className="w-full bg-black pt-3.5 pb-7 flex items-center justify-center gap-6 text-[13px] font-semibold shrink-0">
+      {/* Clean Black Bottom Mode Bar (Photo Left / Video Right) — also supports swipe up */}
+      <div
+        onTouchStart={(e) => {
+          camSwipeStartYRef.current = e.touches[0]?.clientY ?? null;
+        }}
+        onTouchEnd={(e) => {
+          const sy = camSwipeStartYRef.current;
+          camSwipeStartYRef.current = null;
+          const ey = e.changedTouches[0]?.clientY ?? null;
+          if (sy !== null && ey !== null && ey - sy < -42 && !recording) {
+            openFullGallerySheet();
+          }
+        }}
+        className="w-full bg-black pt-3.5 pb-7 flex items-center justify-center gap-6 text-[13px] font-semibold shrink-0"
+      >
         <button
           type="button"
           onClick={() => !recording && setMode('photo')}
@@ -1282,7 +1341,15 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
               Browse All
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto p-1.5 grid grid-cols-3 sm:grid-cols-4 gap-1">
+          <div
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 260) {
+                loadMoreGalleryPhotos();
+              }
+            }}
+            className="flex-1 min-h-0 overflow-y-auto p-1.5 grid grid-cols-3 sm:grid-cols-4 gap-1 content-start auto-rows-max"
+          >
             {(allPhotos.length > 0 ? allPhotos : recentPhotos).map((item) => (
               <button
                 key={item.id}
@@ -1291,7 +1358,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
                   setGallerySheetOpen(false);
                   openRecentPhoto(item);
                 }}
-                className="aspect-square overflow-hidden bg-zinc-900 rounded-[4px] active:scale-95 transition-transform cursor-pointer"
+                className="w-full aspect-square overflow-hidden bg-zinc-900 rounded-[4px] active:scale-95 transition-transform cursor-pointer"
               >
                 <img
                   src={item.thumbDataUrl}

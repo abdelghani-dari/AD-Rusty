@@ -267,6 +267,9 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activeInstance = this;
+        try {
+            getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        } catch (Throwable ignored) {}
 
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
@@ -2210,7 +2213,13 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public String getRecentMediaThumbnails(int limit) {
+            return getRecentMediaThumbnailsPaged(limit, 0);
+        }
+
+        @JavascriptInterface
+        public String getRecentMediaThumbnailsPaged(int limit, int offset) {
             int maxItems = Math.max(1, Math.min(120, limit));
+            int startOffset = Math.max(0, offset);
             StringBuilder sb = new StringBuilder("[");
             boolean first = true;
             Uri collection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -2228,12 +2237,14 @@ public class MainActivity extends BridgeActivity {
                             android.content.ContentResolver.QUERY_ARG_SORT_COLUMNS,
                             new String[]{
                                 android.provider.MediaStore.Images.Media.DATE_MODIFIED,
-                                android.provider.MediaStore.Images.Media.DATE_ADDED
+                                android.provider.MediaStore.Images.Media.DATE_ADDED,
+                                android.provider.MediaStore.Images.Media._ID
                             });
                     queryArgs.putInt(
                             android.content.ContentResolver.QUERY_ARG_SORT_DIRECTION,
                             android.content.ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
                     queryArgs.putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, maxItems);
+                    queryArgs.putInt(android.content.ContentResolver.QUERY_ARG_OFFSET, startOffset);
                     c = getContentResolver().query(collection, proj, queryArgs, null);
                 } else {
                     c = getContentResolver().query(
@@ -2242,6 +2253,9 @@ public class MainActivity extends BridgeActivity {
                             null,
                             null,
                             android.provider.MediaStore.Images.Media.DATE_MODIFIED + " DESC");
+                    if (c != null && startOffset > 0) {
+                        c.moveToPosition(startOffset - 1);
+                    }
                 }
                 if (c != null) {
                     int count = 0;

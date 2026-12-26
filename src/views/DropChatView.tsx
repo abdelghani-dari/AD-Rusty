@@ -395,6 +395,85 @@ const BubbleTailSvg: React.FC<{ isMine: boolean; fill: string }> = ({ isMine, fi
   </svg>
 );
 
+interface VideoBubbleThumbProps {
+  src: string;
+  className?: string;
+  style?: React.CSSProperties;
+  onLoadedMetadata?: (e: React.SyntheticEvent<HTMLVideoElement>) => void;
+}
+
+const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
+  src,
+  className,
+  style,
+  onLoadedMetadata,
+}) => {
+  const [posterUrl, setPosterUrl] = useState<string>('');
+
+  useEffect(() => {
+    let cancelled = false;
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    v.src = src;
+
+    const captureFrame = () => {
+      try {
+        if (!v.videoWidth || !v.videoHeight) return;
+        const c = document.createElement('canvas');
+        const maxW = 480;
+        const scale = Math.min(1, maxW / Math.max(v.videoWidth, v.videoHeight));
+        c.width = Math.max(1, Math.round(v.videoWidth * scale));
+        c.height = Math.max(1, Math.round(v.videoHeight * scale));
+        const ctx = c.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(v, 0, 0, c.width, c.height);
+        const url = c.toDataURL('image/jpeg', 0.78);
+        if (!cancelled && url && url.length > 64) {
+          setPosterUrl(url);
+        }
+      } catch {
+        // Fallback to video posterless
+      }
+    };
+
+    v.onloadeddata = () => {
+      const targetTime =
+        Number.isFinite(v.duration) && v.duration > 0.6
+          ? Math.min(0.6, v.duration * 0.15)
+          : 0.1;
+      try {
+        v.currentTime = targetTime;
+      } catch {
+        captureFrame();
+      }
+    };
+    v.onseeked = captureFrame;
+
+    return () => {
+      cancelled = true;
+      v.src = '';
+    };
+  }, [src]);
+
+  if (posterUrl) {
+    return <img src={posterUrl} alt="Video preview" style={style} className={className} />;
+  }
+
+  return (
+    <video
+      src={`${src}#t=0.4`}
+      playsInline
+      muted
+      preload="metadata"
+      onLoadedMetadata={onLoadedMetadata}
+      style={style}
+      className={className}
+    />
+  );
+};
+
 export const DropChatView: React.FC<DropChatViewProps> = ({
   session,
   selfRole,
@@ -1378,11 +1457,8 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                                 }}
                                 className="relative block w-full bg-black focus-visible:outline-none"
                               >
-                                <video
+                                <VideoBubbleThumb
                                   src={m.attachment.dataUrl}
-                                  playsInline
-                                  muted
-                                  preload="metadata"
                                   onLoadedMetadata={handleInlineMediaLoaded}
                                   style={
                                     m.attachment.width && m.attachment.height
@@ -1486,11 +1562,8 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                             }}
                             className={`relative block w-full bg-black overflow-hidden ${activeBubbleShape.mediaRadius} focus-visible:outline-none`}
                           >
-                            <video
+                            <VideoBubbleThumb
                               src={m.attachment.dataUrl}
-                              playsInline
-                              muted
-                              preload="metadata"
                               onLoadedMetadata={handleInlineMediaLoaded}
                               className="block w-full max-w-[290px] max-h-[280px] object-cover"
                             />
@@ -1727,8 +1800,11 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
           <button
             type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setAttachSheetOpen(true)}
+            onClick={() => {
+              composerInputRef.current?.blur();
+              (document.activeElement as HTMLElement | null)?.blur?.();
+              setAttachSheetOpen(true);
+            }}
             aria-label="Attach files or media"
             className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 transition-transform active:scale-90"
           >
@@ -1738,8 +1814,11 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           {!draft.trim() && (
             <button
               type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => setCameraOpen(true)}
+              onClick={() => {
+                composerInputRef.current?.blur();
+                (document.activeElement as HTMLElement | null)?.blur?.();
+                setCameraOpen(true);
+              }}
               aria-label="Camera"
               className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 transition-transform active:scale-90"
             >
@@ -1876,26 +1955,26 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         title="Attach"
       >
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-2.5">
             <button
               type="button"
               data-snow-frost="card"
               onClick={() => mediaInputRef.current?.click()}
-              className="group relative col-span-2 h-[88px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-r from-[#0284C7]/30 via-[#10263C]/78 to-[#0E1118]/95 p-4 flex items-center gap-3.5 text-left"
+              className="group relative w-full h-[76px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-r from-[#0284C7]/25 via-[#10263C]/78 to-[#0E1118]/95 px-4 flex items-center gap-3.5 text-left"
             >
               <img
                 src="/src/assets/images/art_gallery_frames_1797972794625.jpg"
                 alt=""
                 referrerPolicy="no-referrer"
-                className="absolute inset-y-0 right-0 w-[60%] h-full object-cover art-fade-right opacity-70"
+                className="absolute inset-y-0 right-0 w-[55%] h-full object-cover art-fade-right opacity-55"
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#0D1018]/90 via-[#0D1018]/50 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#0D1018]/92 via-[#0D1018]/55 to-transparent" />
               <span className="relative z-10 w-10 h-10 rounded-[12px] bg-white/[0.12] backdrop-blur-md text-white flex items-center justify-center shrink-0">
-                <Film className="w-5 h-5" />
+                <ImageIcon className="w-5 h-5" />
               </span>
               <div className="relative z-10 min-w-0">
-                <p className="font-display text-[15px] font-semibold text-white">Photos &amp; Videos</p>
-                <p className="text-[11.5px] text-white/65">Multi-select from gallery</p>
+                <p className="font-display text-[14.5px] font-semibold text-white">Photos &amp; Videos</p>
+                <p className="text-[11.5px] text-white/65">Select from gallery</p>
               </div>
             </button>
 
@@ -1906,38 +1985,44 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 setAttachSheetOpen(false);
                 setCameraOpen(true);
               }}
-              className="group relative h-[98px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-br from-[#6D28D9]/30 via-[#22173B]/78 to-[#101018]/95 p-3.5 flex flex-col justify-between text-left"
+              className="group relative w-full h-[76px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-r from-[#6D28D9]/25 via-[#22173B]/78 to-[#101018]/95 px-4 flex items-center gap-3.5 text-left"
             >
               <img
                 src="/src/assets/images/art_video_pip_1797975146479.jpg"
                 alt=""
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover opacity-55"
+                className="absolute inset-y-0 right-0 w-[55%] h-full object-cover art-fade-right opacity-55"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A10]/92 via-[#0A0A10]/35 to-transparent" />
-              <span className="relative z-10 w-9 h-9 rounded-[11px] bg-white/[0.12] backdrop-blur-md text-white flex items-center justify-center">
-                <Camera className="w-[18px] h-[18px]" />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#0A0A10]/92 via-[#0A0A10]/55 to-transparent" />
+              <span className="relative z-10 w-10 h-10 rounded-[12px] bg-white/[0.12] backdrop-blur-md text-white flex items-center justify-center shrink-0">
+                <Camera className="w-5 h-5" />
               </span>
-              <p className="relative z-10 font-display text-[14px] font-semibold text-white">Camera</p>
+              <div className="relative z-10 min-w-0">
+                <p className="font-display text-[14.5px] font-semibold text-white">Camera</p>
+                <p className="text-[11.5px] text-white/65">Take photo or record video</p>
+              </div>
             </button>
 
             <button
               type="button"
               data-snow-frost="card"
               onClick={() => void handleOpenAllFilesDirect()}
-              className="group relative h-[98px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-br from-[#0D9488]/30 via-[#103237]/78 to-[#0E1218]/95 p-3.5 flex flex-col justify-between text-left"
+              className="group relative w-full h-[76px] rounded-[16px] overflow-hidden glass-bento-card bg-gradient-to-r from-[#0D9488]/25 via-[#103237]/78 to-[#0E1218]/95 px-4 flex items-center gap-3.5 text-left"
             >
               <img
                 src="/src/assets/images/art_clipboard_sync_1797972793591.jpg"
                 alt=""
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover opacity-55"
+                className="absolute inset-y-0 right-0 w-[55%] h-full object-cover art-fade-right opacity-55"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A10]/92 via-[#0A0A10]/35 to-transparent" />
-              <span className="relative z-10 w-9 h-9 rounded-[11px] bg-white/[0.12] backdrop-blur-md text-white flex items-center justify-center">
-                <FolderOpen className="w-[18px] h-[18px]" />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#0A0A10]/92 via-[#0A0A10]/55 to-transparent" />
+              <span className="relative z-10 w-10 h-10 rounded-[12px] bg-white/[0.12] backdrop-blur-md text-white flex items-center justify-center shrink-0">
+                <FolderOpen className="w-5 h-5" />
               </span>
-              <p className="relative z-10 font-display text-[14px] font-semibold text-white">Documents</p>
+              <div className="relative z-10 min-w-0">
+                <p className="font-display text-[14.5px] font-semibold text-white">Documents</p>
+                <p className="text-[11.5px] text-white/65">PDF, archives, audio &amp; files</p>
+              </div>
             </button>
           </div>
 

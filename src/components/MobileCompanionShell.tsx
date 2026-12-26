@@ -645,6 +645,11 @@ const PairedMobileWorkspaceInner: React.FC<
   }, []);
 
   const setActiveTool = useCallback((tool: MobileToolId | null, pushHistory = true) => {
+    try {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    } catch {
+      // Ignore
+    }
     setActiveToolState(tool);
     try {
       if (tool) {
