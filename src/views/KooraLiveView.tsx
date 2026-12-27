@@ -10,6 +10,7 @@ import {
   Search,
   Trash2,
   Tv,
+  Upload,
 } from 'lucide-react';
 import { ActionSheet } from '../components/ActionSheet';
 import { RustButton } from '../components/RustButton';
@@ -521,6 +522,12 @@ const PUBLIC_M3U_PLAYLISTS: Array<{ url: string; siteLabel: string; siteUrl: str
 
 const SKIPPED_SYNC_HOSTS = ['185.9.2.18', 'edge02.cdn.omxx.net', 'cdn-globecast.akamaized.net'];
 
+interface ParsedStreamUrl {
+  url: string;
+  referer?: string;
+  userAgent?: string;
+}
+
 function isSafeHttpUrl(url: string): boolean {
   try {
     const parsed = new URL(url.trim());
@@ -530,13 +537,53 @@ function isSafeHttpUrl(url: string): boolean {
   }
 }
 
-function inferServerKind(url: string): StreamServerKind {
-  const low = url.toLowerCase();
+function splitStreamUrlWithHeaders(rawInput: string): ParsedStreamUrl {
+  const trimmed = (rawInput || '').trim();
+  const pipeIdx = trimmed.indexOf('|');
+  if (pipeIdx < 0) {
+    return { url: trimmed };
+  }
+  const baseUrl = trimmed.slice(0, pipeIdx).trim();
+  const headerPart = trimmed.slice(pipeIdx + 1).trim();
+  let referer: string | undefined;
+  let userAgent: string | undefined;
+  if (headerPart) {
+    for (const pair of headerPart.split('&')) {
+      const eqIdx = pair.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = pair.slice(0, eqIdx).trim().toLowerCase();
+      let val = pair.slice(eqIdx + 1).trim();
+      try {
+        val = decodeURIComponent(val);
+      } catch {
+        // Keep raw value if not percent-encoded
+      }
+      val = val.replace(/[\r\n]/g, '').trim();
+      if (!val) continue;
+      if (key === 'referer' || key === 'referrer') {
+        if (isSafeHttpUrl(val)) referer = val;
+      } else if (key === 'user-agent' || key === 'ua') {
+        userAgent = val.slice(0, 320);
+      }
+    }
+  }
+  return { url: baseUrl, referer, userAgent };
+}
+
+function isSafeStreamInput(rawInput: string): boolean {
+  const { url } = splitStreamUrlWithHeaders(rawInput);
+  return isSafeHttpUrl(url);
+}
+
+function inferServerKind(rawUrl: string): StreamServerKind {
+  const low = splitStreamUrlWithHeaders(rawUrl).url.toLowerCase();
   if (
     low.includes('.m3u8') ||
     low.includes('.m3u') ||
     low.includes('.mp4') ||
     low.includes('.webm') ||
+    low.includes('.ts') ||
+    low.includes('extension=ts') ||
     low.includes('playlist') ||
     low.includes('manifest') ||
     low.includes('chunklist') ||
@@ -558,7 +605,8 @@ function inferServerKind(url: string): StreamServerKind {
 
 function formatStreamSource(rawUrl: string): { label: string; href: string; host: string } {
   try {
-    const parsed = new URL(rawUrl);
+    const { url } = splitStreamUrlWithHeaders(rawUrl);
+    const parsed = new URL(url);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return { label: 'stream', href: '', host: '' };
     }
@@ -585,20 +633,27 @@ function hasLocalBackend(apiBase: string): boolean {
 }
 
 function resolvePlayableHlsUrl(rawUrl: string, apiBase: string): string {
+  const { url, referer, userAgent } = splitStreamUrlWithHeaders(rawUrl);
+  const params = new URLSearchParams();
+  params.set('url', url);
+  if (referer) params.set('referer', referer);
+  if (userAgent) params.set('ua', userAgent);
+
   const cleanBase = (apiBase || '').replace(/\/+$/, '');
   if (cleanBase) {
-    return `${cleanBase}/api/koora/proxy?url=${encodeURIComponent(rawUrl)}`;
+    return `${cleanBase}/api/koora/proxy?${params.toString()}`;
   }
   if (hasLocalBackend(apiBase)) {
-    return `/api/koora/proxy?url=${encodeURIComponent(rawUrl)}`;
+    return `/api/koora/proxy?${params.toString()}`;
   }
-  return rawUrl;
+  return url;
 }
 
 interface ParsedM3uEntry {
   name: string;
   url: string;
   logo?: string;
+  group?: string;
   siteLabel: string;
   siteUrl: string;
 }
@@ -608,6 +663,10 @@ function parseM3uEntries(raw: string, siteLabel: string, siteUrl: string): Parse
   const entries: ParsedM3uEntry[] = [];
   let pendingName = '';
   let pendingLogo = '';
+  let pendingGroup = '';
+  let pendingUa = '';
+  let pendingReferer = '';
+
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) continue;
@@ -616,21 +675,141 @@ function parseM3uEntries(raw: string, siteLabel: string, siteUrl: string): Parse
       pendingName = commaIdx >= 0 ? trimmed.slice(commaIdx + 1).trim() : '';
       const logoMatch = trimmed.match(/tvg-logo="([^"]+)"/i);
       pendingLogo = logoMatch && isSafeHttpUrl(logoMatch[1]) ? logoMatch[1] : '';
-    } else if (!trimmed.startsWith('#') && isSafeHttpUrl(trimmed)) {
+      const groupMatch = trimmed.match(/group-title="([^"]+)"/i);
+      pendingGroup = groupMatch ? groupMatch[1].trim() : '';
+      pendingUa = '';
+      pendingReferer = '';
+    } else if (trimmed.startsWith('#EXTVLCOPT:')) {
+      const opt = trimmed.slice('#EXTVLCOPT:'.length).trim();
+      const eqIdx = opt.indexOf('=');
+      if (eqIdx > 0) {
+        const k = opt.slice(0, eqIdx).trim().toLowerCase();
+        const v = opt.slice(eqIdx + 1).trim();
+        if (k === 'http-user-agent') pendingUa = v;
+        if (k === 'http-referrer' || k === 'http-referer') pendingReferer = v;
+      }
+    } else if (!trimmed.startsWith('#') && isSafeStreamInput(trimmed)) {
+      let finalUrl = trimmed;
+      if ((pendingUa || pendingReferer) && !trimmed.includes('|')) {
+        const headerParts: string[] = [];
+        if (pendingUa) headerParts.push(`User-Agent=${encodeURIComponent(pendingUa)}`);
+        if (pendingReferer && isSafeHttpUrl(pendingReferer)) {
+          headerParts.push(`Referer=${encodeURIComponent(pendingReferer)}`);
+        }
+        if (headerParts.length > 0) {
+          finalUrl = `${trimmed}|${headerParts.join('&')}`;
+        }
+      }
       if (pendingName) {
         entries.push({
           name: pendingName,
-          url: trimmed,
+          url: finalUrl,
           logo: pendingLogo || undefined,
+          group: pendingGroup || undefined,
           siteLabel,
           siteUrl,
         });
       }
       pendingName = '';
       pendingLogo = '';
+      pendingGroup = '';
+      pendingUa = '';
+      pendingReferer = '';
     }
   }
   return entries;
+}
+
+function normalizeImportedChannelName(rawName: string): string {
+  return rawName
+    .replace(/^[\s┃|[\](•·\-]+(?:AR|EN|FR|ES|US|UK|MA|VIP|HD|4K|FHD|HEVC)?[\s┃|[\])•·:\-]+/i, '')
+    .replace(
+      /(?:\s*[-–|]?\s*(?:\bS\d+\b|\bServer\s*\d+\b|\bBackup\s*\d*\b|\bLink\s*\d+\b|\bMirror\s*\d+\b))+$/i,
+      ''
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildShortCode(name: string): string {
+  const words = name.replace(/[^a-zA-Z0-9\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0] || ''}${words[1][0] || ''}${words[words.length - 1].replace(/\D/g, '').slice(0, 1)}`.toUpperCase() || name.slice(0, 3).toUpperCase();
+  }
+  return name.slice(0, 3).toUpperCase() || 'TV';
+}
+
+function parseImportedM3uToChannels(rawText: string, fileName: string): KooraChannel[] {
+  const cleanFileName = (fileName || 'playlist.m3u').trim();
+  const entries = parseM3uEntries(rawText, cleanFileName, '');
+  if (entries.length === 0) return [];
+
+  const grouped = new Map<
+    string,
+    {
+      name: string;
+      logo: string;
+      group: string;
+      servers: StreamServer[];
+      seenUrls: Set<string>;
+    }
+  >();
+
+  const stamp = Date.now();
+
+  for (const entry of entries) {
+    const cleanName = normalizeImportedChannelName(entry.name) || entry.name.trim();
+    if (!cleanName) continue;
+    const key = cleanName.toLowerCase();
+
+    let bucket = grouped.get(key);
+    if (!bucket) {
+      if (grouped.size >= 250) break;
+      bucket = {
+        name: cleanName,
+        logo: entry.logo || '',
+        group: entry.group || cleanFileName,
+        servers: [],
+        seenUrls: new Set<string>(),
+      };
+      grouped.set(key, bucket);
+    }
+
+    if (!bucket.logo && entry.logo) {
+      bucket.logo = entry.logo;
+    }
+
+    if (bucket.seenUrls.has(entry.url) || bucket.servers.length >= 8) continue;
+    bucket.seenUrls.add(entry.url);
+
+    const srvIdx = bucket.servers.length + 1;
+    bucket.servers.push({
+      id: `imp-${stamp}-${grouped.size}-${srvIdx}`,
+      label: `Server ${srvIdx}`,
+      url: entry.url,
+      kind: inferServerKind(entry.url),
+      sourceSiteLabel: cleanFileName,
+    });
+  }
+
+  const channels: KooraChannel[] = [];
+  let idx = 0;
+  for (const bucket of grouped.values()) {
+    idx += 1;
+    channels.push({
+      id: `imp-ch-${stamp}-${idx}`,
+      name: bucket.name,
+      shortCode: buildShortCode(bucket.name),
+      subtitle: bucket.group || cleanFileName,
+      category: 'custom',
+      region: cleanFileName,
+      logoUrl: bucket.logo,
+      accent: '#EA580C',
+      servers: bucket.servers,
+      isCustom: true,
+    });
+  }
+  return channels;
 }
 
 function parseEspnEventsToMatches(events: Array<Record<string, unknown>>): LiveMatchItem[] {
@@ -1019,14 +1198,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [controlsVisible, setControlsVisible] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  // Add Custom Stream sheet state
+  // Add Custom Stream / Import M3U sheet state
   const [addOpen, setAddOpen] = useState(false);
+  const [addTab, setAddTab] = useState<'single' | 'm3u'>('single');
   const [newName, setNewName] = useState('');
   const [newLogoUrl, setNewLogoUrl] = useState('');
   const [newUrl1, setNewUrl1] = useState('');
   const [newUrl2, setNewUrl2] = useState('');
   const [newKind, setNewKind] = useState<'hls' | 'iframe'>('hls');
+  const [m3uFileName, setM3uFileName] = useState('');
+  const [m3uRawText, setM3uRawText] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const m3uFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playerWrapRef = useRef<HTMLDivElement | null>(null);
@@ -1370,13 +1553,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     video.addEventListener('resize', onLoadedData);
 
     const playableUrl = resolvePlayableHlsUrl(activeServer.url, apiBase);
+    const baseStreamUrlLow = splitStreamUrlWithHeaders(activeServer.url).url.toLowerCase();
     const isHlsUrl =
-      activeServer.url.toLowerCase().includes('.m3u8') ||
-      activeServer.url.toLowerCase().includes('.m3u') ||
-      activeServer.url.toLowerCase().includes('playlist') ||
-      activeServer.url.toLowerCase().includes('manifest') ||
-      activeServer.url.toLowerCase().includes('chunklist') ||
-      activeServer.url.toLowerCase().includes('master');
+      baseStreamUrlLow.includes('.m3u8') ||
+      baseStreamUrlLow.includes('.m3u') ||
+      baseStreamUrlLow.includes('playlist') ||
+      baseStreamUrlLow.includes('manifest') ||
+      baseStreamUrlLow.includes('chunklist') ||
+      baseStreamUrlLow.includes('master');
 
     if (isHlsUrl && Hls.isSupported()) {
       const hls = new Hls({
@@ -1493,7 +1677,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     e.preventDefault();
     if (!activeMatch) return;
     const cleanUrl = matchStreamUrl.trim();
-    if (!isSafeHttpUrl(cleanUrl)) {
+    if (!isSafeStreamInput(cleanUrl)) {
       setMatchStreamError('Enter a valid http:// or https:// stream or embed URL.');
       return;
     }
@@ -1506,7 +1690,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       url: cleanUrl,
       kind: resolvedKind,
       sourceSiteLabel: src.host || 'custom',
-      sourceSiteUrl: src.href || cleanUrl,
+      sourceSiteUrl: src.href || splitStreamUrlWithHeaders(cleanUrl).url,
     };
     setMatchCustomStreams((prev) => {
       const existing = prev[activeMatch.id] || [];
@@ -1673,11 +1857,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       setFormError('Enter a channel name.');
       return;
     }
-    if (!isSafeHttpUrl(cleanUrl1)) {
+    if (!isSafeStreamInput(cleanUrl1)) {
       setFormError('Enter a valid http:// or https:// stream URL.');
       return;
     }
-    if (cleanUrl2 && !isSafeHttpUrl(cleanUrl2)) {
+    if (cleanUrl2 && !isSafeStreamInput(cleanUrl2)) {
       setFormError('Backup server URL must start with http:// or https://.');
       return;
     }
@@ -1694,7 +1878,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         url: cleanUrl1,
         kind: newKind === 'iframe' ? 'iframe' : inferServerKind(cleanUrl1),
         sourceSiteLabel: src1.host || 'custom',
-        sourceSiteUrl: src1.href || cleanUrl1,
+        sourceSiteUrl: src1.href || splitStreamUrlWithHeaders(cleanUrl1).url,
       },
     ];
     if (cleanUrl2) {
@@ -1705,14 +1889,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         url: cleanUrl2,
         kind: newKind === 'iframe' ? 'iframe' : inferServerKind(cleanUrl2),
         sourceSiteLabel: src2.host || 'custom',
-        sourceSiteUrl: src2.href || cleanUrl2,
+        sourceSiteUrl: src2.href || splitStreamUrlWithHeaders(cleanUrl2).url,
       });
     }
 
     const created: KooraChannel = {
       id: `custom-${Date.now()}`,
       name: cleanName,
-      shortCode: cleanName.slice(0, 3).toUpperCase(),
+      shortCode: buildShortCode(cleanName),
       subtitle: 'Custom Stream',
       category: 'custom',
       region: 'Custom',
@@ -1738,6 +1922,102 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     setNewUrl2('');
     setFormError(null);
     setAddOpen(false);
+  };
+
+  const handleM3uFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormError(null);
+    setM3uFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      setM3uRawText(text);
+    };
+    reader.onerror = () => {
+      setFormError('Could not read the selected file.');
+    };
+    reader.readAsText(file);
+  };
+
+  const handleImportM3uSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = m3uRawText.trim();
+    if (!raw) {
+      setFormError('Choose an .m3u / .m3u8 file or paste playlist content.');
+      return;
+    }
+    const label = m3uFileName.trim() || 'playlist.m3u';
+    const parsedChannels = parseImportedM3uToChannels(raw, label);
+    if (parsedChannels.length === 0) {
+      setFormError('No valid #EXTINF stream entries were found in this playlist.');
+      return;
+    }
+
+    // Merge imported channels into customChannels (combining servers when names match)
+    const mergedMap = new Map<string, KooraChannel>();
+    for (const ch of customChannels) {
+      mergedMap.set(ch.name.trim().toLowerCase(), ch);
+    }
+    const newChannels: KooraChannel[] = [];
+    for (const incoming of parsedChannels) {
+      const key = incoming.name.trim().toLowerCase();
+      const existing = mergedMap.get(key);
+      if (existing) {
+        const seen = new Set(existing.servers.map((s) => s.url));
+        const extras = incoming.servers.filter((s) => !seen.has(s.url));
+        const combined = [...existing.servers, ...extras].slice(0, 8).map((s, idx) => ({
+          ...s,
+          label: `Server ${idx + 1}`,
+        }));
+        mergedMap.set(key, {
+          ...existing,
+          logoUrl: existing.logoUrl || incoming.logoUrl,
+          servers: combined,
+        });
+      } else {
+        mergedMap.set(key, incoming);
+        newChannels.push(incoming);
+      }
+    }
+
+    const updatedExisting = customChannels.map(
+      (ch) => mergedMap.get(ch.name.trim().toLowerCase()) ?? ch
+    );
+    const next = [...newChannels, ...updatedExisting];
+
+    try {
+      localStorage.setItem(CUSTOM_CHANNELS_KEY, JSON.stringify(next));
+    } catch {
+      setFormError('Playlist is too large for browser storage. Try a smaller .m3u file.');
+      return;
+    }
+
+    setCustomChannels(next);
+    const firstImported = parsedChannels[0];
+    const targetId = mergedMap.get(firstImported.name.trim().toLowerCase())?.id ?? firstImported.id;
+    autoTriedRef.current.clear();
+    setCategory('custom');
+    setSelectedId(targetId);
+    setServerIdx(0);
+    setM3uRawText('');
+    setM3uFileName('');
+    if (m3uFileInputRef.current) m3uFileInputRef.current.value = '';
+    setFormError(null);
+    setAddOpen(false);
+  };
+
+  const handleClearAllCustom = () => {
+    setCustomChannels([]);
+    try {
+      localStorage.removeItem(CUSTOM_CHANNELS_KEY);
+    } catch {
+      // Ignore
+    }
+    if (customChannels.some((c) => c.id === selectedId)) {
+      handleSelectChannel(BASE_CHANNELS[0]);
+    }
+    setFormError(null);
   };
 
   const handleDeleteCustom = (id: string, e: React.MouseEvent) => {
@@ -1846,7 +2126,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             {activeServer?.kind === 'iframe' && (
               <iframe
                 key={`${activeServer.url}-${reloadNonce}`}
-                src={activeServer.url}
+                src={splitStreamUrlWithHeaders(activeServer.url).url}
                 title={isMatchMode && activeMatch ? `${activeMatch.home.name} vs ${activeMatch.away.name}` : activeChannel?.name || 'Live Stream'}
                 allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
                 allowFullScreen
@@ -2072,6 +2352,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       >
                         {activeServer.sourceSiteLabel || 'iptv-org.github.io'}
                       </a>
+                    ) : activeServer?.sourceSiteLabel ? (
+                      <span
+                        title={activeServer.sourceSiteLabel}
+                        className="truncate"
+                      >
+                        {activeServer.sourceSiteLabel}
+                      </span>
                     ) : (
                       <a
                         href={IPTV_ORG_SITE}
@@ -2402,94 +2689,203 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         )}
       </div>
 
-      {/* Add Custom Stream Sheet */}
-      <ActionSheet open={addOpen} onClose={() => setAddOpen(false)} title="Add Custom Stream">
-        <form onSubmit={handleSaveCustomChannel} className="space-y-3.5">
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-[var(--text-secondary)]">
-              Channel name
-            </label>
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g. Sports HD 1"
-              className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
-            />
+      {/* Add Custom Stream or Import Local M3U Sheet */}
+      <ActionSheet open={addOpen} onClose={() => setAddOpen(false)} title="Add Stream or Playlist">
+        <div className="space-y-3.5">
+          {/* Mode Switcher: Single Stream | Import M3U */}
+          <div className="grid grid-cols-2 gap-0.5 p-1 rounded-[12px] bg-[var(--bg-input)]">
+            {([
+              { id: 'single', label: 'Single Stream' },
+              { id: 'm3u', label: 'Import M3U' },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setAddTab(tab.id);
+                  setFormError(null);
+                }}
+                className={`h-8 rounded-[8px] text-xs transition-colors cursor-pointer ${
+                  addTab === tab.id
+                    ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                    : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-[var(--text-secondary)]">
-              Player type
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {(['hls', 'iframe'] as const).map((k) => (
+          {addTab === 'single' ? (
+            <form onSubmit={handleSaveCustomChannel} className="space-y-3.5">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Channel name
+                </label>
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="e.g. Sports HD 1"
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Player type
+                </label>
+                <div className="grid grid-cols-2 gap-0.5 p-1 rounded-[12px] bg-[var(--bg-input)]">
+                  {(['hls', 'iframe'] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setNewKind(k)}
+                      className={`h-8 rounded-[8px] text-xs transition-colors cursor-pointer ${
+                        newKind === k
+                          ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                          : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {k === 'hls' ? 'HLS (.m3u8)' : 'Embed (iframe)'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Server 1 URL
+                </label>
+                <input
+                  type="text"
+                  inputMode="url"
+                  value={newUrl1}
+                  onChange={(e) => setNewUrl1(e.target.value)}
+                  placeholder="https://.../live.m3u8 or url|User-Agent=...&Referer=..."
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Server 2 URL <span className="text-[var(--text-muted)]">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  inputMode="url"
+                  value={newUrl2}
+                  onChange={(e) => setNewUrl2(e.target.value)}
+                  placeholder="Backup stream URL"
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Channel logo URL <span className="text-[var(--text-muted)]">(optional)</span>
+                </label>
+                <input
+                  type="url"
+                  value={newLogoUrl}
+                  onChange={(e) => setNewLogoUrl(e.target.value)}
+                  placeholder="https://example.com/logo.png"
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
+                />
+              </div>
+
+              {formError && <p className="text-xs text-red-400">{formError}</p>}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <RustButton type="button" variant="secondary" size="sm" onClick={() => setAddOpen(false)}>
+                  Cancel
+                </RustButton>
+                <RustButton type="submit" variant="primary" size="sm">
+                  Save Channel
+                </RustButton>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleImportM3uSubmit} className="space-y-3.5">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Local playlist file (.m3u / .m3u8)
+                </label>
+                <input
+                  ref={m3uFileInputRef}
+                  type="file"
+                  accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain"
+                  onChange={handleM3uFileSelected}
+                  className="hidden"
+                />
                 <button
-                  key={k}
                   type="button"
-                  onClick={() => setNewKind(k)}
-                  className={`h-9 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
-                    newKind === k
-                      ? 'bg-[#EA580C]/15 border-[#EA580C]/40 text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-subtle)] border-[var(--border-hairline)] text-[var(--text-muted)]'
-                  }`}
+                  onClick={() => m3uFileInputRef.current?.click()}
+                  className="w-full px-3.5 py-3.5 rounded-xl bg-[var(--bg-input)] border border-dashed border-[var(--border-hairline)] hover:border-white/25 flex items-center justify-center gap-2.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                 >
-                  {k === 'hls' ? 'HLS (.m3u8)' : 'Embed (iframe)'}
+                  <Upload className="w-4 h-4 text-[#FF7A33] shrink-0" />
+                  <span className="truncate">
+                    {m3uFileName ? m3uFileName : 'Choose .m3u or .m3u8 file from device'}
+                  </span>
                 </button>
-              ))}
-            </div>
-          </div>
+              </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-[var(--text-secondary)]">
-              Server 1 URL
-            </label>
-            <input
-              type="url"
-              value={newUrl1}
-              onChange={(e) => setNewUrl1(e.target.value)}
-              placeholder="https://example.com/live/playlist.m3u8"
-              className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
-            />
-          </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Source label <span className="text-[var(--text-muted)]">(shown under channel)</span>
+                </label>
+                <input
+                  type="text"
+                  value={m3uFileName}
+                  onChange={(e) => setM3uFileName(e.target.value)}
+                  placeholder="e.g. my-sports.m3u"
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
+                />
+              </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-[var(--text-secondary)]">
-              Server 2 URL <span className="text-[var(--text-muted)]">(optional)</span>
-            </label>
-            <input
-              type="url"
-              value={newUrl2}
-              onChange={(e) => setNewUrl2(e.target.value)}
-              placeholder="Backup stream URL"
-              className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
-            />
-          </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Or paste #EXTM3U content
+                </label>
+                <textarea
+                  rows={4}
+                  value={m3uRawText}
+                  onChange={(e) => setM3uRawText(e.target.value)}
+                  placeholder={'#EXTM3U\n#EXTINF:-1 tvg-logo="https://...",Sports 1 S1\nhttps://example.com/live.m3u8'}
+                  className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25 resize-none"
+                />
+              </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-[var(--text-secondary)]">
-              Channel logo URL <span className="text-[var(--text-muted)]">(optional)</span>
-            </label>
-            <input
-              type="url"
-              value={newLogoUrl}
-              onChange={(e) => setNewLogoUrl(e.target.value)}
-              placeholder="https://example.com/logo.png"
-              className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
-            />
-          </div>
+              <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                Stored locally in your browser. Entries sharing a channel name (S1, S2, S3) group into servers automatically, with support for <span className="text-[var(--text-secondary)]">|User-Agent=…&amp;Referer=…</span>.
+              </p>
 
-          {formError && <p className="text-xs text-red-400">{formError}</p>}
+              {formError && <p className="text-xs text-red-400">{formError}</p>}
 
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <RustButton type="button" variant="secondary" size="sm" onClick={() => setAddOpen(false)}>
-              Cancel
-            </RustButton>
-            <RustButton type="submit" variant="primary" size="sm">
-              Save Channel
-            </RustButton>
-          </div>
-        </form>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                {customChannels.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleClearAllCustom}
+                    className="text-xs text-red-400/85 hover:text-red-400 transition-colors cursor-pointer"
+                  >
+                    Clear custom ({customChannels.length})
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <RustButton type="button" variant="secondary" size="sm" onClick={() => setAddOpen(false)}>
+                    Cancel
+                  </RustButton>
+                  <RustButton type="submit" variant="primary" size="sm">
+                    Import Playlist
+                  </RustButton>
+                </div>
+              </div>
+            </form>
+          )}
+        </div>
       </ActionSheet>
 
       {/* Attach Stream / Embed URL to Active Match */}
@@ -2504,10 +2900,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               Stream or embed URL
             </label>
             <input
-              type="url"
+              type="text"
+              inputMode="url"
               value={matchStreamUrl}
               onChange={(e) => setMatchStreamUrl(e.target.value)}
-              placeholder="https://... (.m3u8 or player embed URL)"
+              placeholder="https://... (.m3u8, embed, or url|User-Agent=...&Referer=...)"
               className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
             />
           </div>

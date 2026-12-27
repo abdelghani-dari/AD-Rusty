@@ -997,12 +997,32 @@ async function startServer() {
     }
   };
 
-  const rewriteHlsManifest = (manifest: string, baseUrl: string): string => {
+  const sanitizeHeaderValue = (raw: string, maxLen = 256): string =>
+    raw.replace(/[\r\n\x00-\x1f\x7f]+/g, '').trim().slice(0, maxLen);
+
+  const validateSafeReferer = (raw: string): URL | null => {
+    const clean = sanitizeHeaderValue(raw, 1024);
+    if (!clean) return null;
+    try {
+      const parsed = new URL(clean);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      if (parsed.username || parsed.password) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
+  const rewriteHlsManifest = (
+    manifest: string,
+    baseUrl: string,
+    extraQuery = ''
+  ): string => {
     const wrap = (ref: string): string => {
       try {
         const abs = new URL(ref, baseUrl);
         if (abs.protocol !== 'http:' && abs.protocol !== 'https:') return ref;
-        return `/api/koora/proxy?url=${encodeURIComponent(abs.toString())}`;
+        return `/api/koora/proxy?url=${encodeURIComponent(abs.toString())}${extraQuery}`;
       } catch {
         return ref;
       }
@@ -1022,11 +1042,29 @@ async function startServer() {
 
   app.get('/api/koora/proxy', async (req, res) => {
     const rawTarget = String(req.query.url || '').trim();
+    const safeReferer = validateSafeReferer(String(req.query.referer || ''));
+    const safeUa = sanitizeHeaderValue(String(req.query.ua || ''), 256);
+
     let currentUrl = await validatePublicStreamUrl(rawTarget);
     if (!currentUrl) {
       res.status(400).json({ ok: false, error: 'Invalid or blocked stream URL' });
       return;
     }
+
+    const upstreamHeaders: Record<string, string> = {
+      'User-Agent':
+        safeUa ||
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+      Accept: '*/*',
+    };
+    if (safeReferer) {
+      upstreamHeaders.Referer = safeReferer.toString();
+      upstreamHeaders.Origin = safeReferer.origin;
+    }
+
+    const extraQuery =
+      (safeReferer ? `&referer=${encodeURIComponent(safeReferer.toString())}` : '') +
+      (safeUa ? `&ua=${encodeURIComponent(safeUa)}` : '');
 
     try {
       let upstream: globalThis.Response | null = null;
@@ -1038,10 +1076,7 @@ async function startServer() {
             method: 'GET',
             redirect: 'manual',
             signal: controller.signal,
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
-              Accept: '*/*',
-            },
+            headers: upstreamHeaders,
           });
         } finally {
           clearTimeout(timer);
@@ -1088,7 +1123,7 @@ async function startServer() {
         }
         const text = buf.toString('utf8');
         if (text.trimStart().startsWith('#EXTM3U')) {
-          const rewritten = rewriteHlsManifest(text, currentUrl.toString());
+          const rewritten = rewriteHlsManifest(text, currentUrl.toString(), extraQuery);
           res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
           res.send(rewritten);
           return;

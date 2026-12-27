@@ -1,0 +1,2040 @@
+<!DOCTYPE html>
+<html xmlns='http://www.w3.org/1999/xhtml' xmlns:b='http://www.google.com/2005/gml/b' xmlns:data='http://www.google.com/2005/gml/data' xmlns:expr='http://www.google.com/2005/gml/expr'>
+<head>    
+<meta content='width=device-width, initial-scale=1.0, user-scalable=no' name='viewport'/>
+<meta content='noindex,nofollow' name='robots'/>
+<meta content='IE=IE7; IE=IE8; IE=IE9; IE=IE10; IE=edge; chrome=1' http-equiv='X-UA-Compatible'/>
+<title>HD1 | Newsok</title>
+<style id='page-skin-1' type='text/css'>
+/*! 
+</style>
+<style type='text/css'>  
+:root {
+  --main-bg-color: #0a0e15;
+  --header-bg-color: #0a0e15;
+  --text-color: #e0e6ed;
+  --card-bg-color: #111a29;
+  --primary-color: #080f18;
+  --primary-color-dark: #26374a;
+  --active-color: #d00d0c;
+  --hover-color: #000;
+  --dark-gray: #000;
+  --btn-top: #2c446a;
+  --btn-bottom: #1b2b47;
+  --btn-hover: #38557f;
+  --btn-border: rgba(255,255,255,0.16);
+  --header-h: 44px;
+  --channels-h: 56px;
+  --social-h: 44px;
+  --chrome-h: calc(var(--header-h) + var(--channels-h) + var(--social-h) + 16px);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; }
+
+body {
+  background: var(--main-bg-color);
+  font-family: Arial, sans-serif;
+  color: var(--text-color);
+  line-height: 1.6;
+}
+
+header {
+  background: var(--header-bg-color);
+  color: var(--text-color);
+  text-align: center;
+  padding: 0.2rem;
+  min-height: var(--header-h);
+}
+
+.containera {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  -webkit-overflow-scrolling: touch;
+}
+
+.main-content {
+  flex: 1 0 auto;
+  margin: 0 auto;
+  width: 100%;
+  padding: 0.1rem;
+  max-width: min(1100px, calc((100dvh - var(--chrome-h)) * 16 / 9));
+}
+
+.post-area { flex: 1; }
+.sidebar { width: 100%; max-width: 300px; }
+
+.post {
+  background: var(--card-bg-color);
+  border-radius: 8px;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+  padding: 0.1rem;
+  margin-bottom: 0.2rem;
+}
+
+.channels-list {
+  display: flex;
+  flex-wrap: wrap;            /* names are never squeezed: extra buttons move to a new row */
+  gap: 6px;
+  margin-bottom: 6px;
+  width: 100%;
+  min-height: 44px;
+  scrollbar-width: none;
+}
+.channels-list::-webkit-scrollbar { display: none; }
+
+.channel-button {
+  flex: 1 1 auto;
+  min-width: 76px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  font-family: inherit;
+  font-size: 1rem;            /* for engines without clamp() */
+  font-size: clamp(1rem, 1.5vw, 1.4rem);
+  font-weight: bold;
+  line-height: 1.25;
+  border: 1px solid var(--btn-border);
+  border-radius: 8px;
+  background: linear-gradient(to bottom, var(--btn-top), var(--btn-bottom));
+  color: #fff;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.2s ease, transform 0.1s ease;
+}
+@media (hover: hover) {
+  .channel-button:hover { background: var(--btn-hover); }
+}
+.channel-button:active { transform: scale(0.97); }
+.channel-button.active {
+  background: var(--active-color);
+  border-color: #ff6b6a;
+  box-shadow: 0 0 10px rgba(208, 13, 12, 0.45);
+}
+
+/* Focus ring for TV remotes and keyboards; hidden after a mouse click or tap */
+.channel-button:focus,
+.channel-quality-button:focus,
+.social-btn:focus,
+.reload-btn:focus { outline: 3px solid #fff; outline-offset: -3px; }
+.channel-button:focus:not(:focus-visible),
+.channel-quality-button:focus:not(:focus-visible),
+.social-btn:focus:not(:focus-visible),
+.reload-btn:focus:not(:focus-visible) { outline: none; }
+
+@supports not (aspect-ratio: 16 / 9) {
+  .player-container { height: 0; padding-top: 56.25%; }
+}
+
+.responsive-container,
+.responsive-container video,
+.responsive-iframe {
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+  
+#player {
+  -webkit-font-smoothing: antialiased;
+  color: #cccaca;
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  background: rgba(0,0,0,0.7);
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+  
+.player-container {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #000;
+  border-radius: 6px;
+  margin: 0 auto;
+}
+  
+.player-container .responsive-iframe-cropped {
+  position: absolute !important;
+  left: 0 !important;
+  top: -60px !important;
+  width: 100% !important;
+  height: calc(100% + 60px) !important;
+  max-width: none !important;
+  max-height: none !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  border: none !important;
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}  
+  
+.clappr-host {
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+}
+
+.clappr-host .player,
+.clappr-host .clappr-player,
+.clappr-host .container,
+.clappr-host .media-control,
+.clappr-host video {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.clappr-host video {
+  object-fit: contain !important;
+}
+
+
+.interaction-catcher {
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  z-index: 15;
+  background: transparent;
+  display: none;
+  cursor: pointer;
+}
+
+.player-container.hide-ui .interaction-catcher {
+  display: block;
+}
+  
+.center-play-btn {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 65px;
+  height: 65px;
+  background: rgba(0, 0, 0, 0.7);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 20;
+  transition: transform 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.6);
+}
+
+.center-play-btn:hover {
+  transform: translate(-50%, -50%) scale(1.1);
+  background: var(--active-color, #d00d0c);
+  border-color: #fff;
+}
+
+.center-play-btn svg {
+  width: 28px;
+  height: 28px;
+  fill: #fff;
+  margin-left: 4px; 
+}
+
+.channel-quality-list {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 95%;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  transition: opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1), transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  z-index: 30;
+  overflow-x: auto;
+  padding: 6px 10px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-radius: 30px;
+}
+
+.channel-quality-list::-webkit-scrollbar {
+  display: none;
+}
+
+.channel-quality-list.show {
+  display: flex;
+}
+
+.player-container.hide-ui .channel-quality-list {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -8px);
+}
+
+.channel-quality-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  background: rgba(25, 25, 25, 0.85);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 20px;
+  min-height: 36px;
+  padding: 6px 14px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.channel-quality-button:hover {
+  background: #333;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.channel-quality-button.active {
+  background: var(--active-color);
+  color: #fff;
+  border-color: #ff4d4d;
+  box-shadow: 0 0 12px rgba(208, 13, 12, 0.5);
+}
+
+.external-link-notice {
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 20px;
+  background: rgba(0,0,0,0.45);
+  color: #fff !important;
+  z-index: 40;
+}
+.external-link-notice a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(255,255,255,0.06);
+  border-radius: 6px;
+  color: #fff !important;
+  text-decoration: none !important;
+  border: 1px solid rgba(255,255,255,0.12);
+}
+.external-link-notice a:hover { background: rgba(255,255,255,0.09); }
+.external-link-notice a svg { width: 18px; height: 18px; fill: #fff; flex-shrink: 0; }
+
+.loader {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  border: 4px solid rgba(255,255,255,0.25);
+  border-top: 4px solid var(--active-color);
+  border-radius: 50%;
+  width: 30px; height: 30px;
+  animation: spin 0.8s linear infinite;
+  display: none;
+  z-index: 25;
+}
+  
+@keyframes spin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+
+.social-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px;
+  background: #0f2137;
+  margin-top: 6px;
+  border-radius: 8px;
+  min-height: var(--social-h);
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.share-icons {
+  display: flex;
+  min-width: 0;
+  gap: 6px;
+  overflow-x: auto;        
+  scrollbar-width: none;
+}
+.share-icons::-webkit-scrollbar { display: none; }
+
+.social-btn {
+  width: 36px; height: 36px;
+  flex: 0 1 36px;
+  min-width: 27px;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  transition: opacity 0.2s;
+}
+.social-btn:hover { opacity: 0.85; }
+
+.social-btn.share     { background: #f2f3f4; color: #333; }   
+.social-btn.facebook  { background: #1877F2; color: #fff; }
+.social-btn.twitter   { background: #f2f3f4; color: #1DA1F2; }
+.social-btn.whatsapp  { background: #25D366; color: #fff; }
+.social-btn.messenger { background: #0084ff; color: #fff; }
+.social-btn.email     { background: #757575; color: #fff; }
+.social-btn.copy      { background: #f2f3f4; color: #000; }
+.social-btn.telegram  { background: #24a3f8; }
+.social-btn.telegram i { color: #fff; }
+
+.reload-btn {
+  font-size: 1.2rem;
+  background: #0066ff;
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  padding: 0 8px;
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background-color 0.3s, transform 0.2s;
+}
+.reload-btn:hover  { transform: scale(1.05); background: #0052cc; }
+.reload-btn:active { transform: scale(0.95); }
+
+.copy-toast {
+  position: fixed;
+  bottom: 20px; left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0,0,0,0.8);
+  color: #fff;
+  padding: 6px 16px;
+  border-radius: 4px;
+  animation: fadeInOut 2s;
+  z-index: 100;
+}
+@keyframes fadeInOut {
+  0% { opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; }
+}
+
+/* Phones, portrait */
+@media (max-width: 600px) and (orientation: portrait) {
+  :root {
+    --channels-h: 110px;
+  }
+
+  .channels-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+    gap: 6px;
+  }
+
+  .channels-list[data-channel-count="4"],
+  .channels-list[data-channel-count="8"] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .channels-list[data-channel-count="5"],
+  .channels-list[data-channel-count="10"] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .channels-list[data-channel-count="6"],
+  .channels-list[data-channel-count="9"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .channel-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 48px;
+    padding: 6px 4px;
+    font-size: 1rem;
+    font-size: clamp(0.9375rem, 4.2vw, 1.125rem);   /* never below 15px */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    white-space: normal;                            /* long names wrap */
+    text-wrap: balance;                             /* no lone number on line two */
+    overflow-wrap: break-word;
+    word-break: break-word;
+  }
+}
+/* Very small phones: fewer columns instead of smaller text */
+@media (max-width: 340px) and (orientation: portrait) {
+  .channels-list[data-channel-count="10"] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 380px) and (orientation: portrait) {
+  .channel-quality-list { gap: 4px; padding: 5px 6px; }
+  .channel-quality-button { padding: 6px 10px; }
+}
+
+/* Phones, landscape: one swipeable row to save height */
+@media (max-height: 500px) and (orientation: landscape) {
+  :root { --header-h: 0px; --channels-h: 44px; --social-h: 38px; }
+  header { display: none; }               /* reclaim height for the player */
+  .channels-list { flex-wrap: nowrap; overflow-x: auto; min-height: 40px; margin-bottom: 4px; }
+  .channel-button { flex: 1 0 auto; min-width: 64px; min-height: 40px; font-size: 0.9375rem; padding: 4px 10px; }
+  .social-btn { width: 30px; height: 30px; flex-basis: 30px; font-size: 13px; }
+  .reload-btn { height: 30px; font-size: 1rem; }
+}
+
+/* Large screens and TVs */
+@media (min-width: 1400px) {
+  .channel-button { font-size: 1.5rem; min-height: 52px; padding: 8px 14px; }
+  .channel-quality-button { font-size: 18px; min-height: 44px; padding: 8px 20px; }
+  .social-btn { width: 44px; height: 44px; flex-basis: 44px; font-size: 20px; }
+}
+
+@media (max-width: 768px) {
+  .sidebar { max-width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .channel-button, .channel-quality-button, .channel-quality-list, .center-play-btn, .reload-btn { transition: none; }
+}
+
+.cookie-choices-info, #comments { display: none !important; }
+.post-body { margin-bottom: 0.2rem; }
+</style>
+<meta content='no-referrer' name='referrer'/>
+<meta content='DENY' http-equiv='X-Frame-Options'/>
+<meta content='frame-ancestors &#39;none&#39;' http-equiv='Content-Security-Policy'/>
+<style id='p-s'>html,body{display:none!important;visibility:hidden!important;opacity:0!important;}</style>
+<script>  
+//<![CDATA[
+(function(){'use strict';function c(){try{return window.self!==window.top}catch(e){return true}}function b(){document.documentElement.innerHTML='';if(window.stop)window.stop();if(document.execCommand){try{document.execCommand('Stop')}catch(e){}}window.location.replace('about:blank');throw new Error('')}if(c()){b()}try{if(window.frameElement){b()}}catch(e){}try{if(window.parent&&window.parent!==window){b()}}catch(e){}try{if(window.top&&window.top!==window){b()}}catch(e){}var s=document.getElementById('p-s');if(s&&s.parentNode)s.parentNode.removeChild(s);document.documentElement.style.cssText='';document.body.style.cssText=''})();
+if(window.self!==window.top){window.top.location.replace(window.self.location.href)}
+//]]>
+</script>
+<script type='text/javascript'>
+//<![CDATA[
+(function (window, document) {
+  'use strict';
+
+  /* ============================== 1. Device ============================== */
+
+  // Same rules as before: TVs, phones and tablets use MType / MUrl.
+  var USE_MOBILE_SOURCE = (function () {
+    var ua = navigator.userAgent || '';
+    return /smart[- ]?tv|smarttv|googletv|android\s?tv|appletv|hbbtv|netcast|web0s|webos|tizen|viera|aquos|bravia|dtv|roku|crkey|playstation|xbox|philipstv|nettv|opera tv|pov_tv/i.test(ua) ||
+      /mobi|android|iphone|ipod|phone|blackberry|opera mini|iemobile|windows phone/i.test(ua) ||
+      /ipad|tablet|kindle|silk|playbook/i.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  })();
+
+  /* ============================== 2. Configuration ============================== */
+
+  var URL_PREFIX = {
+    ok: atob('aHR0cHM6Ly9nYW1lcy5vay5ydS92aWRlb2VtYmVkLw=='),
+    ty: atob('aHR0cHM6Ly9wbGF5ZXIudHdpdGNoLnR2Lz9jaGFubmVsPQ=='),
+    bn: atob('L3Av'),
+    b: atob('aHR0cHM6Ly9jaGFvc2RpZS5uZXQvZS8='),
+    bb: atob('aHR0cHM6Ly9jaGFvc2RpZS5uZXQvZS8='),
+    o: atob('aHR0cHM6Ly9rYXR5eG9rLmJsb2dzcG90LmNvbS9wL2MuaHRtbD9pZD0='),
+    oo: atob('aHR0cHM6Ly9ueWtvbHl5LmJsb2dzcG90LmNvbS9wL2MuaHRtbD9pZD0='),
+    n: atob('aHR0cHM6Ly9yb3R5a2EuYmxvZ3Nwb3QuY29tL3AvZC5odG1sP2lkPQ=='),
+    m: atob('aHR0cHM6Ly9tYXRvMTkuYmxvZ3Nwb3QuY29tL3AvZC5odG1sP2lkPQ=='),
+    nn: atob('aHR0cHM6Ly9uYXpxbTMuYmxvZ3Nwb3QuY29tL3AvZC5odG1sP2lkPQ=='),
+    mm: atob('aHR0cHM6Ly9qYWxveHR5LmJsb2dzcG90LmNvbS9wL2RkLmh0bWw/aWQ9'),
+    i: atob('aHR0cHM6Ly9uaWl6cnYuYmxvZ3Nwb3QuY29tL3AvaWkuaHRtbD9zcmM9'),
+    sc: atob('aHR0cHM6Ly9ta2Fhc2lpLmJsb2dzcG90LmNvbS9wL21tLmh0bWw/aWQ9'),
+    sw: atob('aHR0cHM6Ly9hem1pemF6LmJsb2dzcG90LmNvbS9wL3AuaHRtbD9pZD0='),
+    se: atob('aHR0cHM6Ly9xYXd3enkuYmxvZ3Nwb3QuY29tL3AvMjIuaHRtbD9pZD0='),
+    sx: atob('aHR0cHM6Ly9uYXpxbTMuYmxvZ3Nwb3QuY29tL3AvcC5odG1sP2lkPQ=='),
+    ov: atob('aHR0cHM6Ly9hem1pemF6LmJsb2dzcG90LmNvbS9wLw==')
+  };
+
+  // Channel type -> [player type, text before the id, text after the id]
+  var SOURCE_TYPES = {
+    ok: ['if', URL_PREFIX.ok, '?nochat=1&autoplay=0'],
+    tu: ['if', 'https://www.youtube.com/embed/', '?rel=0'],
+    ty: ['if', URL_PREFIX.ty, '&parent=' + window.location.hostname + '&muted=false'],
+    ch: ['xx', 'https://cdn17.sporthub10.com/ch/', '.php'],
+    chm: ['bx', 'https://cdn17.sporthub10.com/ch/', '.php'],
+    sp: ['xx', 'https://w1.sportsonlinee.click/channels/hd/', '.php'],
+    spm: ['bx', 'https://w1.sportsonlinee.click/channels/hd/', '.php'],
+    bn: ['xx', URL_PREFIX.bn, '.html'],
+    bb: ['xx', URL_PREFIX.bb, '']
+  };
+  ['n', 'm', 'mm', 'nn', 'i', 'b', 'o', 'oo', 'sc', 'sw', 'ov', 'sx', 'se'].forEach(function (type) {
+    SOURCE_TYPES[type] = ['bx', URL_PREFIX[type], ''];
+  });
+
+  var FULL_FEATURES = 'accelerometer *; autoplay *; clipboard-write *; encrypted-media *; gyroscope *; fullscreen *; picture-in-picture *; web-share *';
+  var MEDIA_FEATURES = 'autoplay *; encrypted-media *; fullscreen *; picture-in-picture *; screen-wake-lock *';
+  var SANDBOX = 'allow-same-origin allow-scripts allow-forms allow-orientation-lock allow-presentation';
+  var DEFAULT_REFERRER = 'strict-origin-when-cross-origin';
+
+  var IFRAME_TYPES = {
+    'if': { allow: FULL_FEATURES, referrer: DEFAULT_REFERRER },
+    bx: { allow: MEDIA_FEATURES, referrer: DEFAULT_REFERRER, sandbox: SANDBOX },
+    hr: { allow: MEDIA_FEATURES, referrer: 'no-referrer' },
+    xx: { allow: 'none', referrer: DEFAULT_REFERRER, extraAttributes: true },
+    ii: { allow: MEDIA_FEATURES, referrer: 'no-referrer', sandbox: SANDBOX, className: 'responsive-iframe-cropped' }
+  };
+
+  // Versions are the ones "@latest" and "@0.8" resolved to on 2026-12-25.
+  // When you change a version, update or remove its integrity value.
+  var LIBS = {
+    hls: {
+      global: 'Hls',
+      src: 'https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js',
+      integrity: 'sha384-OYXwUsBNRex9vwWB4Qxhv5BJQXmysScivKT6Q/AC3xiCOcczxtUcVMrTZ4DbM7M2'
+    },
+    clappr: {
+      global: 'Clappr',
+      src: 'https://cdn.jsdelivr.net/npm/@clappr/player@0.8.0/dist/clappr.min.js',
+      integrity: 'sha384-UUsQc5DCDR++qHLuZ9gQb8CJoHwSIEQfox+vSkgR0eK2mrF8oWOXZS0NpCiMtY4z'
+    },
+    levelSelector: {
+      global: 'LevelSelector',
+      src: 'https://cdn.jsdelivr.net/npm/level-selector@0.2.0/dist/level-selector.min.js',
+      integrity: 'sha384-obyY1TdFIE/e7Q/44Z0T+X3YyFPnVp4C282vz/CxWsW/mKAbVBq16BipflHfqzoA'
+    },
+    jw: {
+      global: 'jwplayer',
+      src: 'https://content.jwplatform.com/libraries/IDzF9Zmk.js'
+    }
+  };
+
+  var RELOAD_IDS = { '1': true, '2': true }; // entering or leaving these reloads the page
+  var UI_HIDE_DELAY = 3500;
+  var LOAD_TIMEOUT = 20000;
+  var MAX_RETRIES = 6;
+
+  var EXT_SVG = '<svg viewBox="0 0 30 30" aria-hidden="true" focusable="false"><path d="M 25.980469 2.9902344 A 1.0001 1.0001 0 0 0 25.869141 3 L 20 3 A 1.0001 1.0001 0 1 0 20 5 L 23.585938 5 L 13.292969 15.292969 A 1.0001 1.0001 0 1 0 14.707031 16.707031 L 25 6.4140625 L 25 10 A 1.0001 1.0001 0 1 0 27 10 L 27 4.1269531 A 1.0001 1.0001 0 0 0 25.980469 2.9902344 z M 6 7 C 4.9069372 7 4 7.9069372 4 9 L 4 24 C 4 25.093063 4.9069372 26 6 26 L 21 26 C 22.093063 26 23 25.093063 23 24 L 23 14 L 23 11.421875 L 21 13.421875 L 21 16 L 21 24 L 6 24 L 6 9 L 14 9 L 16 9 L 16.578125 9 L 18.578125 7 L 16 7 L 14 7 L 6 7 z"></path></svg>';
+
+  /* ============================== 3. Helpers ============================== */
+
+  function noop() {}
+
+  function has(object, key) {
+    return Object.prototype.hasOwnProperty.call(object, key);
+  }
+
+  function isObject(value) {
+    return !!value && typeof value === 'object';
+  }
+
+  function createElement(tag, className, id) {
+    var element = document.createElement(tag);
+    if (className) element.className = className;
+    if (id) element.id = id;
+    return element;
+  }
+
+  function createButton(className, label) {
+    var button = createElement('button', className);
+    button.type = 'button';
+    button.textContent = label;
+    return button;
+  }
+
+  // replaceChildren() needs Chrome 86 / Safari 14, which many TVs don't have.
+  function emptyElement(element) {
+    while (element.firstChild) element.removeChild(element.firstChild);
+  }
+
+  function closestByClass(node, className) {
+    while (node && node !== document) {
+      if (node.classList && node.classList.contains(className)) return node;
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  function uniqueId(base) {
+    var id = base;
+    for (var n = 2; document.getElementById(id); n++) id = base + '_' + n;
+    return id;
+  }
+
+  function safePlay(media, onError) {
+    var promise = media.play(); // returns undefined on old engines
+    if (promise && promise.then) promise.then(null, onError || noop);
+  }
+
+  function retryDelay(base, attempt) {
+    return Math.min(base * Math.pow(2, attempt), 30000);
+  }
+
+  // javascript:, data: and vbscript: URLs can run code inside your page.
+  function isScriptUrl(url) {
+    var compact = String(url).replace(/[\t\n\r]/g, '').replace(/^[\x00-\x20]+/, '');
+    return /^(?:javascript|data|vbscript):/i.test(compact);
+  }
+
+  // Old engines read the options object as "true" and jump the whole page, so detect support.
+  var canScrollWithOptions = false;
+  try {
+    document.createElement('div').scrollIntoView({
+      get block() { canScrollWithOptions = true; return 'nearest'; }
+    });
+  } catch (ignore) {}
+
+  /* ============================== 4. Page URL (?live=) ============================== */
+
+  function queryPairs() {
+    return window.location.search.slice(1).split('&').filter(Boolean);
+  }
+
+  function readQuery(name) {
+    var pairs = queryPairs();
+    for (var i = 0; i < pairs.length; i++) {
+      if (pairs[i].split('=')[0] === name) {
+        var value = pairs[i].slice(name.length + 1).replace(/\+/g, ' ');
+        try { return decodeURIComponent(value); } catch (ignore) { return value; }
+      }
+    }
+    return null;
+  }
+
+  // Other parameters (such as Blogger's ?m=1) are kept.
+  function liveUrl(id, cacheBust) {
+    var pairs = queryPairs().filter(function (pair) {
+      var key = pair.split('=')[0];
+      return key !== 'live' && key !== 't';
+    });
+    pairs.push('live=' + encodeURIComponent(id));
+    if (cacheBust) pairs.push('t=' + Date.now());
+    var loc = window.location;
+    return loc.protocol + '//' + loc.host + loc.pathname + '?' + pairs.join('&');
+  }
+
+  function replaceUrl(url) {
+    try { window.history.replaceState(window.history.state, '', url); } catch (ignore) {}
+  }
+
+  /* ============================== 5. Channel data parser ============================== */
+  // The data is JavaScript-like text, not JSON, so JSON.parse is not used.
+
+  var KEYS = 'id|name|type|url|DType|MType|DUrl|MUrl|openInNewTabUrl';
+  var KEY_AT_START = new RegExp('^(["\']?)(' + KEYS + ')\\1\\s*:');
+  var KEY_ANYWHERE = new RegExp('(^|[{,\\s])(["\']?)(' + KEYS + ')\\2\\s*:', 'g');
+  var OBJECT_START = new RegExp('^\\s*["\']?(?:' + KEYS + '|qualities)["\']?\\s*:');
+  var BARE_KEY = new RegExp('^(?:' + KEYS + ')\\s*:');
+  var QUALITIES_KEY = /(?:^|[{,\s])(["']?)qualities\1\s*:\s*\[/i;
+
+  // Removes // and /* */ comments without touching quoted text or the // inside URLs.
+  function stripComments(text) {
+    var out = '';
+    var quote = '';
+    var last = '\n'; // last character that is not horizontal whitespace
+    var i = 0;
+    while (i < text.length) {
+      var ch = text.charAt(i);
+      if (quote) {
+        if (ch === '\\' && i + 1 < text.length) {
+          out += ch + text.charAt(i + 1);
+          i += 2;
+          continue;
+        }
+        if (ch === quote || ch === '\n' || ch === '\r') quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '/' && (i === 0 || /\s/.test(text.charAt(i - 1))) && /[\n\r,{}\[\];"']/.test(last)) {
+        var end;
+        if (text.charAt(i + 1) === '/') {
+          end = text.slice(i).search(/[\r\n]/);
+          i = end === -1 ? text.length : i + end;
+          continue;
+        }
+        if (text.charAt(i + 1) === '*' && (end = text.indexOf('*/', i + 2)) !== -1) {
+          i = end + 2;
+          continue;
+        }
+      }
+      out += ch;
+      if (!/[^\S\r\n]/.test(ch)) last = ch;
+      i++;
+    }
+    return out;
+  }
+
+  // "}" followed only by closers on the same line: a closing quote was forgotten.
+  function closesLine(text, index) {
+    return /^\s*[\]\},]*\s*$/.test(text.slice(index + 1).split(/\r?\n/, 1)[0]);
+  }
+
+  // Positions of "key:" outside quoted values. Returns null when the quoting is broken.
+  function findKeys(text) {
+    var matches = [];
+    var quote = '';
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (quote) {
+        if (ch === '\\') {
+          i++;
+        } else if (ch === quote) {
+          quote = '';
+          var after = /^\s*(.)/.exec(text.slice(i + 1));
+          if (after && !/[,}\]]/.test(after[1])) return null;
+        }
+        continue;
+      }
+      if (i === 0 || /[{,\s]/.test(text.charAt(i - 1))) {
+        var found = KEY_AT_START.exec(text.slice(i));
+        if (found) {
+          matches.push({ key: found[2], keyStart: i, valueStart: i + found[0].length });
+          i += found[0].length - 1;
+          continue;
+        }
+      }
+      if (ch === '"' || ch === "'") quote = ch;
+    }
+    return quote || !matches.length ? null : matches;
+  }
+
+  // Fallback for text with broken quoting.
+  function findKeysLoose(text) {
+    var matches = [];
+    var found;
+    KEY_ANYWHERE.lastIndex = 0;
+    while ((found = KEY_ANYWHERE.exec(text)) !== null) {
+      matches.push({ key: found[3], keyStart: found.index + found[1].length, valueStart: KEY_ANYWHERE.lastIndex });
+    }
+    return matches.length ? matches : null;
+  }
+
+  function cleanValue(raw) {
+    var value = raw.trim().replace(/[\s,}\]]+$/, '');
+    var first = value.charAt(0);
+    var last = value.charAt(value.length - 1);
+    if (first === '"' || first === "'") {
+      value = value.length > 1 && last === first
+        ? value.slice(1, -1).replace(/\\(["'\\\/])/g, '$1')
+        : value.slice(1);
+    } else if (last === '"' || last === "'") {
+      value = value.slice(0, -1);
+    }
+    return value.trim();
+  }
+
+  function parseFlatObject(text) {
+    var matches = findKeys(text) || findKeysLoose(text);
+    if (!matches) return null;
+    var object = {};
+    for (var i = 0; i < matches.length; i++) {
+      var end = i + 1 < matches.length ? matches[i + 1].keyStart : text.length;
+      var value = cleanValue(text.slice(matches[i].valueStart, end));
+      var key = matches[i].key;
+      object[key] = key === 'id' && /^\d+$/.test(value) ? Number(value) : value;
+    }
+    return object;
+  }
+
+  function splitObjectBlocks(text, isTopLevel) {
+    var blocks = [];
+    var braces = 0;
+    var brackets = 0;
+    var quote = '';
+    var start = -1;
+
+    function closeBrace(end) {
+      if (braces > 0) braces--;
+      // At top level, a block that closes while "[" is still open is missing its "]".
+      if (braces === 0 && start !== -1 && (brackets === 0 || isTopLevel)) {
+        blocks.push(text.slice(start, end + 1));
+        start = -1;
+        brackets = 0;
+      }
+    }
+
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (ch === '\n' || ch === '\r') {
+        quote = '';
+        continue;
+      }
+      if (quote) {
+        if (ch === '\\') {
+          i++;
+        } else if (ch === quote) {
+          quote = '';
+        } else if (ch === '}' && braces > 0 && closesLine(text, i)) {
+          quote = '';
+          closeBrace(i);
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '[') {
+        brackets++;
+      } else if (ch === ']') {
+        if (brackets > 0) brackets--;
+      } else if (ch === '{') {
+        if (isTopLevel && braces > 0 && brackets === 0 && OBJECT_START.test(text.slice(i + 1, i + 40))) {
+          // The previous object is missing its "}".
+          if (start !== -1) blocks.push(text.slice(start, i));
+          braces = 1;
+          start = i;
+          continue;
+        }
+        if (braces === 0 && brackets === 0) start = i;
+        braces++;
+      } else if (ch === '}') {
+        closeBrace(i);
+      } else if (isTopLevel && braces === 0 && brackets === 0 && start === -1 &&
+          /[a-zA-Z]/.test(ch) && BARE_KEY.test(text.slice(i, i + 30))) {
+        start = i; // the object is missing its "{"
+        braces = 1;
+      }
+    }
+    if (start !== -1) blocks.push(text.slice(start));
+    return blocks;
+  }
+
+  function parseChannelBlock(block) {
+    var match = QUALITIES_KEY.exec(block);
+    if (!match) return parseFlatObject(block);
+
+    var open = block.indexOf('[', match.index);
+    var close = -1;
+    var depth = 0;
+    var quote = '';
+    for (var i = open; i < block.length; i++) {
+      var ch = block.charAt(i);
+      if (ch === '\n' || ch === '\r') {
+        quote = '';
+        continue;
+      }
+      if (quote) {
+        if (ch === '\\') i++;
+        else if (ch === quote || (ch === '}' && closesLine(block, i))) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '[') {
+        depth++;
+      } else if (ch === ']' && --depth === 0) {
+        close = i;
+        break;
+      }
+    }
+
+    var rest = close !== -1
+      ? block.slice(0, match.index) + ' ' + block.slice(close + 1)
+      : block.slice(0, match.index);
+    var channel = parseFlatObject(rest) || {};
+    var qualities = splitObjectBlocks(block.slice(open + 1, close !== -1 ? close : block.length), false)
+      .map(parseFlatObject)
+      .filter(function (q) {
+        return q && (q.url || q.DUrl || q.MUrl || q.openInNewTabUrl || q.name);
+      });
+    if (qualities.length) channel.qualities = qualities;
+    return Object.keys(channel).length ? channel : null;
+  }
+
+  function parseChannelsText(rawText) {
+    if (!rawText || typeof rawText !== 'string') return [];
+    var text = stripComments(rawText.trim())
+      .replace(/^\s*(?:var|let|const)\s+\w+\s*=\s*/, '')
+      .replace(/(?:\]|\r?\n)\s*initPostChannels\s*\([\s\S]*$/i, '')
+      .trim();
+    if (text.charAt(0) === '[') text = text.slice(1);
+    text = text.replace(/\];?\s*$/, '').trim();
+    if (!text) return [];
+    return splitObjectBlocks(text, true).map(parseChannelBlock).filter(isObject);
+  }
+
+  function normalizeChannels(input) {
+    var list = typeof input === 'string' ? parseChannelsText(input) : (Array.isArray(input) ? input : []);
+    return list.filter(isObject).map(function (channel, index) {
+      var copy = {};
+      for (var key in channel) {
+        if (has(channel, key)) copy[key] = channel[key];
+      }
+      if (copy.id === undefined || copy.id === null || copy.id === '') copy.id = index + 1;
+      if (Array.isArray(copy.qualities)) copy.qualities = copy.qualities.filter(isObject);
+      return copy;
+    });
+  }
+
+  /* ============================== 6. Sources and libraries ============================== */
+
+  function resolveSource(channel) {
+    if (!isObject(channel)) return { type: '', url: '' };
+    if (channel.type === 'link') {
+      return { type: 'link', url: channel.openInNewTabUrl || channel.url || '' };
+    }
+    var type = channel.DType && channel.MType ? (USE_MOBILE_SOURCE ? channel.MType : channel.DType) : channel.type;
+    var url = channel.DUrl && channel.MUrl ? (USE_MOBILE_SOURCE ? channel.MUrl : channel.DUrl) : channel.url;
+    if (type && url && has(SOURCE_TYPES, type)) {
+      var rule = SOURCE_TYPES[type];
+      return { type: rule[0], url: rule[1] + url + rule[2] };
+    }
+    return { type: type || '', url: url || '' };
+  }
+
+  var pendingLibs = {};
+
+  // One download per library. A failed or hung download can be retried later.
+  function loadLibrary(lib) {
+    if (window[lib.global]) return Promise.resolve();
+    if (!pendingLibs[lib.src]) {
+      pendingLibs[lib.src] = new Promise(function (resolve, reject) {
+        var script = document.createElement('script');
+        var timer = setTimeout(fail, LOAD_TIMEOUT);
+        function fail() {
+          clearTimeout(timer);
+          script.onload = script.onerror = null;
+          if (script.parentNode) script.parentNode.removeChild(script);
+          delete pendingLibs[lib.src];
+          reject(new Error('Could not load ' + lib.src));
+        }
+        script.onload = function () {
+          clearTimeout(timer);
+          resolve();
+        };
+        script.onerror = fail;
+        if (lib.integrity) {
+          script.integrity = lib.integrity;
+          script.crossOrigin = 'anonymous';
+        }
+        script.async = true;
+        script.src = lib.src;
+        document.head.appendChild(script);
+      });
+    }
+    return pendingLibs[lib.src];
+  }
+
+  /* ============================== 7. DOM builders ============================== */
+
+  function buildShell(containerId, container, count) {
+    var ui = {
+      list: createElement('div', 'channels-list', containerId + '_list'),
+      box: createElement('div', 'player-container', containerId + '_player'),
+      stage: createElement('div', 'responsive-container', containerId + '_videoPlayer')
+    };
+    ui.list.setAttribute('data-channel-count', count);
+    if (count) {
+      ui.catcher = createElement('div', 'interaction-catcher', containerId + '_catcher');
+      ui.catcher.setAttribute('aria-hidden', 'true');
+      ui.qualities = createElement('div', 'channel-quality-list', containerId + '_qualityList');
+      ui.spinner = createElement('div', 'loader', containerId + '_loadingSpinner');
+      ui.spinner.style.display = 'none';
+      ui.spinner.textContent = 'Loading...';
+      ui.box.appendChild(ui.catcher);
+      ui.box.appendChild(ui.qualities);
+      ui.box.appendChild(ui.stage);
+      ui.box.appendChild(ui.spinner);
+    } else {
+      var message = document.createElement('p');
+      message.textContent = 'No channels available.';
+      ui.stage.appendChild(message);
+      ui.box.appendChild(ui.stage);
+    }
+    emptyElement(container);
+    container.appendChild(ui.list);
+    container.appendChild(ui.box);
+    return ui;
+  }
+
+  function createIframe(url, profile) {
+    var frame = createElement('iframe', profile.className || 'responsive-iframe');
+    frame.loading = 'lazy';
+    frame.referrerPolicy = profile.referrer;
+    frame.setAttribute('allow', profile.allow);
+    if (profile.sandbox) frame.setAttribute('sandbox', profile.sandbox);
+    frame.setAttribute('scrolling', 'no');
+    frame.setAttribute('allowfullscreen', '');
+    frame.allowFullscreen = true;
+    if (profile.extraAttributes) {
+      frame.setAttribute('rel', 'nofollow');
+      frame.setAttribute('seamless', '');
+    }
+    frame.src = url;
+    return frame;
+  }
+
+  function createExternalNotice(url) {
+    var notice = createElement('div', 'external-link-notice');
+    var link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    var label = document.createElement('span');
+    label.textContent = 'This channel opens in a new window.';
+    link.appendChild(label);
+    link.insertAdjacentHTML('beforeend', EXT_SVG); // constant markup only
+    notice.appendChild(link);
+    return notice;
+  }
+
+  function createVideo() {
+    var video = document.createElement('video');
+    video.controls = true;
+    video.playsInline = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    video.style.cssText = 'width:100%;height:100%';
+    return video;
+  }
+
+  function createPlayButton(video) {
+    var button = createButton('center-play-btn', '');
+    button.setAttribute('aria-label', 'Play');
+    button.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+    button.addEventListener('click', function (event) {
+      event.stopPropagation();
+      safePlay(video, function (error) { console.warn('Play error:', error); });
+    });
+    video.addEventListener('play', function () { button.style.display = 'none'; });
+    video.addEventListener('pause', function () { button.style.display = 'flex'; });
+    return button;
+  }
+
+  function playsHlsNatively(video) {
+    return !!(video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL'));
+  }
+
+  // Remove <source> first, otherwise load() would restart the download.
+  function releaseMedia(media) {
+    try {
+      media.pause();
+      var sources = media.querySelectorAll('source');
+      for (var i = 0; i < sources.length; i++) media.removeChild(sources[i]);
+      media.removeAttribute('src');
+      media.load();
+    } catch (ignore) {}
+  }
+
+  /* ============================== 8. Player instance ============================== */
+
+  function createPlayer(containerId, channels, ui) {
+    var current = 0;
+    var loadToken = 0;   // grows on every load; late async work compares against it
+    var cleanups = [];   // timers and library instances of the current load
+    var activeButton = null;
+    var activeQuality = null;
+    var hideTimer = null;
+    var lastActivity = 0;
+    var hoveringQualities = false;
+
+    /* ---------- stage ---------- */
+
+    function onCleanup(task) {
+      cleanups.push(task);
+    }
+
+    function clearStage() {
+      while (cleanups.length) {
+        try { cleanups.pop()(); } catch (error) { console.warn(error); }
+      }
+      var media = ui.stage.querySelectorAll('video, audio');
+      for (var i = 0; i < media.length; i++) releaseMedia(media[i]);
+      emptyElement(ui.stage);
+    }
+
+    function setLoading(visible) {
+      ui.spinner.style.display = visible ? 'block' : 'none';
+    }
+
+    function showMessage(text) {
+      clearStage();
+      var paragraph = document.createElement('p');
+      paragraph.textContent = text;
+      ui.stage.appendChild(paragraph);
+      setLoading(false);
+    }
+
+    /* ---------- playback engines ---------- */
+
+    function attachHls(video, url, autoplay, isStale) {
+      var Hls = window.Hls;
+      var hls = new Hls({ backBufferLength: 90 }); // the default (Infinity) keeps everything played
+      var parsed = false;
+      var networkRetries = 0;
+      var mediaRecoveries = 0;
+      var lastRecovery = 0;
+      var timer = null;
+      onCleanup(function () { hls.destroy(); });
+      onCleanup(function () { clearTimeout(timer); });
+      hls.on(Hls.Events.MANIFEST_PARSED, function () {
+        parsed = true;
+        if (autoplay) safePlay(video);
+      });
+      hls.on(Hls.Events.FRAG_BUFFERED, function () { networkRetries = 0; });
+      hls.on(Hls.Events.ERROR, function (event, data) {
+        if (!data || !data.fatal || isStale()) return;
+        var isMediaError = data.type === Hls.ErrorTypes.MEDIA_ERROR;
+        if (isMediaError && Date.now() - lastRecovery > 30000) mediaRecoveries = 0;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRetries < MAX_RETRIES) {
+          clearTimeout(timer);
+          timer = setTimeout(function () {
+            // Playlist failures need a full reload; other network errors can resume.
+            if (parsed && !/^(?:manifest|level)/.test(data.details)) hls.startLoad();
+            else hls.loadSource(url);
+          }, retryDelay(1000, networkRetries++));
+        } else if (isMediaError && mediaRecoveries++ < 3) {
+          lastRecovery = Date.now();
+          hls.recoverMediaError();
+        } else {
+          showMessage('Stream unavailable. Select the channel again to retry.');
+        }
+      });
+      hls.loadSource(url);
+      hls.attachMedia(video);
+    }
+
+    function playNative(video, url, isStale) {
+      var retries = 0;
+      var timer = null;
+      onCleanup(function () { clearTimeout(timer); });
+      video.addEventListener('loadedmetadata', function () {
+        retries = 0;
+        safePlay(video);
+      });
+      video.addEventListener('error', function () {
+        if (isStale() || timer) return;
+        if (retries >= MAX_RETRIES) {
+          showMessage('Stream unavailable. Select the channel again to retry.');
+          return;
+        }
+        timer = setTimeout(function () {
+          timer = null;
+          video.src = url;
+        }, retryDelay(1000, retries++));
+      });
+      video.src = url;
+      ui.stage.appendChild(video);
+    }
+
+    function retryClappr(player, events, isStale) {
+      var attempts = 0;
+      var timer = null;
+      onCleanup(function () { player.destroy(); });
+      onCleanup(function () { clearTimeout(timer); });
+      player.on(events.PLAYER_PLAY, function () {
+        attempts = 0;
+        clearTimeout(timer); // playback is back, so drop any pending retry
+        timer = null;
+      });
+      player.on(events.PLAYER_ERROR, function () {
+        if (timer || isStale()) return;
+        timer = setTimeout(function () {
+          timer = null;
+          try {
+            player.stop();
+            player.play();
+          } catch (error) {
+            console.warn(error);
+          }
+        }, retryDelay(3000, attempts++)); // 3s, 6s, 12s, 24s, then every 30s
+      });
+    }
+
+    var ENGINES = {
+      hs: function (url, isStale) {
+        var video = createVideo();
+        video.autoplay = true;
+        var hasMse = window.MediaSource || window.WebKitMediaSource || window.ManagedMediaSource;
+        if (!hasMse && playsHlsNatively(video)) { // older iPhones: skip the useless download
+          playNative(video, url, isStale);
+          setLoading(false);
+          return;
+        }
+        loadLibrary(LIBS.hls).then(function () {
+          if (isStale()) return;
+          if (window.Hls && window.Hls.isSupported()) {
+            ui.stage.appendChild(video);
+            attachHls(video, url, true, isStale);
+          } else if (playsHlsNatively(video)) {
+            playNative(video, url, isStale);
+          } else {
+            showMessage('Your browser does not support HLS.');
+          }
+          setLoading(false);
+        }).then(null, function (error) {
+          if (isStale()) return;
+          console.warn(error);
+          if (playsHlsNatively(video)) {
+            playNative(video, url, isStale);
+            setLoading(false);
+          } else {
+            showMessage('Failed to load HLS.js.');
+          }
+        });
+      },
+
+      ss: function (url, isStale) {
+        var video = createVideo();
+        video.id = uniqueId('svideo');
+        video.preload = 'metadata';
+        var isNative = playsHlsNatively(video);
+        if (isNative) {
+          var source = document.createElement('source');
+          source.src = url;
+          source.type = 'application/x-mpegURL';
+          video.appendChild(source);
+        }
+        ui.stage.appendChild(video);
+        ui.stage.appendChild(createPlayButton(video));
+        if (isNative) {
+          setLoading(false);
+          return;
+        }
+        // No native HLS (desktop Firefox, for example): use hls.js instead of a dead player.
+        loadLibrary(LIBS.hls).then(function () {
+          if (isStale()) return;
+          if (!window.Hls || !window.Hls.isSupported()) {
+            showMessage('Your browser does not support HLS.');
+            return;
+          }
+          attachHls(video, url, false, isStale);
+          setLoading(false);
+        }).then(null, function () {
+          if (!isStale()) showMessage('Failed to load HLS.js.');
+        });
+      },
+
+      jw: function (url, isStale) {
+        loadLibrary(LIBS.jw).then(function () {
+          if (isStale()) return;
+          if (typeof window.jwplayer !== 'function') {
+            showMessage('JWPlayer Not available.');
+            return;
+          }
+          var host = createElement('div', '', uniqueId('jwPlayer'));
+          ui.stage.appendChild(host);
+          var instance = window.jwplayer(host.id).setup({
+            file: url, autostart: false, mute: false, width: '100%', height: '100%'
+          });
+          onCleanup(function () { instance.remove(); });
+          setLoading(false);
+        }).then(null, function () {
+          if (!isStale()) showMessage('Error JWPlayer.');
+        });
+      },
+
+      pp: function (url, isStale) {
+        loadLibrary(LIBS.clappr).then(function () {
+          // The level selector is optional, so its failure must not stop playback.
+          return loadLibrary(LIBS.levelSelector).then(null, noop);
+        }).then(function () {
+          if (isStale()) return;
+          var Clappr = window.Clappr;
+          if (!Clappr) {
+            showMessage('Clappr Not available.');
+            return;
+          }
+          var host = createElement('div', 'clappr-host');
+          ui.stage.appendChild(host);
+          var player = new Clappr.Player({
+            source: url,
+            parent: host,
+            width: '100%',
+            height: '100%',
+            autoPlay: false,
+            fullscreenEnabled: true,
+            plugins: window.LevelSelector ? [window.LevelSelector] : [],
+            playback: {
+              crossOrigin: 'anonymous',
+              playInline: true,
+              hlsjsConfig: {
+                enableWorker: true,
+                lowLatencyMode: true,
+                backBufferLength: 90,
+                manifestLoadingMaxRetry: 10,
+                manifestLoadingRetryDelay: 3000,
+                levelLoadingMaxRetry: 10,
+                levelLoadingRetryDelay: 3000,
+                fragLoadingMaxRetry: 10,
+                fragLoadingRetryDelay: 3000
+              }
+            }
+          });
+          retryClappr(player, Clappr.Events, isStale);
+          setLoading(false);
+        }).then(null, function (error) {
+          if (isStale()) return;
+          console.warn(error);
+          showMessage('Error Clappr.');
+        });
+      }
+    };
+
+    function load(index, quality) {
+      var token = ++loadToken;
+      var isStale = function () { return token !== loadToken; };
+      current = index;
+      clearStage();
+      setLoading(true);
+
+      var source = resolveSource(quality || channels[index]);
+      if (!source.type || !source.url) {
+        showMessage('Channel data is incomplete.');
+      } else if (isScriptUrl(source.url)) {
+        showMessage('This channel URL is not allowed.');
+      } else if (source.type === 'link') {
+        ui.stage.appendChild(createExternalNotice(source.url));
+        setLoading(false);
+      } else if (has(IFRAME_TYPES, source.type)) {
+        ui.stage.appendChild(createIframe(source.url, IFRAME_TYPES[source.type]));
+        setLoading(false);
+      } else if (has(ENGINES, source.type)) {
+        ENGINES[source.type](String(source.url), isStale);
+      } else {
+        showMessage('Channel type not supported.');
+      }
+    }
+
+    /* ---------- auto-hiding overlay ---------- */
+
+    function isQualityListShown() {
+      return ui.qualities.classList.contains('show');
+    }
+
+    function stopHideTimer() {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+
+    function scheduleHide(delay) {
+      hideTimer = setTimeout(function () {
+        hideTimer = null;
+        if (hoveringQualities || !isQualityListShown()) return;
+        var remaining = UI_HIDE_DELAY - (Date.now() - lastActivity);
+        if (remaining > 0) scheduleHide(remaining);
+        else ui.box.classList.add('hide-ui');
+      }, delay);
+    }
+
+    // pointermove fires constantly: keep one timer and only move the deadline.
+    function showUI() {
+      ui.box.classList.remove('hide-ui');
+      lastActivity = Date.now();
+      if (!hideTimer && !hoveringQualities && isQualityListShown()) scheduleHide(UI_HIDE_DELAY);
+    }
+
+    /* ---------- quality and channel buttons ---------- */
+
+    function setActiveQuality(button) {
+      if (activeQuality) activeQuality.classList.remove('active');
+      button.classList.add('active');
+      activeQuality = button;
+    }
+
+    function hideQualityButtons() {
+      activeQuality = null;
+      hoveringQualities = false;
+      ui.qualities.classList.remove('show');
+      emptyElement(ui.qualities);
+      ui.box.classList.remove('hide-ui');
+      stopHideTimer();
+    }
+
+    function showQualityButtons(qualities) {
+      hideQualityButtons();
+      var fragment = document.createDocumentFragment();
+      qualities.forEach(function (quality, i) {
+        var button = createButton('channel-quality-button', quality.name || 'Quality ' + (i + 1));
+        button.setAttribute('data-quality-index', i);
+        fragment.appendChild(button);
+      });
+      ui.qualities.appendChild(fragment);
+      ui.qualities.classList.add('show');
+      setActiveQuality(ui.qualities.firstChild);
+      showUI();
+    }
+
+    function open(index) {
+      var qualities = channels[index].qualities;
+      if (Array.isArray(qualities) && qualities.length) {
+        showQualityButtons(qualities);
+        load(index, qualities[0]);
+      } else {
+        hideQualityButtons();
+        load(index);
+      }
+    }
+
+    function renderChannelButtons() {
+      var fragment = document.createDocumentFragment();
+      channels.forEach(function (channel, i) {
+        var button = createButton('channel-button', channel.name || 'Channel ' + (i + 1));
+        button.setAttribute('data-index', i);
+        if (i === current) {
+          button.classList.add('active');
+          activeButton = button;
+        }
+        fragment.appendChild(button);
+      });
+      ui.list.appendChild(fragment);
+    }
+
+    function onChannelClick(event) {
+      var button = closestByClass(event.target, 'channel-button');
+      if (!button) return;
+      var index = Number(button.getAttribute('data-index'));
+      var channel = channels[index];
+      if (!channel) return;
+
+      if (has(RELOAD_IDS, String(channel.id)) || has(RELOAD_IDS, String(channels[current].id))) {
+        window.location.href = liveUrl(channel.id, true);
+        return;
+      }
+
+      if (activeButton !== button) {
+        if (activeButton) activeButton.classList.remove('active');
+        button.classList.add('active');
+        activeButton = button;
+      }
+      if (canScrollWithOptions) {
+        button.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      }
+      open(index);
+      replaceUrl(liveUrl(channel.id));
+    }
+
+    function onQualityClick(event) {
+      var button = closestByClass(event.target, 'channel-quality-button');
+      if (!button) return;
+      var qualities = channels[current].qualities;
+      var quality = qualities && qualities[Number(button.getAttribute('data-quality-index'))];
+      if (!quality) return;
+      setActiveQuality(button);
+      load(current, quality);
+      showUI();
+    }
+
+    function bindEvents() {
+      var pointer = !!window.PointerEvent;
+      var passive = { passive: true };
+      ui.box.addEventListener(pointer ? 'pointermove' : 'mousemove', showUI, passive);
+      ui.box.addEventListener(pointer ? 'pointerdown' : 'touchstart', showUI, passive);
+      ui.qualities.addEventListener(pointer ? 'pointerenter' : 'mouseenter', function (event) {
+        if (event.pointerType === 'touch') return;
+        hoveringQualities = true;
+        stopHideTimer();
+      });
+      ui.qualities.addEventListener(pointer ? 'pointerleave' : 'mouseleave', function () {
+        hoveringQualities = false;
+        showUI();
+      });
+      ui.qualities.addEventListener('focus', showUI, true); // TV remote and keyboard
+      ui.qualities.addEventListener('click', onQualityClick);
+      ui.list.addEventListener('click', onChannelClick);
+      ui.catcher.addEventListener('click', function (event) {
+        event.stopPropagation();
+        showUI();
+      });
+    }
+
+    return {
+      containerId: containerId,
+      start: function () {
+        var live = readQuery('live');
+        if (live) {
+          for (var i = 0; i < channels.length; i++) {
+            if (String(channels[i].id) === live) {
+              current = i;
+              break;
+            }
+          }
+        }
+        bindEvents();
+        renderChannelButtons();
+        open(current);
+        if (window.location.search.indexOf('&t=') !== -1) replaceUrl(liveUrl(channels[current].id));
+      },
+      isAttached: function () {
+        return document.documentElement.contains(ui.box);
+      },
+      reload: function () {
+        window.location.href = liveUrl(channels[current].id, true);
+      },
+      destroy: function () {
+        loadToken++;
+        stopHideTimer();
+        clearStage();
+      }
+    };
+  }
+
+  /* ============================== 9. Initialization ============================== */
+
+  var players = [];
+  var reloadBound = false;
+  var watcher = null;
+  var sweepTimer = null;
+
+  function releaseDetachedPlayers() {
+    sweepTimer = null;
+    for (var i = players.length - 1; i >= 0; i--) {
+      if (!players[i].isAttached()) {
+        players[i].destroy();
+        players.splice(i, 1);
+      }
+    }
+  }
+
+  // A theme that swaps page content (AJAX navigation) can remove a player that is still
+  // downloading. The one second delay leaves themes that only move the node unaffected.
+  function watchForRemoval() {
+    if (watcher || !window.MutationObserver) return;
+    watcher = new window.MutationObserver(function () {
+      if (sweepTimer) return;
+      for (var i = 0; i < players.length; i++) {
+        if (!players[i].isAttached()) {
+          sweepTimer = setTimeout(releaseDetachedPlayers, 1000); // then check again
+          return;
+        }
+      }
+    });
+    watcher.observe(document.documentElement, { childList: true, subtree: true });
+  }
+
+  // One delegated listener: later-added buttons work and listeners never pile up.
+  function bindReloadButtons() {
+    if (reloadBound) return;
+    reloadBound = true;
+    document.addEventListener('click', function (event) {
+      if (!players.length || !closestByClass(event.target, 'reload-btn')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      players[0].reload();
+    }, true);
+  }
+
+  function initPostChannels(channelsInput, containerId) {
+    var container = document.getElementById(containerId);
+    if (!container) return;
+    var channels = normalizeChannels(channelsInput);
+
+    // Calling again for the same container releases the old player first.
+    var slot = players.length;
+    for (var i = 0; i < players.length; i++) {
+      if (players[i].containerId === containerId) {
+        players[i].destroy();
+        players.splice(i, 1);
+        slot = i;
+        break;
+      }
+    }
+
+    var ui = buildShell(containerId, container, channels.length);
+    if (!channels.length) return;
+
+    var player = createPlayer(containerId, channels, ui);
+    players.splice(slot, 0, player);
+    bindReloadButtons();
+    watchForRemoval();
+    player.start();
+  }
+
+  function initDataChannels() {
+    var nodes = document.querySelectorAll('script[type="text/plain"][data-channels]');
+    Array.prototype.forEach.call(nodes, function (node) {
+      if (node.getAttribute('data-initialized') === '1') return;
+      var containerId = node.getAttribute('data-channels');
+      if (!containerId || !document.getElementById(containerId)) return;
+      node.setAttribute('data-initialized', '1');
+      try {
+        initPostChannels(node.textContent || '', containerId);
+      } catch (error) {
+        console.error(error); // one broken block must not stop the others
+      }
+    });
+  }
+
+  window.initPostChannels = initPostChannels;
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initDataChannels);
+  } else {
+    initDataChannels();
+  }
+})(window, document);
+//]]>
+</script>
+<script>//<![CDATA[
+(() => {
+  "use strict";
+  const MODE = "always";
+  const USE_FALLBACK = true; 
+  const DEBUG = false;
+
+  const log = (...a) => DEBUG && console.log("[WakeLock]", ...a);
+  const supported = "wakeLock" in navigator;
+
+  let sentinel = null, pending = false, retryTimer = null, retries = 0;
+  let iosVideoFS = false, noSleep = null, noSleepOn = false;
+
+  const isFullscreen = () => Boolean(
+    document.fullscreenElement || document.webkitFullscreenElement ||
+    document.mozFullScreenElement || document.msFullscreenElement || iosVideoFS
+  );
+
+  const isPlaying = () => Array.from(document.querySelectorAll("video, audio"))
+    .some(m => !m.paused && !m.ended && m.readyState > 2);
+
+  const shouldKeepAwake = () => {
+    if (document.visibilityState !== "visible") return false;
+    if (MODE === "fullscreen") return isFullscreen();
+    if (MODE === "playing") return isPlaying() || isFullscreen();
+    return true;
+  };
+
+  function scheduleRetry() {
+    clearTimeout(retryTimer);
+    if (retries >= 5) return;
+    retryTimer = setTimeout(sync, Math.min(1000 * 2 ** retries++, 15000));
+  }
+
+  async function acquire() {
+    if (!supported || sentinel || pending) return;
+    pending = true;
+    try {
+      const s = await navigator.wakeLock.request("screen");
+      if (!shouldKeepAwake()) { await s.release(); return; } 
+      sentinel = s;
+      retries = 0;
+      s.addEventListener("release", () => {
+        if (sentinel === s) sentinel = null;
+        log("released");
+        if (shouldKeepAwake()) scheduleRetry();
+      });
+      log("acquired");
+    } catch (err) {
+      log("failed:", err.name, err.message);
+      scheduleRetry();
+    } finally {
+      pending = false;
+    }
+  }
+
+  async function release() {
+    clearTimeout(retryTimer);
+    retries = 0;
+    const s = sentinel;
+    sentinel = null;
+    if (s) { try { await s.release(); } catch (e) { log(e); } }
+  }
+
+   function loadNoSleep() {
+    return new Promise(resolve => {
+      if (window.NoSleep) return resolve(true);
+      const el = document.createElement("script");
+      el.src = "https://cdnjs.cloudflare.com/ajax/libs/nosleep/0.12.0/NoSleep.min.js";
+      el.onload = () => resolve(Boolean(window.NoSleep));
+      el.onerror = () => resolve(false);
+      document.head.appendChild(el);
+    });
+  }
+
+  async function fallback(on) {
+    if (supported || !USE_FALLBACK) return;
+    try {
+      if (on && !noSleepOn) {
+        if (!noSleep) {
+          if (!(await loadNoSleep())) return;
+          noSleep = new window.NoSleep();
+        }
+        await noSleep.enable(); // يحتاج تفاعل المستخدم
+        noSleepOn = true;
+      } else if (!on && noSleepOn) {
+        noSleep.disable();
+        noSleepOn = false;
+      }
+    } catch (e) { log("NoSleep failed:", e); }
+  }
+
+  function sync() {
+    const on = shouldKeepAwake();
+    if (on) { acquire(); fallback(true); }
+    else    { release(); fallback(false); }
+  }
+
+   ["fullscreenchange", "webkitfullscreenchange", "mozfullscreenchange", "MSFullscreenChange"]
+    .forEach(e => document.addEventListener(e, sync));
+
+  document.addEventListener("webkitbeginfullscreen", () => { iosVideoFS = true;  sync(); }, true);
+  document.addEventListener("webkitendfullscreen",   () => { iosVideoFS = false; sync(); }, true);
+
+  document.addEventListener("visibilitychange", sync);
+  window.addEventListener("pageshow", sync);
+  window.addEventListener("focus", sync);
+ 
+  ["play", "playing", "pause", "ended"].forEach(e => document.addEventListener(e, sync, true));
+
+  const onInteract = () => {
+    if (shouldKeepAwake() && !sentinel && !noSleepOn) { retries = 0; sync(); }
+  };
+  ["pointerup", "touchend", "click", "keydown"].forEach(e =>
+    document.addEventListener(e, onInteract, { passive: true }));
+
+  sync();
+})();//]]>
+</script>
+<script src='https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js'></script>
+</head><!--<head>
+<link href='https://www.blogger.com/dyncss/615664677201005546/authorization.css?zx=bbad164a-0887-4083-904a-cfd5d1c18c6f' media='none' onload='if(media!=&#39;all&#39;)media=&#39;all&#39;' rel='stylesheet'/><noscript><link href='https://www.blogger.com/dyncss/615664677201005546/authorization.css?zx=bbad164a-0887-4083-904a-cfd5d1c18c6f' rel='stylesheet'/></noscript>
+<meta name='google-adsense-platform-account' content='ca-host-pub-1556223355139109'/>
+<meta name='google-adsense-platform-domain' content='blogspot.com'/>
+
+</head>-->
+
+<body>
+<header>
+<h1></h1>
+</header>
+<main class='containera'>
+<section class='main-content'>
+<div class='post-area'>
+<div class='section' id='main'><div class='widget Blog' data-version='1' id='Blog1'>
+<div class='post'>
+<div class='post-body'><script>
+var __payload = "U2FsdGVkX19YFaDZ8UAwAqrfnU0o4y//HjP6z3a80Dua5wvkY/nSZAjMwKmoDbmv7tucKANY5riyMLZk6DJ/cwxpoBUMHg/YBuhXQPWFoShAcOSVcnLS3dBqJ8Q/kbdV7fCrEULJFTYvTKEIykGaDfO7nlXaxpKcdxBf+QrYrcBT8TDZLlRQ/TJ5sTTkkK8Ziivs6RZRXusf1JEwcjOh3BcqGon8j83xQO5MFCjdbcshBlNSfGHSMvlfrqoSQ5zi4eUd7p+ngGyVo7Eq/UIxuB605fN2uyZ848uFaz35ldAEENK+DnD/XjZQyCONG9GpBArKsIIL0eANl6P+92CWoOa6ZrZ1Md/1ecM8pK4EqHNLcQAZ4RZTidskV3kk3PdSEbyn88Ov+Z8azGgLtKa3UAhEH7ZUwbvjUEbBBJJoc9oKYyCBdkcdoEGJ+D81DJWTChjy7T3UM2pjk7Ob8EHywh8I74gR56YlCIjX/6vnxNlKAQYzOnMqLmpF21KVy/Wl9nnt191NyIQvxFM3fnaJvZ5sB7vlo2oNyIFTArk4T9ErABRac0A8P8FFftRpNxWYPHCw+ekgjSLynZpAHKikubhCMfg6z75P7W57ICGTDq4SgOyK9rvVt6w8EHrpHsv5HmxS0JGLDurficlEO/GLK16Xioj9HMj+yDZPdvClIknVbglQMlHu+/dXkf0fFlymNNzmL7JZd13ZhpTmNhqtyJLcB1Se/XNxPX19lREfMokGjOZeFBJJ0lJZbV0gtQPudt8+DV3/SuyxhEl0kkoox5ScNoUGu86/QmjwOqZ+bM2gVfN6NIRY2pfmw1vVDpbP3j6Yro0qfZUXdh/cEDjqpt5hGQ8RGLKlBBlmVV2J+k2aIxpRye1tDNDTM9RhqXl1ESM66k1yiIPpwqdXQt8qr4vXCW486yOw6hMfd9wnFBMN7AbEcafz9G5xiJDn/x1LeTRwfoYZpoWJemVM46IZRZkqWTfNqmb9FUob7omJtWyhXus2mhzTxeAWPmam7B7pXM8BkkytVJvgUbnEwqd2Ycf7y75yCmTzdH2Fnyn0fz3EYSf5HOOiuRnqz0B+MkXCU3ER1ohW4/A2zgpWcIsB/HSIMmROH/7vYvEzubMDBJJcBGkh7ZphlcKhxQFtVpwLfmaJG+pDHwoBKM1/SIZqUno2tOhzs9/MAmNDeAdIUvk7ipzks4lcUp92WQMJXanpvPFyw4ro9tRbMmX0iSs8rrsSSRbzw9t1Lq+9aJ0mwm4YXRRm192z1Ta3Eth3x6Eo+fkYCMXnqbuKVqx3TWDQXUCmkGCjg+ofk4ZuvX1Fb41/qo1KTtE3OMnBw+bj8Y0UrGXIPqU+5jf9ify4ZeHqM6Vx7Om3R09oIwklC0bWzQ3LCTPat6wMPYrsnSH646oAmzKdRgoNB30HwkHIaPtuHcMVB3p4VeygmVz5Q9+BV0mAKH5MtPw30pxtfSppdWU/ns7x0b6+NDLtc3uggWpmYObwEuOc/04SgVywW8FECdRorS5B/0XMJpwUPf7FdVQWv6TsrLUuQpnpQL3OZXxdIpm3l6UlvWo1pIqACw10NwzmOYAQfurXRGGE+5mNrOkBEwJ6Xxxm6vhxQczA4ElzwWdmx98JyLNTtlLeYMYrzO9PMCSO4dI9LNMrkThs2Rjm5j/FRJ72+/nslIt+e/yvJUpCATge8r4pZ2U3EBtnms8zfd3xcTWjLoozexSwO9r1B113H8iggnnHxnSfDS9CeV7mAsqB3u55wNfGCglY0LfFGX4fQ8gW9BhSpbQKpwWDpwtoTM+pjqESporWXVQXN73MUFNp1IZ4WarMm8hVro5jZ3T0tautkI7Spptrobw5FOkqdPjyV3XT5A3SnLmYRQtvTxlpZ13LQ8CpppnSQTFhXlRjo5draFc9H7bQKaq9h1zaUaVcd8Vps3q18eC+yMle1g8gwjy3JKRCDEUumrtxbx1+s1E4Wdtf3pO3cwCIqqBv2785PQDbsSBsD4Ba8MKZL3M3QX7y9WW652Rh/eFyZ38SETigI2HEeV1Z/9AOt1PMUd4DsjMUstlO6o2NkgZp7H2Nc63hXjU9ty75ZTwQ5N5CLCd7OhnjgMQ3gEOZV2h37zCa9O4F+unM73KNbkwcH7Eby5fWwVGB5KzeKGh1olJ5uH399SJOMetVYES3Bmbfr94TpwVbt6E1smooFWDM0EGGQP+jjQPNb/eqE9tr1NmghZe/Gi0fnvOh9/QzESvWaM4eHvEAokpnZshNfprRSL6qJzqpnhxfNbwXdNE=";
+var __ka = ["cd","e7","8b","df","9e","c4","d1","c4","de","cd","cb","d0","92"];
+var __kb = ["aa","83","ec","ad","b3","b3","f9","a0","f9","bb","a4","af","f9"];
+var __ma = 166;
+var __mb = 193;
+</script><script>(function(){
+    try {
+        function hexArrToStr(hexArr, mask) {
+            var codes = [];
+            for (var i = 0; i < hexArr.length; i++) {
+                var v = parseInt(hexArr[i], 16);
+                var orig;
+                if (Array.isArray(mask)) {
+                    orig = v ^ (mask[i % mask.length]);
+                } else {
+                    orig = v ^ mask;
+                }
+                codes.push(orig);
+            }
+            return String.fromCharCode.apply(null, codes);
+        }
+
+        if (!window.CryptoJS || !CryptoJS.AES || !CryptoJS.enc || !CryptoJS.enc.Utf8) {
+            try { document.write('<!-- CryptoJS missing: decrypt skipped -->'); } catch(_) {}
+            return;
+        }
+
+        var kA = hexArrToStr(__ka, __ma);
+        var kB = hexArrToStr(__kb, __mb);
+
+        var decB = '';
+        try { decB = CryptoJS.AES.decrypt(__payload, kB).toString(CryptoJS.enc.Utf8); } catch(e) { decB = ''; }
+        var decA = '';
+        if (decB) {
+            try { decA = CryptoJS.AES.decrypt(decB, kA).toString(CryptoJS.enc.Utf8); } catch(e2) { decA = ''; }
+        }
+
+        if (decA) {
+            try { document.write(decA); } catch(w) {
+                var el = document.createElement('div');
+                el.innerHTML = decA;
+                (document.body || document.documentElement).appendChild(el);
+            }
+        } else {
+            try { document.write('<!-- decryption failed or debug output -->'); } catch(_) {}
+        }
+    } catch(ex) {
+        try { document.write('<!-- loader error: ' + (ex && ex.message ? ex.message : 'unknown') + ' -->'); } catch(_) {}
+    }
+})();</script></div>
+</div>
+</div><div class='widget HTML' data-version='2' id='HTML1'>
+<div class='widget-content'>
+<div class='social-bar'>
+  <div class='share-icons'>
+    <button aria-label='Share on Facebook' class='social-btn facebook' onclick='sharePage(&apos;facebook&apos;)'>
+     <svg aria-hidden='true' class='icon icon--facebook-f-white icon--facebook-blue icon--24 ' version='1.1' viewbox='0 0 24 24'>Facebook<defs><path d='M.001.001H24v23.853H.001z' id='fa1'/></path></defs><g fill='none' fill-rule='evenodd'><g><mask fill='#fff' id='fb1'><use xlink:href='#fa1'/></use></mask><path d='M24 12c0-6.627-5.373-12-12-12S0 5.373 0 12c0 5.99 4.388 10.954 10.125 11.854V15.47H7.078V12h3.047V9.356c0-3.007 1.792-4.668 4.533-4.668 1.312 0 2.686.234 2.686.234v2.953H15.83c-1.491 0-1.956.925-1.956 1.874V12h3.328l-.532 3.469h-2.796v8.385C19.612 22.954 24 17.99 24 12' fill='#1877F2' mask='url(#fb1)'/></path></g><path d='M16.671 15.469 17.203 12h-3.328V9.749c0-.949.465-1.874 1.956-1.874h1.513V4.922s-1.374-.234-2.686-.234c-2.741 0-4.533 1.66-4.533 4.668V12H7.078v3.469h3.047v8.385a12.09 12.09 0 0 0 3.75 0V15.47h2.796' fill='#FFFFFE'/></path></g></svg>
+    </button>
+    <button aria-label='Share on Twitter' class='social-btn twitter' onclick='sharePage(&apos;twitter&apos;)'>
+      <svg aria-hidden='true' class='icon icon--twitter icon--social icon--24 ' version='1.1' viewbox='0 0 26 24'>twitter<path class='icon-main-color' d='m.063 0 10.039 13.237L0 24h2.273l8.845-9.423L18.263 24H26L15.397 10.018 24.799 0h-2.273l-8.145 8.678L7.801 0H.062Zm3.344 1.652H6.96l15.695 20.696h-3.554L3.407 1.652Z' fill-rule='evenodd'/></path></svg>
+    </button>
+    <button aria-label='Share on WhatsApp' class='social-btn whatsapp' onclick='sharePage(&apos;whatsapp&apos;)'>
+     <svg height='100' viewbox='0 0 48 48' width='100' x='0px' xmlns='http://www.w3.org/2000/svg' y='0px'>Whatsapp
+<path d='M4.9,43.3l2.7-9.8C5.9,30.6,5,27.3,5,24C5,13.5,13.5,5,24,5c5.1,0,9.8,2,13.4,5.6 C41,14.2,43,18.9,43,24c0,10.5-8.5,19-19,19c0,0,0,0,0,0h0c-3.2,0-6.3-0.8-9.1-2.3L4.9,43.3z' fill='#fff'/><path d='M4.9,43.8c-0.1,0-0.3-0.1-0.4-0.1c-0.1-0.1-0.2-0.3-0.1-0.5L7,33.5c-1.6-2.9-2.5-6.2-2.5-9.6 C4.5,13.2,13.3,4.5,24,4.5c5.2,0,10.1,2,13.8,5.7c3.7,3.7,5.7,8.6,5.7,13.8c0,10.7-8.7,19.5-19.5,19.5c-3.2,0-6.3-0.8-9.1-2.3 L5,43.8C5,43.8,4.9,43.8,4.9,43.8z' fill='#fff'/><path d='M24,5c5.1,0,9.8,2,13.4,5.6C41,14.2,43,18.9,43,24c0,10.5-8.5,19-19,19h0c-3.2,0-6.3-0.8-9.1-2.3 L4.9,43.3l2.7-9.8C5.9,30.6,5,27.3,5,24C5,13.5,13.5,5,24,5 M24,43L24,43L24,43 M24,43L24,43L24,43 M24,4L24,4C13,4,4,13,4,24 c0,3.4,0.8,6.7,2.5,9.6L3.9,43c-0.1,0.3,0,0.7,0.3,1c0.2,0.2,0.4,0.3,0.7,0.3c0.1,0,0.2,0,0.3,0l9.7-2.5c2.8,1.5,6,2.2,9.2,2.2 c11,0,20-9,20-20c0-5.3-2.1-10.4-5.8-14.1C34.4,6.1,29.4,4,24,4L24,4z' fill='#cfd8dc'/><path d='M35.2,12.8c-3-3-6.9-4.6-11.2-4.6C15.3,8.2,8.2,15.3,8.2,24c0,3,0.8,5.9,2.4,8.4L11,33l-1.6,5.8 l6-1.6l0.6,0.3c2.4,1.4,5.2,2.2,8,2.2h0c8.7,0,15.8-7.1,15.8-15.8C39.8,19.8,38.2,15.8,35.2,12.8z' fill='#40c351'/><path clip-rule='evenodd' d='M19.3,16c-0.4-0.8-0.7-0.8-1.1-0.8c-0.3,0-0.6,0-0.9,0 s-0.8,0.1-1.3,0.6c-0.4,0.5-1.7,1.6-1.7,4s1.7,4.6,1.9,4.9s3.3,5.3,8.1,7.2c4,1.6,4.8,1.3,5.7,1.2c0.9-0.1,2.8-1.1,3.2-2.3 c0.4-1.1,0.4-2.1,0.3-2.3c-0.1-0.2-0.4-0.3-0.9-0.6s-2.8-1.4-3.2-1.5c-0.4-0.2-0.8-0.2-1.1,0.2c-0.3,0.5-1.2,1.5-1.5,1.9 c-0.3,0.3-0.6,0.4-1,0.1c-0.5-0.2-2-0.7-3.8-2.4c-1.4-1.3-2.4-2.8-2.6-3.3c-0.3-0.5,0-0.7,0.2-1c0.2-0.2,0.5-0.6,0.7-0.8 c0.2-0.3,0.3-0.5,0.5-0.8c0.2-0.3,0.1-0.6,0-0.8C20.6,19.3,19.7,17,19.3,16z' fill='#fff' fill-rule='evenodd'/>
+</path></path></path></path></path></svg>
+    </button>
+ <button aria-label='Share on Telegram' class='social-btn telegram' onclick='sharePage(&apos;telegram&apos;)'>
+      <svg xmlns="http://www.w3.org/2000/svg" x="0px" y="0px" width="100" height="100" viewbox="0 0 48 48">
+<path fill="#29b6f6" d="M24 4A20 20 0 1 0 24 44A20 20 0 1 0 24 4Z"></path><path fill="#fff" d="M33.95,15l-3.746,19.126c0,0-0.161,0.874-1.245,0.874c-0.576,0-0.873-0.274-0.873-0.274l-8.114-6.733 l-3.97-2.001l-5.095-1.355c0,0-0.907-0.262-0.907-1.012c0-0.625,0.933-0.923,0.933-0.923l21.316-8.468 c-0.001-0.001,0.651-0.235,1.126-0.234C33.667,14,34,14.125,34,14.5C34,14.75,33.95,15,33.95,15z"></path><path fill="#b0bec5" d="M23,30.505l-3.426,3.374c0,0-0.149,0.115-0.348,0.12c-0.069,0.002-0.143-0.009-0.219-0.043 l0.964-5.965L23,30.505z"></path><path fill="#cfd8dc" d="M29.897,18.196c-0.169-0.22-0.481-0.26-0.701-0.093L16,26c0,0,2.106,5.892,2.427,6.912 c0.322,1.021,0.58,1.045,0.58,1.045l0.964-5.965l9.832-9.096C30.023,18.729,30.064,18.416,29.897,18.196z"></path>
+</svg>
+    </button>
+<button aria-label='Copy Link' class='social-btn copy' onclick='copyPageLink()'>
+ <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+</svg>
+</button>
+</div>
+  <button class='reload-btn' onclick='hardReload()'>
+Reload <svg class='jam jam-refresh' fill='#FFFFFF' height='26px' preserveaspectratio='xMinYMin' viewbox='-1.5 -2.5 24 24' width='26px' xmlns='http://www.w3.org/2000/svg'><path d='M17.83 4.194l.42-1.377a1 1 0 1 1 1.913.585l-1.17 3.825a1 1 0 0 1-1.248.664l-3.825-1.17a1 1 0 1 1 .585-1.912l1.672.511A7.381 7.381 0 0 0 3.185 6.584l-.26.633a1 1 0 1 1-1.85-.758l.26-.633A9.381 9.381 0 0 1 17.83 4.194zM2.308 14.807l-.327 1.311a1 1 0 1 1-1.94-.484l.967-3.88a1 1 0 0 1 1.265-.716l3.828.954a1 1 0 0 1-.484 1.941l-1.786-.445a7.384 7.384 0 0 0 13.216-1.792 1 1 0 1 1 1.906.608 9.381 9.381 0 0 1-5.38 5.831 9.386 9.386 0 0 1-11.265-3.328z'/></path></svg>
+  </button>
+</div>
+<script type='text/javascript'>
+    function sharePage(platform) {
+    const text = 'Check out this stream!';
+    const url = window.location.href;
+    let shareUrl = '';
+
+    switch (platform) {
+      case 'facebook':
+        shareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}`;
+        break;
+      case 'twitter':
+        shareUrl = `https://twitter.com/intent/tweet?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+        break;
+      case 'whatsapp':
+        shareUrl = `https://wa.me/?text=${encodeURIComponent(text + ' ' + url)}`;
+        break;
+         case 'telegram':
+            shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+            break;
+      case 'messenger':
+        shareUrl = `fb-messenger://share/?link=${encodeURIComponent(url)}`;
+        break;
+    }
+
+    window.open(shareUrl, '_blank');
+  }
+
+ function hardReload() {
+ 
+   var urlParams = new URLSearchParams(window.location.search);
+    var liveParam = urlParams.get("live");
+    var baseUrl = window.location.origin + window.location.pathname;
+    if (liveParam) {
+        baseUrl += "?live=" + liveParam;
+    }
+   baseUrl += (liveParam ? "&" : "?") + "t=" + new Date().getTime();
+    window.location.replace(baseUrl);
+}
+    </script>
+<script type='text/javascript'>
+  function copyPageLink() {
+    if (!navigator.clipboard) {
+       const textArea = document.createElement("textarea");
+      textArea.value = window.location.href;
+      document.body.appendChild(textArea);
+      textArea.select();
+      try {
+        document.execCommand('copy');
+        showToast("Link copied!");
+      } catch (err) {
+        console.error("Fallback: Unable to copy", err);
+        showToast("Failed to copy");
+      }
+      document.body.removeChild(textArea);
+      return;
+    }
+    
+    navigator.clipboard.writeText(window.location.href)
+      .then(() => {
+        showToast("Link copied!");
+      })
+      .catch(err => {
+        console.error("Could not copy text: ", err);
+        showToast("Failed to copy");
+      });
+  }
+
+  function showToast(message) {
+    const toast = document.createElement('div');
+    toast.className = 'copy-toast';
+    toast.textContent = message;
+    toast.style.position = 'fixed';
+    toast.style.bottom = '20px';
+    toast.style.left = '50%';
+    toast.style.transform = 'translateX(-50%)';
+    toast.style.backgroundColor = 'rgba(0, 0, 0, 0.7)';
+    toast.style.color = '#fff';
+    toast.style.padding = '10px 20px';
+    toast.style.borderRadius = '5px';
+    toast.style.zIndex = '9999';
+    document.body.appendChild(toast);
+    setTimeout(() => toast.remove(), 2000);
+  }
+</script>
+</div>
+</div><div class='widget HTML' data-version='2' id='HTML33'>
+<div class='widget-content'>
+<script async="async" src="https://www.googletagmanager.com/gtag/js?id=G-2VWQ0Y0WW1"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-2VWQ0Y0WW1');
+</script>
+<script>
+  (function() {
+    var originalWindowOpen = window.open;
+    window.open = function(url, name, specs) {
+        if (typeof gtag !== 'undefined') {
+            gtag('event', 'popup_triggered', {
+                'ad_url': url || 'unknown_network',
+                'popup_name': name || 'ad_popup'
+            });
+        }
+        return originalWindowOpen(url, name, specs);
+    };
+  })();
+</script>
+</div>
+</div><div class='widget HTML' data-version='2' id='HTML4'>
+<div class='widget-content'>
+<script>
+(function () {
+  var live = new URLSearchParams(location.search).get('live') || '1';
+  if (live !== '2') return;
+
+  var s = document.createElement('script');
+  s.src = 'https://therocketlanguages.com/1/07c312fa10128498787993e509c164d8';
+  (document.body || document.documentElement).appendChild(s);
+})();
+</script>
+</div>
+</div><div class='widget HTML' data-version='2' id='HTML5'>
+<div class='widget-content'>
+<script>
+(function () {
+  var live = new URLSearchParams(location.search).get('live') || '1';
+  if (live !== '1') return;
+
+  var s = document.createElement('script');
+  s.dataset.zone = '11983897';
+  s.src = 'https://llvpn.com/tag.min.js';
+  (document.body || document.documentElement).appendChild(s);
+})();
+</script>
+</div>
+</div><div class='widget HTML' data-version='2' id='HTML22'>
+</div><div class='widget HTML' data-version='2' id='HTML6'>
+</div><div class='widget HTML' data-version='2' id='HTML8'>
+</div></div>
+</div>
+<aside class='sidebar'>
+<div class='no-items section' id='sidebar'></div>
+</aside>
+</section>
+</main>
+
+</body>
+</html>
