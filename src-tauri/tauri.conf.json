@@ -4,7 +4,7 @@
   "version": "1.1.0",
   "identifier": "com.adrusty.desktop",
   "build": {
-    "frontendDist": "../dist"
+    "frontendDist": "empty-dist"
   },
   "app": {
     "windows": [],

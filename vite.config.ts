@@ -46,8 +46,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/aistudio/**'],
           navigateFallbackDenylist: [/^\/api\//, /^\/ws/],
         },
         devOptions: {
@@ -83,6 +84,17 @@ export default defineConfig(() => {
       sourcemap: false,
       target: 'es2020',
       cssCodeSplit: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/hls.js')) return 'vendor-hls';
+            if (id.includes('node_modules/mpegts.js')) return 'vendor-mpegts';
+            if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
+              return 'vendor-react';
+            }
+          },
+        },
+      },
     },
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'qrcode', 'jsqr'],

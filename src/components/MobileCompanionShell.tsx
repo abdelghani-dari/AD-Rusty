@@ -91,7 +91,16 @@ import { NetworkMonitorView } from '../views/NetworkMonitorView';
 import { HandoffView } from '../views/HandoffView';
 import { OtpMirrorView } from '../views/OtpMirrorView';
 import { KeyboardView } from '../views/KeyboardView';
-import { KooraLiveView } from '../views/KooraLiveView';
+import { patchKooraSession, readKooraSession } from '../lib/kooraSession';
+const KooraLiveView = React.lazy(() =>
+  import('../views/KooraLiveView').then((m) => ({ default: m.KooraLiveView }))
+);
+
+interface MobileKooraDetailHeader {
+  active: boolean;
+  title: string;
+  onBack: () => void;
+}
 import { LiveBridgeToasts } from './LiveBridgeToasts';
 import { BiometricLockOverlay } from './BiometricLockOverlay';
 import { DisconnectConfirmDialog } from './DisconnectConfirmDialog';
@@ -214,7 +223,14 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   const [pendingTool, setPendingTool] = useState<MobileToolId | null>(null);
   const [unpairedSettingsOpen, setUnpairedSettingsOpen] = useState(false);
   const [unpairedKooraOpen, setUnpairedKooraOpen] = useState(false);
-  const [unpairedKooraSubTab, setUnpairedKooraSubTab] = useState<'channels' | 'matches'>('channels');
+  const [unpairedKooraSubTab, setUnpairedKooraSubTabState] = useState<'channels' | 'matches'>(
+    () => readKooraSession().subTab
+  );
+  const setUnpairedKooraSubTab = useCallback((next: 'channels' | 'matches') => {
+    setUnpairedKooraSubTabState(next);
+    patchKooraSession({ subTab: next });
+  }, []);
+  const [unpairedKooraDetail, setUnpairedKooraDetail] = useState<MobileKooraDetailHeader | null>(null);
   const [unpairedExitToast, setUnpairedExitToast] = useState(false);
   const lastUnpairedBackRef = useRef<number>(0);
   const pwa = usePWAInstall();
@@ -363,46 +379,56 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
         className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
       >
         <header className="shrink-0 z-30 mobile-status-safe-top app-header rounded-b-[18px] no-mobile-select">
-          <div className="h-[52px] px-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="h-[52px] px-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
               <button
                 type="button"
-                onClick={() => setUnpairedKooraOpen(false)}
-                aria-label="Back to home"
+                onClick={() => {
+                  if (unpairedKooraDetail?.active) {
+                    unpairedKooraDetail.onBack();
+                  } else {
+                    setUnpairedKooraOpen(false);
+                  }
+                }}
+                aria-label={unpairedKooraDetail?.active ? 'Back to list' : 'Back to home'}
                 className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors shrink-0"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
-              <h1 className="font-display text-[15px] font-semibold truncate">Koora Live</h1>
+              <h1 className="font-display text-[15px] font-semibold truncate">
+                {unpairedKooraDetail?.active ? unpairedKooraDetail.title : 'Koora Live'}
+              </h1>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              <div
-                data-snow-frost="tab"
-                className="tab-tray-specular h-9 p-1 rounded-xl inline-flex items-center gap-0.5"
-              >
-                <button
-                  type="button"
-                  onClick={() => setUnpairedKooraSubTab('channels')}
-                  className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
-                    unpairedKooraSubTab === 'channels'
-                      ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
-                      : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                  }`}
+              {!unpairedKooraDetail?.active && (
+                <div
+                  data-snow-frost="tab"
+                  className="tab-tray-specular h-9 p-1 rounded-xl inline-flex items-center gap-0.5"
                 >
-                  Channels
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUnpairedKooraSubTab('matches')}
-                  className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
-                    unpairedKooraSubTab === 'matches'
-                      ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
-                      : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  Matches
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setUnpairedKooraSubTab('matches')}
+                    className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
+                      unpairedKooraSubTab === 'matches'
+                        ? 'frost-tab-active'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Matches
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUnpairedKooraSubTab('channels')}
+                    className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
+                      unpairedKooraSubTab === 'channels'
+                        ? 'frost-tab-active'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Channels
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -418,12 +444,21 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
           </div>
         </header>
 
-        <main className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
-          <KooraLiveView
-            selfRole="mobile"
-            activeSubTab={unpairedKooraSubTab}
-            onChangeSubTab={setUnpairedKooraSubTab}
-          />
+        <main className="flex-1 min-h-0 px-2.5 py-3 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
+          <React.Suspense
+            fallback={
+              <div className="flex items-center justify-center py-20">
+                <ArcSpinner size={24} className="text-[#EA580C]" />
+              </div>
+            }
+          >
+            <KooraLiveView
+              selfRole="mobile"
+              activeSubTab={unpairedKooraSubTab}
+              onChangeSubTab={setUnpairedKooraSubTab}
+              onMobileDetailStateChange={setUnpairedKooraDetail}
+            />
+          </React.Suspense>
         </main>
 
         {scannerOpen && (
@@ -559,7 +594,14 @@ const PairedMobileWorkspaceInner: React.FC<
   const [menuOpen, setMenuOpen] = useState(false);
   const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const [exitToast, setExitToast] = useState(false);
-  const [kooraSubTab, setKooraSubTab] = useState<'channels' | 'matches'>('channels');
+  const [kooraSubTab, setKooraSubTabState] = useState<'channels' | 'matches'>(
+    () => readKooraSession().subTab
+  );
+  const setKooraSubTab = useCallback((next: 'channels' | 'matches') => {
+    setKooraSubTabState(next);
+    patchKooraSession({ subTab: next });
+  }, []);
+  const [kooraMobileDetail, setKooraMobileDetail] = useState<MobileKooraDetailHeader | null>(null);
 
   const remoteFiles = useRemoteFiles();
   const mirror = useMirrorStream();
@@ -861,51 +903,61 @@ const PairedMobileWorkspaceInner: React.FC<
           className="h-full w-full app-canvas flex flex-col overflow-hidden section-transition"
         >
           <header className="shrink-0 z-30 mobile-status-safe-top app-header rounded-b-[18px] no-mobile-select">
-            <div className="h-[52px] px-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="h-[52px] px-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
                 <button
                   type="button"
                   onClick={() => {
+                    if (activeTool === 'koora' && kooraMobileDetail?.active) {
+                      kooraMobileDetail.onBack();
+                      return;
+                    }
                     setMenuOpen(false);
                     setActiveTool(null, false);
                   }}
-                  aria-label="Back to home"
+                  aria-label={
+                    activeTool === 'koora' && kooraMobileDetail?.active
+                      ? 'Back to list'
+                      : 'Back to home'
+                  }
                   className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors shrink-0"
                 >
                   <ArrowLeft className="w-5 h-5" />
                 </button>
                 <h1 className="font-display text-[15px] font-semibold truncate">
-                  {TOOL_TITLES[activeTool]}
+                  {activeTool === 'koora' && kooraMobileDetail?.active
+                    ? kooraMobileDetail.title
+                    : TOOL_TITLES[activeTool]}
                 </h1>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {activeTool === 'koora' && (
+                {activeTool === 'koora' && !kooraMobileDetail?.active && (
                   <div
                     data-snow-frost="tab"
                     className="tab-tray-specular h-9 p-1 rounded-xl inline-flex items-center gap-0.5"
                   >
                     <button
                       type="button"
-                      onClick={() => setKooraSubTab('channels')}
-                      className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
-                        kooraSubTab === 'channels'
-                          ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
-                          : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      Channels
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => setKooraSubTab('matches')}
                       className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
                         kooraSubTab === 'matches'
-                          ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                          ? 'frost-tab-active'
                           : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
                       }`}
                     >
                       Matches
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setKooraSubTab('channels')}
+                      className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
+                        kooraSubTab === 'channels'
+                          ? 'frost-tab-active'
+                          : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      Channels
                     </button>
                   </div>
                 )}
@@ -978,7 +1030,11 @@ const PairedMobileWorkspaceInner: React.FC<
             </div>
           </header>
 
-          <main className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
+          <main
+            className={`flex-1 min-h-0 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar ${
+              activeTool === 'koora' ? 'px-2.5 py-3' : 'px-4 py-4'
+            }`}
+          >
             <ActiveToolBody
               tool={activeTool}
               session={session}
@@ -989,6 +1045,7 @@ const PairedMobileWorkspaceInner: React.FC<
               onOpenConnectQr={onOpenScanner}
               kooraSubTab={kooraSubTab}
               onChangeKooraSubTab={setKooraSubTab}
+              onKooraMobileDetailChange={setKooraMobileDetail}
               pwa={pwa}
               onReplayWalkthrough={onReplayWalkthrough}
             />
@@ -1105,6 +1162,7 @@ const ActiveToolBody: React.FC<{
   onOpenConnectQr: () => void;
   kooraSubTab: 'channels' | 'matches';
   onChangeKooraSubTab: (tab: 'channels' | 'matches') => void;
+  onKooraMobileDetailChange: (detail: MobileKooraDetailHeader | null) => void;
   pwa: ReturnType<typeof usePWAInstall>;
   onReplayWalkthrough?: () => void;
 }> = ({
@@ -1117,6 +1175,7 @@ const ActiveToolBody: React.FC<{
   onOpenConnectQr,
   kooraSubTab,
   onChangeKooraSubTab,
+  onKooraMobileDetailChange,
   pwa,
   onReplayWalkthrough,
 }) => {
@@ -1169,12 +1228,21 @@ const ActiveToolBody: React.FC<{
       return <NetworkMonitorView session={session} />;
     case 'koora':
       return (
-        <KooraLiveView
-          selfRole="mobile"
-          apiBase={session.serverOrigin}
-          activeSubTab={kooraSubTab}
-          onChangeSubTab={onChangeKooraSubTab}
-        />
+        <React.Suspense
+          fallback={
+            <div className="flex items-center justify-center py-20">
+              <ArcSpinner size={24} className="text-[#EA580C]" />
+            </div>
+          }
+        >
+          <KooraLiveView
+            selfRole="mobile"
+            apiBase={session.serverOrigin}
+            activeSubTab={kooraSubTab}
+            onChangeSubTab={onChangeKooraSubTab}
+            onMobileDetailStateChange={onKooraMobileDetailChange}
+          />
+        </React.Suspense>
       );
     case 'lock':
       return <ProximityLockView session={session} selfRole="mobile" />;

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AppWindow, CheckSquare, Minus, MonitorSmartphone, MoreVertical, Play, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
-import { RefreshArcIcon } from './components/CustomIcons';
+import { ArcSpinner, RefreshArcIcon } from './components/CustomIcons';
+import { patchKooraSession, readKooraSession } from './lib/kooraSession';
 import { useRustySession, type RustySessionApi } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider, useAppPreferences } from './hooks/useAppPreferences';
@@ -40,7 +41,9 @@ import { NetworkMonitorView } from './views/NetworkMonitorView';
 import { HandoffView } from './views/HandoffView';
 import { OtpMirrorView } from './views/OtpMirrorView';
 import { KeyboardView } from './views/KeyboardView';
-import { KooraLiveView } from './views/KooraLiveView';
+const KooraLiveView = React.lazy(() =>
+  import('./views/KooraLiveView').then((m) => ({ default: m.KooraLiveView }))
+);
 import { LiveBridgeToasts } from './components/LiveBridgeToasts';
 import { PhoneFramePopout } from './components/PhoneFramePopout';
 import { DesktopPermissionToastWindow } from './components/DesktopPermissionToastWindow';
@@ -479,7 +482,13 @@ const DesktopWorkspaceInner: React.FC<{
   const [autoStartPip, setAutoStartPip] = useState(false);
   const [lastSeenChatTs, setLastSeenChatTs] = useState<number>(() => Date.now());
   const [lastSeenClipTs, setLastSeenClipTs] = useState<number>(() => Date.now());
-  const [kooraSubTab, setKooraSubTab] = useState<'channels' | 'matches'>('channels');
+  const [kooraSubTab, setKooraSubTabState] = useState<'channels' | 'matches'>(
+    () => readKooraSession().subTab
+  );
+  const setKooraSubTab = React.useCallback((next: 'channels' | 'matches') => {
+    setKooraSubTabState(next);
+    patchKooraSession({ subTab: next });
+  }, []);
 
   const remoteFiles = useRemoteFiles();
   const mirror = useMirrorStream();
@@ -931,17 +940,6 @@ const DesktopWorkspaceInner: React.FC<{
                 >
                   <button
                     type="button"
-                    onClick={() => setKooraSubTab('channels')}
-                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors duration-150 cursor-pointer ${
-                      kooraSubTab === 'channels'
-                        ? 'frost-tab-active'
-                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    Channels
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setKooraSubTab('matches')}
                     className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                       kooraSubTab === 'matches'
@@ -950,6 +948,17 @@ const DesktopWorkspaceInner: React.FC<{
                     }`}
                   >
                     Matches
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setKooraSubTab('channels')}
+                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors duration-150 cursor-pointer ${
+                      kooraSubTab === 'channels'
+                        ? 'frost-tab-active'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Channels
                   </button>
                 </div>
               )}
@@ -988,12 +997,20 @@ const DesktopWorkspaceInner: React.FC<{
               )}
               {activeTab === 'mirror' && <PhoneMirrorView session={session} selfRole="pc" />}
               {activeTab === 'koora' && (
-                <KooraLiveView
-                  selfRole="pc"
-                  apiBase={session.serverOrigin}
-                  activeSubTab={kooraSubTab}
-                  onChangeSubTab={setKooraSubTab}
-                />
+                <React.Suspense
+                  fallback={
+                    <div className="flex-1 flex items-center justify-center py-20">
+                      <ArcSpinner size={24} className="text-[#EA580C]" />
+                    </div>
+                  }
+                >
+                  <KooraLiveView
+                    selfRole="pc"
+                    apiBase={session.serverOrigin}
+                    activeSubTab={kooraSubTab}
+                    onChangeSubTab={setKooraSubTab}
+                  />
+                </React.Suspense>
               )}
             </main>
           ) : (

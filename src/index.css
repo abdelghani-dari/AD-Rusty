@@ -423,6 +423,10 @@
 
 .surface-card.sticky-scoreboard-card {
   background-color: var(--bg-solid-bar) !important;
+  background-image:
+    radial-gradient(circle at 12% 14%, rgba(255, 255, 255, 0.035), transparent 58%),
+    radial-gradient(rgba(255, 255, 255, 0.052) 1px, transparent 1px);
+  background-size: 100% 100%, 16px 16px;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow:
@@ -432,6 +436,10 @@
 
 [data-theme="light"] .surface-card.sticky-scoreboard-card {
   background-color: #ffffff !important;
+  background-image:
+    radial-gradient(circle at 12% 14%, rgba(15, 23, 42, 0.02), transparent 58%),
+    radial-gradient(rgba(15, 23, 42, 0.055) 1px, transparent 1px);
+  background-size: 100% 100%, 16px 16px;
   box-shadow:
     0 1px 3px rgba(15, 23, 42, 0.06),
     0 10px 22px -14px rgba(15, 23, 42, 0.14);
@@ -439,6 +447,8 @@
 
 .surface-card.scoreboard-goals-attached {
   background-color: var(--bg-solid-bar) !important;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 16px 16px;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow: 0 10px 26px -16px rgba(0, 0, 0, 0.55);
@@ -446,7 +456,48 @@
 
 [data-theme="light"] .surface-card.scoreboard-goals-attached {
   background-color: #ffffff !important;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.048) 1px, transparent 1px);
+  background-size: 16px 16px;
   box-shadow: 0 8px 20px -14px rgba(15, 23, 42, 0.12);
+}
+
+@keyframes kooraStageReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.koora-stage-enter {
+  animation: kooraStageReveal 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes kooraMobileDetailReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.koora-mobile-detail-enter {
+  animation: kooraMobileDetailReveal 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .koora-stage-enter,
+  .koora-mobile-detail-enter {
+    animation: none !important;
+  }
 }
 
 .tab-tray-specular {
