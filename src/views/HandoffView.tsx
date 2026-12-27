@@ -17,23 +17,13 @@ import {
 } from '../lib/smartDetectors';
 import { getAndroidNativeBridge } from '../lib/nativePermissions';
 import { RustButton } from '../components/RustButton';
-import { LiquidSwitch } from '../components/LiquidSwitch';
 
 interface HandoffViewProps {
   session: RustySessionApi;
   selfRole: PeerRole;
 }
 
-const AUTO_OPEN_KEY = 'ad_rusty_handoff_auto_open_v1';
 
-function readAutoOpenPref(): boolean {
-  try {
-    const raw = localStorage.getItem(AUTO_OPEN_KEY);
-    return raw === null ? true : raw === '1';
-  } catch {
-    return true;
-  }
-}
 
 function formatAgo(ts: number): string {
   const diff = Math.max(0, Math.floor((Date.now() - ts) / 1000));
@@ -77,7 +67,6 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
   const [mobileKbUnlocked, setMobileKbUnlocked] = useState(false);
   const [customTitle, setCustomTitle] = useState('');
   const [timestampInput, setTimestampInput] = useState('');
-  const [autoOpen, setAutoOpen] = useState<boolean>(() => readAutoOpenPref());
   const [clipNotice, setClipNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
@@ -105,16 +94,6 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
     [parsedPreview]
   );
 
-  const toggleAutoOpen = () => {
-    const next = !autoOpen;
-    setAutoOpen(next);
-    try {
-      localStorage.setItem(AUTO_OPEN_KEY, next ? '1' : '0');
-    } catch {
-      // Ignore
-    }
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = parseHandoffInput(rawUrl, customTitle, timestampInput);
@@ -129,7 +108,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
       kind: parsed.kind,
       timestampSec: parsed.timestampSec,
       targetRole,
-      autoOpen,
+      autoOpen: true,
     });
     setRawUrl('');
     setCustomTitle('');
@@ -154,7 +133,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
         kind: parsed.kind,
         timestampSec: parsed.timestampSec,
         targetRole,
-        autoOpen,
+        autoOpen: true,
       });
     } catch {
       const fallback = parseHandoffInput(session.state?.clipboard.text || '');
@@ -165,7 +144,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
           kind: fallback.kind,
           timestampSec: fallback.timestampSec,
           targetRole,
-          autoOpen,
+          autoOpen: true,
         });
       } else {
         setClipNotice('No link found in clipboard.');
@@ -315,18 +294,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
 
           {clipNotice && <p className="text-xs text-[var(--text-secondary)] px-0.5">{clipNotice}</p>}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)]">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoOpen}
-              onClick={toggleAutoOpen}
-              className="flex items-center gap-2.5 text-left cursor-pointer"
-            >
-              <LiquidSwitch checked={autoOpen} size="sm" asSpan />
-              <span className="text-xs text-[var(--text-secondary)]">Auto-open</span>
-            </button>
-
+          <div className="flex items-center justify-end gap-3 pt-2 border-t border-[var(--border-hairline)]">
             <RustButton
               type="submit"
               variant="primary"
@@ -426,7 +394,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
                           kind: item.kind,
                           timestampSec: item.timestampSec,
                           targetRole,
-                          autoOpen,
+                          autoOpen: true,
                         })
                       }
                       title={`Send to ${targetLabel}`}

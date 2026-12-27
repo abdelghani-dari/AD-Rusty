@@ -2546,16 +2546,24 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public boolean openExternalUrl(String url) {
             if (url == null) return false;
-            String clean = url.trim();
+            final String clean = url.trim();
             if (!clean.startsWith("http://") && !clean.startsWith("https://")) return false;
-            try {
-                Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(clean));
-                viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(viewIntent);
-                return true;
-            } catch (Exception e) {
-                return false;
-            }
+            runOnUiThread(() -> {
+                try {
+                    Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(clean));
+                    viewIntent.addCategory(Intent.CATEGORY_BROWSABLE);
+                    viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(viewIntent);
+                } catch (Exception firstErr) {
+                    try {
+                        Intent fallback = new Intent(Intent.ACTION_VIEW, Uri.parse(clean));
+                        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(fallback);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+            return true;
         }
 
         @JavascriptInterface

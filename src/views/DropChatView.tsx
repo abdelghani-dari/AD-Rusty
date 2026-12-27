@@ -1029,7 +1029,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     saveDownloadedDataUrl(
       lightboxMedia.url,
       lightboxMedia.name,
-      lightboxMedia.kind === 'video' ? 'video/mp4' : 'image/jpeg',
+      lightboxMedia.isVideo ? 'video/mp4' : 'image/jpeg',
       selfRole === 'pc'
     );
     window.setTimeout(() => {

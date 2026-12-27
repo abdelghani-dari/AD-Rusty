@@ -32,6 +32,7 @@ export interface AndroidNativeBridge {
   supportsSystemAudioCapture?: () => boolean;
   startSystemAudioCapture?: () => void;
   stopSystemAudioCapture?: () => void;
+  showMessageNotification?: (title: string, body: string, count?: number) => void;
   supportsUdpAudioBridge?: () => boolean;
   isUdpAudioBridgeStreaming?: () => boolean;
   isUdpAudioBridgeMic?: () => boolean;

@@ -2270,7 +2270,8 @@ fn handle_ws_message(
                     }
                 }
 
-                if target_role == "pc" && auto_open {
+                let server_opened = target_role == "pc";
+                if server_opened {
                     let open_target = url.clone();
                     std::thread::spawn(move || {
                         windows_host::open_external_url(&open_target);
@@ -2292,7 +2293,7 @@ fn handle_ws_message(
                 let handoffs = room.state.get("handoffs").cloned().unwrap_or_else(|| json!([]));
                 broadcast_room(
                     room,
-                    &json!({ "type": "handoff:received", "item": item, "handoffs": handoffs }),
+                    &json!({ "type": "handoff:received", "item": item, "handoffs": handoffs, "serverOpened": server_opened }),
                     None,
                 );
             }
@@ -4180,6 +4181,232 @@ async fn api_audio_bridge_stats() -> Response {
     Json(stats).into_response()
 }
 
+fn is_private_or_reserved_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    a == 0
+        || a == 10
+        || a == 127
+        || (a == 100 && (64..=127).contains(&b))
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 168)
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 198 && (b == 18 || b == 19))
+        || a >= 224
+}
+
+fn is_private_or_reserved_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_private_or_reserved_ipv4(v4),
+        IpAddr::V6(v6) => {
+            if v6.is_unspecified() || v6.is_loopback() || v6.is_multicast() {
+                return true;
+            }
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_or_reserved_ipv4(v4);
+            }
+            let seg0 = v6.segments()[0];
+            (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+async fn validate_public_stream_url(raw: &str) -> Option<url::Url> {
+    if raw.is_empty() || raw.len() > 2048 {
+        return None;
+    }
+    let parsed = url::Url::parse(raw).ok()?;
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    let host = parsed.host_str()?.trim_matches(['[', ']']).to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
+        return None;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return if is_private_or_reserved_ip(ip) {
+            None
+        } else {
+            Some(parsed)
+        };
+    }
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    let addrs = tokio::net::lookup_host((host.as_str(), port)).await.ok()?;
+    let mut found = false;
+    for sa in addrs {
+        found = true;
+        if is_private_or_reserved_ip(sa.ip()) {
+            return None;
+        }
+    }
+    if found { Some(parsed) } else { None }
+}
+
+fn encode_proxy_url(abs_url: &str) -> String {
+    let encoded: String = url::form_urlencoded::byte_serialize(abs_url.as_bytes()).collect();
+    format!("/api/koora/proxy?url={encoded}")
+}
+
+fn rewrite_hls_manifest(manifest: &str, base: &url::Url) -> String {
+    let wrap_ref = |r: &str| -> String {
+        match base.join(r.trim()) {
+            Ok(abs) if abs.scheme() == "http" || abs.scheme() == "https" => {
+                encode_proxy_url(abs.as_str())
+            }
+            _ => r.to_string(),
+        }
+    };
+
+    manifest
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return line.to_string();
+            }
+            if trimmed.starts_with('#') {
+                if let Some(uri_idx) = line.find("URI=\"") {
+                    let prefix = &line[..uri_idx + 5];
+                    let rest = &line[uri_idx + 5..];
+                    if let Some(end_q) = rest.find('"') {
+                        let orig = &rest[..end_q];
+                        let suffix = &rest[end_q..];
+                        return format!("{}{}{}", prefix, wrap_ref(orig), suffix);
+                    }
+                }
+                return line.to_string();
+            }
+            wrap_ref(trimmed)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Response {
+    let raw_target = params.get("url").map(|s| s.trim()).unwrap_or("");
+    let Some(mut current_url) = validate_public_stream_url(raw_target).await else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Invalid or blocked stream URL" })),
+        )
+            .into_response();
+    };
+
+    let mut final_hop: Option<windows_host::HttpFetchHop> = None;
+    for _ in 0..5 {
+        let target_str = current_url.as_str().to_string();
+        let hop_res = tokio::task::spawn_blocking(move || {
+            windows_host::http_fetch_single_hop(&target_str, 16 * 1024 * 1024)
+        })
+        .await;
+        let Ok(Ok(hop)) = hop_res else {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "error": "Upstream stream unavailable" })),
+            )
+                .into_response();
+        };
+
+        if (300..400).contains(&hop.status) {
+            let Some(loc) = hop.location.as_deref() else {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({ "ok": false, "error": "Invalid redirect" })),
+                )
+                    .into_response();
+            };
+            let Ok(joined) = current_url.join(loc) else {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({ "ok": false, "error": "Malformed redirect" })),
+                )
+                    .into_response();
+            };
+            let Some(validated) = validate_public_stream_url(joined.as_str()).await else {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "ok": false, "error": "Blocked redirect target" })),
+                )
+                    .into_response();
+            };
+            current_url = validated;
+            continue;
+        }
+
+        final_hop = Some(hop);
+        break;
+    }
+
+    let Some(hop) = final_hop else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": "Too many redirects" })),
+        )
+            .into_response();
+    };
+
+    if hop.status < 200 || hop.status >= 300 {
+        let code = StatusCode::from_u16(hop.status).unwrap_or(StatusCode::BAD_GATEWAY);
+        return (
+            code,
+            Json(json!({ "ok": false, "error": "Upstream stream unavailable" })),
+        )
+            .into_response();
+    }
+
+    let ct_lower = hop.content_type.to_ascii_lowercase();
+    let path_lower = current_url.path().to_ascii_lowercase();
+    let looks_like_playlist = ct_lower.contains("mpegurl")
+        || path_lower.ends_with(".m3u8")
+        || path_lower.ends_with(".m3u");
+
+    if looks_like_playlist && hop.body.len() <= 2 * 1024 * 1024 {
+        if let Ok(text) = std::str::from_utf8(&hop.body) {
+            if text.trim_start().starts_with("#EXTM3U") {
+                let rewritten = rewrite_hls_manifest(text, &current_url);
+                return Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
+                    .header(header::CACHE_CONTROL, "no-store")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .body(axum::body::Body::from(rewritten))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+            }
+        }
+    }
+
+    let fallback_ct = if path_lower.ends_with(".ts") {
+        "video/mp2t"
+    } else if path_lower.ends_with(".m4s") || path_lower.ends_with(".mp4") {
+        "video/mp4"
+    } else if path_lower.ends_with(".aac") {
+        "audio/aac"
+    } else {
+        "application/octet-stream"
+    };
+    let final_ct = if hop.content_type.is_empty() {
+        fallback_ct.to_string()
+    } else {
+        hop.content_type
+    };
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, final_ct)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(axum::body::Body::from(hop.body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
     let app = Router::new()
         .route("/api/host/info", get(api_host_info))
         .route("/api/window/mirror-frame", post(api_window_mirror_frame))
@@ -4236,6 +4463,7 @@ async fn api_audio_bridge_stats() -> Response {
         .route("/api/updates/install", post(api_updates_install))
         .route("/api/updates/status", get(api_updates_status))
         .route("/api/app/uninstall", post(api_app_uninstall))
+        .route("/api/koora/proxy", get(api_koora_proxy))
         .route("/ws", get(ws_upgrade_handler))
         .fallback(static_embed_handler)
         .layer(cors)

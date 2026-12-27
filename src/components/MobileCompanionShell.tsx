@@ -25,7 +25,9 @@ import {
   ScanLine,
   Settings,
   SlidersHorizontal,
+  Tv,
   Unlink2,
+  X,
 } from 'lucide-react';
 import { useRustySession, type RustySessionApi } from '../hooks/useRustySession';
 import { usePWAInstall } from '../hooks/usePWAInstall';
@@ -89,6 +91,7 @@ import { NetworkMonitorView } from '../views/NetworkMonitorView';
 import { HandoffView } from '../views/HandoffView';
 import { OtpMirrorView } from '../views/OtpMirrorView';
 import { KeyboardView } from '../views/KeyboardView';
+import { KooraLiveView } from '../views/KooraLiveView';
 import { LiveBridgeToasts } from './LiveBridgeToasts';
 import { BiometricLockOverlay } from './BiometricLockOverlay';
 import { DisconnectConfirmDialog } from './DisconnectConfirmDialog';
@@ -131,6 +134,7 @@ const TOOL_TITLES: Record<MobileToolId, string> = {
   mirror: 'Mirror',
   gallery: 'Files & Gallery',
   network: 'Network',
+  koora: 'Koora Live',
   lock: 'Lock',
   settings: 'Settings',
 };
@@ -145,6 +149,7 @@ const CENTER_ACTION_ICON: Record<
   home: { Icon: Home, label: 'Home' },
   touchpad: { Icon: Pointer, label: 'Touchpad' },
   keyboard: { Icon: Keyboard, label: 'Keyboard' },
+  koora: { Icon: Tv, label: 'Koora Live' },
   gallery: { Icon: FolderOpen, label: 'Files' },
   pip: { Icon: PictureInPicture2, label: 'Video PiP' },
   audio: { Icon: SlidersHorizontal, label: 'Audio' },
@@ -208,6 +213,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [pendingTool, setPendingTool] = useState<MobileToolId | null>(null);
   const [unpairedSettingsOpen, setUnpairedSettingsOpen] = useState(false);
+  const [unpairedKooraOpen, setUnpairedKooraOpen] = useState(false);
   const [unpairedExitToast, setUnpairedExitToast] = useState(false);
   const lastUnpairedBackRef = useRef<number>(0);
   const pwa = usePWAInstall();
@@ -220,9 +226,10 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
     setScannerOpen(false);
   });
 
-  // Hardware Back closes offline Settings screen when unpaired
-  useBackHandler(!pair && unpairedSettingsOpen && !scannerOpen, () => {
+  // Hardware Back closes offline Settings or Koora Live screen when unpaired
+  useBackHandler(!pair && (unpairedSettingsOpen || unpairedKooraOpen) && !scannerOpen, () => {
     setUnpairedSettingsOpen(false);
+    setUnpairedKooraOpen(false);
   });
 
   const handleUnpairedRootBack = useCallback(() => {
@@ -251,6 +258,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   }) => {
     setScannerOpen(false);
     setUnpairedSettingsOpen(false);
+    setUnpairedKooraOpen(false);
     const targetTab =
       creds.tab && creds.tab !== 'connect' ? creds.tab : pendingTool || undefined;
     setPendingTool(null);
@@ -347,6 +355,58 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
     );
   }
 
+  if (unpairedKooraOpen) {
+    return (
+      <div
+        key="tool-koora-unpaired"
+        className="h-dvh w-full app-canvas flex flex-col overflow-hidden section-transition"
+      >
+        <header className="shrink-0 z-30 mobile-status-safe-top app-header rounded-b-[18px] no-mobile-select">
+          <div className="h-[52px] px-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setUnpairedKooraOpen(false)}
+                aria-label="Back to home"
+                className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h1 className="font-display text-[15px] font-semibold truncate">Koora Live</h1>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingTool(null);
+                setScannerOpen(true);
+              }}
+              aria-label="Scan PC QR"
+              className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
+            >
+              <QrCode className="w-[19px] h-[19px]" strokeWidth={1.9} />
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
+          <KooraLiveView selfRole="mobile" />
+        </main>
+
+        {scannerOpen && (
+          <MobileQrScanner
+            onPaired={handlePairedFromScanner}
+            onClose={() => {
+              setPendingTool(null);
+              setScannerOpen(false);
+            }}
+          />
+        )}
+        <RealisticSnowOverlay enabled={snowMode} />
+        <BiometricLockOverlay />
+      </div>
+    );
+  }
+
   const unpairedBadges: MobileBadgeState = {
     messagesCount: 0,
     dots: {
@@ -370,6 +430,10 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
             setUnpairedSettingsOpen(true);
             return;
           }
+          if (toolId === 'koora') {
+            setUnpairedKooraOpen(true);
+            return;
+          }
           setPendingTool(toolId);
           setScannerOpen(true);
         }}
@@ -380,7 +444,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
         canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
         onInstallPwa={() => void pwa.install()}
       />
-      {!scannerOpen && !unpairedSettingsOpen && (
+      {!scannerOpen && !unpairedSettingsOpen && !unpairedKooraOpen && (
         <FloatingUpdateBadge
           updater={updater}
           positionClass="fixed bottom-[78px] right-3.5 z-40"
@@ -948,7 +1012,7 @@ const PairedMobileWorkspaceInner: React.FC<
         </div>
       )}
       <LiveBridgeToasts selfRole="mobile" apiBase={session.serverOrigin} />
-      <FloatingPipWindow onExpandToPip={() => openTool('pip')} />
+      <FloatingPipWindow onExpandToPip={() => setActiveTool('pip', true)} />
       <DisconnectConfirmDialog
         open={disconnectConfirmOpen}
         onClose={() => setDisconnectConfirmOpen(false)}
@@ -1032,6 +1096,8 @@ const ActiveToolBody: React.FC<{
       );
     case 'network':
       return <NetworkMonitorView session={session} />;
+    case 'koora':
+      return <KooraLiveView selfRole="mobile" apiBase={session.serverOrigin} />;
     case 'lock':
       return <ProximityLockView session={session} selfRole="mobile" />;
     case 'settings':

@@ -58,6 +58,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const prevValueRef = useRef<string>('');
   const isComposingRef = useRef<boolean>(false);
+  const lastEmptyBackspaceTsRef = useRef<number>(0);
   const lastBeforeInputRef = useRef<{ inputType: string; selectionLen: number; ts: number }>({
     inputType: '',
     selectionLen: 0,
@@ -205,8 +206,8 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         }
       }
 
-      // Only trim oversized local buffer cleanly on whitespace when not composing (never mid-Arabic-word!)
-      if (!isComposingRef.current && nextVal.length > MAX_BUFFER_LEN && (nextVal.endsWith(' ') || nextVal.endsWith('\n'))) {
+      // Never mutate textarea.value mid-session on mobile (breaks Android Gboard Arabic IME spans)
+      if (!isMobile && !isComposingRef.current && nextVal.length > MAX_BUFFER_LEN && (nextVal.endsWith(' ') || nextVal.endsWith('\n'))) {
         const trimmed = nextVal.slice(-Math.floor(MAX_BUFFER_LEN * 0.6));
         prevValueRef.current = trimmed;
         setHasDraft(trimmed.length > 0);
@@ -224,7 +225,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         setHasDraft(nextVal.length > 0);
       }
     },
-    [emitKey]
+    [emitKey, isMobile]
   );
 
   const handleBeforeInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
@@ -239,7 +240,11 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
     };
     if (native.inputType === 'deleteContentBackward' && prevValueRef.current.length === 0) {
       e.preventDefault();
-      emitKey({ action: 'backspace', deleteCount: 1 });
+      const now = Date.now();
+      if (now - lastEmptyBackspaceTsRef.current > 55) {
+        lastEmptyBackspaceTsRef.current = now;
+        emitKey({ action: 'backspace', deleteCount: 1 });
+      }
     }
   };
 
@@ -318,12 +323,17 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
       };
       if (prevValueRef.current.length === 0) {
         e.preventDefault();
-        emitKey({ action: 'backspace', deleteCount: 1 });
+        const now = Date.now();
+        if (now - lastEmptyBackspaceTsRef.current > 55) {
+          lastEmptyBackspaceTsRef.current = now;
+          emitKey({ action: 'backspace', deleteCount: 1 });
+        }
         return;
       }
     }
 
-    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+    // On mobile, let Android IME insert '\n' naturally so syncLiveDiff emits Enter without resetting InputConnection
+    if (!isMobile && e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
       emitKey({ action: 'key', key: 'Enter' });
       const start = el.selectionStart ?? el.value.length;

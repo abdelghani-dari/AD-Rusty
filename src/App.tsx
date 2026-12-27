@@ -40,6 +40,7 @@ import { NetworkMonitorView } from './views/NetworkMonitorView';
 import { HandoffView } from './views/HandoffView';
 import { OtpMirrorView } from './views/OtpMirrorView';
 import { KeyboardView } from './views/KeyboardView';
+import { KooraLiveView } from './views/KooraLiveView';
 import { LiveBridgeToasts } from './components/LiveBridgeToasts';
 import { PhoneFramePopout } from './components/PhoneFramePopout';
 import { DesktopPermissionToastWindow } from './components/DesktopPermissionToastWindow';
@@ -64,6 +65,7 @@ const VALID_TABS: WorkspaceTabId[] = [
   'mirror',
   'gallery',
   'network',
+  'koora',
   'lock',
   'settings',
 ];
@@ -980,6 +982,7 @@ const DesktopWorkspaceInner: React.FC<{
               />
             )}
             {activeTab === 'network' && <NetworkMonitorView session={session} />}
+            {activeTab === 'koora' && <KooraLiveView selfRole="pc" apiBase={session.serverOrigin} />}
             {activeTab === 'lock' && <ProximityLockView session={session} selfRole="pc" />}
             {activeTab === 'settings' && (
               <SettingsView

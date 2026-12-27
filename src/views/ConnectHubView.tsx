@@ -45,15 +45,15 @@ interface DesktopCardSlot {
 
 const GITHUB_REPO_STORAGE_KEY = 'ad_rusty_github_releases_repo_v1';
 const DEFAULT_GITHUB_REPO = 'abdelghani-dari/AD-Rusty';
-const DESKTOP_HOME_CARDS_KEY = 'ad_rusty_desktop_home_cards_v1';
+const DESKTOP_HOME_CARDS_KEY = 'ad_rusty_desktop_home_cards_v2';
 
 const DEFAULT_DESKTOP_CARDS: DesktopCardSlot[] = [
   { id: 'drop', span: 'tall' },
+  { id: 'koora', span: 'wide' },
   { id: 'mirror', span: 'normal' },
-  { id: 'gallery', span: 'tall' },
   { id: 'clipboard', span: 'normal' },
   { id: 'audio', span: 'wide' },
-  { id: 'apps', span: 'normal' },
+  { id: 'gallery', span: 'normal' },
 ];
 
 function loadDesktopCards(): DesktopCardSlot[] {
@@ -138,7 +138,7 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
         id: `handoff-${h.id}`,
         icon: 'file',
         label: h.title || h.url || 'Handoff',
-        sub: h.senderRole === 'mobile' ? 'From Phone' : 'From PC',
+        sub: h.sourceRole === 'mobile' ? 'From Phone' : 'From PC',
         ts: h.createdAt || 0,
         tab: 'handoff',
       });

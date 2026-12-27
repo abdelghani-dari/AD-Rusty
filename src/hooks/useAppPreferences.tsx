@@ -9,6 +9,7 @@ export type CenterNavAction =
   | 'home'
   | 'touchpad'
   | 'keyboard'
+  | 'koora'
   | 'gallery'
   | 'pip'
   | 'audio'
@@ -20,6 +21,7 @@ export const CENTER_NAV_OPTIONS: { id: CenterNavAction; label: string }[] = [
   { id: 'home', label: 'Home Hub' },
   { id: 'touchpad', label: 'Touchpad' },
   { id: 'keyboard', label: 'Keyboard' },
+  { id: 'koora', label: 'Koora Live' },
   { id: 'gallery', label: 'Files & Gallery' },
   { id: 'pip', label: 'Video PiP' },
   { id: 'audio', label: 'Audio' },
@@ -306,17 +308,18 @@ export const BUBBLE_SHAPES: BubbleShapeMeta[] = [
 export const DEFAULT_BENTO_LAYOUT: BentoTileConfig[] = [
   { id: 'drop', col: 0, row: 0, colSpan: 6, rowSpan: 6 },
   { id: 'mirror', col: 6, row: 0, colSpan: 6, rowSpan: 3 },
-  { id: 'clipboard', col: 6, row: 3, colSpan: 6, rowSpan: 3 },
-  { id: 'handoff', col: 0, row: 6, colSpan: 6, rowSpan: 3 },
-  { id: 'otp', col: 6, row: 6, colSpan: 6, rowSpan: 3 },
-  { id: 'touchpad', col: 0, row: 9, colSpan: 6, rowSpan: 3 },
-  { id: 'keyboard', col: 6, row: 9, colSpan: 6, rowSpan: 3 },
-  { id: 'audio', col: 0, row: 12, colSpan: 6, rowSpan: 3 },
-  { id: 'gallery', col: 6, row: 12, colSpan: 6, rowSpan: 6 },
+  { id: 'koora', col: 6, row: 3, colSpan: 6, rowSpan: 3 },
+  { id: 'clipboard', col: 0, row: 6, colSpan: 6, rowSpan: 3 },
+  { id: 'handoff', col: 6, row: 6, colSpan: 6, rowSpan: 3 },
+  { id: 'otp', col: 0, row: 9, colSpan: 6, rowSpan: 3 },
+  { id: 'touchpad', col: 6, row: 9, colSpan: 6, rowSpan: 3 },
+  { id: 'keyboard', col: 0, row: 12, colSpan: 6, rowSpan: 3 },
+  { id: 'audio', col: 6, row: 12, colSpan: 6, rowSpan: 3 },
+  { id: 'gallery', col: 6, row: 15, colSpan: 6, rowSpan: 6 },
   { id: 'apps', col: 0, row: 15, colSpan: 6, rowSpan: 3 },
   { id: 'processes', col: 0, row: 18, colSpan: 6, rowSpan: 3 },
-  { id: 'pip', col: 6, row: 18, colSpan: 6, rowSpan: 3 },
-  { id: 'network', col: 0, row: 21, colSpan: 12, rowSpan: 3 },
+  { id: 'pip', col: 0, row: 21, colSpan: 6, rowSpan: 3 },
+  { id: 'network', col: 6, row: 21, colSpan: 6, rowSpan: 3 },
   { id: 'lock', col: 0, row: 24, colSpan: 6, rowSpan: 3 },
   { id: 'settings', col: 6, row: 24, colSpan: 6, rowSpan: 3 },
 ];

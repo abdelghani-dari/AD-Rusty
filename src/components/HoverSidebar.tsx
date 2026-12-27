@@ -12,6 +12,7 @@ import {
   PictureInPicture2,
   QrCode,
   Settings,
+  Tv,
   Volume2,
   Wifi,
   Zap,
@@ -42,6 +43,7 @@ export const WORKSPACE_TABS: NavTabDefinition[] = [
   { id: 'mirror', label: 'Mirror', icon: MonitorSmartphone },
   { id: 'gallery', label: 'Files & Gallery', icon: FolderOpen },
   { id: 'network', label: 'Wi-Fi Monitor', icon: Wifi },
+  { id: 'koora', label: 'Koora Live', icon: Tv },
   { id: 'lock', label: 'Lock', icon: Fingerprint },
 ];
 
@@ -60,6 +62,7 @@ export const ALL_TAB_LABELS: Record<WorkspaceTabId, string> = {
   mirror: 'Mirror',
   gallery: 'Files & Gallery',
   network: 'Wi-Fi Monitor',
+  koora: 'Koora Live',
   lock: 'Lock',
   settings: 'Settings',
 };

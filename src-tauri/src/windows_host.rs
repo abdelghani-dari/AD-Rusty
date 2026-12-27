@@ -2,6 +2,13 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::{Arc, RwLock};
 
+pub struct HttpFetchHop {
+    pub status: u16,
+    pub content_type: String,
+    pub location: Option<String>,
+    pub body: Vec<u8>,
+}
+
 #[derive(Clone, Serialize)]
 pub struct UpdateInstallStatus {
     pub status: String, // "idle" | "downloading" | "installing" | "error"
@@ -72,8 +79,12 @@ mod win {
     const INTERNET_FLAG_RELOAD: u32 = 0x8000_0000;
     const INTERNET_FLAG_NO_CACHE_WRITE: u32 = 0x0400_0000;
     const INTERNET_FLAG_SECURE: u32 = 0x0080_0000;
+    const INTERNET_FLAG_NO_AUTO_REDIRECT: u32 = 0x0020_0000;
     const INTERNET_FLAG_PRAGMA_NOCACHE: u32 = 0x0000_0100;
+    const HTTP_QUERY_CONTENT_TYPE: u32 = 1;
     const HTTP_QUERY_CONTENT_LENGTH: u32 = 5;
+    const HTTP_QUERY_STATUS_CODE: u32 = 19;
+    const HTTP_QUERY_LOCATION: u32 = 33;
     const HTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
 
     const INPUT_KEYBOARD: u32 = 1;
@@ -569,6 +580,72 @@ mod win {
             }
         }
         true
+    }
+
+    pub fn begin_unicode_paste_burst() -> Option<String> {
+        suppress_clipboard_watcher(900);
+        read_clipboard_text()
+    }
+
+    pub fn paste_unicode_in_burst(text: &str) -> bool {
+        let lock = TYPING_PASTE_LOCK.get_or_init(|| Mutex::new(()));
+        let _guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+
+        suppress_clipboard_watcher(900);
+        let mut wrote = false;
+        for _ in 0..5 {
+            if write_clipboard_text(text) {
+                wrote = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if !wrote {
+            return false;
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(6));
+        let paste_seq = [
+            make_vk_event(0x10, KEYEVENTF_KEYUP),
+            make_vk_event(0x12, KEYEVENTF_KEYUP),
+            make_vk_event(0x5B, KEYEVENTF_KEYUP),
+            make_vk_event(0x11, 0),
+            make_vk_event(0x56, 0),
+            make_vk_event(0x56, KEYEVENTF_KEYUP),
+            make_vk_event(0x11, KEYEVENTF_KEYUP),
+        ];
+        let sent = dispatch_inputs(&paste_seq);
+        if sent == 0 {
+            unsafe {
+                keybd_event(0x11, 0, 0, 0);
+                keybd_event(0x56, 0, 0, 0);
+                keybd_event(0x56, 0, KEYEVENTF_KEYUP, 0);
+                keybd_event(0x11, 0, KEYEVENTF_KEYUP, 0);
+            }
+        }
+        // Let the target Windows app consume CF_UNICODETEXT cleanly before next event
+        std::thread::sleep(std::time::Duration::from_millis(38));
+        true
+    }
+
+    pub fn end_unicode_paste_burst(prev_clip: Option<String>) {
+        let lock = TYPING_PASTE_LOCK.get_or_init(|| Mutex::new(()));
+        let _guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        suppress_clipboard_watcher(550);
+        if let Some(prev) = prev_clip {
+            for _ in 0..3 {
+                if write_clipboard_text(&prev) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
     }
 
     pub fn send_unicode_text(text: &str) {
@@ -1916,6 +1993,120 @@ Write-Output "$gpu|$net|$ssh"
             InternetCloseHandle(h_url);
             InternetCloseHandle(h_inet);
             String::from_utf8(out).map_err(|_| "Invalid UTF-8 response".to_string())
+        }
+    }
+
+    pub fn http_fetch_single_hop(url: &str, max_bytes: usize) -> Result<super::HttpFetchHop, String> {
+        let agent = to_wide_null(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+        );
+        let wide_url = to_wide_null(url);
+        let headers = to_wide_null("Accept: */*\r\n");
+        let is_https = url.trim_start().to_ascii_lowercase().starts_with("https://");
+        let mut flags = INTERNET_FLAG_RELOAD
+            | INTERNET_FLAG_NO_CACHE_WRITE
+            | INTERNET_FLAG_PRAGMA_NOCACHE
+            | INTERNET_FLAG_NO_AUTO_REDIRECT;
+        if is_https {
+            flags |= INTERNET_FLAG_SECURE;
+        }
+
+        unsafe {
+            let h_inet = InternetOpenW(
+                agent.as_ptr(),
+                INTERNET_OPEN_TYPE_PRECONFIG,
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+            );
+            if h_inet.is_null() {
+                return Err("Failed to initialize Windows networking".to_string());
+            }
+
+            let h_url = InternetOpenUrlW(
+                h_inet,
+                wide_url.as_ptr(),
+                headers.as_ptr(),
+                headers.len().saturating_sub(1) as u32,
+                flags,
+                0,
+            );
+            if h_url.is_null() {
+                InternetCloseHandle(h_inet);
+                return Err("Unable to reach upstream stream server".to_string());
+            }
+
+            let mut status_code: u32 = 200;
+            let mut status_len = std::mem::size_of::<u32>() as u32;
+            let mut idx: u32 = 0;
+            let _ = HttpQueryInfoW(
+                h_url,
+                HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER,
+                (&mut status_code as *mut u32) as *mut c_void,
+                &mut status_len,
+                &mut idx,
+            );
+
+            let query_wide_header = |flag: u32| -> Option<String> {
+                let mut wbuf = vec![0u16; 1024];
+                let mut byte_len = (wbuf.len() * 2) as u32;
+                let mut h_idx: u32 = 0;
+                let ok = HttpQueryInfoW(
+                    h_url,
+                    flag,
+                    wbuf.as_mut_ptr() as *mut c_void,
+                    &mut byte_len,
+                    &mut h_idx,
+                );
+                if ok == 0 || byte_len == 0 {
+                    return None;
+                }
+                let count = (byte_len as usize) / 2;
+                let s = String::from_utf16_lossy(&wbuf[..count.min(wbuf.len())])
+                    .trim_end_matches('\0')
+                    .trim()
+                    .to_string();
+                if s.is_empty() { None } else { Some(s) }
+            };
+
+            let content_type = query_wide_header(HTTP_QUERY_CONTENT_TYPE).unwrap_or_default();
+            let location = if (300..400).contains(&status_code) {
+                query_wide_header(HTTP_QUERY_LOCATION)
+            } else {
+                None
+            };
+
+            let mut out = Vec::new();
+            if !(300..400).contains(&status_code) {
+                let mut buf = [0u8; 16384];
+                loop {
+                    let mut bytes_read: u32 = 0;
+                    let ok = InternetReadFile(
+                        h_url,
+                        buf.as_mut_ptr(),
+                        buf.len() as u32,
+                        &mut bytes_read,
+                    );
+                    if ok == 0 || bytes_read == 0 {
+                        break;
+                    }
+                    if out.len().saturating_add(bytes_read as usize) > max_bytes {
+                        InternetCloseHandle(h_url);
+                        InternetCloseHandle(h_inet);
+                        return Err("Stream payload exceeded size limit".to_string());
+                    }
+                    out.extend_from_slice(&buf[..bytes_read as usize]);
+                }
+            }
+
+            InternetCloseHandle(h_url);
+            InternetCloseHandle(h_inet);
+            Ok(super::HttpFetchHop {
+                status: status_code as u16,
+                content_type,
+                location,
+                body: out,
+            })
         }
     }
 
@@ -4366,6 +4557,13 @@ mod win {
     pub fn send_hotkey(_shortcut: &str) {}
     pub fn lock_workstation() {}
     pub fn send_unicode_text(_text: &str) {}
+    pub fn begin_unicode_paste_burst() -> Option<String> {
+        None
+    }
+    pub fn paste_unicode_in_burst(_text: &str) -> bool {
+        false
+    }
+    pub fn end_unicode_paste_burst(_prev_clip: Option<String>) {}
     pub fn send_keyboard_key(
         _key_name: &str,
         _ctrl: bool,
@@ -4455,6 +4653,9 @@ mod win {
     pub fn https_get_string(_url: &str) -> Result<String, String> {
         Err("Native Windows updater is only available on Windows".to_string())
     }
+    pub fn http_fetch_single_hop(_url: &str, _max_bytes: usize) -> Result<super::HttpFetchHop, String> {
+        Err("Native Windows stream proxy is only available on Windows".to_string())
+    }
     pub fn download_and_apply_web_ota(
         _url: String,
         _target_version: String,
@@ -4522,7 +4723,10 @@ pub use win::{
     uninstall_desktop_app, web_ota_dir, write_clipboard_text,
 };
 
-pub fn handle_keyboard_payload(payload: &Value) {
+fn execute_keyboard_payload_sync(
+    payload: &Value,
+    saved_clip_slot: &mut Option<Option<String>>,
+) {
     let dir = payload.get("direction").and_then(|v| v.as_str()).unwrap_or("to-pc");
     if dir != "to-pc" {
         return;
@@ -4549,11 +4753,20 @@ pub fn handle_keyboard_payload(payload: &Value) {
         "text" => {
             if delete_count > 0 {
                 send_keyboard_key("Backspace", false, false, false, false, delete_count);
-                std::thread::sleep(std::time::Duration::from_millis(18));
+                std::thread::sleep(std::time::Duration::from_millis(16));
             }
             if !text.is_empty() {
                 if (ctrl || alt || meta) && text.chars().count() == 1 {
                     send_keyboard_key(text, ctrl, alt, shift, meta, 1);
+                } else if text.chars().any(|c| !c.is_ascii()) {
+                    // Arabic, French accents, emojis & RTL scripts: atomic CF_UNICODETEXT paste
+                    // works reliably across Chrome, WhatsApp, Edge, Word & Notepad regardless of Windows layout.
+                    if saved_clip_slot.is_none() {
+                        *saved_clip_slot = Some(win::begin_unicode_paste_burst());
+                    }
+                    if !win::paste_unicode_in_burst(text) {
+                        send_unicode_text(text);
+                    }
                 } else {
                     send_unicode_text(text);
                 }
@@ -4576,6 +4789,102 @@ pub fn handle_keyboard_payload(payload: &Value) {
         }
         _ => {}
     }
+}
+
+fn is_plain_text_append(payload: &Value) -> bool {
+    let dir = payload.get("direction").and_then(|v| v.as_str()).unwrap_or("to-pc");
+    if dir != "to-pc" {
+        return false;
+    }
+    let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("text");
+    if action != "text" {
+        return false;
+    }
+    let del = payload.get("deleteCount").and_then(|v| v.as_u64()).unwrap_or(0);
+    if del > 0 {
+        return false;
+    }
+    let mods = payload.get("modifiers");
+    let has_mod = mods.and_then(|m| m.get("ctrl")).and_then(|v| v.as_bool()).unwrap_or(false)
+        || mods.and_then(|m| m.get("alt")).and_then(|v| v.as_bool()).unwrap_or(false)
+        || mods.and_then(|m| m.get("meta")).and_then(|v| v.as_bool()).unwrap_or(false);
+    !has_mod
+}
+
+static KEYBOARD_FIFO_TX: std::sync::OnceLock<std::sync::mpsc::Sender<Value>> =
+    std::sync::OnceLock::new();
+
+pub fn handle_keyboard_payload(payload: &Value) {
+    let dir = payload.get("direction").and_then(|v| v.as_str()).unwrap_or("to-pc");
+    if dir != "to-pc" {
+        return;
+    }
+    let tx = KEYBOARD_FIFO_TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Value>();
+        std::thread::spawn(move || {
+            let mut saved_clip_slot: Option<Option<String>> = None;
+            let mut pending: Option<Value> = None;
+            loop {
+                let first = match pending.take() {
+                    Some(v) => v,
+                    None => {
+                        if saved_clip_slot.is_some() {
+                            match rx.recv_timeout(std::time::Duration::from_millis(160)) {
+                                Ok(v) => v,
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                    if let Some(prev_clip) = saved_clip_slot.take() {
+                                        win::end_unicode_paste_burst(prev_clip);
+                                    }
+                                    continue;
+                                }
+                                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                            }
+                        } else {
+                            match rx.recv() {
+                                Ok(v) => v,
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                };
+
+                // Coalesce consecutive plain text appends queued while pasting so fast Arabic typing never lags
+                if is_plain_text_append(&first) {
+                    let mut combined = first
+                        .get("text")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    while combined.chars().count() < 128 {
+                        match rx.try_recv() {
+                            Ok(next) => {
+                                if is_plain_text_append(&next) {
+                                    if let Some(t) = next.get("text").and_then(|v| v.as_str()) {
+                                        combined.push_str(t);
+                                    }
+                                } else {
+                                    pending = Some(next);
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let merged = json!({
+                        "direction": "to-pc",
+                        "action": "text",
+                        "text": combined
+                    });
+                    execute_keyboard_payload_sync(&merged, &mut saved_clip_slot);
+                } else {
+                    execute_keyboard_payload_sync(&first, &mut saved_clip_slot);
+                }
+            }
+        });
+        tx
+    });
+
+    let _ = tx.send(payload.clone());
 }
 
 pub fn handle_touchpad_payload(payload: &Value) {

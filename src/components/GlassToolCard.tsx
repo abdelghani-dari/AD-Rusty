@@ -11,6 +11,7 @@ import {
   Pointer,
   Settings,
   Smartphone,
+  Tv,
   Volume2,
   Wifi,
   Zap,
@@ -184,11 +185,22 @@ export const TOOL_CARD_SPECS: Record<ToolCardId, ToolCardSpec> = {
     ambientOrb: 'bg-[#34D399]/22',
     icon: KeyRound,
   },
+  koora: {
+    id: 'koora',
+    label: 'Koora Live',
+    subtitle: 'Arryadia, 2M & live sports',
+    artwork: '/src/assets/images/art_koora_live_1798395984143.jpg',
+    artworkPosition: 'object-center',
+    glassGradient: 'from-[#EA580C]/26 via-[#14261E]/74 to-[#0E1116]/94',
+    ambientOrb: 'bg-[#EA580C]/22',
+    icon: Tv,
+  },
 };
 
 export const ORDERED_TOOL_IDS: ToolCardId[] = [
   'drop',
   'mirror',
+  'koora',
   'clipboard',
   'handoff',
   'otp',

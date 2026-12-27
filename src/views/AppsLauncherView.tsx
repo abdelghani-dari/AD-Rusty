@@ -21,7 +21,6 @@ import { CSS } from '@dnd-kit/utilities';
 import {
   AppWindow,
   ArrowUpDown,
-  Check,
   ExternalLink,
   GripVertical,
   LayoutGrid,
@@ -38,7 +37,7 @@ import type { DesktopAppItem, PeerRole } from '../types/rusty';
 import { DesktopAppIcon } from '../components/DesktopAppIcon';
 import { RustButton } from '../components/RustButton';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
-import { ArcSpinner, ModernMenuIcon } from '../components/CustomIcons';
+import { ArcSpinner, ModernMenuIcon, RefreshArcIcon } from '../components/CustomIcons';
 
 interface AppsLauncherViewProps {
   session: RustySessionApi;
@@ -86,6 +85,7 @@ interface SortableGridCardProps {
   onActivate: (app: DesktopAppItem) => void;
   onContextMenu: (app: DesktopAppItem, e: React.MouseEvent) => void;
   onLongPressStart: (app: DesktopAppItem, e: React.PointerEvent) => void;
+  onLongPressMove: (e: React.PointerEvent) => void;
   onLongPressCancel: () => void;
 }
 
@@ -96,6 +96,7 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
   onActivate,
   onContextMenu,
   onLongPressStart,
+  onLongPressMove,
   onLongPressCancel,
 }) => {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -122,6 +123,7 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
         onPointerDown={(e) => {
           if (!reorderMode) onLongPressStart(app, e);
         }}
+        onPointerMove={onLongPressMove}
         onPointerUp={onLongPressCancel}
         onPointerLeave={onLongPressCancel}
         onPointerCancel={onLongPressCancel}
@@ -155,7 +157,12 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
       {/* Drag handle — always visible in reorder mode, subtle hover on desktop */}
       <button
         type="button"
+        data-drag-handle="true"
         {...(!reorderMode ? { ...attributes, ...listeners } : {})}
+        onPointerDownCapture={(e) => {
+          e.stopPropagation();
+          onLongPressCancel();
+        }}
         onClick={(e) => e.stopPropagation()}
         aria-label={`Drag to reorder ${app.name}`}
         className={`absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-lg hover:bg-white/[0.08] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] touch-none cursor-grab active:cursor-grabbing transition-opacity ${
@@ -177,6 +184,7 @@ interface SortableListRowProps {
   onActivate: (app: DesktopAppItem) => void;
   onContextMenu: (app: DesktopAppItem, e: React.MouseEvent) => void;
   onLongPressStart: (app: DesktopAppItem, e: React.PointerEvent) => void;
+  onLongPressMove: (e: React.PointerEvent) => void;
   onLongPressCancel: () => void;
 }
 
@@ -187,6 +195,7 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
   onActivate,
   onContextMenu,
   onLongPressStart,
+  onLongPressMove,
   onLongPressCancel,
 }) => {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -207,6 +216,7 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
       onPointerDown={(e) => {
         if (!reorderMode) onLongPressStart(app, e);
       }}
+      onPointerMove={onLongPressMove}
       onPointerUp={onLongPressCancel}
       onPointerLeave={onLongPressCancel}
       onPointerCancel={onLongPressCancel}
@@ -242,7 +252,12 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
 
       <button
         type="button"
+        data-drag-handle="true"
         {...(!reorderMode ? { ...attributes, ...listeners } : {})}
+        onPointerDownCapture={(e) => {
+          e.stopPropagation();
+          onLongPressCancel();
+        }}
         onClick={(e) => e.stopPropagation()}
         aria-label={`Drag to reorder ${app.name}`}
         className={`w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] touch-none cursor-grab active:cursor-grabbing shrink-0 ${
@@ -272,6 +287,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   const [addOpen, setAddOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newExe, setNewExe] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [alreadyOpenNotice, setAlreadyOpenNotice] = useState<{ id: string; name: string } | null>(
     null
@@ -284,7 +300,9 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   } | null>(null);
 
   const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const longPressFiredRef = useRef(false);
+  const isDraggingRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -390,13 +408,26 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     );
   }, [enrichedApps, query]);
 
+  const cancelLongPress = () => {
+    longPressOriginRef.current = null;
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
   const handleDragStart = (event: DragStartEvent) => {
+    isDraggingRef.current = true;
+    cancelLongPress();
+    setContextApp(null);
+    setDesktopMenu(null);
     setActiveDragId(String(event.active.id));
     if (navigator.vibrate) navigator.vibrate(10);
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
+    isDraggingRef.current = false;
     setActiveDragId(null);
     if (!over || active.id === over.id) return;
     const oldIndex = pinnedIds.indexOf(String(active.id));
@@ -412,7 +443,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   };
 
   const handleActivateApp = (app: DesktopAppItem) => {
-    if (reorderMode || activeDragId) return;
+    if (reorderMode || activeDragId || isDraggingRef.current) return;
     if (longPressFiredRef.current) {
       longPressFiredRef.current = false;
       return;
@@ -436,30 +467,28 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   };
 
   const handleLongPressStart = (app: DesktopAppItem, e: React.PointerEvent) => {
+    if (reorderMode || isDraggingRef.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest?.('[data-drag-handle="true"]')) return;
     longPressFiredRef.current = false;
+    longPressOriginRef.current = { x: e.clientX, y: e.clientY };
     if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const cancelOnMove = (ev: PointerEvent) => {
-      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) {
-        cancelLongPress();
-        window.removeEventListener('pointermove', cancelOnMove);
-      }
-    };
-    window.addEventListener('pointermove', cancelOnMove, { passive: true });
     longPressTimerRef.current = window.setTimeout(() => {
-      window.removeEventListener('pointermove', cancelOnMove);
+      longPressTimerRef.current = null;
+      if (isDraggingRef.current || reorderMode || !longPressOriginRef.current) return;
       longPressFiredRef.current = true;
+      longPressOriginRef.current = null;
       if (navigator.vibrate) navigator.vibrate(14);
       setContextApp(app);
-    }, 420);
+    }, 480);
   };
 
-  const cancelLongPress = () => {
-    if (longPressTimerRef.current) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
+  const handleLongPressMove = (e: React.PointerEvent) => {
+    const origin = longPressOriginRef.current;
+    if (!origin) return;
+    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 7) {
+      cancelLongPress();
     }
   };
 
@@ -535,35 +564,22 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
           </button>
 
           {selfRole === 'pc' && optionsMenuOpen && (
-            <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-[15px] desktop-popover p-2 space-y-1.5 animate-popover">
-              <div className="grid grid-cols-2 gap-1.5">
-                {(
-                  [
-                    { id: 'grid', label: 'Grid', Icon: LayoutGrid },
-                    { id: 'list', label: 'List', Icon: Rows3 },
-                  ] as const
-                ).map(({ id, label, Icon }) => {
-                  const active = layoutMode === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => {
-                        updateLayoutMode(id);
-                        setOptionsMenuOpen(false);
-                      }}
-                      className={`h-12 rounded-[11px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-all cursor-pointer ${
-                        active
-                          ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
-                          : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <Icon className={`w-4 h-4 ${active ? 'text-[#EA580C]' : ''}`} />
-                      <span>{label}</span>
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-[15px] desktop-popover p-1.5 animate-popover">
+              <button
+                type="button"
+                onClick={() => {
+                  updateLayoutMode(layoutMode === 'grid' ? 'list' : 'grid');
+                  setOptionsMenuOpen(false);
+                }}
+                className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                {layoutMode === 'grid' ? (
+                  <Rows3 className="w-4 h-4 text-[var(--text-secondary)]" />
+                ) : (
+                  <LayoutGrid className="w-4 h-4 text-[var(--text-secondary)]" />
+                )}
+                <span>{layoutMode === 'grid' ? 'Switch to List View' : 'Switch to Grid View'}</span>
+              </button>
 
               <button
                 type="button"
@@ -574,7 +590,19 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                 className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <ArrowUpDown className="w-4 h-4 text-[var(--text-secondary)]" />
-                <span>{reorderMode ? 'Disable Drag' : 'Enable Drag'}</span>
+                <span>{reorderMode ? 'Finish Reordering' : 'Reorder Apps'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  handleRefreshApps();
+                  setOptionsMenuOpen(false);
+                }}
+                className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <RefreshArcIcon size={15} spinning={refreshing} className="text-[var(--text-secondary)]" />
+                <span>Refresh Apps</span>
               </button>
 
               <button
@@ -596,10 +624,10 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                     persistOrder([]);
                     setOptionsMenuOpen(false);
                   }}
-                  className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/14 text-[11px] font-medium text-[var(--text-secondary)] hover:text-zinc-100 flex items-center gap-2.5 transition-colors cursor-pointer"
+                  className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset App Order</span>
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Reset Order</span>
                 </button>
               )}
             </div>
@@ -608,19 +636,15 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
       </div>
 
       {reorderMode && (
-        <div
-          data-snow-frost="card"
-          className="relative overflow-hidden flex items-center justify-between gap-2 px-3.5 py-2 rounded-[18px] bg-[var(--bg-elevated)]/82 backdrop-blur-xl border border-[var(--border-hairline)] shadow-[0_8px_24px_-8px_rgba(0,0,0,0.35)]"
-        >
-          <p className="text-xs font-medium text-[var(--text-secondary)] truncate">
-            Drag any app to rearrange
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
+          <p className="text-xs text-[var(--text-secondary)]">
+            Drag any app to rearrange your order
           </p>
           <button
             type="button"
             onClick={() => setReorderMode(false)}
-            className="h-8 px-3.5 rounded-full bg-[#EA580C] text-xs font-semibold text-white flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform cursor-pointer"
+            className="text-xs font-semibold text-[#EA580C] shrink-0 cursor-pointer"
           >
-            <Check className="w-3.5 h-3.5" />
             Done
           </button>
         </div>
@@ -642,6 +666,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                 key={app.id}
                 onContextMenu={(e) => handleContextMenuApp(app, e)}
                 onPointerDown={(e) => handleLongPressStart(app, e)}
+                onPointerMove={handleLongPressMove}
                 onPointerUp={cancelLongPress}
                 onPointerLeave={cancelLongPress}
                 onPointerCancel={cancelLongPress}
@@ -699,7 +724,10 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
           collisionDetection={closestCenter}
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
-          onDragCancel={() => setActiveDragId(null)}
+          onDragCancel={() => {
+            isDraggingRef.current = false;
+            setActiveDragId(null);
+          }}
         >
           <SortableContext
             items={pinnedIds}
@@ -716,6 +744,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                     onActivate={handleActivateApp}
                     onContextMenu={handleContextMenuApp}
                     onLongPressStart={handleLongPressStart}
+                    onLongPressMove={handleLongPressMove}
                     onLongPressCancel={cancelLongPress}
                   />
                 ))}
@@ -731,6 +760,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                     onActivate={handleActivateApp}
                     onContextMenu={handleContextMenuApp}
                     onLongPressStart={handleLongPressStart}
+                    onLongPressMove={handleLongPressMove}
                     onLongPressCancel={cancelLongPress}
                   />
                 ))}
@@ -852,70 +882,57 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
         </div>
       )}
 
-      {/* Mobile Options Sheet (Layout Cards + Enable Drag + Add App + Reset) */}
+      {/* Mobile Options Sheet (Layout Switch + Reorder + Refresh + Add App) */}
       <ActionSheet open={mobileOptionsOpen} onClose={closeMobileOptions} title="Apps Options">
-        <div className="space-y-3">
-          {/* 2-way Layout Selector Cards — matches Home menu styling */}
-          <div className="grid grid-cols-2 gap-2">
-            {(
-              [
-                { id: 'grid', label: 'Grid', Icon: LayoutGrid },
-                { id: 'list', label: 'List', Icon: Rows3 },
-              ] as const
-            ).map(({ id, label, Icon }) => {
-              const active = layoutMode === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  data-snow-frost="card"
-                  onClick={() => updateLayoutMode(id)}
-                  className={`relative overflow-hidden h-[62px] rounded-[15px] flex flex-col items-center justify-center gap-1.5 text-xs font-semibold transition-all active:scale-95 ${
-                    active
-                      ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <Icon className={`w-[20px] h-[20px] transition-colors ${active ? 'text-[#EA580C]' : ''}`} />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="space-y-1.5">
+        <div className="space-y-2">
+          <SheetOptionRow
+            icon={
+              layoutMode === 'grid' ? (
+                <Rows3 className="w-[18px] h-[18px]" />
+              ) : (
+                <LayoutGrid className="w-[18px] h-[18px]" />
+              )
+            }
+            label={layoutMode === 'grid' ? 'Switch to List View' : 'Switch to Grid View'}
+            onClick={() => {
+              updateLayoutMode(layoutMode === 'grid' ? 'list' : 'grid');
+              closeMobileOptions();
+            }}
+          />
+          <SheetOptionRow
+            icon={<ArrowUpDown className="w-[18px] h-[18px]" />}
+            label={reorderMode ? 'Finish Reordering' : 'Reorder Apps'}
+            onClick={() => {
+              setReorderMode((v) => !v);
+              closeMobileOptions();
+            }}
+          />
+          <SheetOptionRow
+            icon={<RefreshArcIcon size={17} spinning={refreshing} />}
+            label="Refresh Apps"
+            onClick={() => {
+              handleRefreshApps();
+              closeMobileOptions();
+            }}
+          />
+          <SheetOptionRow
+            icon={<Plus className="w-[18px] h-[18px]" />}
+            label="Add Custom App"
+            onClick={() => {
+              closeMobileOptions();
+              setAddOpen(true);
+            }}
+          />
+          {customOrder.length > 0 && (
             <SheetOptionRow
-              icon={<ArrowUpDown className="w-[18px] h-[18px]" />}
-              label={reorderMode ? 'Disable Drag' : 'Enable Drag'}
+              icon={<RotateCcw className="w-[18px] h-[18px]" />}
+              label="Reset App Order"
               onClick={() => {
-                setReorderMode((v) => !v);
+                persistOrder([]);
                 closeMobileOptions();
               }}
             />
-            <SheetOptionRow
-              icon={<Plus className="w-[18px] h-[18px]" />}
-              label="Add Custom App"
-              onClick={() => {
-                closeMobileOptions();
-                setAddOpen(true);
-              }}
-            />
-            {customOrder.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  persistOrder([]);
-                  closeMobileOptions();
-                }}
-                className="w-full px-3.5 py-2.5 rounded-[14px] hover:bg-red-500/14 flex items-center gap-3 text-left transition-colors active:scale-[0.985]"
-              >
-                <span className="w-7 h-7 rounded-[9px] bg-red-500/14 text-red-300 flex items-center justify-center shrink-0">
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </span>
-                <span className="text-[12.5px] font-medium text-[var(--text-primary)]">Reset App Order</span>
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </ActionSheet>
 

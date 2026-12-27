@@ -13,6 +13,7 @@ export type WorkspaceTabId =
   | 'mirror'
   | 'gallery'
   | 'network'
+  | 'koora'
   | 'lock'
   | 'settings';
 

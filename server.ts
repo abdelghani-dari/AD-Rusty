@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -932,6 +934,212 @@ async function startServer() {
     };
     networkDeviceControls.set(key, entry);
     res.json({ ok: true, control: entry, enforced: 'synced' });
+  });
+
+  // Safe public HLS stream proxy (solves Mixed Content http:// and missing CORS headers on FTA streams)
+  const isPrivateOrReservedIpv4 = (ip: string): boolean => {
+    const parts = ip.split('.').map((n) => Number(n));
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a === 169 && b === 254) return true; // Link-local & cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 192 && b === 0 && parts[2] === 0) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a >= 224) return true; // Multicast & reserved
+    return false;
+  };
+
+  const isPrivateOrReservedIp = (ip: string): boolean => {
+    const clean = ip.trim().toLowerCase();
+    const version = net.isIP(clean);
+    if (version === 4) return isPrivateOrReservedIpv4(clean);
+    if (version === 6) {
+      if (clean === '::' || clean === '::1') return true;
+      if (clean.startsWith('::ffff:')) {
+        const mapped = clean.slice('::ffff:'.length);
+        if (net.isIP(mapped) === 4) return isPrivateOrReservedIpv4(mapped);
+      }
+      if (/^(fc|fd|fe8|fe9|fea|feb|ff)/i.test(clean)) return true;
+      return false;
+    }
+    return true;
+  };
+
+  const validatePublicStreamUrl = async (rawUrl: string): Promise<URL | null> => {
+    if (!rawUrl || rawUrl.length > 2048) return null;
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+      return null;
+    }
+    if (net.isIP(host)) {
+      return isPrivateOrReservedIp(host) ? null : parsed;
+    }
+    try {
+      const records = await dns.lookup(host, { all: true });
+      if (!records || records.length === 0) return null;
+      for (const rec of records) {
+        if (isPrivateOrReservedIp(rec.address)) return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
+  const rewriteHlsManifest = (manifest: string, baseUrl: string): string => {
+    const wrap = (ref: string): string => {
+      try {
+        const abs = new URL(ref, baseUrl);
+        if (abs.protocol !== 'http:' && abs.protocol !== 'https:') return ref;
+        return `/api/koora/proxy?url=${encodeURIComponent(abs.toString())}`;
+      } catch {
+        return ref;
+      }
+    };
+    return manifest
+      .split(/\r?\n/)
+      .map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return line;
+        if (trimmed.startsWith('#')) {
+          return line.replace(/URI="([^"]+)"/g, (_m, uri: string) => `URI="${wrap(uri)}"`);
+        }
+        return wrap(trimmed);
+      })
+      .join('\n');
+  };
+
+  app.get('/api/koora/proxy', async (req, res) => {
+    const rawTarget = String(req.query.url || '').trim();
+    let currentUrl = await validatePublicStreamUrl(rawTarget);
+    if (!currentUrl) {
+      res.status(400).json({ ok: false, error: 'Invalid or blocked stream URL' });
+      return;
+    }
+
+    try {
+      let upstream: globalThis.Response | null = null;
+      for (let hop = 0; hop < 5; hop++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12_000);
+        try {
+          upstream = await fetch(currentUrl.toString(), {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+              Accept: '*/*',
+            },
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+
+        if (upstream.status >= 300 && upstream.status < 400) {
+          const loc = upstream.headers.get('location');
+          if (!loc) {
+            res.status(502).json({ ok: false, error: 'Invalid redirect from stream server' });
+            return;
+          }
+          const nextCandidate = new URL(loc, currentUrl.toString()).toString();
+          const validated = await validatePublicStreamUrl(nextCandidate);
+          if (!validated) {
+            res.status(403).json({ ok: false, error: 'Blocked redirect target' });
+            return;
+          }
+          currentUrl = validated;
+          continue;
+        }
+        break;
+      }
+
+      if (!upstream || !upstream.ok) {
+        res.status(upstream ? upstream.status : 502).json({ ok: false, error: 'Upstream stream unavailable' });
+        return;
+      }
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const pathname = currentUrl.pathname.toLowerCase();
+      const looksLikePlaylist =
+        contentType.includes('mpegurl') ||
+        pathname.endsWith('.m3u8') ||
+        pathname.endsWith('.m3u');
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      if (looksLikePlaylist) {
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        if (buf.length > 2 * 1024 * 1024) {
+          res.status(502).json({ ok: false, error: 'Manifest too large' });
+          return;
+        }
+        const text = buf.toString('utf8');
+        if (text.trimStart().startsWith('#EXTM3U')) {
+          const rewritten = rewriteHlsManifest(text, currentUrl.toString());
+          res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+          res.send(rewritten);
+          return;
+        }
+        res.setHeader('Content-Type', contentType || 'application/octet-stream');
+        res.send(buf);
+        return;
+      }
+
+      const declaredLen = Number(upstream.headers.get('content-length') || '0');
+      if (declaredLen > 16 * 1024 * 1024) {
+        res.status(502).json({ ok: false, error: 'Segment too large' });
+        return;
+      }
+
+      const fallbackType = pathname.endsWith('.ts')
+        ? 'video/mp2t'
+        : pathname.endsWith('.m4s') || pathname.endsWith('.mp4')
+          ? 'video/mp4'
+          : pathname.endsWith('.aac')
+            ? 'audio/aac'
+            : 'application/octet-stream';
+      res.setHeader('Content-Type', contentType || fallbackType);
+
+      const reader = upstream.body?.getReader();
+      if (!reader) {
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        res.send(buf);
+        return;
+      }
+      let totalBytes = 0;
+      const maxSegmentBytes = 16 * 1024 * 1024;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxSegmentBytes) {
+          await reader.cancel();
+          break;
+        }
+        res.write(Buffer.from(value));
+      }
+      res.end();
+    } catch {
+      if (!res.headersSent) {
+        res.status(502).json({ ok: false, error: 'Stream proxy request failed' });
+      } else {
+        res.end();
+      }
+    }
   });
 
   const server = http.createServer(app);

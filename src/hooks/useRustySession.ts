@@ -1496,10 +1496,28 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                     : prev
                 );
                 if (item && item.targetRole === (role === 'mobile' ? 'mobile' : 'pc')) {
-                  if (item.autoOpen) {
+                  const dedupeKey = `${item.id}:${item.createdAt}`;
+                  const seenSet =
+                    ((window as unknown as { __adRustyOpenedHandoffs?: Set<string> })
+                      .__adRustyOpenedHandoffs ??= new Set<string>());
+                  if (!seenSet.has(dedupeKey)) {
+                    seenSet.add(dedupeKey);
+                    if (seenSet.size > 60) {
+                      const first = seenSet.values().next().value;
+                      if (first) seenSet.delete(first);
+                    }
                     if (role === 'mobile') {
-                      getAndroidNativeBridge()?.openExternalUrl?.(item.url);
-                    } else if (role === 'pc') {
+                      const openedNative = getAndroidNativeBridge()?.openExternalUrl?.(item.url);
+                      if (!openedNative) {
+                        const anchor = document.createElement('a');
+                        anchor.href = item.url;
+                        anchor.target = '_blank';
+                        anchor.rel = 'noopener noreferrer';
+                        document.body.appendChild(anchor);
+                        anchor.click();
+                        anchor.remove();
+                      }
+                    } else if (role === 'pc' && !msg.serverOpened) {
                       void fetch(`${apiBase}/api/handoff/open`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -1507,12 +1525,6 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                       }).catch(() => {});
                     }
                   }
-                  window.dispatchEvent(new CustomEvent('ad-rusty-handoff-arrived', { detail: item }));
-                  pushToast(
-                    item.autoOpen ? 'Continuing here' : 'Handoff received',
-                    item.title || item.url,
-                    'accent'
-                  );
                 }
                 break;
               }
