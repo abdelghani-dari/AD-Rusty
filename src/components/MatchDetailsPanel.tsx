@@ -168,9 +168,10 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
     const total = possessionStat.homeNum + possessionStat.awayNum;
     const rawHomePct = total > 0 ? (possessionStat.homeNum / total) * 100 : 50;
     const homeWidth = Math.max(8, Math.min(92, rawHomePct));
-    // Whichever team has more possession gets orange; when equal (50/50), left (home) gets orange
+    const awayWidth = 100 - homeWidth;
+    const isTie = possessionStat.homeNum === possessionStat.awayNum;
     const homeIsOrange = possessionStat.homeNum >= possessionStat.awayNum;
-    return { homeWidth, homeIsOrange };
+    return { homeWidth, awayWidth, isTie, homeIsOrange };
   }, [possessionStat]);
 
   return (
@@ -216,9 +217,8 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                 <button
                   key={item.id}
                   type="button"
-                  data-snow-frost={active ? 'tab' : undefined}
                   onClick={() => setTab(item.id)}
-                  className={`h-8 rounded-[8px] text-xs whitespace-nowrap transition-all cursor-pointer ${
+                  className={`h-8 rounded-[8px] text-xs whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                     active
                       ? 'frost-tab-active'
                       : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
@@ -235,9 +235,9 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
               <ArcSpinner size={22} className="text-[#EA580C]" />
             </div>
           ) : tab === 'stats' ? (
-            <div className="space-y-4">
+            <div className="space-y-2.5">
               {possessionStat && possessionSplit && (
-                <div className="rounded-[14px] bg-[var(--bg-subtle)] px-3.5 py-3 space-y-2.5">
+                <div className="pb-3.5 border-b border-[var(--border-hairline)] space-y-2">
                   <div className="flex items-center justify-between text-xs tabular-nums">
                     <span
                       className={`font-semibold ${
@@ -248,7 +248,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                     >
                       {possessionStat.home}
                     </span>
-                    <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                    <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
                       Possession
                     </span>
                     <span
@@ -262,31 +262,27 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                     </span>
                   </div>
 
-                  {/* Brilliant taller possession progression bar with lower corner radius & dynamic orange leader */}
-                  <div className="h-3 w-full rounded-[5px] overflow-hidden bg-black/25 dark:bg-white/[0.06] p-[1.5px] flex gap-[2px]">
+                  {/* Single unified continuous possession bar — orange leads from dominant side, flat center seam on 50/50 tie */}
+                  <div className="relative h-3.5 w-full rounded-[6px] overflow-hidden bg-zinc-400/22 dark:bg-white/[0.09] shadow-[inset_0_1px_2px_rgba(0,0,0,0.22)]">
                     <div
-                      className={`relative h-full rounded-[3.5px] overflow-hidden transition-all duration-300 ${
+                      className={`absolute inset-y-0 transition-all duration-300 overflow-hidden ${
                         possessionSplit.homeIsOrange
-                          ? 'bg-gradient-to-r from-[#FF9240] via-[#F96B22] to-[#EA580C] shadow-[inset_0_1px_0_rgba(255,232,210,0.52)]'
-                          : 'bg-gradient-to-r from-zinc-400/45 to-zinc-300/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.24)]'
-                      }`}
-                      style={{ width: `${possessionSplit.homeWidth}%` }}
+                          ? `left-0 bg-gradient-to-r from-[#FF9240] via-[#F96B22] to-[#EA580C] ${
+                              possessionSplit.isTie ? 'rounded-none' : 'rounded-r-[4px]'
+                            }`
+                          : 'right-0 bg-gradient-to-l from-[#FF9240] via-[#F96B22] to-[#EA580C] rounded-l-[4px]'
+                      } shadow-[inset_0_1px_0_rgba(255,232,210,0.52)]`}
+                      style={{
+                        width: `${
+                          possessionSplit.homeIsOrange
+                            ? possessionSplit.homeWidth
+                            : possessionSplit.awayWidth
+                        }%`,
+                      }}
                     >
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 top-0 h-[45%] bg-gradient-to-b from-white/25 to-transparent"
-                      />
-                    </div>
-                    <div
-                      className={`relative h-full flex-1 rounded-[3.5px] overflow-hidden transition-all duration-300 ${
-                        !possessionSplit.homeIsOrange
-                          ? 'bg-gradient-to-r from-[#EA580C] via-[#F96B22] to-[#FF9240] shadow-[inset_0_1px_0_rgba(255,232,210,0.52)]'
-                          : 'bg-gradient-to-r from-zinc-300/30 to-zinc-400/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.24)]'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 top-0 h-[45%] bg-gradient-to-b from-white/25 to-transparent"
+                        className="pointer-events-none absolute inset-x-0 top-0 h-[44%] bg-gradient-to-b from-white/28 to-transparent"
                       />
                     </div>
                   </div>

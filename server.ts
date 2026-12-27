@@ -1133,20 +1133,20 @@ async function startServer() {
         return;
       }
 
-      const declaredLen = Number(upstream.headers.get('content-length') || '0');
-      if (declaredLen > 16 * 1024 * 1024) {
-        res.status(502).json({ ok: false, error: 'Segment too large' });
-        return;
-      }
-
-      const fallbackType = pathname.endsWith('.ts')
+      const queryLower = currentUrl.search.toLowerCase();
+      const isTsStream =
+        contentType.includes('mp2t') ||
+        pathname.endsWith('.ts') ||
+        queryLower.includes('extension=ts') ||
+        queryLower.includes('output=ts');
+      const fallbackType = isTsStream
         ? 'video/mp2t'
         : pathname.endsWith('.m4s') || pathname.endsWith('.mp4')
           ? 'video/mp4'
           : pathname.endsWith('.aac')
             ? 'audio/aac'
             : 'application/octet-stream';
-      res.setHeader('Content-Type', contentType || fallbackType);
+      res.setHeader('Content-Type', isTsStream && !contentType.includes('mp2t') ? 'video/mp2t' : contentType || fallbackType);
 
       const reader = upstream.body?.getReader();
       if (!reader) {
@@ -1154,24 +1154,42 @@ async function startServer() {
         res.send(buf);
         return;
       }
-      let totalBytes = 0;
-      const maxSegmentBytes = 16 * 1024 * 1024;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-        totalBytes += value.byteLength;
-        if (totalBytes > maxSegmentBytes) {
-          await reader.cancel();
-          break;
+
+      let clientClosed = false;
+      const onClose = () => {
+        clientClosed = true;
+        void reader.cancel().catch(() => {});
+      };
+      req.on('close', onClose);
+      res.flushHeaders?.();
+
+      try {
+        while (!clientClosed) {
+          const { done, value } = await reader.read();
+          if (done || clientClosed) break;
+          if (!value || value.byteLength === 0) continue;
+          const ok = res.write(Buffer.from(value));
+          if (!ok) {
+            await new Promise<void>((resolve) => {
+              const onDrain = () => {
+                res.off('close', onDrain);
+                resolve();
+              };
+              res.once('drain', onDrain);
+              res.once('close', onDrain);
+            });
+          }
         }
-        res.write(Buffer.from(value));
+      } finally {
+        req.off('close', onClose);
+        if (!res.writableEnded) {
+          res.end();
+        }
       }
-      res.end();
     } catch {
       if (!res.headersSent) {
         res.status(502).json({ ok: false, error: 'Stream proxy request failed' });
-      } else {
+      } else if (!res.writableEnded) {
         res.end();
       }
     }

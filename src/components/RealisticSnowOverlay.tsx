@@ -387,6 +387,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       const seenVisualEls = new WeakSet<HTMLElement>();
       els.forEach((el, idx) => {
         if (el.dataset.noSnow === 'true' || el.closest('[data-no-snow="true"]')) return;
+        if (el.dataset.snowFrost === 'workspace') return;
         const visualEl =
           el.dataset.toolTile && el.firstElementChild instanceof HTMLElement
             ? el.firstElementChild
@@ -415,7 +416,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           el.dataset.snowFrost === 'tab';
 
         // Tag large content containers so CSS renders wider, lower-opacity glacial frost instead of small intense corners
-        if (!isButton && !isCircle && !isBar && !isSidebar && !isSwitch && !isHomeTile && !isInput) {
+        if (!isButton && !isHeader && !isCircle && !isBar && !isSidebar && !isSwitch && !isHomeTile && !isInput) {
           const isLargeBox =
             (rect.width >= 300 && rect.height >= 165) || rect.width * rect.height >= 54000;
           if (isLargeBox) {

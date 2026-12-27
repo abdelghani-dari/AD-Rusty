@@ -2,11 +2,19 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::{Arc, RwLock};
 
+#[allow(dead_code)]
 pub struct HttpFetchHop {
     pub status: u16,
     pub content_type: String,
     pub location: Option<String>,
     pub body: Vec<u8>,
+}
+
+pub struct HttpStreamHead {
+    pub status: u16,
+    pub content_type: String,
+    pub location: Option<String>,
+    pub rx: Option<tokio::sync::mpsc::Receiver<Vec<u8>>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -1992,6 +2000,7 @@ Write-Output "$gpu|$net|$ssh"
         }
     }
 
+    #[allow(dead_code)]
     pub fn http_fetch_single_hop(url: &str, max_bytes: usize) -> Result<super::HttpFetchHop, String> {
         let agent = to_wide_null(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
@@ -2104,6 +2113,160 @@ Write-Output "$gpu|$net|$ssh"
                 body: out,
             })
         }
+    }
+
+    pub fn http_open_stream_hop(
+        url: &str,
+        custom_ua: Option<&str>,
+        custom_referer: Option<&str>,
+    ) -> Result<super::HttpStreamHead, String> {
+        let default_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+        let ua_clean = custom_ua
+            .map(|s| s.replace(['\r', '\n'], "").trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(240).collect::<String>())
+            .unwrap_or_else(|| default_ua.to_string());
+        let agent = to_wide_null(&ua_clean);
+        let wide_url = to_wide_null(url);
+
+        let mut header_str = String::from("Accept: */*\r\n");
+        if let Some(raw_ref) = custom_referer {
+            let ref_clean = raw_ref.replace(['\r', '\n'], "").trim().to_string();
+            let ref_lower = ref_clean.to_ascii_lowercase();
+            if !ref_clean.is_empty()
+                && (ref_lower.starts_with("http://") || ref_lower.starts_with("https://"))
+            {
+                let truncated: String = ref_clean.chars().take(512).collect();
+                header_str.push_str(&format!("Referer: {}\r\n", truncated));
+            }
+        }
+        let headers = to_wide_null(&header_str);
+
+        let is_https = url.trim_start().to_ascii_lowercase().starts_with("https://");
+        let mut flags = INTERNET_FLAG_RELOAD
+            | INTERNET_FLAG_NO_CACHE_WRITE
+            | INTERNET_FLAG_PRAGMA_NOCACHE
+            | INTERNET_FLAG_NO_AUTO_REDIRECT;
+        if is_https {
+            flags |= INTERNET_FLAG_SECURE;
+        }
+
+        let (h_inet, h_url, status_code, content_type, location) = unsafe {
+            let h_inet = InternetOpenW(
+                agent.as_ptr(),
+                INTERNET_OPEN_TYPE_PRECONFIG,
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+            );
+            if h_inet.is_null() {
+                return Err("Failed to initialize Windows networking".to_string());
+            }
+
+            let h_url = InternetOpenUrlW(
+                h_inet,
+                wide_url.as_ptr(),
+                headers.as_ptr(),
+                headers.len().saturating_sub(1) as u32,
+                flags,
+                0,
+            );
+            if h_url.is_null() {
+                InternetCloseHandle(h_inet);
+                return Err("Unable to reach upstream stream server".to_string());
+            }
+
+            let mut status_code: u32 = 200;
+            let mut status_len = std::mem::size_of::<u32>() as u32;
+            let mut idx: u32 = 0;
+            let _ = HttpQueryInfoW(
+                h_url,
+                HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER,
+                (&mut status_code as *mut u32) as *mut c_void,
+                &mut status_len,
+                &mut idx,
+            );
+
+            let query_wide_header = |flag: u32| -> Option<String> {
+                let mut wbuf = vec![0u16; 1024];
+                let mut byte_len = (wbuf.len() * 2) as u32;
+                let mut h_idx: u32 = 0;
+                let ok = HttpQueryInfoW(
+                    h_url,
+                    flag,
+                    wbuf.as_mut_ptr() as *mut c_void,
+                    &mut byte_len,
+                    &mut h_idx,
+                );
+                if ok == 0 || byte_len == 0 {
+                    return None;
+                }
+                let count = (byte_len as usize) / 2;
+                let s = String::from_utf16_lossy(&wbuf[..count.min(wbuf.len())])
+                    .trim_end_matches('\0')
+                    .trim()
+                    .to_string();
+                if s.is_empty() { None } else { Some(s) }
+            };
+
+            let content_type = query_wide_header(HTTP_QUERY_CONTENT_TYPE).unwrap_or_default();
+            let location = if (300..400).contains(&status_code) {
+                query_wide_header(HTTP_QUERY_LOCATION)
+            } else {
+                None
+            };
+
+            if !(200..300).contains(&status_code) {
+                InternetCloseHandle(h_url);
+                InternetCloseHandle(h_inet);
+                return Ok(super::HttpStreamHead {
+                    status: status_code as u16,
+                    content_type,
+                    location,
+                    rx: None,
+                });
+            }
+
+            (h_inet, h_url, status_code, content_type, location)
+        };
+
+        let (tx, rx) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
+        let h_url_raw = h_url as usize;
+        let h_inet_raw = h_inet as usize;
+
+        std::thread::spawn(move || {
+            let h_url_ptr = h_url_raw as *mut c_void;
+            let h_inet_ptr = h_inet_raw as *mut c_void;
+            let mut buf = [0u8; 16384];
+            loop {
+                let mut bytes_read: u32 = 0;
+                let ok = unsafe {
+                    InternetReadFile(
+                        h_url_ptr,
+                        buf.as_mut_ptr(),
+                        buf.len() as u32,
+                        &mut bytes_read,
+                    )
+                };
+                if ok == 0 || bytes_read == 0 {
+                    break;
+                }
+                if tx.blocking_send(buf[..bytes_read as usize].to_vec()).is_err() {
+                    break;
+                }
+            }
+            unsafe {
+                InternetCloseHandle(h_url_ptr);
+                InternetCloseHandle(h_inet_ptr);
+            }
+        });
+
+        Ok(super::HttpStreamHead {
+            status: status_code as u16,
+            content_type,
+            location,
+            rx: Some(rx),
+        })
     }
 
     pub fn app_local_data_dir() -> PathBuf {
@@ -4649,7 +4812,15 @@ mod win {
     pub fn https_get_string(_url: &str) -> Result<String, String> {
         Err("Native Windows updater is only available on Windows".to_string())
     }
+    #[allow(dead_code)]
     pub fn http_fetch_single_hop(_url: &str, _max_bytes: usize) -> Result<super::HttpFetchHop, String> {
+        Err("Native Windows stream proxy is only available on Windows".to_string())
+    }
+    pub fn http_open_stream_hop(
+        _url: &str,
+        _custom_ua: Option<&str>,
+        _custom_referer: Option<&str>,
+    ) -> Result<super::HttpStreamHead, String> {
         Err("Native Windows stream proxy is only available on Windows".to_string())
     }
     pub fn download_and_apply_web_ota(
@@ -4707,7 +4878,7 @@ pub use win::{
     apply_device_network_control, clear_pc_unlock_password, download_and_apply_web_ota,
     download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
     get_bluetooth_enabled, get_pc_unlock_status, get_startup_tray_enabled, get_system_metrics,
-    http_fetch_single_hop, https_get_string, install_npcap_engine, is_clipboard_watch_suppressed,
+    http_fetch_single_hop, http_open_stream_hop, https_get_string, install_npcap_engine, is_clipboard_watch_suppressed,
     is_npcap_present, kill_process, launch_app, launch_scrcpy, list_running_processes,
     load_saved_network_controls, lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute,
     move_mouse_relative, open_external_url, read_clipboard_text, restore_all_network_controls_sync,

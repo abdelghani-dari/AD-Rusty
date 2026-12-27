@@ -821,7 +821,10 @@ const DesktopWorkspaceInner: React.FC<{
       />
 
       {/* Framed Height-Matched Desktop Workspace Box (Header + Internal Scroll Pane) */}
-      <div className="relative z-10 flex-1 min-w-0 h-full rounded-[24px] desktop-workspace-box overflow-hidden flex flex-col">
+      <div
+        data-snow-frost="workspace"
+        className="relative z-10 flex-1 min-w-0 h-full rounded-[24px] desktop-workspace-box overflow-hidden flex flex-col"
+      >
         {isFullBleedMessages ? (
           <div key="desk-drop" className="relative flex-1 min-h-0 min-w-0 flex flex-col section-transition">
             <DropChatView
@@ -928,9 +931,8 @@ const DesktopWorkspaceInner: React.FC<{
                 >
                   <button
                     type="button"
-                    data-snow-frost={kooraSubTab === 'channels' ? 'tab' : undefined}
                     onClick={() => setKooraSubTab('channels')}
-                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-all cursor-pointer ${
+                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                       kooraSubTab === 'channels'
                         ? 'frost-tab-active'
                         : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
@@ -940,9 +942,8 @@ const DesktopWorkspaceInner: React.FC<{
                   </button>
                   <button
                     type="button"
-                    data-snow-frost={kooraSubTab === 'matches' ? 'tab' : undefined}
                     onClick={() => setKooraSubTab('matches')}
-                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-all cursor-pointer ${
+                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                       kooraSubTab === 'matches'
                         ? 'frost-tab-active'
                         : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'

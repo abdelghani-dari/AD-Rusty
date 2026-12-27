@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
+import mpegts from 'mpegts.js';
 import {
   Check,
   Maximize2,
@@ -7,6 +8,7 @@ import {
   PictureInPicture2,
   Plus,
   Search,
+  Shield,
   Trash2,
   Tv,
   Upload,
@@ -585,6 +587,8 @@ function inferServerKind(rawUrl: string): StreamServerKind {
     low.includes('.webm') ||
     low.includes('.ts') ||
     low.includes('extension=ts') ||
+    low.includes('output=ts') ||
+    low.includes('/live/') ||
     low.includes('playlist') ||
     low.includes('manifest') ||
     low.includes('chunklist') ||
@@ -602,6 +606,22 @@ function inferServerKind(rawUrl: string): StreamServerKind {
     return 'iframe';
   }
   return 'hls';
+}
+
+function isLikelyMpegTsStream(rawUrl: string): boolean {
+  const low = splitStreamUrlWithHeaders(rawUrl).url.toLowerCase();
+  if (low.includes('.m3u8') || low.includes('playlist') || low.includes('manifest') || low.includes('chunklist')) {
+    return false;
+  }
+  if (low.includes('.mp4') || low.includes('.webm')) {
+    return false;
+  }
+  return (
+    /\.ts(\?|$)/i.test(low) ||
+    low.includes('extension=ts') ||
+    low.includes('output=ts') ||
+    low.includes('/live/')
+  );
 }
 
 function formatStreamSource(rawUrl: string): { label: string; href: string; host: string } {
@@ -1003,10 +1023,15 @@ function readCustomChannels(): KooraChannel[] {
   }
 }
 
-function readLastChannelId(): string {
+function readLastChannelId(customs: KooraChannel[]): string {
   try {
     const saved = localStorage.getItem(LAST_CHANNEL_KEY);
-    if (saved && BASE_CHANNELS.some((c) => c.id === saved)) return saved;
+    if (
+      saved &&
+      (BASE_CHANNELS.some((c) => c.id === saved) || customs.some((c) => c.id === saved))
+    ) {
+      return saved;
+    }
     return BASE_CHANNELS[0].id;
   } catch {
     return BASE_CHANNELS[0].id;
@@ -1131,13 +1156,70 @@ const FilledVolumeIcon: React.FC<{ muted: boolean; level: number; className?: st
   );
 };
 
+function parseBeinMeta(name: string): { num: string; tag: string } {
+  const clean = name.toUpperCase();
+  const numMatch = clean.match(/(?:SPORTS?|MAX|XTRA|NBA|MOVIES|SERIES)?\s*(\d{1,2})\b/);
+  const num = numMatch ? numMatch[1] : '';
+  const tag = clean.includes('4K')
+    ? '4K'
+    : clean.includes('HEVC')
+      ? 'HEVC'
+      : clean.includes('XTRA')
+        ? 'XTRA'
+        : clean.includes('NEWS')
+          ? 'NEWS'
+          : clean.includes('MAX')
+            ? 'MAX'
+            : 'HD';
+  return { num, tag };
+}
+
+const BeinVectorEmblem: React.FC<{ name: string; size?: 'sm' | 'md' | 'lg' }> = ({
+  name,
+  size = 'md',
+}) => {
+  const { num, tag } = parseBeinMeta(name);
+  const boxClass =
+    size === 'lg'
+      ? 'w-20 h-20 rounded-[20px]'
+      : size === 'sm'
+        ? 'w-9 h-9 rounded-[10px]'
+        : 'w-10 h-10 rounded-[11px]';
+
+  return (
+    <div
+      className={`${boxClass} relative bg-gradient-to-br from-[#6D28D9] via-[#5B21B6] to-[#3B0764] border border-white/15 flex flex-col items-center justify-center shrink-0 overflow-hidden shadow-xs select-none`}
+    >
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[42%] bg-gradient-to-b from-white/18 to-transparent"
+      />
+      <span
+        className={`relative z-10 font-display font-extrabold tracking-tight text-white leading-none ${
+          size === 'lg' ? 'text-[17px]' : size === 'sm' ? 'text-[9.5px]' : 'text-[10px]'
+        }`}
+      >
+        beIN
+      </span>
+      <span
+        className={`relative z-10 mt-[2px] flex items-center gap-[2px] font-bold tabular-nums leading-none ${
+          size === 'lg' ? 'text-[11px]' : 'text-[8px]'
+        }`}
+      >
+        {num && <span className="text-white">{num}</span>}
+        <span className="text-purple-200/90 font-semibold">{tag}</span>
+      </span>
+    </div>
+  );
+};
+
 const ChannelLogoBadge: React.FC<{
   name: string;
   shortCode: string;
   logoUrl?: string;
   accent: string;
   size?: 'sm' | 'md';
-}> = ({ name, shortCode, logoUrl, accent, size = 'md' }) => {
+}> = ({ name, logoUrl, size = 'md' }) => {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -1163,23 +1245,34 @@ const ChannelLogoBadge: React.FC<{
     );
   }
 
+  if (/\bbein\b/i.test(name)) {
+    return <BeinVectorEmblem name={name} size={size} />;
+  }
+
   return (
     <div
-      style={{ backgroundColor: `${accent}22`, borderColor: `${accent}44` }}
-      className={`${boxClass} border flex items-center justify-center shrink-0 font-display text-[11px] font-bold tracking-tight text-[var(--text-primary)]`}
+      className={`${boxClass} bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex items-center justify-center shrink-0 text-[var(--text-muted)]`}
+      aria-hidden="true"
     >
-      {shortCode}
+      <Tv className={size === 'sm' ? 'w-4 h-4' : 'w-[18px] h-[18px]'} strokeWidth={1.85} />
     </div>
   );
 };
 
-const TeamCrest: React.FC<{ name: string; logo: string; size?: 'md' | 'lg' }> = ({
+const TeamCrest: React.FC<{ name: string; logo: string; size?: 'sm' | 'md' | 'lg' }> = ({
   name,
   logo,
   size = 'lg',
 }) => {
   const [err, setErr] = useState(false);
-  const cls = size === 'lg' ? 'w-10 h-10' : 'w-8 h-8';
+
+  useEffect(() => {
+    setErr(false);
+  }, [logo]);
+
+  const cls = size === 'lg' ? 'w-10 h-10' : size === 'sm' ? 'w-7 h-7' : 'w-8 h-8';
+  const iconCls = size === 'lg' ? 'w-5 h-5' : size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4';
+
   if (logo && !err) {
     return (
       <img
@@ -1194,9 +1287,10 @@ const TeamCrest: React.FC<{ name: string; logo: string; size?: 'md' | 'lg' }> = 
   }
   return (
     <span
-      className={`${cls} rounded-full bg-white/10 text-xs font-semibold text-white/75 flex items-center justify-center shrink-0`}
+      aria-label={name}
+      className={`${cls} rounded-full bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[var(--text-muted)] flex items-center justify-center shrink-0`}
     >
-      {name.slice(0, 2).toUpperCase()}
+      <Shield className={iconCls} strokeWidth={1.75} />
     </span>
   );
 };
@@ -1224,9 +1318,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [savedChannelServers, setSavedChannelServers] = useState<Record<string, number>>(() =>
     readSavedChannelServers()
   );
-  const [selectedId, setSelectedId] = useState<string>(() => readLastChannelId());
+  const [selectedId, setSelectedId] = useState<string>(() => readLastChannelId(readCustomChannels()));
   const [serverIdx, setServerIdx] = useState<number>(() => {
-    const initialId = readLastChannelId();
+    const initialId = readLastChannelId(readCustomChannels());
     const map = readSavedChannelServers();
     return map[initialId] ?? 0;
   });
@@ -1279,9 +1373,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const playerWrapRef = useRef<HTMLDivElement | null>(null);
   const volumePopoverRef = useRef<HTMLDivElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const mpegtsRef = useRef<mpegts.Player | null>(null);
   const autoTriedRef = useRef<Set<string>>(new Set());
+  const manualServerLockRef = useRef<boolean>(false);
   const hideControlsTimerRef = useRef<number | null>(null);
   const isTouchDeviceRef = useRef<boolean>(selfRole === 'mobile');
+  const [watermarkImgError, setWatermarkImgError] = useState(false);
 
   const persistServerForChannel = useCallback((channelId: string, idx: number) => {
     setSavedChannelServers((prev) => {
@@ -1379,6 +1476,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     () => allChannels.find((c) => c.id === selectedId) ?? allChannels[0],
     [allChannels, selectedId]
   );
+
+  useEffect(() => {
+    setWatermarkImgError(false);
+  }, [activeChannel?.id, activeChannel?.logoUrl]);
 
   const isMatchMode = subTab === 'matches' && Boolean(activeMatch && activeMatchServers.length > 0);
   const activeEntityKey = isMatchMode && activeMatch ? `match:${activeMatch.id}` : activeChannel?.id || '';
@@ -1778,12 +1879,31 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     };
   }, [subTab, activeMatch?.id, activeMatch?.state, activeMatch?.league, apiBase]);
 
-  // Attach HLS / video stream with automatic server failover & video-frame health check
+  // Attach HLS / MPEG-TS / native video stream with VLC-grade demuxing, patient health check, and manual server lock
   useEffect(() => {
-    if (hlsRef.current) {
-      hlsRef.current.destroy();
-      hlsRef.current = null;
-    }
+    const destroyEngines = () => {
+      if (hlsRef.current) {
+        try {
+          hlsRef.current.destroy();
+        } catch {
+          // Ignore
+        }
+        hlsRef.current = null;
+      }
+      if (mpegtsRef.current) {
+        try {
+          mpegtsRef.current.pause();
+          mpegtsRef.current.unload();
+          mpegtsRef.current.detachMediaElement();
+          mpegtsRef.current.destroy();
+        } catch {
+          // Ignore
+        }
+        mpegtsRef.current = null;
+      }
+    };
+
+    destroyEngines();
 
     if (!activeServer || !activeEntityKey) return;
 
@@ -1803,44 +1923,70 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     let cancelled = false;
     let frameCheckTimer: number | null = null;
+    let frameConfirmed = false;
+
+    const clearFrameTimer = () => {
+      if (frameCheckTimer !== null) {
+        window.clearTimeout(frameCheckTimer);
+        frameCheckTimer = null;
+      }
+    };
 
     const failOrAutoAdvance = () => {
       if (cancelled) return;
-      const attemptKey = `${activeEntityKey}:${activeServer.id}`;
-      autoTriedRef.current.add(attemptKey);
-      const nextIdx = activeServersRef.current.findIndex(
-        (srv, idx) =>
-          idx !== safeServerIdx && !autoTriedRef.current.has(`${activeEntityKey}:${srv.id}`)
-      );
-      if (nextIdx >= 0) {
-        setServerIdx(nextIdx);
-        persistServerForChannel(activeEntityKey, nextIdx);
-        return;
+      clearFrameTimer();
+      // Respect explicit manual server selection: stay locked instead of jumping away
+      if (!manualServerLockRef.current) {
+        const attemptKey = `${activeEntityKey}:${activeServer.id}`;
+        autoTriedRef.current.add(attemptKey);
+        const nextIdx = activeServersRef.current.findIndex(
+          (srv, idx) =>
+            idx !== safeServerIdx && !autoTriedRef.current.has(`${activeEntityKey}:${srv.id}`)
+        );
+        if (nextIdx >= 0) {
+          setServerIdx(nextIdx);
+          persistServerForChannel(activeEntityKey, nextIdx);
+          return;
+        }
       }
       setHasVideoFrame(false);
       setPlayerState('error');
     };
 
-    const startVideoFrameCheck = () => {
-      if (frameCheckTimer !== null) window.clearTimeout(frameCheckTimer);
+    const armPatientHealthCheck = (timeoutMs = 11500) => {
+      clearFrameTimer();
+      if (frameConfirmed) return;
       frameCheckTimer = window.setTimeout(() => {
         if (cancelled) return;
         if (video.videoWidth > 0 && video.videoHeight > 0) {
+          frameConfirmed = true;
           setHasVideoFrame(true);
         } else {
           failOrAutoAdvance();
         }
-      }, 4500);
+      }, timeoutMs);
     };
 
-    const onLoadedData = () => {
+    const onFrameReady = () => {
+      if (cancelled) return;
       if (video.videoWidth > 0 && video.videoHeight > 0) {
+        frameConfirmed = true;
+        clearFrameTimer();
+        setHasVideoFrame(true);
+      }
+    };
+
+    const onTimeUpdate = () => {
+      if (cancelled || frameConfirmed) return;
+      if (video.currentTime > 0 && video.videoWidth > 0) {
+        frameConfirmed = true;
+        clearFrameTimer();
         setHasVideoFrame(true);
       }
     };
 
     const tryAutoPlay = () => {
-      startVideoFrameCheck();
+      armPatientHealthCheck(11500);
       video.play().then(
         () => {
           if (!cancelled) setPlayerState('playing');
@@ -1860,30 +2006,84 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       );
     };
 
-    video.addEventListener('loadeddata', onLoadedData);
-    video.addEventListener('resize', onLoadedData);
+    video.addEventListener('loadeddata', onFrameReady);
+    video.addEventListener('resize', onFrameReady);
+    video.addEventListener('playing', onFrameReady);
+    video.addEventListener('timeupdate', onTimeUpdate);
 
     const playableUrl = resolvePlayableHlsUrl(activeServer.url, apiBase);
     const baseStreamUrlLow = splitStreamUrlWithHeaders(activeServer.url).url.toLowerCase();
+    const isTsStream = isLikelyMpegTsStream(activeServer.url);
     const isHlsUrl =
-      baseStreamUrlLow.includes('.m3u8') ||
-      baseStreamUrlLow.includes('.m3u') ||
-      baseStreamUrlLow.includes('playlist') ||
-      baseStreamUrlLow.includes('manifest') ||
-      baseStreamUrlLow.includes('chunklist') ||
-      baseStreamUrlLow.includes('master');
+      !isTsStream &&
+      (baseStreamUrlLow.includes('.m3u8') ||
+        baseStreamUrlLow.includes('.m3u') ||
+        baseStreamUrlLow.includes('playlist') ||
+        baseStreamUrlLow.includes('manifest') ||
+        baseStreamUrlLow.includes('chunklist') ||
+        baseStreamUrlLow.includes('master'));
+
+    const startMpegTsEngine = () => {
+      if (cancelled) return false;
+      if (!mpegts.isSupported()) return false;
+      destroyEngines();
+      try {
+        const player = mpegts.createPlayer(
+          {
+            type: 'mpegts',
+            isLive: true,
+            cors: true,
+            url: playableUrl,
+          },
+          {
+            enableWorker: true,
+            enableStashBuffer: true,
+            stashInitialSize: 256 * 1024,
+            isLive: true,
+            liveBufferLatencyChasing: true,
+            liveBufferLatencyMaxLatency: 3.5,
+            liveBufferLatencyMinRemain: 0.8,
+          }
+        );
+        mpegtsRef.current = player;
+        player.attachMediaElement(video);
+        player.on(mpegts.Events.ERROR, (_errType, _errDetail) => {
+          if (cancelled) return;
+          destroyEngines();
+          failOrAutoAdvance();
+        });
+        player.load();
+        tryAutoPlay();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    if (isTsStream && startMpegTsEngine()) {
+      return () => {
+        cancelled = true;
+        clearFrameTimer();
+        video.removeEventListener('loadeddata', onFrameReady);
+        video.removeEventListener('resize', onFrameReady);
+        video.removeEventListener('playing', onFrameReady);
+        video.removeEventListener('timeupdate', onTimeUpdate);
+        destroyEngines();
+      };
+    }
 
     if (isHlsUrl && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: true,
         backBufferLength: 30,
-        maxBufferLength: 20,
-        fragLoadingTimeOut: 12000,
-        manifestLoadingTimeOut: 10000,
-        levelLoadingTimeOut: 10000,
+        maxBufferLength: 24,
+        fragLoadingTimeOut: 14000,
+        manifestLoadingTimeOut: 12000,
+        levelLoadingTimeOut: 12000,
       });
       hlsRef.current = hls;
+      armPatientHealthCheck(12000);
       hls.loadSource(playableUrl);
       hls.attachMedia(video);
 
@@ -1892,6 +2092,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       });
 
       let mediaRetries = 0;
+      let triedMpegTsFallback = false;
       hls.on(Hls.Events.ERROR, (_ev, data) => {
         if (!data.fatal) return;
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
@@ -1899,18 +2100,37 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           hls.recoverMediaError();
           return;
         }
-        hls.destroy();
-        hlsRef.current = null;
+        // Some IPTV links without .ts extension actually serve raw MPEG-TS bytes; fallback seamlessly to mpegts.js
+        if (!frameConfirmed && !triedMpegTsFallback && data.details === 'manifestParsingError') {
+          triedMpegTsFallback = true;
+          if (startMpegTsEngine()) return;
+        }
+        destroyEngines();
         failOrAutoAdvance();
       });
 
       return () => {
         cancelled = true;
-        if (frameCheckTimer !== null) window.clearTimeout(frameCheckTimer);
-        video.removeEventListener('loadeddata', onLoadedData);
-        video.removeEventListener('resize', onLoadedData);
-        hls.destroy();
-        hlsRef.current = null;
+        clearFrameTimer();
+        video.removeEventListener('loadeddata', onFrameReady);
+        video.removeEventListener('resize', onFrameReady);
+        video.removeEventListener('playing', onFrameReady);
+        video.removeEventListener('timeupdate', onTimeUpdate);
+        destroyEngines();
+      };
+    }
+
+    // Fallback: if non-mp4/webm generic live URL and mpegts is supported, try mpegts.js first
+    const isDirectFile = baseStreamUrlLow.includes('.mp4') || baseStreamUrlLow.includes('.webm');
+    if (!isDirectFile && startMpegTsEngine()) {
+      return () => {
+        cancelled = true;
+        clearFrameTimer();
+        video.removeEventListener('loadeddata', onFrameReady);
+        video.removeEventListener('resize', onFrameReady);
+        video.removeEventListener('playing', onFrameReady);
+        video.removeEventListener('timeupdate', onTimeUpdate);
+        destroyEngines();
       };
     }
 
@@ -1919,15 +2139,19 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     const onError = () => failOrAutoAdvance();
     video.addEventListener('canplay', onCanPlay);
     video.addEventListener('error', onError);
+    armPatientHealthCheck(11500);
     video.load();
 
     return () => {
       cancelled = true;
-      if (frameCheckTimer !== null) window.clearTimeout(frameCheckTimer);
-      video.removeEventListener('loadeddata', onLoadedData);
-      video.removeEventListener('resize', onLoadedData);
+      clearFrameTimer();
+      video.removeEventListener('loadeddata', onFrameReady);
+      video.removeEventListener('resize', onFrameReady);
+      video.removeEventListener('playing', onFrameReady);
+      video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('error', onError);
+      destroyEngines();
       video.removeAttribute('src');
       video.load();
     };
@@ -1952,6 +2176,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   // Restore saved server index when switching between Channels and Matches tabs
   useEffect(() => {
     if (!activeEntityKey) return;
+    manualServerLockRef.current = false;
     const saved = savedChannelServers[activeEntityKey];
     const nextIdx =
       typeof saved === 'number' && saved >= 0 && saved < activeServersList.length ? saved : 0;
@@ -1960,6 +2185,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   // Select channel: restore previously saved server for this channel, or default to Server 1 (0)
   const handleSelectChannel = (channel: KooraChannel) => {
+    manualServerLockRef.current = false;
     autoTriedRef.current.clear();
     const savedIdx = savedChannelServers[channel.id];
     const nextIdx =
@@ -1972,11 +2198,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   const handleSelectServer = (idx: number) => {
     if (!activeEntityKey) return;
+    manualServerLockRef.current = true;
+    autoTriedRef.current.clear();
     setServerIdx(idx);
     persistServerForChannel(activeEntityKey, idx);
   };
 
   const handleSelectMatch = (match: LiveMatchItem) => {
+    manualServerLockRef.current = false;
     autoTriedRef.current.clear();
     setSelectedMatchId(match.id);
     const key = `match:${match.id}`;
@@ -2232,6 +2461,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     } catch {
       // Ignore
     }
+    manualServerLockRef.current = false;
     autoTriedRef.current.clear();
     setSelectedId(created.id);
     setServerIdx(0);
@@ -2315,6 +2545,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     setCustomChannels(next);
     const firstImported = parsedChannels[0];
     const targetId = mergedMap.get(firstImported.name.trim().toLowerCase())?.id ?? firstImported.id;
+    manualServerLockRef.current = false;
     autoTriedRef.current.clear();
     setCategory('custom');
     setSelectedId(targetId);
@@ -2353,11 +2584,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     }
   };
 
+  const customTabLabel = useMemo(() => {
+    if (customChannels.length === 0) return 'Custom';
+    const beinCount = customChannels.filter((c) => /\bbein\b/i.test(c.name)).length;
+    return beinCount >= Math.ceil(customChannels.length / 2) ? 'beIN' : 'Custom';
+  }, [customChannels]);
+
   const categoryTabs: { id: KooraCategory; label: string }[] = [
     { id: 'all', label: 'All' },
     { id: 'morocco', label: 'Morocco' },
     { id: 'sports', label: 'Sports' },
-    { id: 'custom', label: 'Custom' },
+    { id: 'custom', label: customTabLabel },
   ];
 
   const matchFilterTabs: { id: 'all' | 'in' | 'pre' | 'post'; label: string }[] = [
@@ -2390,6 +2627,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         >
           <div
             ref={playerWrapRef}
+            data-snow-frost="card"
+            data-snow-size="lg"
             onClick={handleStageClick}
             onPointerMove={handleStagePointerMove}
             onMouseLeave={handleStageMouseLeave}
@@ -2397,7 +2636,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               isFullscreen ? 'rounded-none' : 'rounded-[20px]'
             } overflow-hidden bg-[#06070B] border border-[var(--border-hairline)] shadow-[0_18px_48px_rgba(0,0,0,0.45)] cursor-pointer`}
           >
-            {/* Subtle floating logo backdrop (no square box, no border, no extra bottom spinner) */}
+            {/* Subtle floating logo backdrop (safe error fallback: never displays broken img frame or alt text) */}
             {showWatermarkBackdrop && activeChannel && (
               <div
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
@@ -2412,17 +2651,20 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       <TeamCrest name={activeMatch.home.name} logo={activeMatch.home.logo} size="md" />
                       <TeamCrest name={activeMatch.away.name} logo={activeMatch.away.logo} size="md" />
                     </div>
-                  ) : activeChannel.logoUrl ? (
+                  ) : activeChannel.logoUrl && !watermarkImgError ? (
                     <img
                       src={activeChannel.logoUrl}
-                      alt={activeChannel.name}
+                      alt=""
                       referrerPolicy="no-referrer"
+                      onError={() => setWatermarkImgError(true)}
                       className="w-full h-full object-contain opacity-[0.18] grayscale-[30%]"
                     />
+                  ) : /\bbein\b/i.test(activeChannel.name) ? (
+                    <div className="opacity-[0.26]">
+                      <BeinVectorEmblem name={activeChannel.name} size="lg" />
+                    </div>
                   ) : (
-                    <span className="font-display text-2xl font-bold text-white/15">
-                      {activeChannel.shortCode}
-                    </span>
+                    <Tv className="w-12 h-12 text-white/15" strokeWidth={1.6} aria-hidden="true" />
                   )}
                 </div>
               </div>
@@ -2594,37 +2836,37 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             )}
           </div>
 
-          {/* Sticky Match Scoreboard Card — pins cleanly to top of left scroll area as you browse stats/lineups/standings */}
+          {/* Compact 100%-Opaque Sticky Match Scoreboard (single-row height matching Channel Info bar; no pitch pattern; separated from goal scorers) */}
           {subTab === 'matches' && activeMatch && (
-            <div className="sticky top-0 z-20 shrink-0 surface-card sticky-scoreboard-card rounded-[18px] px-4 py-3 sm:px-6 space-y-2 overflow-hidden shadow-[0_12px_28px_-14px_rgba(0,0,0,0.62)]">
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 rounded-[18px] koora-match-pattern opacity-80"
-              />
-              <div className="relative z-10 grid grid-cols-3 items-center gap-3">
-                <div className="flex flex-col items-center gap-1.5 min-w-0">
-                  <TeamCrest name={activeMatch.home.name} logo={activeMatch.home.logo} size="lg" />
-                  <span className="text-[11px] font-medium text-[var(--text-muted)] opacity-85 truncate max-w-full text-center">
+            <div className="sticky top-0 z-20 shrink-0 surface-card sticky-scoreboard-card rounded-[18px] px-4 py-2.5 sm:px-5 border border-[var(--border-hairline)]">
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+                {/* Home Team */}
+                <div className="flex items-center justify-end gap-2.5 min-w-0">
+                  <span className="text-xs sm:text-[13px] font-medium text-[var(--text-secondary)] truncate text-right">
                     {activeMatch.home.name}
                   </span>
+                  <TeamCrest name={activeMatch.home.name} logo={activeMatch.home.logo} size="md" />
                 </div>
 
-                <div className="flex flex-col items-center justify-center gap-1 min-w-0">
-                  {activeMatch.state === 'in' && (
-                    <span className="px-1.5 py-[2px] rounded-[4px] bg-red-600 text-white text-[8.5px] font-bold tracking-wider leading-none">
-                      LIVE
+                {/* Center Score + Minute / FT */}
+                <div className="flex flex-col items-center justify-center px-2 min-w-[78px]">
+                  <div className="flex items-center gap-1.5">
+                    {activeMatch.state === 'in' && (
+                      <span className="px-1.5 py-[2px] rounded-[4px] bg-red-600 text-white text-[8px] font-bold tracking-wider leading-none">
+                        LIVE
+                      </span>
+                    )}
+                    <span className="text-[17px] sm:text-[19px] font-bold tabular-nums text-[var(--text-primary)] leading-none">
+                      {activeMatch.state === 'pre'
+                        ? formatMatchKickoff(activeMatch.date) || 'VS'
+                        : `${activeMatch.home.score || '0'} - ${activeMatch.away.score || '0'}`}
                     </span>
-                  )}
-                  <span className="text-xl sm:text-2xl font-bold tabular-nums text-[var(--text-primary)] leading-tight">
-                    {activeMatch.state === 'pre'
-                      ? formatMatchKickoff(activeMatch.date) || 'VS'
-                      : `${activeMatch.home.score || '0'} - ${activeMatch.away.score || '0'}`}
-                  </span>
+                  </div>
                   <span
-                    className={`text-xs font-semibold tabular-nums truncate max-w-full ${
+                    className={`mt-1 text-[11px] font-semibold tabular-nums leading-none truncate max-w-[120px] ${
                       activeMatch.state === 'in'
                         ? 'text-[#FF7A33]'
-                        : 'text-[var(--text-secondary)]'
+                        : 'text-[var(--text-muted)]'
                     }`}
                   >
                     {activeMatch.state === 'in'
@@ -2635,38 +2877,40 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   </span>
                 </div>
 
-                <div className="flex flex-col items-center gap-1.5 min-w-0">
-                  <TeamCrest name={activeMatch.away.name} logo={activeMatch.away.logo} size="lg" />
-                  <span className="text-[11px] font-medium text-[var(--text-muted)] opacity-85 truncate max-w-full text-center">
+                {/* Away Team */}
+                <div className="flex items-center justify-start gap-2.5 min-w-0">
+                  <TeamCrest name={activeMatch.away.name} logo={activeMatch.away.logo} size="md" />
+                  <span className="text-xs sm:text-[13px] font-medium text-[var(--text-secondary)] truncate text-left">
                     {activeMatch.away.name}
                   </span>
                 </div>
               </div>
+            </div>
+          )}
 
-              {matchDetail && matchDetail.goals.length > 0 && (
-                <div className="relative z-10 pt-2 border-t border-[var(--border-hairline)] grid grid-cols-2 gap-3 text-[11px] text-[var(--text-muted)] tabular-nums">
-                  <div className="space-y-0.5 text-right pr-1">
-                    {matchDetail.goals
-                      .filter((g) => g.homeAway === 'home')
-                      .map((g, idx) => (
-                        <p key={`hg-${idx}`} className="truncate">
-                          <span className="text-[var(--text-secondary)]">{g.scorer}</span>{' '}
-                          <span className="text-[#FF7A33] font-medium">{g.clock}</span>
-                        </p>
-                      ))}
-                  </div>
-                  <div className="space-y-0.5 text-left pl-1">
-                    {matchDetail.goals
-                      .filter((g) => g.homeAway === 'away')
-                      .map((g, idx) => (
-                        <p key={`ag-${idx}`} className="truncate">
-                          <span className="text-[#FF7A33] font-medium">{g.clock}</span>{' '}
-                          <span className="text-[var(--text-secondary)]">{g.scorer}</span>
-                        </p>
-                      ))}
-                  </div>
-                </div>
-              )}
+          {/* Separated Non-Sticky Goal Scorers Strip */}
+          {subTab === 'matches' && activeMatch && matchDetail && matchDetail.goals.length > 0 && (
+            <div className="shrink-0 surface-card rounded-[14px] px-4 py-2.5 grid grid-cols-2 gap-4 text-[11px] text-[var(--text-muted)] tabular-nums">
+              <div className="space-y-0.5 text-right pr-1">
+                {matchDetail.goals
+                  .filter((g) => g.homeAway === 'home')
+                  .map((g, idx) => (
+                    <p key={`hg-${idx}`} className="truncate">
+                      <span className="text-[var(--text-secondary)]">{g.scorer}</span>{' '}
+                      <span className="text-[#FF7A33] font-medium">{g.clock}</span>
+                    </p>
+                  ))}
+              </div>
+              <div className="space-y-0.5 text-left pl-1">
+                {matchDetail.goals
+                  .filter((g) => g.homeAway === 'away')
+                  .map((g, idx) => (
+                    <p key={`ag-${idx}`} className="truncate">
+                      <span className="text-[#FF7A33] font-medium">{g.clock}</span>{' '}
+                      <span className="text-[var(--text-secondary)]">{g.scorer}</span>
+                    </p>
+                  ))}
+              </div>
             </div>
           )}
 
@@ -2747,9 +2991,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     <button
                       key={srv.id}
                       type="button"
-                      data-snow-frost={isActive ? 'tab' : undefined}
                       onClick={() => handleSelectServer(idx)}
-                      className={`relative h-8 px-3 rounded-[9px] text-xs whitespace-nowrap shrink-0 inline-flex items-center justify-center transition-all cursor-pointer ${
+                      className={`relative h-8 px-3 rounded-[9px] text-xs whitespace-nowrap shrink-0 inline-flex items-center justify-center transition-colors duration-150 cursor-pointer ${
                         isActive
                           ? 'frost-tab-active'
                           : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] font-medium hover:text-[var(--text-primary)]'
@@ -2846,9 +3089,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     <button
                       key={tab.id}
                       type="button"
-                      data-snow-frost={active ? 'tab' : undefined}
                       onClick={() => setCategory(tab.id)}
-                      className={`h-7 rounded-[8px] text-[11.5px] whitespace-nowrap transition-all cursor-pointer ${
+                      className={`h-7 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                         active
                           ? 'frost-tab-active'
                           : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
@@ -2982,9 +3224,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     <button
                       key={tab.id}
                       type="button"
-                      data-snow-frost={active ? 'tab' : undefined}
                       onClick={() => setMatchFilter(tab.id)}
-                      className={`h-7 rounded-[8px] text-[11.5px] whitespace-nowrap transition-all cursor-pointer ${
+                      className={`h-7 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                         active
                           ? 'frost-tab-active'
                           : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'

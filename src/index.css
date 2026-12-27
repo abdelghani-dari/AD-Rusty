@@ -15,6 +15,7 @@
     --bg-header: rgba(11, 12, 16, 0.9);
     --bg-surface: rgba(18, 19, 26, 0.8);
     --bg-elevated: rgba(23, 24, 33, 0.96);
+    --bg-solid-bar: #15161e;
     --bg-sheet: #13141b;
     --bg-input: #14151c;
     --bg-subtle: rgba(255, 255, 255, 0.055);
@@ -41,6 +42,7 @@
     --bg-header: rgba(10, 17, 31, 0.92);
     --bg-surface: rgba(17, 27, 46, 0.82);
     --bg-elevated: rgba(22, 34, 56, 0.96);
+    --bg-solid-bar: #111c30;
     --bg-sheet: #10192b;
     --bg-input: #132036;
     --bg-subtle: rgba(148, 163, 184, 0.085);
@@ -64,6 +66,7 @@
     --bg-header: rgba(20, 13, 10, 0.92);
     --bg-surface: rgba(31, 21, 17, 0.84);
     --bg-elevated: rgba(38, 26, 21, 0.96);
+    --bg-solid-bar: #1f1511;
     --bg-sheet: #1b120f;
     --bg-input: #211612;
     --bg-subtle: rgba(255, 210, 185, 0.065);
@@ -87,6 +90,7 @@
     --bg-header: rgba(255, 255, 255, 0.92);
     --bg-surface: rgba(255, 255, 255, 0.94);
     --bg-elevated: #ffffff;
+    --bg-solid-bar: #ffffff;
     --bg-sheet: #ffffff;
     --bg-input: #e9ecf1;
     --bg-subtle: rgba(15, 23, 42, 0.055);
@@ -418,9 +422,19 @@
 }
 
 .surface-card.sticky-scoreboard-card {
-  background-color: var(--bg-elevated);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  background-color: var(--bg-solid-bar) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 26px -12px rgba(0, 0, 0, 0.72);
+}
+
+[data-theme="light"] .surface-card.sticky-scoreboard-card {
+  background-color: #ffffff !important;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.08),
+    0 10px 24px -14px rgba(15, 23, 42, 0.16);
 }
 
 .tab-tray-specular {
@@ -1239,6 +1253,19 @@ html[data-snow-frost-mode="on"] [data-snow-frost="sidebar"]::before {
   background-size: 100% 100%;
   background-position: 0 0;
   --ad-frost-op: 0.36;
+}
+
+/* Desktop framed workspace container: subtle low-intensity glacial corners */
+html[data-snow-frost-mode="on"] [data-snow-frost="workspace"]::before {
+  --ad-frost-sz: 128px;
+  --ad-frost-op: 0.22;
+  z-index: 35;
+}
+
+html[data-theme="light"][data-snow-frost-mode="on"] [data-snow-frost="workspace"]::before {
+  --ad-frost-sz: 128px;
+  --ad-frost-op: 0.34;
+  z-index: 35;
 }
 
 html[data-snow-frost-mode="on"] [data-snow-frost="danger"]::before {

@@ -4250,16 +4250,32 @@ async fn validate_public_stream_url(raw: &str) -> Option<url::Url> {
     if found { Some(parsed) } else { None }
 }
 
-fn encode_proxy_url(abs_url: &str) -> String {
+fn encode_proxy_url(abs_url: &str, custom_ua: Option<&str>, custom_referer: Option<&str>) -> String {
     let encoded: String = url::form_urlencoded::byte_serialize(abs_url.as_bytes()).collect();
-    format!("/api/koora/proxy?url={encoded}")
+    let mut out = format!("/api/koora/proxy?url={encoded}");
+    if let Some(ua) = custom_ua.filter(|s| !s.is_empty()) {
+        let enc_ua: String = url::form_urlencoded::byte_serialize(ua.as_bytes()).collect();
+        out.push_str("&ua=");
+        out.push_str(&enc_ua);
+    }
+    if let Some(rf) = custom_referer.filter(|s| !s.is_empty()) {
+        let enc_rf: String = url::form_urlencoded::byte_serialize(rf.as_bytes()).collect();
+        out.push_str("&referer=");
+        out.push_str(&enc_rf);
+    }
+    out
 }
 
-fn rewrite_hls_manifest(manifest: &str, base: &url::Url) -> String {
+fn rewrite_hls_manifest(
+    manifest: &str,
+    base: &url::Url,
+    custom_ua: Option<&str>,
+    custom_referer: Option<&str>,
+) -> String {
     let wrap_ref = |r: &str| -> String {
         match base.join(r.trim()) {
             Ok(abs) if abs.scheme() == "http" || abs.scheme() == "https" => {
-                encode_proxy_url(abs.as_str())
+                encode_proxy_url(abs.as_str(), custom_ua, custom_referer)
             }
             _ => r.to_string(),
         }
@@ -4300,14 +4316,32 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
             .into_response();
     };
 
-    let mut final_hop: Option<windows_host::HttpFetchHop> = None;
+    let custom_ua: Option<String> = params
+        .get("ua")
+        .map(|s| s.replace(['\r', '\n'], "").trim().chars().take(240).collect::<String>())
+        .filter(|s| !s.is_empty());
+    let custom_referer: Option<String> = params
+        .get("referer")
+        .map(|s| s.replace(['\r', '\n'], "").trim().chars().take(512).collect::<String>())
+        .filter(|s| {
+            let lower = s.to_ascii_lowercase();
+            lower.starts_with("http://") || lower.starts_with("https://")
+        });
+
+    let mut final_head: Option<windows_host::HttpStreamHead> = None;
     for _ in 0..5 {
         let target_str = current_url.as_str().to_string();
+        let ua_arg = custom_ua.clone();
+        let ref_arg = custom_referer.clone();
         let hop_res = tokio::task::spawn_blocking(move || {
-            windows_host::http_fetch_single_hop(&target_str, 16 * 1024 * 1024)
+            windows_host::http_open_stream_hop(
+                &target_str,
+                ua_arg.as_deref(),
+                ref_arg.as_deref(),
+            )
         })
         .await;
-        let Ok(Ok(hop)) = hop_res else {
+        let Ok(Ok(head)) = hop_res else {
             return (
                 StatusCode::BAD_GATEWAY,
                 Json(json!({ "ok": false, "error": "Upstream stream unavailable" })),
@@ -4315,8 +4349,8 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
                 .into_response();
         };
 
-        if (300..400).contains(&hop.status) {
-            let Some(loc) = hop.location.as_deref() else {
+        if (300..400).contains(&head.status) {
+            let Some(loc) = head.location.as_deref() else {
                 return (
                     StatusCode::BAD_GATEWAY,
                     Json(json!({ "ok": false, "error": "Invalid redirect" })),
@@ -4341,11 +4375,11 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
             continue;
         }
 
-        final_hop = Some(hop);
+        final_head = Some(head);
         break;
     }
 
-    let Some(hop) = final_hop else {
+    let Some(head) = final_head else {
         return (
             StatusCode::BAD_GATEWAY,
             Json(json!({ "ok": false, "error": "Too many redirects" })),
@@ -4353,8 +4387,8 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
             .into_response();
     };
 
-    if hop.status < 200 || hop.status >= 300 {
-        let code = StatusCode::from_u16(hop.status).unwrap_or(StatusCode::BAD_GATEWAY);
+    if head.status < 200 || head.status >= 300 {
+        let code = StatusCode::from_u16(head.status).unwrap_or(StatusCode::BAD_GATEWAY);
         return (
             code,
             Json(json!({ "ok": false, "error": "Upstream stream unavailable" })),
@@ -4362,48 +4396,100 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
             .into_response();
     }
 
-    let ct_lower = hop.content_type.to_ascii_lowercase();
-    let path_lower = current_url.path().to_ascii_lowercase();
-    let looks_like_playlist = ct_lower.contains("mpegurl")
-        || path_lower.ends_with(".m3u8")
-        || path_lower.ends_with(".m3u");
+    let Some(mut rx) = head.rx else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": "Empty upstream response" })),
+        )
+            .into_response();
+    };
 
-    if looks_like_playlist && hop.body.len() <= 2 * 1024 * 1024 {
-        if let Ok(text) = std::str::from_utf8(&hop.body) {
-            if text.trim_start().starts_with("#EXTM3U") {
-                let rewritten = rewrite_hls_manifest(text, &current_url);
-                return Response::builder()
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
-                    .header(header::CACHE_CONTROL, "no-store")
-                    .header("X-Content-Type-Options", "nosniff")
-                    .body(axum::body::Body::from(rewritten))
-                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    let ct_lower = head.content_type.to_ascii_lowercase();
+    let path_lower = current_url.path().to_ascii_lowercase();
+    let query_lower = current_url.query().unwrap_or("").to_ascii_lowercase();
+    let explicitly_ts = path_lower.ends_with(".ts")
+        || query_lower.contains("extension=ts")
+        || query_lower.contains("output=ts");
+    let looks_like_playlist = !explicitly_ts
+        && (ct_lower.contains("mpegurl")
+            || path_lower.ends_with(".m3u8")
+            || path_lower.ends_with(".m3u"));
+
+    if looks_like_playlist {
+        let mut buf = Vec::new();
+        let mut exceeded = false;
+        while let Some(chunk) = rx.recv().await {
+            if buf.len().saturating_add(chunk.len()) > 2 * 1024 * 1024 {
+                exceeded = true;
+                break;
             }
+            buf.extend_from_slice(&chunk);
+        }
+        if !exceeded {
+            if let Ok(text) = std::str::from_utf8(&buf) {
+                if text.trim_start().starts_with("#EXTM3U") {
+                    let rewritten = rewrite_hls_manifest(
+                        text,
+                        &current_url,
+                        custom_ua.as_deref(),
+                        custom_referer.as_deref(),
+                    );
+                    return Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
+                        .header(header::CACHE_CONTROL, "no-store")
+                        .header("X-Content-Type-Options", "nosniff")
+                        .body(axum::body::Body::from(rewritten))
+                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+            }
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(
+                    header::CONTENT_TYPE,
+                    if head.content_type.is_empty() {
+                        "application/octet-stream".to_string()
+                    } else {
+                        head.content_type
+                    },
+                )
+                .header(header::CACHE_CONTROL, "no-store")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(axum::body::Body::from(buf))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
     }
 
-    let fallback_ct = if path_lower.ends_with(".ts") {
+    let fallback_ct = if explicitly_ts || path_lower.contains("/live/") {
         "video/mp2t"
     } else if path_lower.ends_with(".m4s") || path_lower.ends_with(".mp4") {
         "video/mp4"
     } else if path_lower.ends_with(".aac") {
         "audio/aac"
     } else {
-        "application/octet-stream"
+        "video/mp2t"
     };
-    let final_ct = if hop.content_type.is_empty() {
+    let final_ct = if head.content_type.is_empty()
+        || (explicitly_ts && ct_lower.contains("octet-stream"))
+    {
         fallback_ct.to_string()
     } else {
-        hop.content_type
+        head.content_type
     };
+
+    let byte_stream = futures_util::stream::unfold(rx, |mut stream_rx| async move {
+        stream_rx
+            .recv()
+            .await
+            .map(|chunk| (Ok::<axum::body::Bytes, std::io::Error>(axum::body::Bytes::from(chunk)), stream_rx))
+    });
 
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, final_ct)
         .header(header::CACHE_CONTROL, "no-store")
         .header("X-Content-Type-Options", "nosniff")
-        .body(axum::body::Body::from(hop.body))
+        .body(axum::body::Body::from_stream(byte_stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
