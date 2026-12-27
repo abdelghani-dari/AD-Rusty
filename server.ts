@@ -1195,6 +1195,91 @@ async function startServer() {
     }
   });
 
+  // Lightweight background server reachability probe (60s TTL cache, SSRF-safe)
+  const probeCache = new Map<string, { ts: number; ok: boolean; status: number }>();
+  app.get('/api/koora/probe', async (req, res) => {
+    const rawTarget = String(req.query.url || '').trim();
+    const safeReferer = validateSafeReferer(String(req.query.referer || ''));
+    const safeUa = sanitizeHeaderValue(String(req.query.ua || ''), 256);
+
+    const cacheKey = `${rawTarget}|${safeReferer?.toString() || ''}|${safeUa || ''}`;
+    const now = Date.now();
+    const cached = probeCache.get(cacheKey);
+    if (cached && now - cached.ts < 60_000) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: cached.ok, status: cached.status });
+      return;
+    }
+
+    let currentUrl = await validatePublicStreamUrl(rawTarget);
+    if (!currentUrl) {
+      res.status(400).json({ ok: false, status: 400 });
+      return;
+    }
+
+    const upstreamHeaders: Record<string, string> = {
+      'User-Agent':
+        safeUa ||
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+      Accept: '*/*',
+    };
+    if (safeReferer) {
+      upstreamHeaders.Referer = safeReferer.toString();
+      upstreamHeaders.Origin = safeReferer.origin;
+    }
+
+    let ok = false;
+    let status = 0;
+    try {
+      let upstream: globalThis.Response | null = null;
+      for (let hop = 0; hop < 4; hop++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4500);
+        try {
+          upstream = await fetch(currentUrl.toString(), {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: upstreamHeaders,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+
+        if (upstream.status >= 300 && upstream.status < 400) {
+          void upstream.body?.cancel().catch(() => {});
+          const loc = upstream.headers.get('location');
+          if (!loc) break;
+          const nextCandidate = new URL(loc, currentUrl.toString()).toString();
+          const validated = await validatePublicStreamUrl(nextCandidate);
+          if (!validated) break;
+          currentUrl = validated;
+          continue;
+        }
+        break;
+      }
+
+      if (upstream) {
+        status = upstream.status;
+        const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+        const isHtmlError = ct.includes('text/html') && !currentUrl.pathname.toLowerCase().endsWith('.html');
+        ok = upstream.ok && !isHtmlError;
+        void upstream.body?.cancel().catch(() => {});
+      }
+    } catch {
+      ok = false;
+      status = 0;
+    }
+
+    if (probeCache.size > 400) {
+      const oldestKey = probeCache.keys().next().value;
+      if (oldestKey) probeCache.delete(oldestKey);
+    }
+    probeCache.set(cacheKey, { ts: now, ok, status });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok, status });
+  });
+
   // Live & today's football matches from ESPN public soccer scoreboard (60s server cache)
   let matchesCache: { fetchedAt: number; payload: unknown } | null = null;
   app.get('/api/koora/matches', async (_req, res) => {

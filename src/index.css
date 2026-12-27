@@ -426,15 +426,27 @@
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 10px 26px -12px rgba(0, 0, 0, 0.72);
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 10px 26px -14px rgba(0, 0, 0, 0.62);
 }
 
 [data-theme="light"] .surface-card.sticky-scoreboard-card {
   background-color: #ffffff !important;
   box-shadow:
-    0 1px 3px rgba(15, 23, 42, 0.08),
-    0 10px 24px -14px rgba(15, 23, 42, 0.16);
+    0 1px 3px rgba(15, 23, 42, 0.06),
+    0 10px 22px -14px rgba(15, 23, 42, 0.14);
+}
+
+.surface-card.scoreboard-goals-attached {
+  background-color: var(--bg-solid-bar) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: 0 10px 26px -16px rgba(0, 0, 0, 0.55);
+}
+
+[data-theme="light"] .surface-card.scoreboard-goals-attached {
+  background-color: #ffffff !important;
+  box-shadow: 0 8px 20px -14px rgba(15, 23, 42, 0.12);
 }
 
 .tab-tray-specular {
@@ -1227,6 +1239,21 @@ html[data-snow-frost-mode="on"] .glass-bento-card::before {
 
 html[data-snow-frost-mode="on"] .surface-card::before,
 html[data-snow-frost-mode="on"] [data-snow-frost="card"]::before {
+  --ad-frost-sz: 68px;
+  --ad-frost-op: 0.48;
+}
+
+/* Continuous split-card frost: top half gets only TL+TR frost, bottom half gets only BR+BL frost */
+html[data-snow-frost-mode="on"] [data-snow-frost="split-top"]::before {
+  background-image: var(--ad-frost-tl), var(--ad-frost-tr);
+  background-position: left top, right top;
+  --ad-frost-sz: 68px;
+  --ad-frost-op: 0.48;
+}
+
+html[data-snow-frost-mode="on"] [data-snow-frost="split-bottom"]::before {
+  background-image: var(--ad-frost-br), var(--ad-frost-bl);
+  background-position: right bottom, left bottom;
   --ad-frost-sz: 68px;
   --ad-frost-op: 0.48;
 }

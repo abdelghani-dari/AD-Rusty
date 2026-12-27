@@ -32,6 +32,7 @@ export interface NavTabDefinition {
  */
 export const WORKSPACE_TABS: NavTabDefinition[] = [
   { id: 'connect', label: 'Home', icon: QrCode },
+  { id: 'koora', label: 'Koora Live', icon: Tv },
   { id: 'drop', label: 'Messages', icon: MessagesChatIcon },
   { id: 'clipboard', label: 'Clipboard', icon: Clipboard },
   { id: 'handoff', label: 'Handoff', icon: Zap },
@@ -43,7 +44,6 @@ export const WORKSPACE_TABS: NavTabDefinition[] = [
   { id: 'mirror', label: 'Mirror', icon: MonitorSmartphone },
   { id: 'gallery', label: 'Files & Gallery', icon: FolderOpen },
   { id: 'network', label: 'Wi-Fi Monitor', icon: Wifi },
-  { id: 'koora', label: 'Koora Live', icon: Tv },
   { id: 'lock', label: 'Lock', icon: Fingerprint },
 ];
 

@@ -4493,6 +4493,84 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+async fn api_koora_probe(Query(params): Query<HashMap<String, String>>) -> Response {
+    let raw_target = params.get("url").map(|s| s.trim()).unwrap_or("");
+    let Some(mut current_url) = validate_public_stream_url(raw_target).await else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "status": 400 })),
+        )
+            .into_response();
+    };
+
+    let custom_ua: Option<String> = params
+        .get("ua")
+        .map(|s| s.replace(['\r', '\n'], "").trim().chars().take(240).collect::<String>())
+        .filter(|s| !s.is_empty());
+    let custom_referer: Option<String> = params
+        .get("referer")
+        .map(|s| s.replace(['\r', '\n'], "").trim().chars().take(512).collect::<String>())
+        .filter(|s| {
+            let lower = s.to_ascii_lowercase();
+            lower.starts_with("http://") || lower.starts_with("https://")
+        });
+
+    let mut ok = false;
+    let mut status: u16 = 0;
+
+    for _ in 0..4 {
+        let target_str = current_url.as_str().to_string();
+        let ua_arg = custom_ua.clone();
+        let ref_arg = custom_referer.clone();
+        let hop_res = tokio::time::timeout(
+            std::time::Duration::from_millis(4500),
+            tokio::task::spawn_blocking(move || {
+                windows_host::http_open_stream_hop(
+                    &target_str,
+                    ua_arg.as_deref(),
+                    ref_arg.as_deref(),
+                )
+            }),
+        )
+        .await;
+
+        let Ok(Ok(Ok(head))) = hop_res else {
+            break;
+        };
+
+        if (300..400).contains(&head.status) {
+            let Some(loc) = head.location.as_deref() else {
+                break;
+            };
+            let Ok(joined) = current_url.join(loc) else {
+                break;
+            };
+            let Some(validated) = validate_public_stream_url(joined.as_str()).await else {
+                break;
+            };
+            current_url = validated;
+            continue;
+        }
+
+        status = head.status;
+        let ct_lower = head.content_type.to_ascii_lowercase();
+        let path_lower = current_url.path().to_ascii_lowercase();
+        let is_html_error = ct_lower.contains("text/html") && !path_lower.ends_with(".html");
+        ok = (200..300).contains(&head.status) && !is_html_error;
+        drop(head.rx);
+        break;
+    }
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(axum::body::Body::from(
+            json!({ "ok": ok, "status": status }).to_string(),
+        ))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 async fn api_koora_matches() -> Response {
     let url = "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard";
     let fetched = tokio::task::spawn_blocking(move || windows_host::https_get_string(url))
@@ -4679,6 +4757,7 @@ async fn api_koora_matches() -> Response {
         .route("/api/updates/status", get(api_updates_status))
         .route("/api/app/uninstall", post(api_app_uninstall))
         .route("/api/koora/proxy", get(api_koora_proxy))
+        .route("/api/koora/probe", get(api_koora_probe))
         .route("/api/koora/matches", get(api_koora_matches))
         .route("/ws", get(ws_upgrade_handler))
         .fallback(static_embed_handler)

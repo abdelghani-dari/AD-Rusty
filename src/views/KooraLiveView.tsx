@@ -3,19 +3,22 @@ import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
 import {
   Check,
+  ChevronDown,
+  CircleCheck,
+  CircleOff,
   Maximize2,
   Minimize2,
   PictureInPicture2,
   Plus,
   Search,
-  Shield,
+  Server,
   Trash2,
   Tv,
   Upload,
 } from 'lucide-react';
-import { ActionSheet } from '../components/ActionSheet';
+import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { RustButton } from '../components/RustButton';
-import { ArcSpinner } from '../components/CustomIcons';
+import { ArcSpinner, OrangeCheckCircle } from '../components/CustomIcons';
 import { VerticalControlPill } from '../components/VerticalControlPill';
 import { MatchDetailsPanel, type MatchDetailData } from '../components/MatchDetailsPanel';
 import { OverlayScrollArea } from '../components/OverlayScrollArea';
@@ -69,6 +72,7 @@ const CUSTOM_CHANNELS_KEY = 'ad_rusty_koora_custom_v2';
 const LAST_CHANNEL_KEY = 'ad_rusty_koora_last_channel_v2';
 const CHANNEL_SERVER_MAP_KEY = 'ad_rusty_koora_channel_servers_v1';
 const MATCH_STREAMS_KEY = 'ad_rusty_koora_match_streams_v1';
+const GOALS_EXPANDED_KEY = 'ad_rusty_koora_goals_expanded_v1';
 
 const IPTV_ORG_MA = 'https://iptv-org.github.io/iptv/countries/ma.m3u';
 const IPTV_ORG_SPORTS = 'https://iptv-org.github.io/iptv/categories/sports.m3u';
@@ -670,6 +674,24 @@ function resolvePlayableHlsUrl(rawUrl: string, apiBase: string): string {
   return url;
 }
 
+function resolveProbeUrl(rawUrl: string, apiBase: string): string | null {
+  const { url, referer, userAgent } = splitStreamUrlWithHeaders(rawUrl);
+  if (!isSafeHttpUrl(url)) return null;
+  const params = new URLSearchParams();
+  params.set('url', url);
+  if (referer) params.set('referer', referer);
+  if (userAgent) params.set('ua', userAgent);
+
+  const cleanBase = (apiBase || '').replace(/\/+$/, '');
+  if (cleanBase) {
+    return `${cleanBase}/api/koora/probe?${params.toString()}`;
+  }
+  if (hasLocalBackend(apiBase)) {
+    return `/api/koora/probe?${params.toString()}`;
+  }
+  return null;
+}
+
 interface ParsedM3uEntry {
   name: string;
   url: string;
@@ -833,9 +855,48 @@ function parseImportedM3uToChannels(rawText: string, fileName: string): KooraCha
   return channels;
 }
 
+const MAJOR_LEAGUE_PATTERNS = [
+  /champions\s*league/i,
+  /\bucl\b/i,
+  /europa\s*(league|conference)/i,
+  /premier\s*league/i,
+  /la\s*liga|spanish\s*laliga|primera\s*divisi/i,
+  /serie\s*a\b|italian\s*serie\s*a/i,
+  /bundesliga/i,
+  /ligue\s*1\b|french\s*ligue/i,
+  /botola|moroc/i,
+  /\bafcon\b|\bcaf\b|africa\s*cup/i,
+  /world\s*cup|fifa/i,
+  /uefa\s*euro|european\s*championship|nations\s*league/i,
+  /copa\s*am[eé]rica|libertadores/i,
+  /saudi\s*pro/i,
+];
+
+function isMajorCompetition(league: string): boolean {
+  return MAJOR_LEAGUE_PATTERNS.some((rx) => rx.test(league || ''));
+}
+
+function sortMatchesIntelligently(list: LiveMatchItem[]): LiveMatchItem[] {
+  const tierOf = (m: LiveMatchItem): number => {
+    if (m.state === 'in') return isMajorCompetition(m.league) ? 0 : 1;
+    if (m.state === 'post') return 2;
+    return 3;
+  };
+  return [...list].sort((a, b) => {
+    const ta = tierOf(a);
+    const tb = tierOf(b);
+    if (ta !== tb) return ta - tb;
+    const da = new Date(a.date).getTime() || 0;
+    const db = new Date(b.date).getTime() || 0;
+    // Recently finished (FT) sorted most recent first; Live & Upcoming sorted earliest first
+    if (ta === 2) return db - da;
+    if (da !== db) return da - db;
+    return a.home.name.localeCompare(b.home.name);
+  });
+}
+
 function parseEspnEventsToMatches(events: Array<Record<string, unknown>>): LiveMatchItem[] {
-  const rank = { in: 0, pre: 1, post: 2 } as const;
-  return events
+  const parsed = events
     .map((ev) => {
       const competitions = Array.isArray(ev.competitions)
         ? (ev.competitions as Array<Record<string, unknown>>)
@@ -887,11 +948,9 @@ function parseEspnEventsToMatches(events: Array<Record<string, unknown>>): LiveM
         },
       };
     })
-    .filter((m) => m.id && m.home.name && m.away.name)
-    .sort((a, b) => {
-      if (rank[a.state] !== rank[b.state]) return rank[a.state] - rank[b.state];
-      return new Date(a.date).getTime() - new Date(b.date).getTime();
-    });
+    .filter((m) => m.id && m.home.name && m.away.name);
+
+  return sortMatchesIntelligently(parsed);
 }
 
 function formatMatchKickoff(iso: string): string {
@@ -904,72 +963,86 @@ function formatMatchKickoff(iso: string): string {
   }
 }
 
-function pickChannelForMatch(match: LiveMatchItem, channels: KooraChannel[]): KooraChannel {
-  const text = `${match.league} ${match.home.name} ${match.away.name} ${match.broadcast}`.toLowerCase();
-  const findById = (id: string) => channels.find((c) => c.id === id);
-  if (
-    text.includes('moroc') ||
-    text.includes('botola') ||
-    text.includes('raja') ||
-    text.includes('wydad') ||
-    text.includes('berkane')
-  ) {
-    return findById('arryadia') || channels[0];
+function normalizeMatchToken(str: string): string {
+  return (str || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function findStrictBroadcastChannel(
+  match: LiveMatchItem,
+  channels: KooraChannel[]
+): KooraChannel | null {
+  const broadcastNorm = normalizeMatchToken(match.broadcast);
+  const leagueNorm = normalizeMatchToken(match.league);
+  const homeNorm = normalizeMatchToken(match.home.name);
+  const awayNorm = normalizeMatchToken(match.away.name);
+
+  // 1. Direct custom/imported channel matching the exact fixture teams (e.g. "Arsenal vs Chelsea")
+  if (homeNorm.length >= 3 && awayNorm.length >= 3) {
+    const exactMatchChannel = channels.find((ch) => {
+      const chNorm = normalizeMatchToken(ch.name);
+      return chNorm.includes(homeNorm) && chNorm.includes(awayNorm);
+    });
+    if (exactMatchChannel) return exactMatchChannel;
   }
-  if (text.includes('real madrid')) {
-    return findById('real-madrid-tv') || findById('bein-xtra') || channels[0];
+
+  // 2. Strict broadcaster match against the fixture's official broadcast string (preferring imported/custom HD channels)
+  if (broadcastNorm.length >= 3) {
+    const prioritized = [
+      ...channels.filter((c) => c.isCustom),
+      ...channels.filter((c) => !c.isCustom),
+    ];
+    for (const ch of prioritized) {
+      const chNorm = normalizeMatchToken(ch.name);
+      const tokens = (ch.matchTokens || []).map(normalizeMatchToken).filter((t) => t.length >= 3);
+      if (
+        (chNorm.length >= 3 && (chNorm === broadcastNorm || chNorm.includes(broadcastNorm) || broadcastNorm.includes(chNorm))) ||
+        tokens.some((tok) => broadcastNorm.includes(tok) || tok.includes(broadcastNorm))
+      ) {
+        return ch;
+      }
+    }
   }
-  if (text.includes('africa') || text.includes('caf') || text.includes('afcon')) {
-    return findById('africa24-sport') || findById('arryadia') || channels[0];
+
+  // 3. Moroccan Botola / Moroccan domestic fixtures explicitly broadcast on Arryadia
+  const moroccanMatch =
+    /\b(botola|morocco|moroccan|raja|wydad|berkane|far rabat|fus rabat|hassania|ittihad tanger)\b/i.test(
+      `${leagueNorm} ${homeNorm} ${awayNorm}`
+    );
+  if (moroccanMatch) {
+    const arryadia = channels.find((c) => c.id === 'arryadia' || /arryadia/i.test(c.name));
+    if (arryadia) return arryadia;
   }
-  if (text.includes('fifa') || text.includes('world')) {
-    return findById('fifa-plus') || findById('bein-xtra') || channels[0];
-  }
-  if (text.includes('golazo') || text.includes('cbs')) {
-    return findById('cbs-golazo') || findById('bein-xtra') || channels[0];
-  }
-  return findById('bein-xtra') || findById('fifa-plus') || findById('cbs-golazo') || channels[0];
+
+  return null;
 }
 
 function buildMatchServers(
   match: LiveMatchItem,
   channels: KooraChannel[],
   customMatchServers: StreamServer[]
-): StreamServer[] {
-  const primary = pickChannelForMatch(match, channels);
-  const fallbackIds = ['bein-xtra', 'fifa-plus', 'real-madrid-tv', 'arryadia', 'cbs-golazo'];
+): { servers: StreamServer[]; matchedChannel: KooraChannel | null } {
+  const matchedChannel = findStrictBroadcastChannel(match, channels);
   const pool: StreamServer[] = [...customMatchServers];
   const seen = new Set(pool.map((s) => s.url));
 
-  const pushFromChannel = (ch: KooraChannel | undefined, maxTake: number) => {
-    if (!ch) return;
-    let added = 0;
-    for (const srv of ch.servers) {
+  if (matchedChannel) {
+    for (const srv of matchedChannel.servers) {
       if (seen.has(srv.url)) continue;
       seen.add(srv.url);
       pool.push({
         ...srv,
         id: `m-${match.id}-${srv.id}`,
-        sourceSiteLabel: ch.name,
+        sourceSiteLabel: matchedChannel.name,
       });
-      added += 1;
-      if (added >= maxTake) break;
-    }
-  };
-
-  pushFromChannel(primary, 2);
-  for (const id of fallbackIds) {
-    if (pool.length >= 6) break;
-    const ch = channels.find((c) => c.id === id);
-    if (ch && ch.id !== primary.id) {
-      pushFromChannel(ch, 1);
     }
   }
 
-  return pool.slice(0, 6).map((srv, idx) => ({
+  const servers = pool.slice(0, 8).map((srv, idx) => ({
     ...srv,
     label: `Server ${idx + 1}`,
   }));
+
+  return { servers, matchedChannel };
 }
 
 function readMatchStreams(): Record<string, StreamServer[]> {
@@ -1188,7 +1261,7 @@ const BeinVectorEmblem: React.FC<{ name: string; size?: 'sm' | 'md' | 'lg' }> = 
 
   return (
     <div
-      className={`${boxClass} relative bg-gradient-to-br from-[#6D28D9] via-[#5B21B6] to-[#3B0764] border border-white/15 flex flex-col items-center justify-center shrink-0 overflow-hidden shadow-xs select-none`}
+      className={`${boxClass} relative bg-gradient-to-br from-[#6D28D9] via-[#5B21B6] to-[#3B0764] flex flex-col items-center justify-center shrink-0 overflow-hidden select-none`}
     >
       <span
         aria-hidden="true"
@@ -1213,6 +1286,57 @@ const BeinVectorEmblem: React.FC<{ name: string; size?: 'sm' | 'md' | 'lg' }> = 
   );
 };
 
+/* Flat borderless circle-free illustrated broadcast emblem for channels without a logo */
+const FlatChannelEmblem: React.FC<{ className?: string }> = ({ className = 'w-10 h-10' }) => (
+  <svg viewBox="0 0 40 40" fill="none" className={`${className} shrink-0`} aria-hidden="true">
+    <rect x="4" y="10" width="32" height="21" rx="5.5" fill="currentColor" fillOpacity="0.14" />
+    <rect x="7.5" y="13.5" width="25" height="14" rx="3" fill="currentColor" fillOpacity="0.16" />
+    <path d="M16.8 17.4L24.5 20.5L16.8 23.6V17.4Z" fill="currentColor" fillOpacity="0.55" />
+    <path
+      d="M14.5 5.5L20 10L25.5 5.5"
+      stroke="currentColor"
+      strokeOpacity="0.45"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <rect x="14" y="33" width="12" height="2.4" rx="1.2" fill="currentColor" fillOpacity="0.32" />
+  </svg>
+);
+
+/* Flat borderless circle-free illustrated football crest for teams without a logo */
+const FlatTeamEmblem: React.FC<{ className?: string; label?: string }> = ({
+  className = 'w-10 h-10',
+  label,
+}) => (
+  <svg
+    viewBox="0 0 40 40"
+    fill="none"
+    className={`${className} shrink-0 text-[var(--text-muted)]`}
+    aria-label={label}
+    role={label ? 'img' : undefined}
+  >
+    <path
+      d="M20 3.5L33 8.6V19c0 8.1-5.4 14.3-13 17.5C12.4 33.3 7 27.1 7 19V8.6L20 3.5Z"
+      fill="currentColor"
+      fillOpacity="0.15"
+    />
+    <path
+      d="M20 6.8L30 10.8V19c0 6.3-4.1 11.4-10 14.1V6.8Z"
+      fill="currentColor"
+      fillOpacity="0.14"
+    />
+    <path
+      d="M10.5 14.2L29.5 22.8"
+      stroke="currentColor"
+      strokeOpacity="0.22"
+      strokeWidth="3.2"
+      strokeLinecap="round"
+    />
+    <circle cx="20" cy="18.6" r="4.2" fill="currentColor" fillOpacity="0.34" />
+  </svg>
+);
+
 const ChannelLogoBadge: React.FC<{
   name: string;
   shortCode: string;
@@ -1231,7 +1355,7 @@ const ChannelLogoBadge: React.FC<{
   if (logoUrl && !failed) {
     return (
       <div
-        className={`${boxClass} bg-white/[0.95] border border-white/10 flex items-center justify-center p-1.5 shrink-0 overflow-hidden shadow-xs`}
+        className={`${boxClass} bg-white/[0.96] flex items-center justify-center p-1.5 shrink-0 overflow-hidden`}
       >
         <img
           src={logoUrl}
@@ -1250,12 +1374,9 @@ const ChannelLogoBadge: React.FC<{
   }
 
   return (
-    <div
-      className={`${boxClass} bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex items-center justify-center shrink-0 text-[var(--text-muted)]`}
-      aria-hidden="true"
-    >
-      <Tv className={size === 'sm' ? 'w-4 h-4' : 'w-[18px] h-[18px]'} strokeWidth={1.85} />
-    </div>
+    <FlatChannelEmblem
+      className={`${size === 'sm' ? 'w-9 h-9' : 'w-10 h-10'} text-[var(--text-muted)]`}
+    />
   );
 };
 
@@ -1271,7 +1392,6 @@ const TeamCrest: React.FC<{ name: string; logo: string; size?: 'sm' | 'md' | 'lg
   }, [logo]);
 
   const cls = size === 'lg' ? 'w-10 h-10' : size === 'sm' ? 'w-7 h-7' : 'w-8 h-8';
-  const iconCls = size === 'lg' ? 'w-5 h-5' : size === 'sm' ? 'w-3.5 h-3.5' : 'w-4 h-4';
 
   if (logo && !err) {
     return (
@@ -1285,14 +1405,34 @@ const TeamCrest: React.FC<{ name: string; logo: string; size?: 'sm' | 'md' | 'lg
       />
     );
   }
-  return (
-    <span
-      aria-label={name}
-      className={`${cls} rounded-full bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[var(--text-muted)] flex items-center justify-center shrink-0`}
-    >
-      <Shield className={iconCls} strokeWidth={1.75} />
-    </span>
-  );
+  return <FlatTeamEmblem className={cls} label={name} />;
+};
+
+type ServerProbeStatus = 'checking' | 'online' | 'offline';
+
+const ServerHealthIcon: React.FC<{ status?: ServerProbeStatus }> = ({ status }) => {
+  if (status === 'checking') {
+    return <ArcSpinner size={12} className="text-[var(--text-muted)] opacity-50 shrink-0" />;
+  }
+  if (status === 'online') {
+    return (
+      <CircleCheck
+        className="w-3.5 h-3.5 text-emerald-400/55 shrink-0"
+        strokeWidth={2}
+        aria-label="Stream reachable"
+      />
+    );
+  }
+  if (status === 'offline') {
+    return (
+      <CircleOff
+        className="w-3.5 h-3.5 text-[var(--text-muted)]/45 shrink-0"
+        strokeWidth={2}
+        aria-label="Stream unreachable"
+      />
+    );
+  }
+  return null;
 };
 
 interface KooraLiveViewProps {
@@ -1333,9 +1473,30 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [matchDetail, setMatchDetail] = useState<MatchDetailData | null>(null);
   const [matchDetailLoading, setMatchDetailLoading] = useState(false);
+  const [goalsExpanded, setGoalsExpanded] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(GOALS_EXPANDED_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [matchCustomStreams, setMatchCustomStreams] = useState<Record<string, StreamServer[]>>(() =>
     readMatchStreams()
   );
+
+  // Server picker & background server health state
+  const [serverMenuOpen, setServerMenuOpen] = useState(false);
+  const [serverSheetOpen, setServerSheetOpen] = useState(false);
+  const [serverHealthMap, setServerHealthMap] = useState<Record<string, ServerProbeStatus>>({});
+  const serverMenuRef = useRef<HTMLDivElement | null>(null);
+  const probeClientCacheRef = useRef<Map<string, { ts: number; status: 'online' | 'offline' }>>(
+    new Map()
+  );
+
+  // Instant match detail cache & prefetch tracking
+  const matchDetailCacheRef = useRef<Map<string, MatchDetailData>>(new Map());
+  const matchDetailInFlightRef = useRef<Set<string>>(new Set());
 
   // Add Match Stream sheet state
   const [matchStreamOpen, setMatchStreamOpen] = useState(false);
@@ -1377,8 +1538,22 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const autoTriedRef = useRef<Set<string>>(new Set());
   const manualServerLockRef = useRef<boolean>(false);
   const hideControlsTimerRef = useRef<number | null>(null);
+  const stageClickTimerRef = useRef<number | null>(null);
+  const lastStageTapAtRef = useRef<number>(0);
   const isTouchDeviceRef = useRef<boolean>(selfRole === 'mobile');
   const [watermarkImgError, setWatermarkImgError] = useState(false);
+
+  const toggleGoalsExpanded = useCallback(() => {
+    setGoalsExpanded((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(GOALS_EXPANDED_KEY, String(next));
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  }, []);
 
   const persistServerForChannel = useCallback((channelId: string, idx: number) => {
     setSavedChannelServers((prev) => {
@@ -1413,7 +1588,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   useEffect(() => {
     const onFsChange = () => {
-      const fs = Boolean(document.fullscreenElement);
+      const fs = Boolean(
+        document.fullscreenElement ||
+          (document as Document & { webkitFullscreenElement?: Element | null }).webkitFullscreenElement
+      );
       setIsFullscreen(fs);
       if (fs) {
         setControlsVisible(true);
@@ -1421,7 +1599,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange as EventListener);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange as EventListener);
+    };
   }, [scheduleHideControls]);
 
   useEffect(() => {
@@ -1436,10 +1618,31 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   }, [volumeOpen]);
 
   useEffect(() => {
+    if (!serverMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (serverMenuRef.current && !serverMenuRef.current.contains(e.target as Node)) {
+        setServerMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setServerMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [serverMenuOpen]);
+
+  useEffect(() => {
     return () => {
       clearHideTimer();
       if (reloadSpinTimerRef.current !== null) {
         window.clearTimeout(reloadSpinTimerRef.current);
+      }
+      if (stageClickTimerRef.current !== null) {
+        window.clearTimeout(stageClickTimerRef.current);
       }
     };
   }, [clearHideTimer]);
@@ -1467,10 +1670,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     [matches, selectedMatchId]
   );
 
-  const activeMatchServers = useMemo<StreamServer[]>(() => {
-    if (!activeMatch) return [];
+  const activeMatchResolution = useMemo(() => {
+    if (!activeMatch) return { servers: [] as StreamServer[], matchedChannel: null as KooraChannel | null };
     return buildMatchServers(activeMatch, allChannels, matchCustomStreams[activeMatch.id] || []);
   }, [activeMatch, allChannels, matchCustomStreams]);
+
+  const activeMatchServers = activeMatchResolution.servers;
+  const activeMatchedChannel = activeMatchResolution.matchedChannel;
 
   const activeChannel = useMemo(
     () => allChannels.find((c) => c.id === selectedId) ?? allChannels[0],
@@ -1481,7 +1687,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     setWatermarkImgError(false);
   }, [activeChannel?.id, activeChannel?.logoUrl]);
 
-  const isMatchMode = subTab === 'matches' && Boolean(activeMatch && activeMatchServers.length > 0);
+  // Strict match isolation: when on Matches tab with an active match, NEVER fall back to an unrelated TV channel
+  const isMatchMode = subTab === 'matches' && Boolean(activeMatch);
   const activeEntityKey = isMatchMode && activeMatch ? `match:${activeMatch.id}` : activeChannel?.id || '';
   const activeServersList = isMatchMode ? activeMatchServers : activeChannel?.servers || [];
   const activeServersRef = useRef<StreamServer[]>(activeServersList);
@@ -1616,6 +1823,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         }
       }
 
+      if (nextMatches.length > 0) {
+        nextMatches = sortMatchesIntelligently(nextMatches);
+      }
+
       setMatches(nextMatches);
       if (nextMatches.length > 0) {
         setSelectedMatchId((prev) => prev || nextMatches[0].id);
@@ -1639,192 +1850,192 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     return () => window.clearInterval(interval);
   }, [fetchLiveMatches]);
 
-  // Load live match stats, scorers, formations/lineups, and live standings (works on web, Windows .exe & Android .apk)
-  useEffect(() => {
-    if (subTab !== 'matches' || !activeMatch?.id) return;
-    let cancelled = false;
-    const eventId = activeMatch.id;
-
-    const parseClientSummary = (sd: Record<string, unknown>): MatchDetailData => {
-      const header = (sd.header || {}) as Record<string, unknown>;
-      const leagueObj = (header.league || {}) as Record<string, unknown>;
-      const comps = Array.isArray(header.competitions)
-        ? (header.competitions as Array<Record<string, unknown>>)
-        : [];
-      const hComps = Array.isArray(comps[0]?.competitors)
-        ? (comps[0].competitors as Array<Record<string, unknown>>)
-        : [];
-      const homeId = String(
-        ((hComps.find((c) => c.homeAway === 'home') || hComps[0])?.team as Record<string, unknown>)
-          ?.id || ''
-      );
-      const awayId = String(
-        ((hComps.find((c) => c.homeAway === 'away') || hComps[1])?.team as Record<string, unknown>)
-          ?.id || ''
-      );
-
-      const gameInfo = (sd.gameInfo || {}) as Record<string, unknown>;
-      const venueObj = (gameInfo.venue || {}) as Record<string, unknown>;
-      const venueAddr = (venueObj.address || {}) as Record<string, unknown>;
-      const officials = Array.isArray(gameInfo.officials)
-        ? (gameInfo.officials as Array<Record<string, unknown>>)
-        : [];
-
-      const rawEvents = Array.isArray(sd.keyEvents)
-        ? (sd.keyEvents as Array<Record<string, unknown>>)
-        : [];
-      const goals = rawEvents
-        .filter((ev) => Boolean(ev.scoringPlay))
-        .map((ev) => {
-          const tm = (ev.team || {}) as Record<string, unknown>;
-          const tid = String(tm.id || '');
-          const clk = (ev.clock || {}) as Record<string, unknown>;
-          const parts = Array.isArray(ev.participants)
-            ? (ev.participants as Array<Record<string, unknown>>)
-            : [];
-          const p0 = (parts[0]?.athlete || {}) as Record<string, unknown>;
-          const cleaned = String(ev.shortText || ev.text || '')
-            .replace(/\s+(Goal|Penalty\s*-\s*Scored|Own\s*Goal).*$/i, '')
-            .trim();
-          return {
-            clock: String(clk.displayValue || ''),
-            teamName: String(tm.displayName || ''),
-            homeAway: (tid && tid === awayId ? 'away' : tid && tid === homeId ? 'home' : 'home') as
-              | 'home'
-              | 'away',
-            scorer: String(p0.shortName || p0.displayName || cleaned || 'Goal'),
-          };
-        });
-
-      const boxTeams = Array.isArray((sd.boxscore as Record<string, unknown>)?.teams)
-        ? ((sd.boxscore as Record<string, unknown>).teams as Array<Record<string, unknown>>)
-        : [];
-      const hBox = boxTeams.find((t) => t.homeAway === 'home') || boxTeams[0];
-      const aBox = boxTeams.find((t) => t.homeAway === 'away') || boxTeams[1];
-      const toMap = (t: Record<string, unknown> | undefined) => {
-        const m = new Map<string, string>();
-        const arr = Array.isArray(t?.statistics)
-          ? (t.statistics as Array<Record<string, unknown>>)
+  // Shared match detail fetcher + parser with in-memory cache so switching matches is instant (0ms flash)
+  const fetchMatchDetailById = useCallback(
+    async (eventId: string, fallbackLeague: string): Promise<MatchDetailData | null> => {
+      const parseClientSummary = (sd: Record<string, unknown>): MatchDetailData => {
+        const header = (sd.header || {}) as Record<string, unknown>;
+        const leagueObj = (header.league || {}) as Record<string, unknown>;
+        const comps = Array.isArray(header.competitions)
+          ? (header.competitions as Array<Record<string, unknown>>)
           : [];
-        for (const s of arr) if (s.name) m.set(String(s.name), String(s.displayValue ?? '0'));
-        return m;
-      };
-      const hm = toMap(hBox);
-      const am = toMap(aBox);
-      const defs: Array<{ key: string; label: string; isPercent?: boolean; pct01?: boolean }> = [
-        { key: 'possessionPct', label: 'Possession', isPercent: true },
-        { key: 'totalShots', label: 'Total Shots' },
-        { key: 'shotsOnTarget', label: 'Shots on Target' },
-        { key: 'wonCorners', label: 'Corners' },
-        { key: 'accuratePasses', label: 'Accurate Passes' },
-        { key: 'passPct', label: 'Pass Accuracy', isPercent: true, pct01: true },
-        { key: 'saves', label: 'Saves' },
-        { key: 'foulsCommitted', label: 'Fouls' },
-        { key: 'offsides', label: 'Offsides' },
-        { key: 'yellowCards', label: 'Yellow Cards' },
-        { key: 'redCards', label: 'Red Cards' },
-      ];
-      const stats = defs
-        .filter((d) => hm.has(d.key) || am.has(d.key))
-        .map((d) => {
-          let hStr = hm.get(d.key) ?? '0';
-          let aStr = am.get(d.key) ?? '0';
-          let hNum = Number.parseFloat(hStr) || 0;
-          let aNum = Number.parseFloat(aStr) || 0;
-          if (d.pct01) {
-            if (hNum <= 1 && hNum > 0) hNum = Math.round(hNum * 100);
-            if (aNum <= 1 && aNum > 0) aNum = Math.round(aNum * 100);
-            hStr = `${Math.round(hNum)}%`;
-            aStr = `${Math.round(aNum)}%`;
-          } else if (d.isPercent) {
-            hStr = `${Math.round(hNum)}%`;
-            aStr = `${Math.round(aNum)}%`;
-          }
-          return { key: d.key, label: d.label, home: hStr, away: aStr, homeNum: hNum, awayNum: aNum, isPercent: Boolean(d.isPercent) };
-        });
+        const hComps = Array.isArray(comps[0]?.competitors)
+          ? (comps[0].competitors as Array<Record<string, unknown>>)
+          : [];
+        const homeId = String(
+          ((hComps.find((c) => c.homeAway === 'home') || hComps[0])?.team as Record<string, unknown>)
+            ?.id || ''
+        );
+        const awayId = String(
+          ((hComps.find((c) => c.homeAway === 'away') || hComps[1])?.team as Record<string, unknown>)
+            ?.id || ''
+        );
 
-      const rawRosters = Array.isArray(sd.rosters)
-        ? (sd.rosters as Array<Record<string, unknown>>)
-        : [];
-      const parseSide = (side: 'home' | 'away') => {
-        const r = rawRosters.find((x) => x.homeAway === side) || rawRosters[side === 'home' ? 0 : 1];
-        if (!r) return null;
-        const tm = (r.team || {}) as Record<string, unknown>;
-        const arr = Array.isArray(r.roster) ? (r.roster as Array<Record<string, unknown>>) : [];
-        const mapP = (p: Record<string, unknown>) => {
-          const ath = (p.athlete || {}) as Record<string, unknown>;
-          const pos = (p.position || {}) as Record<string, unknown>;
-          return {
-            jersey: String(p.jersey || ''),
-            name: String(ath.shortName || ath.displayName || ''),
-            pos: String(pos.abbreviation || ''),
-            place: Number.parseInt(String(p.formationPlace || '0'), 10) || 0,
-            subbedIn: Boolean(p.subbedIn),
-            subbedOut: Boolean(p.subbedOut),
-          };
-        };
-        return {
-          teamName: String(tm.shortDisplayName || tm.displayName || ''),
-          logo: String(tm.logo || ''),
-          formation: String(r.formation || ''),
-          starters: arr
-            .filter((p) => Boolean(p.starter))
-            .map(mapP)
-            .sort((a, b) => (a.place || 99) - (b.place || 99)),
-          subs: arr.filter((p) => !p.starter).map(mapP),
-        };
-      };
+        const gameInfo = (sd.gameInfo || {}) as Record<string, unknown>;
+        const venueObj = (gameInfo.venue || {}) as Record<string, unknown>;
+        const venueAddr = (venueObj.address || {}) as Record<string, unknown>;
+        const officials = Array.isArray(gameInfo.officials)
+          ? (gameInfo.officials as Array<Record<string, unknown>>)
+          : [];
 
-      const stGroups = Array.isArray((sd.standings as Record<string, unknown>)?.groups)
-        ? ((sd.standings as Record<string, unknown>).groups as Array<Record<string, unknown>>)
-        : [];
-      const entries = Array.isArray((stGroups[0]?.standings as Record<string, unknown>)?.entries)
-        ? ((stGroups[0].standings as Record<string, unknown>).entries as Array<Record<string, unknown>>)
-        : [];
-      const standings = entries
-        .map((ent, idx) => {
-          const sArr = Array.isArray(ent.stats)
-            ? (ent.stats as Array<Record<string, unknown>>)
+        const rawEvents = Array.isArray(sd.keyEvents)
+          ? (sd.keyEvents as Array<Record<string, unknown>>)
+          : [];
+        const goals = rawEvents
+          .filter((ev) => Boolean(ev.scoringPlay))
+          .map((ev) => {
+            const tm = (ev.team || {}) as Record<string, unknown>;
+            const tid = String(tm.id || '');
+            const clk = (ev.clock || {}) as Record<string, unknown>;
+            const parts = Array.isArray(ev.participants)
+              ? (ev.participants as Array<Record<string, unknown>>)
+              : [];
+            const p0 = (parts[0]?.athlete || {}) as Record<string, unknown>;
+            const cleaned = String(ev.shortText || ev.text || '')
+              .replace(/\s+(Goal|Penalty\s*-\s*Scored|Own\s*Goal).*$/i, '')
+              .trim();
+            return {
+              clock: String(clk.displayValue || ''),
+              teamName: String(tm.displayName || ''),
+              homeAway: (tid && tid === awayId ? 'away' : tid && tid === homeId ? 'home' : 'home') as
+                | 'home'
+                | 'away',
+              scorer: String(p0.shortName || p0.displayName || cleaned || 'Goal'),
+            };
+          });
+
+        const boxTeams = Array.isArray((sd.boxscore as Record<string, unknown>)?.teams)
+          ? ((sd.boxscore as Record<string, unknown>).teams as Array<Record<string, unknown>>)
+          : [];
+        const hBox = boxTeams.find((t) => t.homeAway === 'home') || boxTeams[0];
+        const aBox = boxTeams.find((t) => t.homeAway === 'away') || boxTeams[1];
+        const toMap = (t: Record<string, unknown> | undefined) => {
+          const m = new Map<string, string>();
+          const arr = Array.isArray(t?.statistics)
+            ? (t.statistics as Array<Record<string, unknown>>)
             : [];
-          const getS = (keys: string[]) =>
-            String(
-              sArr.find(
-                (x) => keys.includes(String(x.name || '')) || keys.includes(String(x.abbreviation || ''))
-              )?.displayValue ?? '0'
-            );
-          return {
-            rank: Number.parseInt(getS(['rank', 'R']), 10) || idx + 1,
-            teamName: typeof ent.team === 'string' ? ent.team : '',
-            logo: '',
-            played: getS(['gamesPlayed', 'GP']),
-            won: getS(['wins', 'W']),
-            drawn: getS(['ties', 'D']),
-            lost: getS(['losses', 'L']),
-            gd: getS(['pointDifferential', 'GD']),
-            points: getS(['points', 'P', 'PTS']),
+          for (const s of arr) if (s.name) m.set(String(s.name), String(s.displayValue ?? '0'));
+          return m;
+        };
+        const hm = toMap(hBox);
+        const am = toMap(aBox);
+        const defs: Array<{ key: string; label: string; isPercent?: boolean; pct01?: boolean }> = [
+          { key: 'possessionPct', label: 'Possession', isPercent: true },
+          { key: 'totalShots', label: 'Total Shots' },
+          { key: 'shotsOnTarget', label: 'Shots on Target' },
+          { key: 'wonCorners', label: 'Corners' },
+          { key: 'accuratePasses', label: 'Accurate Passes' },
+          { key: 'passPct', label: 'Pass Accuracy', isPercent: true, pct01: true },
+          { key: 'saves', label: 'Saves' },
+          { key: 'foulsCommitted', label: 'Fouls' },
+          { key: 'offsides', label: 'Offsides' },
+          { key: 'yellowCards', label: 'Yellow Cards' },
+          { key: 'redCards', label: 'Red Cards' },
+        ];
+        const stats = defs
+          .filter((d) => hm.has(d.key) || am.has(d.key))
+          .map((d) => {
+            let hStr = hm.get(d.key) ?? '0';
+            let aStr = am.get(d.key) ?? '0';
+            let hNum = Number.parseFloat(hStr) || 0;
+            let aNum = Number.parseFloat(aStr) || 0;
+            if (d.pct01) {
+              if (hNum <= 1 && hNum > 0) hNum = Math.round(hNum * 100);
+              if (aNum <= 1 && aNum > 0) aNum = Math.round(aNum * 100);
+              hStr = `${Math.round(hNum)}%`;
+              aStr = `${Math.round(aNum)}%`;
+            } else if (d.isPercent) {
+              hStr = `${Math.round(hNum)}%`;
+              aStr = `${Math.round(aNum)}%`;
+            }
+            return { key: d.key, label: d.label, home: hStr, away: aStr, homeNum: hNum, awayNum: aNum, isPercent: Boolean(d.isPercent) };
+          });
+
+        const rawRosters = Array.isArray(sd.rosters)
+          ? (sd.rosters as Array<Record<string, unknown>>)
+          : [];
+        const parseSide = (side: 'home' | 'away') => {
+          const r = rawRosters.find((x) => x.homeAway === side) || rawRosters[side === 'home' ? 0 : 1];
+          if (!r) return null;
+          const tm = (r.team || {}) as Record<string, unknown>;
+          const arr = Array.isArray(r.roster) ? (r.roster as Array<Record<string, unknown>>) : [];
+          const mapP = (p: Record<string, unknown>) => {
+            const ath = (p.athlete || {}) as Record<string, unknown>;
+            const pos = (p.position || {}) as Record<string, unknown>;
+            return {
+              jersey: String(p.jersey || ''),
+              name: String(ath.shortName || ath.displayName || ''),
+              pos: String(pos.abbreviation || ''),
+              place: Number.parseInt(String(p.formationPlace || '0'), 10) || 0,
+              subbedIn: Boolean(p.subbedIn),
+              subbedOut: Boolean(p.subbedOut),
+            };
           };
-        })
-        .sort((a, b) => a.rank - b.rank);
+          return {
+            teamName: String(tm.shortDisplayName || tm.displayName || ''),
+            logo: String(tm.logo || ''),
+            formation: String(r.formation || ''),
+            starters: arr
+              .filter((p) => Boolean(p.starter))
+              .map(mapP)
+              .sort((a, b) => (a.place || 99) - (b.place || 99)),
+            subs: arr.filter((p) => !p.starter).map(mapP),
+          };
+        };
 
-      return {
-        eventId,
-        league: String(leagueObj.name || activeMatch.league),
-        venue: {
-          name: String(venueObj.fullName || venueObj.shortName || ''),
-          city: String(venueAddr.city || ''),
-          country: String(venueAddr.country || ''),
-          attendance: typeof gameInfo.attendance === 'number' ? gameInfo.attendance : null,
-        },
-        referee: String(officials[0]?.displayName || officials[0]?.fullName || ''),
-        goals,
-        stats,
-        rosters: { home: parseSide('home'), away: parseSide('away') },
-        standings,
+        const stGroups = Array.isArray((sd.standings as Record<string, unknown>)?.groups)
+          ? ((sd.standings as Record<string, unknown>).groups as Array<Record<string, unknown>>)
+          : [];
+        const entries = Array.isArray((stGroups[0]?.standings as Record<string, unknown>)?.entries)
+          ? ((stGroups[0].standings as Record<string, unknown>).entries as Array<Record<string, unknown>>)
+          : [];
+        const standings = entries
+          .map((ent, idx) => {
+            const sArr = Array.isArray(ent.stats)
+              ? (ent.stats as Array<Record<string, unknown>>)
+              : [];
+            const getS = (keys: string[]) =>
+              String(
+                sArr.find(
+                  (x) => keys.includes(String(x.name || '')) || keys.includes(String(x.abbreviation || ''))
+                )?.displayValue ?? '0'
+              );
+            const teamObj = typeof ent.team === 'object' && ent.team ? (ent.team as Record<string, unknown>) : null;
+            const logos = Array.isArray(teamObj?.logos) ? (teamObj.logos as Array<Record<string, unknown>>) : [];
+            return {
+              rank: Number.parseInt(getS(['rank', 'R']), 10) || idx + 1,
+              teamName:
+                typeof ent.team === 'string'
+                  ? ent.team
+                  : String(teamObj?.displayName || teamObj?.shortDisplayName || ''),
+              logo: String(logos[0]?.href || teamObj?.logo || ''),
+              played: getS(['gamesPlayed', 'GP']),
+              won: getS(['wins', 'W']),
+              drawn: getS(['ties', 'D']),
+              lost: getS(['losses', 'L']),
+              gd: getS(['pointDifferential', 'GD']),
+              points: getS(['points', 'P', 'PTS']),
+            };
+          })
+          .sort((a, b) => a.rank - b.rank);
+
+        return {
+          eventId,
+          league: String(leagueObj.name || fallbackLeague),
+          venue: {
+            name: String(venueObj.fullName || venueObj.shortName || ''),
+            city: String(venueAddr.city || ''),
+            country: String(venueAddr.country || ''),
+            attendance: typeof gameInfo.attendance === 'number' ? gameInfo.attendance : null,
+          },
+          referee: String(officials[0]?.displayName || officials[0]?.fullName || ''),
+          goals,
+          stats,
+          rosters: { home: parseSide('home'), away: parseSide('away') },
+          standings,
+        };
       };
-    };
 
-    const loadDetails = async () => {
-      setMatchDetailLoading(true);
       try {
         const cleanBase = (apiBase || '').replace(/\/+$/, '');
         if (hasLocalBackend(apiBase)) {
@@ -1835,18 +2046,19 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             const res = await fetch(endpoint);
             if (res.ok) {
               const json = (await res.json()) as { ok?: boolean } & Partial<MatchDetailData>;
-              if (!cancelled && json.ok) {
-                setMatchDetail({
+              if (json.ok) {
+                const normalized: MatchDetailData = {
                   eventId: json.eventId || eventId,
-                  league: json.league || activeMatch.league,
+                  league: json.league || fallbackLeague,
                   venue: json.venue || { name: '', city: '', country: '', attendance: null },
                   referee: json.referee || '',
                   goals: Array.isArray(json.goals) ? json.goals : [],
                   stats: Array.isArray(json.stats) ? json.stats : [],
                   rosters: json.rosters || { home: null, away: null },
                   standings: Array.isArray(json.standings) ? json.standings : [],
-                });
-                return;
+                };
+                matchDetailCacheRef.current.set(eventId, normalized);
+                return normalized;
               }
             }
           } catch {
@@ -1859,25 +2071,159 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         );
         if (direct.ok) {
           const sd = (await direct.json()) as Record<string, unknown>;
-          if (!cancelled) setMatchDetail(parseClientSummary(sd));
+          const parsed = parseClientSummary(sd);
+          matchDetailCacheRef.current.set(eventId, parsed);
+          return parsed;
         }
       } catch {
-        // Keep previous state on transient network failure
-      } finally {
-        if (!cancelled) setMatchDetailLoading(false);
+        // Non-fatal
+      }
+      return null;
+    },
+    [apiBase]
+  );
+
+  const prefetchMatchDetail = useCallback(
+    (match: LiveMatchItem) => {
+      if (matchDetailCacheRef.current.has(match.id) || matchDetailInFlightRef.current.has(match.id)) {
+        return;
+      }
+      matchDetailInFlightRef.current.add(match.id);
+      void fetchMatchDetailById(match.id, match.league).finally(() => {
+        matchDetailInFlightRef.current.delete(match.id);
+      });
+    },
+    [fetchMatchDetailById]
+  );
+
+  // Quietly prefetch top priority matches so clicking them renders scorers, stats & standings instantly
+  useEffect(() => {
+    if (matches.length === 0) return;
+    let cancelled = false;
+    const queue = matches.slice(0, 8);
+    const run = async () => {
+      for (let i = 0; i < queue.length; i += 2) {
+        if (cancelled) return;
+        const batch = queue.slice(i, i + 2);
+        await Promise.allSettled(
+          batch.map((m) => {
+            if (matchDetailCacheRef.current.has(m.id) || matchDetailInFlightRef.current.has(m.id)) {
+              return Promise.resolve();
+            }
+            matchDetailInFlightRef.current.add(m.id);
+            return fetchMatchDetailById(m.id, m.league).finally(() => {
+              matchDetailInFlightRef.current.delete(m.id);
+            });
+          })
+        );
+      }
+    };
+    const timer = window.setTimeout(() => void run(), 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [matches, fetchMatchDetailById]);
+
+  // Load live match stats, scorers, formations/lineups, and live standings (instant from cache, silent refresh for live games)
+  useEffect(() => {
+    if (subTab !== 'matches' || !activeMatch?.id) return;
+    let cancelled = false;
+    const eventId = activeMatch.id;
+    const cached = matchDetailCacheRef.current.get(eventId);
+    if (cached) {
+      setMatchDetail(cached);
+      setMatchDetailLoading(false);
+    }
+
+    const loadDetails = async (silent: boolean) => {
+      if (!silent) setMatchDetailLoading(true);
+      const result = await fetchMatchDetailById(eventId, activeMatch.league);
+      if (!cancelled) {
+        if (result) setMatchDetail(result);
+        setMatchDetailLoading(false);
       }
     };
 
-    setMatchDetail((prev) => (prev?.eventId === eventId ? prev : null));
-    void loadDetails();
+    if (!cached || activeMatch.state === 'in') {
+      void loadDetails(Boolean(cached));
+    }
+
     const poll = window.setInterval(() => {
-      if (activeMatch.state === 'in') void loadDetails();
+      if (activeMatch.state === 'in') void loadDetails(true);
     }, 45_000);
     return () => {
       cancelled = true;
       window.clearInterval(poll);
     };
-  }, [subTab, activeMatch?.id, activeMatch?.state, activeMatch?.league, apiBase]);
+  }, [subTab, activeMatch?.id, activeMatch?.state, activeMatch?.league, fetchMatchDetailById]);
+
+  // Background lightweight reachability probe for active servers (populates subtle low-opacity status icons)
+  useEffect(() => {
+    if (activeServersList.length === 0) return;
+    let cancelled = false;
+    const now = Date.now();
+    const toProbe: StreamServer[] = [];
+
+    const immediateUpdates: Record<string, ServerProbeStatus> = {};
+    for (const srv of activeServersList) {
+      if (srv.kind === 'iframe') {
+        immediateUpdates[srv.url] = 'online';
+        continue;
+      }
+      const cached = probeClientCacheRef.current.get(srv.url);
+      if (cached && now - cached.ts < 90_000) {
+        immediateUpdates[srv.url] = cached.status;
+      } else {
+        immediateUpdates[srv.url] = 'checking';
+        toProbe.push(srv);
+      }
+    }
+
+    if (Object.keys(immediateUpdates).length > 0) {
+      setServerHealthMap((prev) => ({ ...prev, ...immediateUpdates }));
+    }
+
+    if (toProbe.length === 0) return;
+
+    const runProbe = async () => {
+      for (let i = 0; i < toProbe.length; i += 3) {
+        if (cancelled) return;
+        const batch = toProbe.slice(i, i + 3);
+        await Promise.allSettled(
+          batch.map(async (srv) => {
+            const probeEndpoint = resolveProbeUrl(srv.url, apiBase);
+            if (!probeEndpoint) return;
+            try {
+              const controller = new AbortController();
+              const timer = window.setTimeout(() => controller.abort(), 5500);
+              try {
+                const res = await fetch(probeEndpoint, { signal: controller.signal });
+                const data = res.ok ? ((await res.json()) as { ok?: boolean }) : { ok: false };
+                const status: 'online' | 'offline' = data.ok ? 'online' : 'offline';
+                probeClientCacheRef.current.set(srv.url, { ts: Date.now(), status });
+                if (!cancelled) {
+                  setServerHealthMap((prev) => ({ ...prev, [srv.url]: status }));
+                }
+              } finally {
+                window.clearTimeout(timer);
+              }
+            } catch {
+              probeClientCacheRef.current.set(srv.url, { ts: Date.now(), status: 'offline' });
+              if (!cancelled) {
+                setServerHealthMap((prev) => ({ ...prev, [srv.url]: 'offline' }));
+              }
+            }
+          })
+        );
+      }
+    };
+
+    void runProbe();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeServersList, apiBase, serverMenuOpen, serverSheetOpen]);
 
   // Attach HLS / MPEG-TS / native video stream with VLC-grade demuxing, patient health check, and manual server lock
   useEffect(() => {
@@ -1905,7 +2251,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     destroyEngines();
 
-    if (!activeServer || !activeEntityKey) return;
+    if (!activeServer || !activeEntityKey) {
+      setHasVideoFrame(false);
+      setPlayerState('error');
+      const v = videoRef.current;
+      if (v) {
+        v.removeAttribute('src');
+        v.load();
+      }
+      return;
+    }
 
     if (activeServer.kind === 'iframe') {
       setHasVideoFrame(true);
@@ -1932,9 +2287,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
+    const markActiveUrlHealth = (status: 'online' | 'offline') => {
+      probeClientCacheRef.current.set(activeServer.url, { ts: Date.now(), status });
+      setServerHealthMap((prev) =>
+        prev[activeServer.url] === status ? prev : { ...prev, [activeServer.url]: status }
+      );
+    };
+
     const failOrAutoAdvance = () => {
       if (cancelled) return;
       clearFrameTimer();
+      markActiveUrlHealth('offline');
       // Respect explicit manual server selection: stay locked instead of jumping away
       if (!manualServerLockRef.current) {
         const attemptKey = `${activeEntityKey}:${activeServer.id}`;
@@ -1960,6 +2323,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         if (cancelled) return;
         if (video.videoWidth > 0 && video.videoHeight > 0) {
           frameConfirmed = true;
+          markActiveUrlHealth('online');
           setHasVideoFrame(true);
         } else {
           failOrAutoAdvance();
@@ -1972,6 +2336,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (video.videoWidth > 0 && video.videoHeight > 0) {
         frameConfirmed = true;
         clearFrameTimer();
+        markActiveUrlHealth('online');
         setHasVideoFrame(true);
       }
     };
@@ -1981,6 +2346,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (video.currentTime > 0 && video.videoWidth > 0) {
         frameConfirmed = true;
         clearFrameTimer();
+        markActiveUrlHealth('online');
         setHasVideoFrame(true);
       }
     };
@@ -2202,11 +2568,28 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     autoTriedRef.current.clear();
     setServerIdx(idx);
     persistServerForChannel(activeEntityKey, idx);
+    setServerMenuOpen(false);
+    setServerSheetOpen(false);
+  };
+
+  const handleOpenServerPicker = () => {
+    if (typeof window !== 'undefined' && window.innerWidth >= 640 && selfRole !== 'mobile') {
+      setServerMenuOpen((prev) => !prev);
+    } else {
+      setServerSheetOpen(true);
+    }
   };
 
   const handleSelectMatch = (match: LiveMatchItem) => {
     manualServerLockRef.current = false;
     autoTriedRef.current.clear();
+    setServerMenuOpen(false);
+    setServerSheetOpen(false);
+    const cached = matchDetailCacheRef.current.get(match.id);
+    if (cached) {
+      setMatchDetail(cached);
+      setMatchDetailLoading(false);
+    }
     setSelectedMatchId(match.id);
     const key = `match:${match.id}`;
     const savedIdx = savedChannelServers[key];
@@ -2252,6 +2635,37 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     setMatchStreamOpen(false);
   };
 
+  const toggleFullscreenNow = useCallback(async () => {
+    const target = playerWrapRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
+    const video = videoRef.current as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
+      | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    if (!target) return;
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      } else if (target.requestFullscreen) {
+        await target.requestFullscreen();
+      } else if (target.webkitRequestFullscreen) {
+        await target.webkitRequestFullscreen();
+      } else if (video?.webkitEnterFullscreen) {
+        video.webkitEnterFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial
+    }
+  }, []);
+
   const handleTogglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -2280,20 +2694,39 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       return;
     }
 
-    if (isTouchDeviceRef.current || selfRole === 'mobile') {
-      if (controlsVisible) {
-        clearHideTimer();
-        setControlsVisible(false);
-      } else {
-        setControlsVisible(true);
-        if (playerState === 'playing') {
-          scheduleHideControls(2500);
-        }
+    const now = Date.now();
+    // Instant double-click / double-tap fullscreen with zero pause/play conflict
+    if (now - lastStageTapAtRef.current < 260) {
+      if (stageClickTimerRef.current !== null) {
+        window.clearTimeout(stageClickTimerRef.current);
+        stageClickTimerRef.current = null;
       }
+      lastStageTapAtRef.current = 0;
+      void toggleFullscreenNow();
       return;
     }
 
-    handleTogglePlay();
+    lastStageTapAtRef.current = now;
+    if (stageClickTimerRef.current !== null) {
+      window.clearTimeout(stageClickTimerRef.current);
+    }
+
+    stageClickTimerRef.current = window.setTimeout(() => {
+      stageClickTimerRef.current = null;
+      if (isTouchDeviceRef.current || selfRole === 'mobile') {
+        if (controlsVisible) {
+          clearHideTimer();
+          setControlsVisible(false);
+        } else {
+          setControlsVisible(true);
+          if (playerState === 'playing') {
+            scheduleHideControls(2500);
+          }
+        }
+        return;
+      }
+      handleTogglePlay();
+    }, 220);
   };
 
   const handleStagePointerMove = (e: React.PointerEvent) => {
@@ -2368,17 +2801,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   const handleToggleFullscreen = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    const target = playerWrapRef.current;
-    if (!target) return;
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
-        await target.requestFullscreen();
-      }
-    } catch {
-      // Ignore
-    }
+    await toggleFullscreenNow();
   };
 
   const handleReloadStream = (e: React.MouseEvent) => {
@@ -2610,17 +3033,32 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     (controlsVisible || volumeOpen || playerState === 'paused');
 
   const effectiveVolumePct = muted ? 0 : Math.round(volume * 100);
+  const noMatchStreamAvailable =
+    isMatchMode &&
+    Boolean(activeMatch) &&
+    (activeServersList.length === 0 || (activeMatch?.state === 'post' && playerState === 'error'));
+
   const showWatermarkBackdrop =
-    activeServer?.kind === 'hls' && (!hasVideoFrame || playerState === 'error' || playerState === 'loading');
+    noMatchStreamAvailable ||
+    (activeServer?.kind === 'hls' && (!hasVideoFrame || playerState === 'error' || playerState === 'loading'));
 
   const isReloadActive = reloadSpinning || (activeServer?.kind === 'hls' && playerState === 'loading');
 
+  const activeGoals = matchDetail && matchDetail.eventId === activeMatch?.id ? matchDetail.goals : [];
+  const hasGoals = activeGoals.length > 0;
+  const showGoalsDrawer = subTab === 'matches' && Boolean(activeMatch) && hasGoals && goalsExpanded;
+
+  // Known broadcaster identity for the bar next to the Server picker (strictly hidden on Matches if broadcaster is unknown)
+  const displayBroadcasterChannel = isMatchMode ? activeMatchedChannel : activeChannel;
+  const activeServerHealth = activeServer ? serverHealthMap[activeServer.url] : undefined;
+
   return (
     <div className="w-full max-w-6xl mx-auto pb-8 lg:pb-0 lg:flex-1 lg:min-h-0 lg:h-full lg:flex lg:flex-col lg:overflow-hidden select-none">
-      {/* Split Full-Page Layout: Independent Left Stream/Details Pane + Sticky Isolated Right Sidebar */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start lg:items-stretch lg:flex-1 lg:min-h-0 lg:overflow-hidden">
-        {/* Left: Independent Scrolling Stage + Sticky Match Scoreboard + Server Switcher + Match Details */}
+      {/* Split Layout: Desktop dual independent panes / Mobile natural unified vertical scroll */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-start lg:items-stretch lg:flex-1 lg:min-h-0 lg:overflow-hidden">
+        {/* Left Stage: Desktop independent scroll / Mobile normal page flow */}
         <OverlayScrollArea
+          desktopOnly
           className="lg:col-span-8 lg:h-full"
           viewportClassName="flex flex-col gap-3.5 lg:pb-6"
           containOverscroll
@@ -2636,22 +3074,22 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               isFullscreen ? 'rounded-none' : 'rounded-[20px]'
             } overflow-hidden bg-[#06070B] border border-[var(--border-hairline)] shadow-[0_18px_48px_rgba(0,0,0,0.45)] cursor-pointer`}
           >
-            {/* Subtle floating logo backdrop (safe error fallback: never displays broken img frame or alt text) */}
-            {showWatermarkBackdrop && activeChannel && (
+            {/* Subtle floating logo backdrop */}
+            {showWatermarkBackdrop && (
               <div
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
                 style={{
                   background:
-                    'radial-gradient(circle at 50% 48%, rgba(234, 88, 12, 0.06) 0%, rgba(12, 13, 19, 0.94) 58%, #06070B 100%)',
+                    'radial-gradient(circle at 50% 48%, rgba(234, 88, 12, 0.055) 0%, rgba(12, 13, 19, 0.95) 58%, #06070B 100%)',
                 }}
               >
-                <div className="w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center">
+                <div className="w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center">
                   {isMatchMode && activeMatch ? (
-                    <div className="flex items-center gap-3 opacity-30">
-                      <TeamCrest name={activeMatch.home.name} logo={activeMatch.home.logo} size="md" />
-                      <TeamCrest name={activeMatch.away.name} logo={activeMatch.away.logo} size="md" />
+                    <div className="flex items-center gap-4 opacity-22">
+                      <TeamCrest name={activeMatch.home.name} logo={activeMatch.home.logo} size="lg" />
+                      <TeamCrest name={activeMatch.away.name} logo={activeMatch.away.logo} size="lg" />
                     </div>
-                  ) : activeChannel.logoUrl && !watermarkImgError ? (
+                  ) : activeChannel?.logoUrl && !watermarkImgError ? (
                     <img
                       src={activeChannel.logoUrl}
                       alt=""
@@ -2659,12 +3097,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       onError={() => setWatermarkImgError(true)}
                       className="w-full h-full object-contain opacity-[0.18] grayscale-[30%]"
                     />
-                  ) : /\bbein\b/i.test(activeChannel.name) ? (
+                  ) : activeChannel && /\bbein\b/i.test(activeChannel.name) ? (
                     <div className="opacity-[0.26]">
                       <BeinVectorEmblem name={activeChannel.name} size="lg" />
                     </div>
                   ) : (
-                    <Tv className="w-12 h-12 text-white/15" strokeWidth={1.6} aria-hidden="true" />
+                    <FlatChannelEmblem className="w-16 h-16 text-white/25" />
                   )}
                 </div>
               </div>
@@ -2695,8 +3133,51 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               />
             )}
 
-            {/* Center flat open-arc reset icon: spins in place when clicked/reloading (no extra bottom spinner) */}
-            {activeServer?.kind === 'hls' &&
+            {/* Clean minimalist "No stream available" state when a match has no real matching stream (or FT + broken) */}
+            {noMatchStreamAvailable && activeMatch && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center"
+              >
+                <p className="text-[13px] font-medium text-white/75 tracking-tight">
+                  {activeMatch.state === 'post'
+                    ? 'Match finished · No stream available'
+                    : activeMatch.state === 'pre'
+                      ? 'Stream not live yet'
+                      : 'No stream available'}
+                </p>
+                <div className="flex items-center gap-2.5">
+                  {activeServersList.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleReloadStream}
+                      aria-label="Retry stream"
+                      className="group p-2 text-white/75 hover:text-white active:scale-95 flex items-center justify-center transition-transform cursor-pointer"
+                    >
+                      <MinimalResetIcon
+                        gradientHover
+                        className={`w-6 h-6 ${isReloadActive ? 'animate-reload-spin text-[#FF7A33]' : ''}`}
+                      />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMatchStreamError(null);
+                      setMatchStreamOpen(true);
+                    }}
+                    className="h-8.5 px-3.5 rounded-[10px] bg-white/[0.08] hover:bg-white/[0.13] text-xs font-medium text-white/90 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#FF7A33]" />
+                    <span>Add Stream</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Center flat open-arc reset icon: spins in place when clicked/reloading */}
+            {!noMatchStreamAvailable &&
+              activeServer?.kind === 'hls' &&
               (playerState === 'error' || (playerState === 'loading' && !hasVideoFrame)) && (
                 <div className="absolute inset-0 flex items-center justify-center">
                   <button
@@ -2715,8 +3196,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 </div>
               )}
 
-            {/* Centered Flat Minimalist Orange Play Button when Paused (no border, no glow, optically centered big icon) */}
-            {activeServer?.kind === 'hls' && playerState === 'paused' && (
+            {/* Centered Flat Minimalist Orange Play Button when Paused */}
+            {!noMatchStreamAvailable && activeServer?.kind === 'hls' && playerState === 'paused' && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
                 <button
                   type="button"
@@ -2733,7 +3214,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             )}
 
             {/* Seamless Fading Black Bottom Control Tape */}
-            {activeServer?.kind === 'hls' && playerState !== 'error' && (
+            {!noMatchStreamAvailable && activeServer?.kind === 'hls' && playerState !== 'error' && (
               <div
                 onClick={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
@@ -2794,7 +3275,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {/* Flat minimalist ~72% open arc reset icon (spins in place on click) */}
                   <button
                     type="button"
                     onClick={handleReloadStream}
@@ -2836,10 +3316,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             )}
           </div>
 
-          {/* Compact 100%-Opaque Sticky Match Scoreboard (single-row height matching Channel Info bar; no pitch pattern; separated from goal scorers) */}
+          {/* Unified Connected Top Scoreboard (100% Opaque, Sticky Top, Zero Border, Continuous Split-Top Frost) */}
           {subTab === 'matches' && activeMatch && (
-            <div className="sticky top-0 z-20 shrink-0 surface-card sticky-scoreboard-card rounded-[18px] px-4 py-2.5 sm:px-5 border border-[var(--border-hairline)]">
-              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+            <div
+              data-snow-frost={showGoalsDrawer ? 'split-top' : 'card'}
+              className={`sticky top-0 z-20 shrink-0 surface-card sticky-scoreboard-card border-0 px-4 py-2.5 sm:px-5 ${
+                showGoalsDrawer ? 'rounded-t-[18px] rounded-b-none' : 'rounded-[18px]'
+              }`}
+            >
+              <div className={`grid grid-cols-[1fr_auto_1fr] items-center gap-3 ${hasGoals ? 'pr-6' : ''}`}>
                 {/* Home Team */}
                 <div className="flex items-center justify-end gap-2.5 min-w-0">
                   <span className="text-xs sm:text-[13px] font-medium text-[var(--text-secondary)] truncate text-right">
@@ -2848,7 +3333,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   <TeamCrest name={activeMatch.home.name} logo={activeMatch.home.logo} size="md" />
                 </div>
 
-                {/* Center Score + Minute / FT */}
+                {/* Center Score + Minute / FT / Local Kickoff */}
                 <div className="flex flex-col items-center justify-center px-2 min-w-[78px]">
                   <div className="flex items-center gap-1.5">
                     {activeMatch.state === 'in' && (
@@ -2885,14 +3370,35 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   </span>
                 </div>
               </div>
+
+              {/* Minimalist Goal Scorers Accordion Toggle (persisted in localStorage) */}
+              {hasGoals && (
+                <button
+                  type="button"
+                  onClick={toggleGoalsExpanded}
+                  aria-expanded={goalsExpanded}
+                  aria-label={goalsExpanded ? 'Hide goal scorers' : 'Show goal scorers'}
+                  title={goalsExpanded ? 'Hide goal scorers' : 'Show goal scorers'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                >
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform duration-200 ${
+                      goalsExpanded ? 'rotate-180' : 'rotate-0'
+                    }`}
+                  />
+                </button>
+              )}
             </div>
           )}
 
-          {/* Separated Non-Sticky Goal Scorers Strip */}
-          {subTab === 'matches' && activeMatch && matchDetail && matchDetail.goals.length > 0 && (
-            <div className="shrink-0 surface-card rounded-[14px] px-4 py-2.5 grid grid-cols-2 gap-4 text-[11px] text-[var(--text-muted)] tabular-nums">
+          {/* Flush Connected Non-Sticky Goal Scorers Strip (0px gap, flat top, continuous split-bottom frost, scrolls away under sticky scoreboard) */}
+          {showGoalsDrawer && (
+            <div
+              data-snow-frost="split-bottom"
+              className="-mt-3.5 shrink-0 surface-card scoreboard-goals-attached border-0 border-t border-[var(--border-hairline)]/55 rounded-t-none rounded-b-[18px] px-4 py-2.5 sm:px-5 grid grid-cols-2 gap-4 text-[11.5px] text-[var(--text-muted)] tabular-nums"
+            >
               <div className="space-y-0.5 text-right pr-1">
-                {matchDetail.goals
+                {activeGoals
                   .filter((g) => g.homeAway === 'home')
                   .map((g, idx) => (
                     <p key={`hg-${idx}`} className="truncate">
@@ -2902,7 +3408,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   ))}
               </div>
               <div className="space-y-0.5 text-left pl-1">
-                {matchDetail.goals
+                {activeGoals
                   .filter((g) => g.homeAway === 'away')
                   .map((g, idx) => (
                     <p key={`ag-${idx}`} className="truncate">
@@ -2914,101 +3420,148 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             </div>
           )}
 
-          {/* Now Playing Info (stream host | clickable source website) + Multi-Server Switcher */}
-          {(activeChannel || isMatchMode) && (
-            <div className="shrink-0 surface-card rounded-[18px] px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
-              <div className="flex items-center gap-3 min-w-0">
-                {isMatchMode && activeMatch ? (
-                  <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex items-center justify-center shrink-0 overflow-hidden p-1">
-                    <TeamCrest name={activeMatch.home.name} logo={activeMatch.home.logo} size="md" />
-                  </div>
-                ) : activeChannel ? (
+          {/* Clean Borderless Broadcaster Info + Custom Server Picker (Desktop Popover / Mobile Bottom Sheet) */}
+          {(displayBroadcasterChannel || isMatchMode) && (
+            <div
+              className={`shrink-0 surface-card rounded-[18px] px-4 py-3 sm:px-5 flex flex-wrap items-center gap-3 ${
+                displayBroadcasterChannel ? 'justify-between' : 'justify-end'
+              }`}
+            >
+              {/* Borderless channel/broadcaster identity — hidden completely on Matches when broadcaster is unknown */}
+              {displayBroadcasterChannel && (
+                <div className="flex items-center gap-3 min-w-0 flex-1">
                   <ChannelLogoBadge
-                    name={activeChannel.name}
-                    shortCode={activeChannel.shortCode}
-                    logoUrl={activeChannel.logoUrl}
-                    accent={activeChannel.accent}
+                    name={displayBroadcasterChannel.name}
+                    shortCode={displayBroadcasterChannel.shortCode}
+                    logoUrl={displayBroadcasterChannel.logoUrl}
+                    accent={displayBroadcasterChannel.accent}
                     size="sm"
                   />
-                ) : null}
-                <div className="min-w-0">
-                  <h2 className="font-display text-[15px] font-semibold tracking-tight text-[var(--text-primary)] truncate">
-                    {isMatchMode && activeMatch
-                      ? `${activeMatch.home.name} vs ${activeMatch.away.name}`
-                      : activeChannel?.name}
-                  </h2>
-                  <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] mt-0.5 min-w-0">
-                    {activeSource && activeSource.href ? (
-                      <a
-                        href={activeSource.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={activeSource.host}
-                        className="hover:text-[var(--text-primary)] hover:underline underline-offset-2 transition-colors truncate"
-                      >
-                        {activeSource.label}
-                      </a>
-                    ) : (
-                      <span className="truncate">{activeServer?.label || 'Stream'}</span>
-                    )}
-                    <span className="h-3 w-px bg-[var(--border-hairline)] shrink-0" aria-hidden="true" />
-                    {activeServer?.sourceSiteUrl && isSafeHttpUrl(activeServer.sourceSiteUrl) ? (
-                      <a
-                        href={activeServer.sourceSiteUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={activeServer.sourceSiteUrl}
-                        className="hover:text-[var(--text-primary)] hover:underline underline-offset-2 transition-colors truncate"
-                      >
-                        {activeServer.sourceSiteLabel || 'iptv-org.github.io'}
-                      </a>
-                    ) : activeServer?.sourceSiteLabel ? (
-                      <span
-                        title={activeServer.sourceSiteLabel}
-                        className="truncate"
-                      >
-                        {activeServer.sourceSiteLabel}
-                      </span>
-                    ) : (
-                      <a
-                        href={IPTV_ORG_SITE}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="hover:text-[var(--text-primary)] hover:underline underline-offset-2 transition-colors truncate"
-                      >
-                        iptv-org.github.io
-                      </a>
+                  <div className="min-w-0">
+                    <h2 className="font-display text-[14.5px] font-semibold tracking-tight text-[var(--text-primary)] truncate">
+                      {displayBroadcasterChannel.name}
+                    </h2>
+                    {activeServer && (
+                      <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] mt-0.5 min-w-0">
+                        {activeSource && activeSource.href ? (
+                          <a
+                            href={activeSource.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={activeSource.host}
+                            className="hover:text-[var(--text-primary)] hover:underline underline-offset-2 transition-colors truncate"
+                          >
+                            {activeSource.label}
+                          </a>
+                        ) : (
+                          <span className="truncate">{activeServer.label}</span>
+                        )}
+                        <span className="h-3 w-px bg-[var(--border-hairline)] shrink-0" aria-hidden="true" />
+                        {activeServer.sourceSiteUrl && isSafeHttpUrl(activeServer.sourceSiteUrl) ? (
+                          <a
+                            href={activeServer.sourceSiteUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={activeServer.sourceSiteUrl}
+                            className="hover:text-[var(--text-primary)] hover:underline underline-offset-2 transition-colors truncate"
+                          >
+                            {activeServer.sourceSiteLabel || 'iptv-org.github.io'}
+                          </a>
+                        ) : activeServer.sourceSiteLabel ? (
+                          <span title={activeServer.sourceSiteLabel} className="truncate">
+                            {activeServer.sourceSiteLabel}
+                          </span>
+                        ) : (
+                          <a
+                            href={IPTV_ORG_SITE}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="hover:text-[var(--text-primary)] hover:underline underline-offset-2 transition-colors truncate"
+                          >
+                            iptv-org.github.io
+                          </a>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
-              </div>
+              )}
 
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                {activeServersList.map((srv, idx) => {
-                  const isActive = idx === safeServerIdx;
-                  const showSpinner = isActive && playerState === 'loading';
-                  return (
+              {/* Server Picker Trigger (Custom Desktop Popover + Mobile Bottom Sheet) + Add Stream */}
+              <div className="flex items-center gap-2 shrink-0">
+                {activeServersList.length > 0 && (
+                  <div ref={serverMenuRef} className="relative">
                     <button
-                      key={srv.id}
                       type="button"
-                      onClick={() => handleSelectServer(idx)}
-                      className={`relative h-8 px-3 rounded-[9px] text-xs whitespace-nowrap shrink-0 inline-flex items-center justify-center transition-colors duration-150 cursor-pointer ${
-                        isActive
-                          ? 'frost-tab-active'
-                          : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] font-medium hover:text-[var(--text-primary)]'
-                      }`}
+                      onClick={handleOpenServerPicker}
+                      aria-haspopup="listbox"
+                      aria-expanded={serverMenuOpen || serverSheetOpen}
+                      className="h-9 min-h-[36px] px-3 rounded-[11px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
                     >
-                      <span className={showSpinner ? 'opacity-0 select-none' : 'opacity-100'}>
-                        {srv.label}
+                      {playerState === 'loading' && activeServer?.kind === 'hls' ? (
+                        <ArcSpinner size={13} className="text-[#FF7A33] shrink-0" />
+                      ) : (
+                        <ServerHealthIcon status={activeServerHealth} />
+                      )}
+                      <span className="whitespace-nowrap">
+                        {activeServer?.label || 'Server 1'}
                       </span>
-                      {showSpinner && (
-                        <span className="absolute inset-0 flex items-center justify-center">
-                          <ArcSpinner size={14} className="text-[#FF7A33]" />
+                      {activeServersList.length > 1 && (
+                        <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                          ({activeServersList.length})
                         </span>
                       )}
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 ${
+                          serverMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      />
                     </button>
-                  );
-                })}
+
+                    {/* Desktop Custom Themed Dropdown Popover */}
+                    {serverMenuOpen && (
+                      <div
+                        role="listbox"
+                        aria-label="Stream servers"
+                        className="desktop-popover absolute right-0 top-full mt-2 min-w-[236px] max-w-[290px] rounded-[15px] p-1.5 z-40 space-y-0.5"
+                      >
+                        {activeServersList.map((srv, idx) => {
+                          const isSelected = idx === safeServerIdx;
+                          const health = serverHealthMap[srv.url];
+                          const srcMeta = formatStreamSource(srv.url);
+                          return (
+                            <button
+                              key={srv.id}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              onClick={() => handleSelectServer(idx)}
+                              className={`w-full px-3 py-2 rounded-[11px] flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
+                                  : 'hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-medium truncate text-[var(--text-primary)]">
+                                  {srv.label}
+                                </p>
+                                <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5">
+                                  {srv.sourceSiteLabel || srcMeta.label}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <ServerHealthIcon status={health} />
+                                {isSelected && <OrangeCheckCircle checked size="sm" />}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {isMatchMode && activeMatch && (
                   <button
                     type="button"
@@ -3016,7 +3569,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       setMatchStreamError(null);
                       setMatchStreamOpen(true);
                     }}
-                    className="h-8 px-2.5 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    className="h-9 px-3 rounded-[11px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Stream</span>
@@ -3030,7 +3583,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           {subTab === 'matches' && activeMatch && (
             <div className="shrink-0">
               <MatchDetailsPanel
-                detail={matchDetail}
+                detail={matchDetail && matchDetail.eventId === activeMatch.id ? matchDetail : null}
                 loading={matchDetailLoading}
                 homeName={activeMatch.home.name}
                 awayName={activeMatch.away.name}
@@ -3041,10 +3594,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           )}
         </OverlayScrollArea>
 
-        {/* Right (Desktop Sticky Isolated Sidebar) / Below (Mobile): Channels Card List OR Live Matches Card List */}
+        {/* Right (Desktop Sticky Isolated Sidebar) / Below (Mobile Normal Page Flow): Channels OR Matches List */}
         {subTab === 'channels' ? (
           <section className="lg:col-span-4 flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-hidden">
-            {/* Compact Controls Header (no redundant title; Search + Refresh & Add inline) */}
+            {/* Compact Controls Header */}
             <div className="surface-card rounded-[18px] p-3.5 space-y-2.5 shrink-0">
               <div className="flex items-center gap-1.5">
                 <div className="relative flex-1 min-w-0">
@@ -3103,9 +3656,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               </div>
             </div>
 
-            {/* Channel Card List (frost corners enabled on all cards, zero-width auto-hiding overlay scroll) */}
+            {/* Channel Card List (desktop isolated scroll, mobile natural vertical flow) */}
             <OverlayScrollArea
-              className="flex-1 min-h-0"
+              desktopOnly
+              className="lg:flex-1 lg:min-h-0"
               viewportClassName="space-y-2 pb-2"
               containOverscroll
             >
@@ -3190,7 +3744,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           </section>
         ) : (
           <section className="lg:col-span-4 flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-hidden">
-            {/* Matches Controls Header (no redundant title; Search + Refresh inline) */}
+            {/* Matches Controls Header */}
             <div className="surface-card rounded-[18px] p-3.5 space-y-2.5 shrink-0">
               <div className="flex items-center gap-1.5">
                 <div className="relative flex-1 min-w-0">
@@ -3238,9 +3792,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               </div>
             </div>
 
-            {/* Compact Match Cards (frost corners enabled, subtle pitch pattern, bigger score & FT/HT, neutral selected state) */}
+            {/* Match Card List (desktop isolated scroll, mobile natural vertical flow, hover prefetch) */}
             <OverlayScrollArea
-              className="flex-1 min-h-0"
+              desktopOnly
+              className="lg:flex-1 lg:min-h-0"
               viewportClassName="space-y-2 pb-2"
               containOverscroll
             >
@@ -3261,6 +3816,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       key={m.id}
                       role="button"
                       tabIndex={0}
+                      onMouseEnter={() => prefetchMatchDetail(m)}
+                      onFocus={() => prefetchMatchDetail(m)}
                       onClick={() => handleSelectMatch(m)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
@@ -3285,7 +3842,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           </span>
                         </div>
 
-                        {/* Center: Small Red LIVE Badge + Bigger Score + Clearer FT/HT/Minute */}
+                        {/* Center: Small Red LIVE Badge + Bigger Score + Clearer FT/HT/Minute/Local Kickoff */}
                         <div className="flex flex-col items-center justify-center gap-0.5 min-w-0">
                           {isLive && (
                             <span className="mb-0.5 px-1.5 py-[2px] rounded-[4px] bg-red-600 text-white text-[8.5px] font-bold tracking-wider leading-none">
@@ -3573,6 +4130,53 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             </RustButton>
           </div>
         </form>
+      </ActionSheet>
+
+      {/* Mobile Bottom Sheet Server Picker */}
+      <ActionSheet
+        open={serverSheetOpen}
+        onClose={() => setServerSheetOpen(false)}
+        title="Select Server"
+        showHeader
+      >
+        <div className="space-y-2">
+          {activeServersList.map((srv, idx) => {
+            const isSelected = idx === safeServerIdx;
+            const health = serverHealthMap[srv.url];
+            const srcMeta = formatStreamSource(srv.url);
+            return (
+              <SheetOptionRow
+                key={srv.id}
+                icon={<Server className="w-4 h-4" />}
+                label={srv.label}
+                description={srv.sourceSiteLabel || srcMeta.label}
+                active={isSelected}
+                trailing={
+                  <div className="flex items-center gap-2">
+                    <ServerHealthIcon status={health} />
+                    {isSelected ? <OrangeCheckCircle checked size="sm" /> : null}
+                  </div>
+                }
+                onClick={() => handleSelectServer(idx)}
+              />
+            );
+          })}
+
+          {isMatchMode && activeMatch && (
+            <div className="pt-1">
+              <SheetOptionRow
+                icon={<Plus className="w-4 h-4 text-[#FF7A33]" />}
+                label="Add Custom Stream"
+                description="Attach an HLS or embed URL to this match"
+                onClick={() => {
+                  setServerSheetOpen(false);
+                  setMatchStreamError(null);
+                  setMatchStreamOpen(true);
+                }}
+              />
+            </div>
+          )}
+        </div>
       </ActionSheet>
     </div>
   );

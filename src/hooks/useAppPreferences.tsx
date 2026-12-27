@@ -306,9 +306,9 @@ export const BUBBLE_SHAPES: BubbleShapeMeta[] = [
  * Every row height == 1 column width (invisible square grid!).
  */
 export const DEFAULT_BENTO_LAYOUT: BentoTileConfig[] = [
-  { id: 'drop', col: 0, row: 0, colSpan: 6, rowSpan: 6 },
-  { id: 'mirror', col: 6, row: 0, colSpan: 6, rowSpan: 3 },
-  { id: 'koora', col: 6, row: 3, colSpan: 6, rowSpan: 3 },
+  { id: 'koora', col: 0, row: 0, colSpan: 6, rowSpan: 6 },
+  { id: 'drop', col: 6, row: 0, colSpan: 6, rowSpan: 3 },
+  { id: 'mirror', col: 6, row: 3, colSpan: 6, rowSpan: 3 },
   { id: 'clipboard', col: 0, row: 6, colSpan: 6, rowSpan: 3 },
   { id: 'handoff', col: 6, row: 6, colSpan: 6, rowSpan: 3 },
   { id: 'otp', col: 0, row: 9, colSpan: 6, rowSpan: 3 },
@@ -577,7 +577,18 @@ function readStoredPrefs(): StoredPrefs {
           for (const def of DEFAULT_BENTO_LAYOUT) {
             if (!seen.has(def.id)) cleaned.push(def);
           }
-          bentoLayout = resolveWidgetLayout(cleaned);
+          const isOldUntouchedDefault =
+            cleaned[0]?.id === 'drop' &&
+            cleaned[0]?.col === 0 &&
+            cleaned[0]?.row === 0 &&
+            cleaned[0]?.rowSpan === 6 &&
+            cleaned[1]?.id === 'mirror' &&
+            cleaned[1]?.col === 6 &&
+            cleaned[1]?.row === 0 &&
+            cleaned[2]?.id === 'koora' &&
+            cleaned[2]?.col === 6 &&
+            cleaned[2]?.row === 3;
+          bentoLayout = isOldUntouchedDefault ? DEFAULT_BENTO_LAYOUT : resolveWidgetLayout(cleaned);
         } else {
           // Seamless migration from older span-only layout
           const seq: { id: ToolCardId; colSpan: number; rowSpan: number }[] = [];

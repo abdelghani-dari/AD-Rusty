@@ -123,6 +123,43 @@ function teamNamesMatch(a: string, b: string): boolean {
   return na === nb || na.includes(nb) || nb.includes(na);
 }
 
+const FlatStandingsCrest: React.FC<{ className?: string }> = ({ className = 'w-6 h-6' }) => (
+  <svg viewBox="0 0 28 28" fill="none" className={`${className} shrink-0`} aria-hidden="true">
+    <path
+      d="M14 2.5L23 6.1v7.2c0 5.7-3.8 10.1-9 12.2-5.2-2.1-9-6.5-9-12.2V6.1L14 2.5Z"
+      fill="currentColor"
+      fillOpacity="0.14"
+    />
+    <path
+      d="M14 5.2L20.5 7.8v5.4c0 4.2-2.7 7.6-6.5 9.3V5.2Z"
+      fill="currentColor"
+      fillOpacity="0.16"
+    />
+    <circle cx="14" cy="13.2" r="2.6" fill="currentColor" fillOpacity="0.34" />
+  </svg>
+);
+
+const StandingLogo: React.FC<{ name: string; logo: string; sizeClass?: string }> = ({
+  name,
+  logo,
+  sizeClass = 'w-6 h-6',
+}) => {
+  const [failed, setFailed] = useState(false);
+  if (logo && !failed) {
+    return (
+      <img
+        src={logo}
+        alt={name}
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className={`${sizeClass} object-contain shrink-0`}
+      />
+    );
+  }
+  return <FlatStandingsCrest className={`${sizeClass} text-[var(--text-muted)]`} />;
+};
+
 export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
   detail,
   loading,
@@ -175,7 +212,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
   }, [possessionStat]);
 
   return (
-    <div className="surface-card rounded-[18px] p-4 sm:p-5">
+    <div className="surface-card rounded-[18px] p-4 sm:p-6">
       {/* Collapsible Header Bar (open by default) */}
       <button
         type="button"
@@ -183,14 +220,14 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
         aria-expanded={expanded}
         className="w-full flex items-center justify-between gap-3 text-left group cursor-pointer"
       >
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-display text-[13.5px] font-semibold tracking-tight text-[var(--text-primary)]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="font-display text-[14.5px] font-semibold tracking-tight text-[var(--text-primary)]">
             Match Details
           </span>
           {detail?.league && (
             <>
-              <span className="h-3 w-px bg-[var(--border-hairline)] shrink-0" aria-hidden="true" />
-              <span className="text-[11.5px] text-[var(--text-muted)] truncate">
+              <span className="h-3.5 w-px bg-[var(--border-hairline)] shrink-0" aria-hidden="true" />
+              <span className="text-xs text-[var(--text-muted)] truncate">
                 {detail.league}
               </span>
             </>
@@ -204,7 +241,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
       </button>
 
       {expanded && (
-        <div className="mt-3.5 space-y-4">
+        <div className="mt-4 space-y-5">
           {/* Minimalist Frosted Tabs */}
           <div className="grid grid-cols-3 gap-0.5 p-1 rounded-[12px] frost-tab-track">
             {([
@@ -218,7 +255,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`h-8 rounded-[8px] text-xs whitespace-nowrap transition-colors duration-150 cursor-pointer ${
+                  className={`h-8.5 rounded-[8px] text-[12.5px] whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                     active
                       ? 'frost-tab-active'
                       : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
@@ -231,16 +268,16 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
           </div>
 
           {loading && !detail ? (
-            <div className="py-10 flex items-center justify-center">
+            <div className="py-12 flex items-center justify-center">
               <ArcSpinner size={22} className="text-[#EA580C]" />
             </div>
           ) : tab === 'stats' ? (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {possessionStat && possessionSplit && (
-                <div className="pb-3.5 border-b border-[var(--border-hairline)] space-y-2">
-                  <div className="flex items-center justify-between text-xs tabular-nums">
+                <div className="pb-4 border-b border-[var(--border-hairline)]/80 space-y-2.5">
+                  <div className="flex items-center justify-between tabular-nums">
                     <span
-                      className={`font-semibold ${
+                      className={`text-[15px] font-bold tracking-tight ${
                         possessionSplit.homeIsOrange
                           ? 'text-[#FF7A33]'
                           : 'text-[var(--text-primary)]'
@@ -248,11 +285,11 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                     >
                       {possessionStat.home}
                     </span>
-                    <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
+                    <span className="text-xs font-medium text-[var(--text-muted)]">
                       Possession
                     </span>
                     <span
-                      className={`font-semibold ${
+                      className={`text-[15px] font-bold tracking-tight ${
                         !possessionSplit.homeIsOrange
                           ? 'text-[#FF7A33]'
                           : 'text-[var(--text-primary)]'
@@ -290,39 +327,55 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
               )}
 
               {otherStats.length > 0 ? (
-                <div className="divide-y divide-[var(--border-hairline)]">
-                  {otherStats.map((row) => (
-                    <div
-                      key={row.key}
-                      className="grid grid-cols-[58px_1fr_58px] items-center py-2.5 text-xs tabular-nums"
-                    >
-                      <span className="text-left text-[var(--text-primary)] font-medium">
-                        {row.home}
-                      </span>
-                      <span className="text-center text-[11.5px] text-[var(--text-muted)] truncate">
-                        {row.label}
-                      </span>
-                      <span className="text-right text-[var(--text-primary)] font-medium">
-                        {row.away}
-                      </span>
-                    </div>
-                  ))}
+                <div className="divide-y divide-[var(--border-hairline)]/65">
+                  {otherStats.map((row) => {
+                    const homeLeads = row.homeNum > row.awayNum;
+                    const awayLeads = row.awayNum > row.homeNum;
+                    return (
+                      <div
+                        key={row.key}
+                        className="grid grid-cols-[68px_1fr_68px] items-center py-3 tabular-nums"
+                      >
+                        <span
+                          className={`text-left text-[13.5px] ${
+                            homeLeads
+                              ? 'text-[var(--text-primary)] font-semibold'
+                              : 'text-[var(--text-secondary)] font-medium'
+                          }`}
+                        >
+                          {row.home}
+                        </span>
+                        <span className="text-center text-xs text-[var(--text-muted)] truncate">
+                          {row.label}
+                        </span>
+                        <span
+                          className={`text-right text-[13.5px] ${
+                            awayLeads
+                              ? 'text-[var(--text-primary)] font-semibold'
+                              : 'text-[var(--text-secondary)] font-medium'
+                          }`}
+                        >
+                          {row.away}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
-                <p className="py-6 text-center text-xs text-[var(--text-muted)]">
+                <p className="py-8 text-center text-xs text-[var(--text-muted)]">
                   Live match stats appear once kickoff begins.
                 </p>
               )}
 
               {/* Minimalist Match Info Strip */}
               {(detail?.venue.name || detail?.referee) && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
                   {detail?.venue.name && (
-                    <div className="rounded-[13px] bg-[var(--bg-subtle)] px-3.5 py-2.5 flex items-center gap-2.5 min-w-0">
+                    <div className="rounded-[13px] bg-[var(--bg-subtle)] px-4 py-3 flex items-center gap-3 min-w-0">
                       <MapPin className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
                       <div className="min-w-0">
-                        <p className="text-[10.5px] text-[var(--text-muted)]">Venue</p>
-                        <p className="text-xs font-medium text-[var(--text-primary)] truncate">
+                        <p className="text-[11px] text-[var(--text-muted)]">Venue</p>
+                        <p className="text-[12.5px] font-medium text-[var(--text-primary)] truncate">
                           {detail.venue.name}
                           {detail.venue.city ? `, ${detail.venue.city}` : ''}
                         </p>
@@ -330,17 +383,17 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                     </div>
                   )}
                   {(detail?.referee || detail?.venue.attendance) && (
-                    <div className="rounded-[13px] bg-[var(--bg-subtle)] px-3.5 py-2.5 flex items-center gap-2.5 min-w-0">
+                    <div className="rounded-[13px] bg-[var(--bg-subtle)] px-4 py-3 flex items-center gap-3 min-w-0">
                       {detail.referee ? (
                         <Shield className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
                       ) : (
                         <Users className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
                       )}
                       <div className="min-w-0">
-                        <p className="text-[10.5px] text-[var(--text-muted)]">
+                        <p className="text-[11px] text-[var(--text-muted)]">
                           {detail.referee ? 'Referee' : 'Attendance'}
                         </p>
-                        <p className="text-xs font-medium text-[var(--text-primary)] truncate tabular-nums">
+                        <p className="text-[12.5px] font-medium text-[var(--text-primary)] truncate tabular-nums">
                           {detail.referee || detail.venue.attendance?.toLocaleString()}
                         </p>
                       </div>
@@ -355,40 +408,26 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                 {/* Formation Header */}
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
-                    {homeLogo && (
-                      <img
-                        src={homeLogo}
-                        alt={homeName}
-                        referrerPolicy="no-referrer"
-                        className="w-5 h-5 object-contain shrink-0"
-                      />
-                    )}
-                    <span className="font-medium text-[var(--text-primary)] truncate">
+                    <StandingLogo name={homeName} logo={homeLogo} sizeClass="w-6 h-6" />
+                    <span className="font-semibold text-[var(--text-primary)] truncate">
                       {homeName}
                     </span>
                     {detail?.rosters.home?.formation && (
-                      <span className="px-1.5 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[10.5px] font-semibold tabular-nums shrink-0">
+                      <span className="px-1.5 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[11px] font-semibold tabular-nums shrink-0">
                         {detail.rosters.home.formation}
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-2 min-w-0">
                     {detail?.rosters.away?.formation && (
-                      <span className="px-1.5 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[10.5px] font-semibold tabular-nums shrink-0">
+                      <span className="px-1.5 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[11px] font-semibold tabular-nums shrink-0">
                         {detail.rosters.away.formation}
                       </span>
                     )}
-                    <span className="font-medium text-[var(--text-primary)] truncate">
+                    <span className="font-semibold text-[var(--text-primary)] truncate">
                       {awayName}
                     </span>
-                    {awayLogo && (
-                      <img
-                        src={awayLogo}
-                        alt={awayName}
-                        referrerPolicy="no-referrer"
-                        className="w-5 h-5 object-contain shrink-0"
-                      />
-                    )}
+                    <StandingLogo name={awayName} logo={awayLogo} sizeClass="w-6 h-6" />
                   </div>
                 </div>
 
@@ -414,7 +453,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                               <span className="w-7 h-7 rounded-full bg-[#EA580C] text-white text-[11px] font-bold tabular-nums flex items-center justify-center shadow-sm">
                                 {p.jersey || '·'}
                               </span>
-                              <span className="text-[9.5px] font-medium text-white/85 truncate max-w-full leading-tight">
+                              <span className="text-[10px] font-medium text-white/85 truncate max-w-full leading-tight">
                                 {shortSurname(p.name)}
                               </span>
                             </div>
@@ -435,7 +474,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                               <span className="w-7 h-7 rounded-full bg-zinc-200 text-zinc-950 text-[11px] font-bold tabular-nums flex items-center justify-center shadow-sm">
                                 {p.jersey || '·'}
                               </span>
-                              <span className="text-[9.5px] font-medium text-white/85 truncate max-w-full leading-tight">
+                              <span className="text-[10px] font-medium text-white/85 truncate max-w-full leading-tight">
                                 {shortSurname(p.name)}
                               </span>
                             </div>
@@ -452,14 +491,14 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                   <div className="grid grid-cols-2 gap-3 pt-1">
                     {([detail?.rosters.home, detail?.rosters.away] as const).map((side, sIdx) => (
                       <div key={sIdx} className="space-y-1.5 min-w-0">
-                        <p className="text-[10.5px] font-medium text-[var(--text-muted)] px-1 truncate">
+                        <p className="text-[11px] font-medium text-[var(--text-muted)] px-1 truncate">
                           {side?.teamName || (sIdx === 0 ? homeName : awayName)} Bench
                         </p>
-                        <div className="space-y-1">
+                        <div className="space-y-1.5">
                           {(side?.subs || []).slice(0, 9).map((p, i) => (
                             <div
                               key={`sub-${sIdx}-${i}-${p.jersey}`}
-                              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-[11px]"
+                              className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--bg-subtle)] text-xs"
                             >
                               <span className="w-5 text-[var(--text-muted)] tabular-nums shrink-0">
                                 {p.jersey}
@@ -468,7 +507,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                                 {p.name}
                               </span>
                               {p.subbedIn && (
-                                <span className="text-[9.5px] font-semibold text-[#FF7A33] shrink-0">
+                                <span className="text-[10px] font-semibold text-[#FF7A33] shrink-0">
                                   IN
                                 </span>
                               )}
@@ -481,26 +520,26 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                 )}
               </div>
             ) : (
-              <p className="py-6 text-center text-xs text-[var(--text-muted)]">
+              <p className="py-8 text-center text-xs text-[var(--text-muted)]">
                 Lineups are published shortly before kickoff.
               </p>
             )
           ) : hasStandings ? (
             <div className="overflow-x-auto no-scrollbar">
-              <table className="w-full text-xs tabular-nums">
+              <table className="w-full tabular-nums">
                 <thead>
-                  <tr className="text-[10.5px] text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
-                    <th className="py-2 pl-2 pr-1 text-left font-medium w-7">#</th>
-                    <th className="py-2 px-1 text-left font-medium">Team</th>
-                    <th className="py-2 px-1.5 text-center font-medium">P</th>
-                    <th className="py-2 px-1.5 text-center font-medium hidden sm:table-cell">W</th>
-                    <th className="py-2 px-1.5 text-center font-medium hidden sm:table-cell">D</th>
-                    <th className="py-2 px-1.5 text-center font-medium hidden sm:table-cell">L</th>
-                    <th className="py-2 px-1.5 text-center font-medium">GD</th>
-                    <th className="py-2 pl-1.5 pr-2 text-right font-semibold">PTS</th>
+                  <tr className="text-[11px] text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
+                    <th className="py-2.5 pl-2.5 pr-1.5 text-left font-medium w-8">#</th>
+                    <th className="py-2.5 px-1.5 text-left font-medium">Team</th>
+                    <th className="py-2.5 px-2 text-center font-medium">P</th>
+                    <th className="py-2.5 px-2 text-center font-medium hidden sm:table-cell">W</th>
+                    <th className="py-2.5 px-2 text-center font-medium hidden sm:table-cell">D</th>
+                    <th className="py-2.5 px-2 text-center font-medium hidden sm:table-cell">L</th>
+                    <th className="py-2.5 px-2 text-center font-medium">GD</th>
+                    <th className="py-2.5 pl-2 pr-2.5 text-right font-semibold">PTS</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--border-hairline)]/60">
+                <tbody className="divide-y divide-[var(--border-hairline)]/55">
                   {(detail?.standings || []).map((row) => {
                     const isPlaying =
                       teamNamesMatch(row.teamName, homeName) ||
@@ -515,50 +554,43 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                         }
                       >
                         <td
-                          className={`py-2 pl-2 pr-1 font-semibold ${
+                          className={`py-3 pl-2.5 pr-1.5 text-[13px] font-semibold ${
                             isPlaying ? 'text-[#FF7A33]' : 'text-[var(--text-muted)]'
                           }`}
                         >
                           {row.rank}
                         </td>
-                        <td className="py-2 px-1">
-                          <div className="flex items-center gap-2 min-w-0">
-                            {row.logo && (
-                              <img
-                                src={row.logo}
-                                alt={row.teamName}
-                                referrerPolicy="no-referrer"
-                                className="w-4 h-4 object-contain shrink-0"
-                              />
-                            )}
+                        <td className="py-3 px-1.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <StandingLogo name={row.teamName} logo={row.logo} sizeClass="w-6 h-6" />
                             <span
-                              className={`truncate ${
+                              className={`text-[13.5px] truncate ${
                                 isPlaying
                                   ? 'text-[var(--text-primary)] font-semibold'
-                                  : 'text-[var(--text-secondary)]'
+                                  : 'text-[var(--text-secondary)] font-medium'
                               }`}
                             >
                               {row.teamName}
                             </span>
                           </div>
                         </td>
-                        <td className="py-2 px-1.5 text-center text-[var(--text-muted)]">
+                        <td className="py-3 px-2 text-center text-[12.5px] text-[var(--text-muted)]">
                           {row.played}
                         </td>
-                        <td className="py-2 px-1.5 text-center text-[var(--text-muted)] hidden sm:table-cell">
+                        <td className="py-3 px-2 text-center text-[12.5px] text-[var(--text-muted)] hidden sm:table-cell">
                           {row.won}
                         </td>
-                        <td className="py-2 px-1.5 text-center text-[var(--text-muted)] hidden sm:table-cell">
+                        <td className="py-3 px-2 text-center text-[12.5px] text-[var(--text-muted)] hidden sm:table-cell">
                           {row.drawn}
                         </td>
-                        <td className="py-2 px-1.5 text-center text-[var(--text-muted)] hidden sm:table-cell">
+                        <td className="py-3 px-2 text-center text-[12.5px] text-[var(--text-muted)] hidden sm:table-cell">
                           {row.lost}
                         </td>
-                        <td className="py-2 px-1.5 text-center text-[var(--text-muted)]">
+                        <td className="py-3 px-2 text-center text-[12.5px] text-[var(--text-secondary)]">
                           {row.gd}
                         </td>
                         <td
-                          className={`py-2 pl-1.5 pr-2 text-right font-bold ${
+                          className={`py-3 pl-2 pr-2.5 text-right text-[14px] font-bold ${
                             isPlaying ? 'text-[#FF7A33]' : 'text-[var(--text-primary)]'
                           }`}
                         >
@@ -571,7 +603,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
               </table>
             </div>
           ) : (
-            <p className="py-6 text-center text-xs text-[var(--text-muted)]">
+            <p className="py-8 text-center text-xs text-[var(--text-muted)]">
               League standings are not available for this competition.
             </p>
           )}

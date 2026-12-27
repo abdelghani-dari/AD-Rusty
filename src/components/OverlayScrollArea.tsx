@@ -6,6 +6,8 @@ interface OverlayScrollAreaProps {
   viewportClassName?: string;
   /** Keep scroll strictly inside this container (never chains to parent) */
   containOverscroll?: boolean;
+  /** Only act as an isolated scroll container on desktop (lg+); flow naturally on mobile */
+  desktopOnly?: boolean;
   /** Optional scroll container ref passthrough */
   scrollRef?: React.RefObject<HTMLDivElement | null>;
   /** Hide delay after scrolling stops (ms) */
@@ -22,6 +24,7 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
   className = '',
   viewportClassName = '',
   containOverscroll = true,
+  desktopOnly = false,
   scrollRef: externalRef,
   idleHideMs = 720,
 }) => {
@@ -101,14 +104,16 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
     };
   }, []);
 
+  const scrollClasses = desktopOnly
+    ? `w-full lg:h-full lg:overflow-y-auto lg:no-scrollbar ${containOverscroll ? 'lg:overscroll-contain' : ''}`
+    : `w-full h-full overflow-y-auto no-scrollbar ${containOverscroll ? 'overscroll-contain' : ''}`;
+
   return (
     <div className={`relative min-h-0 ${className}`}>
       <div
         ref={viewportRef}
         onScroll={handleScroll}
-        className={`w-full h-full overflow-y-auto no-scrollbar ${
-          containOverscroll ? 'overscroll-contain' : ''
-        } ${viewportClassName}`}
+        className={`${scrollClasses} ${viewportClassName}`}
       >
         {children}
       </div>
@@ -116,7 +121,7 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
       {/* Zero-width floating overlay scrollbar thumb (visible only while actively scrolling) */}
       <div
         aria-hidden="true"
-        className={`pointer-events-none absolute top-2 bottom-2 right-[3px] w-[3px] z-30 transition-opacity duration-200 ${
+        className={`${desktopOnly ? 'hidden lg:block' : ''} pointer-events-none absolute top-2 bottom-2 right-[3px] w-[3px] z-30 transition-opacity duration-200 ${
           thumbVisible ? 'opacity-100' : 'opacity-0'
         }`}
       >
