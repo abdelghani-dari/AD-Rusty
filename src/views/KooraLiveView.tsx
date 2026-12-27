@@ -6,7 +6,6 @@ import {
   Minimize2,
   PictureInPicture2,
   Plus,
-  RotateCw,
   Search,
   Trash2,
   Tv,
@@ -16,6 +15,8 @@ import { ActionSheet } from '../components/ActionSheet';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner } from '../components/CustomIcons';
 import { VerticalControlPill } from '../components/VerticalControlPill';
+import { MatchDetailsPanel, type MatchDetailData } from '../components/MatchDetailsPanel';
+import { OverlayScrollArea } from '../components/OverlayScrollArea';
 
 export type KooraSubTab = 'channels' | 'matches';
 export type KooraCategory = 'all' | 'morocco' | 'sports' | 'custom';
@@ -1030,12 +1031,71 @@ function readSavedChannelServers(): Record<string, number> {
   }
 }
 
-/* Solid filled media icons (optically centered triangle centroid at x=12, y=12) */
+/* Solid filled media icons (optically centered inside circle: balanced left/right whitespace) */
 const FilledPlayIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-    <path d="M8.4 5.15c0-1.15 1.26-1.85 2.24-1.25l9.72 6.85a1.45 1.45 0 0 1 0 2.5l-9.72 6.85c-.98.6-2.24-.1-2.24-1.25V5.15Z" />
+    <path d="M7.2 5.45c0-1.1 1.2-1.78 2.15-1.2l9.1 5.55a1.4 1.4 0 0 1 0 2.4l-9.1 5.55c-.95.58-2.15-.1-2.15-1.2V5.45Z" />
   </svg>
 );
+
+/* Minimalist ~72% open circular reset icon with compact arrowhead (white -> orange gradient on hover) */
+const MinimalResetIcon: React.FC<{ className?: string; gradientHover?: boolean }> = ({
+  className = 'w-5 h-5',
+  gradientHover = false,
+}) => {
+  const gradId = React.useId();
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
+      {gradientHover && (
+        <defs>
+          <linearGradient id={gradId} x1="4" y1="4" x2="20" y2="20" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#FF9A4D" />
+            <stop offset="100%" stopColor="#EA580C" />
+          </linearGradient>
+        </defs>
+      )}
+      <path
+        d="M19.2 12.6A7.3 7.3 0 1 1 16.4 6.2"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        className={gradientHover ? 'transition-opacity duration-200 group-hover:opacity-0' : ''}
+      />
+      <path
+        d="M14.3 6.55h2.55V4"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={gradientHover ? 'transition-opacity duration-200 group-hover:opacity-0' : ''}
+      />
+      {gradientHover && (
+        <>
+          <path
+            d="M19.2 12.6A7.3 7.3 0 1 1 16.4 6.2"
+            stroke={`url(#${gradId})`}
+            strokeWidth="1.85"
+            strokeLinecap="round"
+            className="opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+          />
+          <path
+            d="M14.3 6.55h2.55V4"
+            stroke={`url(#${gradId})`}
+            strokeWidth="1.85"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+          />
+        </>
+      )}
+    </svg>
+  );
+};
 
 const FilledPauseIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
@@ -1177,6 +1237,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [matchFilter, setMatchFilter] = useState<'all' | 'in' | 'pre' | 'post'>('all');
   const [matchQuery, setMatchQuery] = useState('');
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [matchDetail, setMatchDetail] = useState<MatchDetailData | null>(null);
+  const [matchDetailLoading, setMatchDetailLoading] = useState(false);
   const [matchCustomStreams, setMatchCustomStreams] = useState<Record<string, StreamServer[]>>(() =>
     readMatchStreams()
   );
@@ -1197,6 +1259,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [reloadSpinning, setReloadSpinning] = useState(false);
+  const reloadSpinTimerRef = useRef<number | null>(null);
 
   // Add Custom Stream / Import M3U sheet state
   const [addOpen, setAddOpen] = useState(false);
@@ -1274,7 +1338,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     return () => window.removeEventListener('pointerdown', onPointerDown);
   }, [volumeOpen]);
 
-  useEffect(() => () => clearHideTimer(), [clearHideTimer]);
+  useEffect(() => {
+    return () => {
+      clearHideTimer();
+      if (reloadSpinTimerRef.current !== null) {
+        window.clearTimeout(reloadSpinTimerRef.current);
+      }
+    };
+  }, [clearHideTimer]);
 
   const allChannels = useMemo<KooraChannel[]>(() => {
     const mergedBase = BASE_CHANNELS.map((ch) => {
@@ -1466,6 +1537,246 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     }, 60_000);
     return () => window.clearInterval(interval);
   }, [fetchLiveMatches]);
+
+  // Load live match stats, scorers, formations/lineups, and live standings (works on web, Windows .exe & Android .apk)
+  useEffect(() => {
+    if (subTab !== 'matches' || !activeMatch?.id) return;
+    let cancelled = false;
+    const eventId = activeMatch.id;
+
+    const parseClientSummary = (sd: Record<string, unknown>): MatchDetailData => {
+      const header = (sd.header || {}) as Record<string, unknown>;
+      const leagueObj = (header.league || {}) as Record<string, unknown>;
+      const comps = Array.isArray(header.competitions)
+        ? (header.competitions as Array<Record<string, unknown>>)
+        : [];
+      const hComps = Array.isArray(comps[0]?.competitors)
+        ? (comps[0].competitors as Array<Record<string, unknown>>)
+        : [];
+      const homeId = String(
+        ((hComps.find((c) => c.homeAway === 'home') || hComps[0])?.team as Record<string, unknown>)
+          ?.id || ''
+      );
+      const awayId = String(
+        ((hComps.find((c) => c.homeAway === 'away') || hComps[1])?.team as Record<string, unknown>)
+          ?.id || ''
+      );
+
+      const gameInfo = (sd.gameInfo || {}) as Record<string, unknown>;
+      const venueObj = (gameInfo.venue || {}) as Record<string, unknown>;
+      const venueAddr = (venueObj.address || {}) as Record<string, unknown>;
+      const officials = Array.isArray(gameInfo.officials)
+        ? (gameInfo.officials as Array<Record<string, unknown>>)
+        : [];
+
+      const rawEvents = Array.isArray(sd.keyEvents)
+        ? (sd.keyEvents as Array<Record<string, unknown>>)
+        : [];
+      const goals = rawEvents
+        .filter((ev) => Boolean(ev.scoringPlay))
+        .map((ev) => {
+          const tm = (ev.team || {}) as Record<string, unknown>;
+          const tid = String(tm.id || '');
+          const clk = (ev.clock || {}) as Record<string, unknown>;
+          const parts = Array.isArray(ev.participants)
+            ? (ev.participants as Array<Record<string, unknown>>)
+            : [];
+          const p0 = (parts[0]?.athlete || {}) as Record<string, unknown>;
+          const cleaned = String(ev.shortText || ev.text || '')
+            .replace(/\s+(Goal|Penalty\s*-\s*Scored|Own\s*Goal).*$/i, '')
+            .trim();
+          return {
+            clock: String(clk.displayValue || ''),
+            teamName: String(tm.displayName || ''),
+            homeAway: (tid && tid === awayId ? 'away' : tid && tid === homeId ? 'home' : 'home') as
+              | 'home'
+              | 'away',
+            scorer: String(p0.shortName || p0.displayName || cleaned || 'Goal'),
+          };
+        });
+
+      const boxTeams = Array.isArray((sd.boxscore as Record<string, unknown>)?.teams)
+        ? ((sd.boxscore as Record<string, unknown>).teams as Array<Record<string, unknown>>)
+        : [];
+      const hBox = boxTeams.find((t) => t.homeAway === 'home') || boxTeams[0];
+      const aBox = boxTeams.find((t) => t.homeAway === 'away') || boxTeams[1];
+      const toMap = (t: Record<string, unknown> | undefined) => {
+        const m = new Map<string, string>();
+        const arr = Array.isArray(t?.statistics)
+          ? (t.statistics as Array<Record<string, unknown>>)
+          : [];
+        for (const s of arr) if (s.name) m.set(String(s.name), String(s.displayValue ?? '0'));
+        return m;
+      };
+      const hm = toMap(hBox);
+      const am = toMap(aBox);
+      const defs: Array<{ key: string; label: string; isPercent?: boolean; pct01?: boolean }> = [
+        { key: 'possessionPct', label: 'Possession', isPercent: true },
+        { key: 'totalShots', label: 'Total Shots' },
+        { key: 'shotsOnTarget', label: 'Shots on Target' },
+        { key: 'wonCorners', label: 'Corners' },
+        { key: 'accuratePasses', label: 'Accurate Passes' },
+        { key: 'passPct', label: 'Pass Accuracy', isPercent: true, pct01: true },
+        { key: 'saves', label: 'Saves' },
+        { key: 'foulsCommitted', label: 'Fouls' },
+        { key: 'offsides', label: 'Offsides' },
+        { key: 'yellowCards', label: 'Yellow Cards' },
+        { key: 'redCards', label: 'Red Cards' },
+      ];
+      const stats = defs
+        .filter((d) => hm.has(d.key) || am.has(d.key))
+        .map((d) => {
+          let hStr = hm.get(d.key) ?? '0';
+          let aStr = am.get(d.key) ?? '0';
+          let hNum = Number.parseFloat(hStr) || 0;
+          let aNum = Number.parseFloat(aStr) || 0;
+          if (d.pct01) {
+            if (hNum <= 1 && hNum > 0) hNum = Math.round(hNum * 100);
+            if (aNum <= 1 && aNum > 0) aNum = Math.round(aNum * 100);
+            hStr = `${Math.round(hNum)}%`;
+            aStr = `${Math.round(aNum)}%`;
+          } else if (d.isPercent) {
+            hStr = `${Math.round(hNum)}%`;
+            aStr = `${Math.round(aNum)}%`;
+          }
+          return { key: d.key, label: d.label, home: hStr, away: aStr, homeNum: hNum, awayNum: aNum, isPercent: Boolean(d.isPercent) };
+        });
+
+      const rawRosters = Array.isArray(sd.rosters)
+        ? (sd.rosters as Array<Record<string, unknown>>)
+        : [];
+      const parseSide = (side: 'home' | 'away') => {
+        const r = rawRosters.find((x) => x.homeAway === side) || rawRosters[side === 'home' ? 0 : 1];
+        if (!r) return null;
+        const tm = (r.team || {}) as Record<string, unknown>;
+        const arr = Array.isArray(r.roster) ? (r.roster as Array<Record<string, unknown>>) : [];
+        const mapP = (p: Record<string, unknown>) => {
+          const ath = (p.athlete || {}) as Record<string, unknown>;
+          const pos = (p.position || {}) as Record<string, unknown>;
+          return {
+            jersey: String(p.jersey || ''),
+            name: String(ath.shortName || ath.displayName || ''),
+            pos: String(pos.abbreviation || ''),
+            place: Number.parseInt(String(p.formationPlace || '0'), 10) || 0,
+            subbedIn: Boolean(p.subbedIn),
+            subbedOut: Boolean(p.subbedOut),
+          };
+        };
+        return {
+          teamName: String(tm.shortDisplayName || tm.displayName || ''),
+          logo: String(tm.logo || ''),
+          formation: String(r.formation || ''),
+          starters: arr
+            .filter((p) => Boolean(p.starter))
+            .map(mapP)
+            .sort((a, b) => (a.place || 99) - (b.place || 99)),
+          subs: arr.filter((p) => !p.starter).map(mapP),
+        };
+      };
+
+      const stGroups = Array.isArray((sd.standings as Record<string, unknown>)?.groups)
+        ? ((sd.standings as Record<string, unknown>).groups as Array<Record<string, unknown>>)
+        : [];
+      const entries = Array.isArray((stGroups[0]?.standings as Record<string, unknown>)?.entries)
+        ? ((stGroups[0].standings as Record<string, unknown>).entries as Array<Record<string, unknown>>)
+        : [];
+      const standings = entries
+        .map((ent, idx) => {
+          const sArr = Array.isArray(ent.stats)
+            ? (ent.stats as Array<Record<string, unknown>>)
+            : [];
+          const getS = (keys: string[]) =>
+            String(
+              sArr.find(
+                (x) => keys.includes(String(x.name || '')) || keys.includes(String(x.abbreviation || ''))
+              )?.displayValue ?? '0'
+            );
+          return {
+            rank: Number.parseInt(getS(['rank', 'R']), 10) || idx + 1,
+            teamName: typeof ent.team === 'string' ? ent.team : '',
+            logo: '',
+            played: getS(['gamesPlayed', 'GP']),
+            won: getS(['wins', 'W']),
+            drawn: getS(['ties', 'D']),
+            lost: getS(['losses', 'L']),
+            gd: getS(['pointDifferential', 'GD']),
+            points: getS(['points', 'P', 'PTS']),
+          };
+        })
+        .sort((a, b) => a.rank - b.rank);
+
+      return {
+        eventId,
+        league: String(leagueObj.name || activeMatch.league),
+        venue: {
+          name: String(venueObj.fullName || venueObj.shortName || ''),
+          city: String(venueAddr.city || ''),
+          country: String(venueAddr.country || ''),
+          attendance: typeof gameInfo.attendance === 'number' ? gameInfo.attendance : null,
+        },
+        referee: String(officials[0]?.displayName || officials[0]?.fullName || ''),
+        goals,
+        stats,
+        rosters: { home: parseSide('home'), away: parseSide('away') },
+        standings,
+      };
+    };
+
+    const loadDetails = async () => {
+      setMatchDetailLoading(true);
+      try {
+        const cleanBase = (apiBase || '').replace(/\/+$/, '');
+        if (hasLocalBackend(apiBase)) {
+          try {
+            const endpoint = cleanBase
+              ? `${cleanBase}/api/koora/match/${encodeURIComponent(eventId)}`
+              : `/api/koora/match/${encodeURIComponent(eventId)}`;
+            const res = await fetch(endpoint);
+            if (res.ok) {
+              const json = (await res.json()) as { ok?: boolean } & Partial<MatchDetailData>;
+              if (!cancelled && json.ok) {
+                setMatchDetail({
+                  eventId: json.eventId || eventId,
+                  league: json.league || activeMatch.league,
+                  venue: json.venue || { name: '', city: '', country: '', attendance: null },
+                  referee: json.referee || '',
+                  goals: Array.isArray(json.goals) ? json.goals : [],
+                  stats: Array.isArray(json.stats) ? json.stats : [],
+                  rosters: json.rosters || { home: null, away: null },
+                  standings: Array.isArray(json.standings) ? json.standings : [],
+                });
+                return;
+              }
+            }
+          } catch {
+            // Fall through to direct public ESPN summary fetch
+          }
+        }
+
+        const direct = await fetch(
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(eventId)}`
+        );
+        if (direct.ok) {
+          const sd = (await direct.json()) as Record<string, unknown>;
+          if (!cancelled) setMatchDetail(parseClientSummary(sd));
+        }
+      } catch {
+        // Keep previous state on transient network failure
+      } finally {
+        if (!cancelled) setMatchDetailLoading(false);
+      }
+    };
+
+    setMatchDetail((prev) => (prev?.eventId === eventId ? prev : null));
+    void loadDetails();
+    const poll = window.setInterval(() => {
+      if (activeMatch.state === 'in') void loadDetails();
+    }, 45_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(poll);
+    };
+  }, [subTab, activeMatch?.id, activeMatch?.state, activeMatch?.league, apiBase]);
 
   // Attach HLS / video stream with automatic server failover & video-frame health check
   useEffect(() => {
@@ -1844,6 +2155,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const handleReloadStream = (e: React.MouseEvent) => {
     e.stopPropagation();
     autoTriedRef.current.clear();
+    setReloadSpinning(true);
+    if (reloadSpinTimerRef.current !== null) {
+      window.clearTimeout(reloadSpinTimerRef.current);
+    }
+    reloadSpinTimerRef.current = window.setTimeout(() => {
+      setReloadSpinning(false);
+      reloadSpinTimerRef.current = null;
+    }, 1160);
     setReloadNonce((n) => n + 1);
   };
 
@@ -2057,22 +2376,28 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const showWatermarkBackdrop =
     activeServer?.kind === 'hls' && (!hasVideoFrame || playerState === 'error' || playerState === 'loading');
 
+  const isReloadActive = reloadSpinning || (activeServer?.kind === 'hls' && playerState === 'loading');
+
   return (
-    <div className="w-full max-w-6xl mx-auto pb-8 select-none">
-      {/* Split Full-Page Layout: Cinema Player + Right Sidebar (Channels or Matches) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Primary Live Video Stage + Match/Channel Info & Server Switcher */}
-        <div className="lg:col-span-8 flex flex-col gap-3.5">
+    <div className="w-full max-w-6xl mx-auto pb-8 lg:pb-0 lg:flex-1 lg:min-h-0 lg:h-full lg:flex lg:flex-col lg:overflow-hidden select-none">
+      {/* Split Full-Page Layout: Independent Left Stream/Details Pane + Sticky Isolated Right Sidebar */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start lg:items-stretch lg:flex-1 lg:min-h-0 lg:overflow-hidden">
+        {/* Left: Independent Scrolling Stage + Sticky Match Scoreboard + Server Switcher + Match Details */}
+        <OverlayScrollArea
+          className="lg:col-span-8 lg:h-full"
+          viewportClassName="flex flex-col gap-3.5 lg:pb-6"
+          containOverscroll
+        >
           <div
             ref={playerWrapRef}
             onClick={handleStageClick}
             onPointerMove={handleStagePointerMove}
             onMouseLeave={handleStageMouseLeave}
-            className={`relative w-full aspect-video ${
+            className={`relative w-full aspect-video shrink-0 ${
               isFullscreen ? 'rounded-none' : 'rounded-[20px]'
             } overflow-hidden bg-[#06070B] border border-[var(--border-hairline)] shadow-[0_18px_48px_rgba(0,0,0,0.45)] cursor-pointer`}
           >
-            {/* Subtle floating logo backdrop (no square box, no border, locked inside aspect-video) */}
+            {/* Subtle floating logo backdrop (no square box, no border, no extra bottom spinner) */}
             {showWatermarkBackdrop && activeChannel && (
               <div
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
@@ -2081,30 +2406,23 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     'radial-gradient(circle at 50% 48%, rgba(234, 88, 12, 0.06) 0%, rgba(12, 13, 19, 0.94) 58%, #06070B 100%)',
                 }}
               >
-                <div className="relative flex items-center justify-center">
-                  <div className="w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center">
-                    {isMatchMode && activeMatch ? (
-                      <div className="flex items-center gap-3 opacity-30">
-                        <TeamCrest name={activeMatch.home.name} logo={activeMatch.home.logo} size="md" />
-                        <TeamCrest name={activeMatch.away.name} logo={activeMatch.away.logo} size="md" />
-                      </div>
-                    ) : activeChannel.logoUrl ? (
-                      <img
-                        src={activeChannel.logoUrl}
-                        alt={activeChannel.name}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-contain opacity-[0.18] grayscale-[30%]"
-                      />
-                    ) : (
-                      <span className="font-display text-2xl font-bold text-white/15">
-                        {activeChannel.shortCode}
-                      </span>
-                    )}
-                  </div>
-                  {playerState === 'loading' && (
-                    <div className="absolute -bottom-8 left-1/2 -translate-x-1/2">
-                      <ArcSpinner size={20} className="text-[#EA580C]/85" />
+                <div className="w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center">
+                  {isMatchMode && activeMatch ? (
+                    <div className="flex items-center gap-3 opacity-30">
+                      <TeamCrest name={activeMatch.home.name} logo={activeMatch.home.logo} size="md" />
+                      <TeamCrest name={activeMatch.away.name} logo={activeMatch.away.logo} size="md" />
                     </div>
+                  ) : activeChannel.logoUrl ? (
+                    <img
+                      src={activeChannel.logoUrl}
+                      alt={activeChannel.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-contain opacity-[0.18] grayscale-[30%]"
+                    />
+                  ) : (
+                    <span className="font-display text-2xl font-bold text-white/15">
+                      {activeChannel.shortCode}
+                    </span>
                   )}
                 </div>
               </div>
@@ -2135,21 +2453,27 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               />
             )}
 
-            {/* Broken state: flat minimalist single-arrow reset icon (no background, no glassmorphism) */}
-            {activeServer?.kind === 'hls' && playerState === 'error' && (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <button
-                  type="button"
-                  onClick={handleReloadStream}
-                  aria-label="Reload stream"
-                  className="p-3 text-white/85 hover:text-white active:scale-95 flex items-center justify-center transition-all cursor-pointer"
-                >
-                  <RotateCw className="w-10 h-10 sm:w-11 sm:h-11" strokeWidth={1.9} />
-                </button>
-              </div>
-            )}
+            {/* Center flat open-arc reset icon: spins in place when clicked/reloading (no extra bottom spinner) */}
+            {activeServer?.kind === 'hls' &&
+              (playerState === 'error' || (playerState === 'loading' && !hasVideoFrame)) && (
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <button
+                    type="button"
+                    onClick={handleReloadStream}
+                    aria-label="Reload stream"
+                    className="group p-3 text-white/80 hover:text-white active:scale-95 flex items-center justify-center transition-transform cursor-pointer"
+                  >
+                    <MinimalResetIcon
+                      gradientHover
+                      className={`w-11 h-11 sm:w-12 sm:h-12 ${
+                        isReloadActive ? 'animate-reload-spin text-[#FF7A33]' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
 
-            {/* Centered Flat Minimalist Orange Play Button when Paused (no border, no glow, centered big icon) */}
+            {/* Centered Flat Minimalist Orange Play Button when Paused (no border, no glow, optically centered big icon) */}
             {activeServer?.kind === 'hls' && playerState === 'paused' && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
                 <button
@@ -2228,15 +2552,20 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {/* Flat single-arrow reset/reload icon (no background, fixed height) */}
+                  {/* Flat minimalist ~72% open arc reset icon (spins in place on click) */}
                   <button
                     type="button"
                     onClick={handleReloadStream}
                     aria-label="Reload stream"
                     title="Reload stream"
-                    className="w-9 h-9 text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    className="group w-9 h-9 text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                   >
-                    <RotateCw className="w-[18px] h-[18px]" strokeWidth={2.1} />
+                    <MinimalResetIcon
+                      gradientHover
+                      className={`w-[18px] h-[18px] ${
+                        isReloadActive ? 'animate-reload-spin text-[#FF7A33]' : ''
+                      }`}
+                    />
                   </button>
                   <button
                     type="button"
@@ -2265,48 +2594,85 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             )}
           </div>
 
-          {/* Match Context Strip when in Matches tab */}
+          {/* Sticky Match Scoreboard Card — pins cleanly to top of left scroll area as you browse stats/lineups/standings */}
           {subTab === 'matches' && activeMatch && (
-            <div className="surface-card rounded-[18px] px-4 py-3.5 sm:px-6 grid grid-cols-3 items-center gap-3">
-              <div className="flex flex-col items-center gap-1.5 min-w-0">
-                <TeamCrest name={activeMatch.home.name} logo={activeMatch.home.logo} size="lg" />
-                <span className="text-[11px] font-medium text-[var(--text-muted)] opacity-85 truncate max-w-full text-center">
-                  {activeMatch.home.name}
-                </span>
-              </div>
-
-              <div className="flex flex-col items-center justify-center gap-1 min-w-0">
-                {activeMatch.state === 'in' && (
-                  <span className="px-2 py-0.5 rounded-md bg-red-600 text-white text-[10px] font-semibold tracking-wide leading-none">
-                    LIVE
+            <div className="sticky top-0 z-20 shrink-0 surface-card sticky-scoreboard-card rounded-[18px] px-4 py-3 sm:px-6 space-y-2 overflow-hidden shadow-[0_12px_28px_-14px_rgba(0,0,0,0.62)]">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded-[18px] koora-match-pattern opacity-80"
+              />
+              <div className="relative z-10 grid grid-cols-3 items-center gap-3">
+                <div className="flex flex-col items-center gap-1.5 min-w-0">
+                  <TeamCrest name={activeMatch.home.name} logo={activeMatch.home.logo} size="lg" />
+                  <span className="text-[11px] font-medium text-[var(--text-muted)] opacity-85 truncate max-w-full text-center">
+                    {activeMatch.home.name}
                   </span>
-                )}
-                <span className="text-lg sm:text-xl font-bold tabular-nums text-[var(--text-primary)] leading-tight">
-                  {activeMatch.state === 'pre'
-                    ? formatMatchKickoff(activeMatch.date) || 'VS'
-                    : `${activeMatch.home.score || '0'} - ${activeMatch.away.score || '0'}`}
-                </span>
-                <span className="text-[11px] text-[var(--text-muted)] tabular-nums truncate max-w-full">
-                  {activeMatch.state === 'in'
-                    ? activeMatch.clock || activeMatch.statusDetail
-                    : activeMatch.state === 'post'
-                      ? activeMatch.statusDetail || 'FT'
-                      : activeMatch.league}
-                </span>
+                </div>
+
+                <div className="flex flex-col items-center justify-center gap-1 min-w-0">
+                  {activeMatch.state === 'in' && (
+                    <span className="px-1.5 py-[2px] rounded-[4px] bg-red-600 text-white text-[8.5px] font-bold tracking-wider leading-none">
+                      LIVE
+                    </span>
+                  )}
+                  <span className="text-xl sm:text-2xl font-bold tabular-nums text-[var(--text-primary)] leading-tight">
+                    {activeMatch.state === 'pre'
+                      ? formatMatchKickoff(activeMatch.date) || 'VS'
+                      : `${activeMatch.home.score || '0'} - ${activeMatch.away.score || '0'}`}
+                  </span>
+                  <span
+                    className={`text-xs font-semibold tabular-nums truncate max-w-full ${
+                      activeMatch.state === 'in'
+                        ? 'text-[#FF7A33]'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {activeMatch.state === 'in'
+                      ? activeMatch.clock || activeMatch.statusDetail
+                      : activeMatch.state === 'post'
+                        ? activeMatch.statusDetail || 'FT'
+                        : activeMatch.league}
+                  </span>
+                </div>
+
+                <div className="flex flex-col items-center gap-1.5 min-w-0">
+                  <TeamCrest name={activeMatch.away.name} logo={activeMatch.away.logo} size="lg" />
+                  <span className="text-[11px] font-medium text-[var(--text-muted)] opacity-85 truncate max-w-full text-center">
+                    {activeMatch.away.name}
+                  </span>
+                </div>
               </div>
 
-              <div className="flex flex-col items-center gap-1.5 min-w-0">
-                <TeamCrest name={activeMatch.away.name} logo={activeMatch.away.logo} size="lg" />
-                <span className="text-[11px] font-medium text-[var(--text-muted)] opacity-85 truncate max-w-full text-center">
-                  {activeMatch.away.name}
-                </span>
-              </div>
+              {matchDetail && matchDetail.goals.length > 0 && (
+                <div className="relative z-10 pt-2 border-t border-[var(--border-hairline)] grid grid-cols-2 gap-3 text-[11px] text-[var(--text-muted)] tabular-nums">
+                  <div className="space-y-0.5 text-right pr-1">
+                    {matchDetail.goals
+                      .filter((g) => g.homeAway === 'home')
+                      .map((g, idx) => (
+                        <p key={`hg-${idx}`} className="truncate">
+                          <span className="text-[var(--text-secondary)]">{g.scorer}</span>{' '}
+                          <span className="text-[#FF7A33] font-medium">{g.clock}</span>
+                        </p>
+                      ))}
+                  </div>
+                  <div className="space-y-0.5 text-left pl-1">
+                    {matchDetail.goals
+                      .filter((g) => g.homeAway === 'away')
+                      .map((g, idx) => (
+                        <p key={`ag-${idx}`} className="truncate">
+                          <span className="text-[#FF7A33] font-medium">{g.clock}</span>{' '}
+                          <span className="text-[var(--text-secondary)]">{g.scorer}</span>
+                        </p>
+                      ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           {/* Now Playing Info (stream host | clickable source website) + Multi-Server Switcher */}
           {(activeChannel || isMatchMode) && (
-            <div className="surface-card rounded-[18px] px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+            <div className="shrink-0 surface-card rounded-[18px] px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
               <div className="flex items-center gap-3 min-w-0">
                 {isMatchMode && activeMatch ? (
                   <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex items-center justify-center shrink-0 overflow-hidden p-1">
@@ -2381,10 +2747,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     <button
                       key={srv.id}
                       type="button"
+                      data-snow-frost={isActive ? 'tab' : undefined}
                       onClick={() => handleSelectServer(idx)}
-                      className={`relative h-8 px-3 rounded-[9px] text-xs whitespace-nowrap shrink-0 inline-flex items-center justify-center transition-colors cursor-pointer ${
+                      className={`relative h-8 px-3 rounded-[9px] text-xs whitespace-nowrap shrink-0 inline-flex items-center justify-center transition-all cursor-pointer ${
                         isActive
-                          ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                          ? 'frost-tab-active'
                           : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] font-medium hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -2415,11 +2782,25 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               </div>
             </div>
           )}
-        </div>
 
-        {/* Right (Desktop) / Below (Mobile): Channels Card List OR Live Matches Card List */}
+          {/* Live Match Stats, Formations & League Standings under the stream */}
+          {subTab === 'matches' && activeMatch && (
+            <div className="shrink-0">
+              <MatchDetailsPanel
+                detail={matchDetail}
+                loading={matchDetailLoading}
+                homeName={activeMatch.home.name}
+                awayName={activeMatch.away.name}
+                homeLogo={activeMatch.home.logo}
+                awayLogo={activeMatch.away.logo}
+              />
+            </div>
+          )}
+        </OverlayScrollArea>
+
+        {/* Right (Desktop Sticky Isolated Sidebar) / Below (Mobile): Channels Card List OR Live Matches Card List */}
         {subTab === 'channels' ? (
-          <section className="lg:col-span-4 flex flex-col gap-3 lg:max-h-[calc(100vh-130px)]">
+          <section className="lg:col-span-4 flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-hidden">
             {/* Compact Controls Header (no redundant title; Search + Refresh & Add inline) */}
             <div className="surface-card rounded-[18px] p-3.5 space-y-2.5 shrink-0">
               <div className="flex items-center gap-1.5">
@@ -2458,17 +2839,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-4 gap-0.5 p-1 rounded-[12px] bg-[var(--bg-input)]">
+              <div className="grid grid-cols-4 gap-0.5 p-1 rounded-[12px] frost-tab-track">
                 {categoryTabs.map((tab) => {
                   const active = category === tab.id;
                   return (
                     <button
                       key={tab.id}
                       type="button"
+                      data-snow-frost={active ? 'tab' : undefined}
                       onClick={() => setCategory(tab.id)}
-                      className={`h-7 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors cursor-pointer ${
+                      className={`h-7 rounded-[8px] text-[11.5px] whitespace-nowrap transition-all cursor-pointer ${
                         active
-                          ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                          ? 'frost-tab-active'
                           : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -2479,10 +2861,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               </div>
             </div>
 
-            {/* Channel Card List (no snow stacking, orange checkmark circle on active row) */}
-            <div data-no-snow="true" className="flex-1 overflow-y-auto space-y-2 pr-0.5">
+            {/* Channel Card List (frost corners enabled on all cards, zero-width auto-hiding overlay scroll) */}
+            <OverlayScrollArea
+              className="flex-1 min-h-0"
+              viewportClassName="space-y-2 pb-2"
+              containOverscroll
+            >
               {filteredChannels.length === 0 ? (
-                <div data-no-snow="true" className="surface-card rounded-[16px] py-10 px-5 text-center space-y-2.5">
+                <div className="surface-card rounded-[16px] py-10 px-5 text-center space-y-2.5">
                   <Tv className="w-5 h-5 text-[var(--text-muted)] mx-auto" />
                   <p className="text-xs text-[var(--text-muted)]">
                     {category === 'custom'
@@ -2503,7 +2889,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   return (
                     <div
                       key={ch.id}
-                      data-no-snow="true"
                       role="button"
                       tabIndex={0}
                       onClick={() => handleSelectChannel(ch)}
@@ -2559,10 +2944,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   );
                 })
               )}
-            </div>
+            </OverlayScrollArea>
           </section>
         ) : (
-          <section className="lg:col-span-4 flex flex-col gap-3 lg:max-h-[calc(100vh-130px)]">
+          <section className="lg:col-span-4 flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-hidden">
             {/* Matches Controls Header (no redundant title; Search + Refresh inline) */}
             <div className="surface-card rounded-[18px] p-3.5 space-y-2.5 shrink-0">
               <div className="flex items-center gap-1.5">
@@ -2590,17 +2975,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-4 gap-0.5 p-1 rounded-[12px] bg-[var(--bg-input)]">
+              <div className="grid grid-cols-4 gap-0.5 p-1 rounded-[12px] frost-tab-track">
                 {matchFilterTabs.map((tab) => {
                   const active = matchFilter === tab.id;
                   return (
                     <button
                       key={tab.id}
                       type="button"
+                      data-snow-frost={active ? 'tab' : undefined}
                       onClick={() => setMatchFilter(tab.id)}
-                      className={`h-7 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors cursor-pointer ${
+                      className={`h-7 rounded-[8px] text-[11.5px] whitespace-nowrap transition-all cursor-pointer ${
                         active
-                          ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                          ? 'frost-tab-active'
                           : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -2611,15 +2997,19 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               </div>
             </div>
 
-            {/* Minimalist Match Cards (no snow stacking, subtle low-orange tint on active card) */}
-            <div data-no-snow="true" className="flex-1 overflow-y-auto space-y-2 pr-0.5">
+            {/* Compact Match Cards (frost corners enabled, subtle pitch pattern, bigger score & FT/HT, neutral selected state) */}
+            <OverlayScrollArea
+              className="flex-1 min-h-0"
+              viewportClassName="space-y-2 pb-2"
+              containOverscroll
+            >
               {matchesLoading && matches.length === 0 ? (
-                <div data-no-snow="true" className="surface-card rounded-[16px] py-12 flex items-center justify-center">
+                <div className="surface-card rounded-[16px] py-12 flex items-center justify-center">
                   <ArcSpinner size={24} className="text-[#EA580C]" />
                 </div>
               ) : filteredMatches.length === 0 ? (
-                <div data-no-snow="true" className="surface-card rounded-[16px] py-10 px-5 text-center">
-                  <p className="text-xs text-[var(--text-muted)]">No matches found for this filter.</p>
+                <div className="surface-card rounded-[16px] py-10 px-5 text-center">
+                  <p className="text-xs text-[var(--text-muted)]">No matches found.</p>
                 </div>
               ) : (
                 filteredMatches.map((m) => {
@@ -2628,7 +3018,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   return (
                     <div
                       key={m.id}
-                      data-no-snow="true"
                       role="button"
                       tabIndex={0}
                       onClick={() => handleSelectMatch(m)}
@@ -2638,32 +3027,44 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           handleSelectMatch(m);
                         }
                       }}
-                      className={`w-full rounded-[16px] surface-card px-3.5 py-3.5 cursor-pointer hover:brightness-105 active:scale-[0.995] transition-all focus-visible:outline-none ${
+                      className={`group relative overflow-hidden w-full rounded-[16px] surface-card px-3 py-2.5 cursor-pointer hover:brightness-105 active:scale-[0.995] transition-all focus-visible:outline-none ${
                         isSelected ? 'surface-card-selected' : ''
                       }`}
                     >
-                      <div className="grid grid-cols-3 items-center gap-2">
-                        {/* Home Team: Big Logo + Small Low-Opacity Name Underneath */}
-                        <div className="flex flex-col items-center gap-1.5 min-w-0">
-                          <TeamCrest name={m.home.name} logo={m.home.logo} size="lg" />
-                          <span className="text-[10.5px] font-medium text-[var(--text-muted)] opacity-75 truncate max-w-full text-center leading-tight">
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-[16px] koora-match-pattern opacity-80 group-hover:opacity-100 transition-opacity duration-200"
+                      />
+                      <div className="relative z-10 grid grid-cols-3 items-center gap-2">
+                        {/* Home Team: Crest + Compact Name */}
+                        <div className="flex flex-col items-center gap-1 min-w-0">
+                          <TeamCrest name={m.home.name} logo={m.home.logo} size="md" />
+                          <span className="text-[10.5px] font-medium text-[var(--text-muted)] opacity-80 truncate max-w-full text-center leading-tight">
                             {m.home.name}
                           </span>
                         </div>
 
-                        {/* Center: Red LIVE Badge (if live) + Score or Kickoff + Minute/FT */}
-                        <div className="flex flex-col items-center justify-center gap-1 min-w-0">
+                        {/* Center: Small Red LIVE Badge + Bigger Score + Clearer FT/HT/Minute */}
+                        <div className="flex flex-col items-center justify-center gap-0.5 min-w-0">
                           {isLive && (
-                            <span className="px-2 py-0.5 rounded-md bg-red-600 text-white text-[9.5px] font-semibold tracking-wide leading-none">
+                            <span className="mb-0.5 px-1.5 py-[2px] rounded-[4px] bg-red-600 text-white text-[8.5px] font-bold tracking-wider leading-none">
                               LIVE
                             </span>
                           )}
-                          <span className="text-[17px] font-bold tabular-nums text-[var(--text-primary)] leading-none">
+                          <span className="text-[19px] font-bold tracking-tight tabular-nums text-[var(--text-primary)] leading-tight">
                             {m.state === 'pre'
                               ? formatMatchKickoff(m.date) || 'VS'
                               : `${m.home.score || '0'} - ${m.away.score || '0'}`}
                           </span>
-                          <span className="text-[10.5px] text-[var(--text-muted)] opacity-80 tabular-nums truncate max-w-full">
+                          <span
+                            className={`text-[11.5px] font-semibold tabular-nums truncate max-w-full ${
+                              isLive
+                                ? 'text-[#FF7A33]'
+                                : m.state === 'post'
+                                  ? 'text-[var(--text-secondary)]'
+                                  : 'text-[var(--text-muted)] font-medium opacity-80'
+                            }`}
+                          >
                             {isLive
                               ? m.clock || m.statusDetail
                               : m.state === 'post'
@@ -2672,10 +3073,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           </span>
                         </div>
 
-                        {/* Away Team: Big Logo + Small Low-Opacity Name Underneath */}
-                        <div className="flex flex-col items-center gap-1.5 min-w-0">
-                          <TeamCrest name={m.away.name} logo={m.away.logo} size="lg" />
-                          <span className="text-[10.5px] font-medium text-[var(--text-muted)] opacity-75 truncate max-w-full text-center leading-tight">
+                        {/* Away Team: Crest + Compact Name */}
+                        <div className="flex flex-col items-center gap-1 min-w-0">
+                          <TeamCrest name={m.away.name} logo={m.away.logo} size="md" />
+                          <span className="text-[10.5px] font-medium text-[var(--text-muted)] opacity-80 truncate max-w-full text-center leading-tight">
                             {m.away.name}
                           </span>
                         </div>
@@ -2684,133 +3085,129 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   );
                 })
               )}
-            </div>
+            </OverlayScrollArea>
           </section>
         )}
       </div>
 
-      {/* Add Custom Stream or Import Local M3U Sheet */}
-      <ActionSheet open={addOpen} onClose={() => setAddOpen(false)} title="Add Stream or Playlist">
+      {/* Minimalist Add Stream / Import M3U Modal */}
+      <ActionSheet open={addOpen} onClose={() => setAddOpen(false)} title="Add Stream">
         <div className="space-y-3.5">
-          {/* Mode Switcher: Single Stream | Import M3U */}
-          <div className="grid grid-cols-2 gap-0.5 p-1 rounded-[12px] bg-[var(--bg-input)]">
+          {/* Frosted Mode Switcher */}
+          <div className="grid grid-cols-2 gap-0.5 p-1 rounded-[12px] frost-tab-track">
             {([
               { id: 'single', label: 'Single Stream' },
               { id: 'm3u', label: 'Import M3U' },
-            ] as const).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setAddTab(tab.id);
-                  setFormError(null);
-                }}
-                className={`h-8 rounded-[8px] text-xs transition-colors cursor-pointer ${
-                  addTab === tab.id
-                    ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
-                    : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            ] as const).map((tab) => {
+              const active = addTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-snow-frost={active ? 'tab' : undefined}
+                  onClick={() => {
+                    setAddTab(tab.id);
+                    setFormError(null);
+                  }}
+                  className={`h-8 rounded-[8px] text-xs transition-all cursor-pointer ${
+                    active
+                      ? 'frost-tab-active'
+                      : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
           {addTab === 'single' ? (
-            <form onSubmit={handleSaveCustomChannel} className="space-y-3.5">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  Channel name
-                </label>
+            <form onSubmit={handleSaveCustomChannel} className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-muted)]">Name</label>
                 <input
                   type="text"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  placeholder="e.g. Sports HD 1"
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
+                  placeholder="Channel name"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  Player type
-                </label>
-                <div className="grid grid-cols-2 gap-0.5 p-1 rounded-[12px] bg-[var(--bg-input)]">
-                  {(['hls', 'iframe'] as const).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setNewKind(k)}
-                      className={`h-8 rounded-[8px] text-xs transition-colors cursor-pointer ${
-                        newKind === k
-                          ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
-                          : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {k === 'hls' ? 'HLS (.m3u8)' : 'Embed (iframe)'}
-                    </button>
-                  ))}
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-muted)]">Mode</label>
+                <div className="grid grid-cols-2 gap-0.5 p-1 rounded-[12px] frost-tab-track">
+                  {(['hls', 'iframe'] as const).map((k) => {
+                    const active = newKind === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        data-snow-frost={active ? 'tab' : undefined}
+                        onClick={() => setNewKind(k)}
+                        className={`h-7 rounded-[8px] text-xs transition-all cursor-pointer ${
+                          active
+                            ? 'frost-tab-active'
+                            : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {k === 'hls' ? 'HLS' : 'Embed'}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  Server 1 URL
-                </label>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-muted)]">Server 1</label>
                 <input
                   type="text"
                   inputMode="url"
                   value={newUrl1}
                   onChange={(e) => setNewUrl1(e.target.value)}
-                  placeholder="https://.../live.m3u8 or url|User-Agent=...&Referer=..."
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
+                  placeholder="Stream URL"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  Server 2 URL <span className="text-[var(--text-muted)]">(optional)</span>
-                </label>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-muted)]">Server 2</label>
                 <input
                   type="text"
                   inputMode="url"
                   value={newUrl2}
                   onChange={(e) => setNewUrl2(e.target.value)}
-                  placeholder="Backup stream URL"
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
+                  placeholder="Backup URL (optional)"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  Channel logo URL <span className="text-[var(--text-muted)]">(optional)</span>
-                </label>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-muted)]">Logo</label>
                 <input
                   type="url"
                   value={newLogoUrl}
                   onChange={(e) => setNewLogoUrl(e.target.value)}
-                  placeholder="https://example.com/logo.png"
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
+                  placeholder="Logo URL (optional)"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
                 />
               </div>
 
-              {formError && <p className="text-xs text-red-400">{formError}</p>}
+              {formError && <p className="text-[11.5px] text-red-400">{formError}</p>}
 
               <div className="flex items-center justify-end gap-2 pt-1">
                 <RustButton type="button" variant="secondary" size="sm" onClick={() => setAddOpen(false)}>
                   Cancel
                 </RustButton>
                 <RustButton type="submit" variant="primary" size="sm">
-                  Save Channel
+                  Save
                 </RustButton>
               </div>
             </form>
           ) : (
-            <form onSubmit={handleImportM3uSubmit} className="space-y-3.5">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  Local playlist file (.m3u / .m3u8)
-                </label>
+            <form onSubmit={handleImportM3uSubmit} className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-muted)]">Playlist File</label>
                 <input
                   ref={m3uFileInputRef}
                   type="file"
@@ -2820,47 +3217,40 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 />
                 <button
                   type="button"
+                  data-snow-frost="card"
                   onClick={() => m3uFileInputRef.current?.click()}
-                  className="w-full px-3.5 py-3.5 rounded-xl bg-[var(--bg-input)] border border-dashed border-[var(--border-hairline)] hover:border-white/25 flex items-center justify-center gap-2.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  className="group w-full px-4 py-5 rounded-2xl bg-[#EA580C]/[0.05] hover:bg-[#EA580C]/[0.095] border-2 border-dashed border-white/15 hover:border-[#FF7A33]/75 flex flex-col items-center justify-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all cursor-pointer"
                 >
-                  <Upload className="w-4 h-4 text-[#FF7A33] shrink-0" />
-                  <span className="truncate">
-                    {m3uFileName ? m3uFileName : 'Choose .m3u or .m3u8 file from device'}
+                  <Upload className="w-5 h-5 text-[#FF7A33] transition-transform group-hover:-translate-y-0.5" />
+                  <span className="truncate max-w-full">
+                    {m3uFileName || 'Upload .m3u / .m3u8'}
                   </span>
                 </button>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  Source label <span className="text-[var(--text-muted)]">(shown under channel)</span>
-                </label>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-muted)]">Source Name</label>
                 <input
                   type="text"
                   value={m3uFileName}
                   onChange={(e) => setM3uFileName(e.target.value)}
-                  placeholder="e.g. my-sports.m3u"
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
+                  placeholder="my-playlist.m3u"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  Or paste #EXTM3U content
-                </label>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-[var(--text-muted)]">Playlist Text</label>
                 <textarea
-                  rows={4}
+                  rows={3}
                   value={m3uRawText}
                   onChange={(e) => setM3uRawText(e.target.value)}
-                  placeholder={'#EXTM3U\n#EXTINF:-1 tvg-logo="https://...",Sports 1 S1\nhttps://example.com/live.m3u8'}
-                  className="w-full px-3 py-2.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25 resize-none"
+                  placeholder="Paste #EXTM3U content..."
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25 resize-none"
                 />
               </div>
 
-              <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-                Stored locally in your browser. Entries sharing a channel name (S1, S2, S3) group into servers automatically, with support for <span className="text-[var(--text-secondary)]">|User-Agent=…&amp;Referer=…</span>.
-              </p>
-
-              {formError && <p className="text-xs text-red-400">{formError}</p>}
+              {formError && <p className="text-[11.5px] text-red-400">{formError}</p>}
 
               <div className="flex items-center justify-between gap-2 pt-1">
                 {customChannels.length > 0 ? (
@@ -2869,7 +3259,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     onClick={handleClearAllCustom}
                     className="text-xs text-red-400/85 hover:text-red-400 transition-colors cursor-pointer"
                   >
-                    Clear custom ({customChannels.length})
+                    Clear ({customChannels.length})
                   </button>
                 ) : (
                   <span />
@@ -2879,7 +3269,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     Cancel
                   </RustButton>
                   <RustButton type="submit" variant="primary" size="sm">
-                    Import Playlist
+                    Import
                   </RustButton>
                 </div>
               </div>
@@ -2892,53 +3282,53 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       <ActionSheet
         open={matchStreamOpen}
         onClose={() => setMatchStreamOpen(false)}
-        title={activeMatch ? `${activeMatch.home.name} vs ${activeMatch.away.name}` : 'Add Match Stream'}
+        title={activeMatch ? `${activeMatch.home.name} vs ${activeMatch.away.name}` : 'Add Stream'}
       >
-        <form onSubmit={handleSaveMatchStream} className="space-y-3.5">
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-[var(--text-secondary)]">
-              Stream or embed URL
-            </label>
+        <form onSubmit={handleSaveMatchStream} className="space-y-3">
+          <div className="space-y-1">
+            <label className="text-[11px] font-medium text-[var(--text-muted)]">Stream URL</label>
             <input
               type="text"
               inputMode="url"
               value={matchStreamUrl}
               onChange={(e) => setMatchStreamUrl(e.target.value)}
-              placeholder="https://... (.m3u8, embed, or url|User-Agent=...&Referer=...)"
-              className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/25"
+              placeholder="Stream or embed URL"
+              className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
             />
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-[var(--text-secondary)]">
-              Player mode
-            </label>
-            <div className="grid grid-cols-3 gap-0.5 p-1 rounded-[12px] bg-[var(--bg-input)]">
-              {(['auto', 'hls', 'iframe'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setMatchStreamKind(mode)}
-                  className={`h-8 rounded-[8px] text-xs transition-colors cursor-pointer ${
-                    matchStreamKind === mode
-                      ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
-                      : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {mode === 'auto' ? 'Auto' : mode === 'hls' ? 'HLS (.m3u8)' : 'Embed'}
-                </button>
-              ))}
+          <div className="space-y-1">
+            <label className="text-[11px] font-medium text-[var(--text-muted)]">Mode</label>
+            <div className="grid grid-cols-3 gap-0.5 p-1 rounded-[12px] frost-tab-track">
+              {(['auto', 'hls', 'iframe'] as const).map((mode) => {
+                const active = matchStreamKind === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-snow-frost={active ? 'tab' : undefined}
+                    onClick={() => setMatchStreamKind(mode)}
+                    className={`h-7 rounded-[8px] text-xs transition-all cursor-pointer ${
+                      active
+                        ? 'frost-tab-active'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {mode === 'auto' ? 'Auto' : mode === 'hls' ? 'HLS' : 'Embed'}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {matchStreamError && <p className="text-xs text-red-400">{matchStreamError}</p>}
+          {matchStreamError && <p className="text-[11.5px] text-red-400">{matchStreamError}</p>}
 
           <div className="flex items-center justify-end gap-2 pt-1">
             <RustButton type="button" variant="secondary" size="sm" onClick={() => setMatchStreamOpen(false)}>
               Cancel
             </RustButton>
             <RustButton type="submit" variant="primary" size="sm">
-              Play as Server 1
+              Play
             </RustButton>
           </div>
         </form>

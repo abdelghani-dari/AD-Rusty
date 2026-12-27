@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import { useBackHandler } from '../hooks/useBackStack';
 import { OrangeCheckCircle } from './CustomIcons';
 import { acquireModalScrollLock } from './ViewportModal';
@@ -10,19 +10,23 @@ interface ActionSheetProps {
   onClose: () => void;
   title?: string;
   subtitle?: string;
-  /** Keep bottom sheets clean & headerless by default (WhatsApp/native style). */
+  /** Keep mobile bottom sheets clean & headerless by default; desktop always renders a clean top-right X header. */
   showHeader?: boolean;
   /** Optional tall 90dvh sheet layout for media/gallery pickers. */
   tall?: boolean;
   children: React.ReactNode;
 }
 
+function getIsDesktopViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.innerWidth >= 640;
+}
+
 /**
- * Ultra-fast, zero-lag GPU-composited bottom sheet:
- * - Zero backdrop-filter blur recomposition and zero React setState during swipe-down
- * - Drives sheet transform + backdrop opacity directly on DOM refs at 60/120fps
- * - Snappy 180ms native spring curve on open, release, and dismiss
- * - Registers on global hardware-Back LIFO stack so phone Back closes it first
+ * Adaptive modal & bottom sheet:
+ * - Mobile (<640px): zero-lag GPU-composited bottom sheet with swipe-down drag handle
+ * - Desktop (>=640px): clean centered pop-in modal (no bottom/side slide, no grab handle,
+ *   clean backgroundless top-right X close button)
  */
 export const ActionSheet: React.FC<ActionSheetProps> = ({
   open,
@@ -35,6 +39,7 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 }) => {
   const [rendered, setRendered] = useState(open);
   const [visible, setVisible] = useState(false);
+  const [isDesktop, setIsDesktop] = useState<boolean>(getIsDesktopViewport);
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -51,10 +56,21 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
   const didDragRef = useRef<boolean>(false);
   const dragYRef = useRef<number>(0);
 
-  // Hardware/gesture Back button closes this sheet first
   useBackHandler(open, onClose);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 640px)');
+    const sync = () => setIsDesktop(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
+
+  useEffect(() => {
+    const desktopNow = getIsDesktopViewport();
+    setIsDesktop(desktopNow);
+
     if (open) {
       setRendered(true);
       dragYRef.current = 0;
@@ -65,17 +81,28 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
         const backdropEl = backdropRef.current;
         if (sheetEl) {
           sheetEl.style.transition = 'none';
-          sheetEl.style.transform = 'translate3d(0, 100%, 0)';
+          if (desktopNow) {
+            sheetEl.style.transform = 'scale3d(0.96, 0.96, 1)';
+            sheetEl.style.opacity = '0';
+          } else {
+            sheetEl.style.transform = 'translate3d(0, 100%, 0)';
+            sheetEl.style.opacity = '1';
+          }
           void sheetEl.offsetHeight;
-          sheetEl.style.transition = 'transform 245ms cubic-bezier(0.22, 1, 0.36, 1)';
+          sheetEl.style.transition = desktopNow
+            ? 'transform 165ms cubic-bezier(0.22, 1, 0.36, 1), opacity 155ms ease-out'
+            : 'transform 245ms cubic-bezier(0.22, 1, 0.36, 1)';
         }
         if (backdropEl) {
           backdropEl.style.transition = 'none';
           backdropEl.style.opacity = '0';
-          backdropEl.style.transition = 'opacity 220ms ease-out';
+          backdropEl.style.transition = 'opacity 180ms ease-out';
         }
         raf2 = window.requestAnimationFrame(() => {
-          if (sheetRef.current) sheetRef.current.style.transform = '';
+          if (sheetRef.current) {
+            sheetRef.current.style.transform = '';
+            sheetRef.current.style.opacity = '';
+          }
           if (backdropRef.current) backdropRef.current.style.opacity = '';
           setVisible(true);
         });
@@ -86,23 +113,25 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
       };
     } else if (rendered) {
       if (sheetRef.current) {
-        sheetRef.current.style.transition = 'transform 205ms cubic-bezier(0.32, 0.72, 0, 1)';
+        sheetRef.current.style.transition = desktopNow
+          ? 'transform 140ms ease-out, opacity 130ms ease-out'
+          : 'transform 205ms cubic-bezier(0.32, 0.72, 0, 1)';
         sheetRef.current.style.transform = '';
+        sheetRef.current.style.opacity = '';
       }
       if (backdropRef.current) {
-        backdropRef.current.style.transition = 'opacity 190ms ease-out';
+        backdropRef.current.style.transition = 'opacity 150ms ease-out';
         backdropRef.current.style.opacity = '';
       }
       setVisible(false);
       const timer = window.setTimeout(() => {
         setRendered(false);
         dragYRef.current = 0;
-      }, 225);
+      }, desktopNow ? 155 : 225);
       return () => window.clearTimeout(timer);
     }
   }, [open, rendered]);
 
-  // Lock background scroll cleanly across body & inner scroll containers
   useEffect(() => {
     if (!rendered) return;
     return acquireModalScrollLock();
@@ -117,9 +146,9 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  // Unified native non-passive touch + mouse full-surface swipe-down listener (100% DOM-driven, 0 re-renders)
+  // Mobile-only swipe-down gesture (disabled on desktop so modals never drag or slide)
   useEffect(() => {
-    if (!rendered) return;
+    if (!rendered || isDesktop) return;
     const sheetEl = sheetRef.current;
     const backdropEl = backdropRef.current;
     if (!sheetEl) return;
@@ -251,36 +280,18 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 
     const onTouchEnd = () => endGesture();
 
-    const onMouseDown = (e: MouseEvent) => {
-      if (e.button !== 0) return;
-      startGesture(e.clientX, e.clientY, e.target);
-    };
-    const onMouseMove = (e: MouseEvent) => {
-      if (!trackingRef.current) return;
-      moveGesture(e.clientX, e.clientY, () => e.preventDefault());
-    };
-    const onMouseUp = () => endGesture();
-
     sheetEl.addEventListener('touchstart', onTouchStart, { passive: true });
     sheetEl.addEventListener('touchmove', onTouchMove, { passive: false });
     sheetEl.addEventListener('touchend', onTouchEnd, { passive: true });
     sheetEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
-
-    sheetEl.addEventListener('mousedown', onMouseDown);
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
 
     return () => {
       sheetEl.removeEventListener('touchstart', onTouchStart);
       sheetEl.removeEventListener('touchmove', onTouchMove);
       sheetEl.removeEventListener('touchend', onTouchEnd);
       sheetEl.removeEventListener('touchcancel', onTouchEnd);
-
-      sheetEl.removeEventListener('mousedown', onMouseDown);
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [rendered]);
+  }, [rendered, isDesktop]);
 
   if (!rendered || typeof document === 'undefined') return null;
 
@@ -292,14 +303,13 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
       aria-modal="true"
       aria-label={title || 'Options'}
     >
-      {/* Pure GPU-composited dark scrim — zero backdrop-filter blur lag */}
       <div
         ref={backdropRef}
         aria-hidden="true"
         className="absolute inset-0 bg-black/58 will-change-[opacity]"
         style={{
           opacity: visible ? 1 : 0,
-          transition: 'opacity 175ms ease-out',
+          transition: 'opacity 160ms ease-out',
         }}
       />
 
@@ -314,16 +324,24 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
             didDragRef.current = false;
           }
         }}
-        style={{
-          transform: visible ? 'translate3d(0, 0px, 0)' : 'translate3d(0, 100%, 0)',
-          transition: 'transform 185ms cubic-bezier(0.22, 1, 0.36, 1)',
-        }}
+        style={
+          isDesktop
+            ? {
+                transform: visible ? 'scale3d(1, 1, 1)' : 'scale3d(0.96, 0.96, 1)',
+                opacity: visible ? 1 : 0,
+                transition: 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 145ms ease-out',
+              }
+            : {
+                transform: visible ? 'translate3d(0, 0px, 0)' : 'translate3d(0, 100%, 0)',
+                transition: 'transform 185ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }
+        }
         className="relative z-10 w-full sm:max-w-[430px] rounded-t-[26px] sm:rounded-[22px] app-sheet overflow-hidden will-change-transform select-none"
       >
-        {/* Swipe-down Drag Pill Handle */}
+        {/* Mobile: Swipe-down Drag Pill Handle */}
         <div
           ref={handleRef}
-          className="touch-none select-none cursor-grab active:cursor-grabbing pt-3 pb-2 flex flex-col items-center"
+          className="sm:hidden touch-none select-none cursor-grab active:cursor-grabbing pt-3 pb-2 flex flex-col items-center"
         >
           <span className="w-10 h-1 rounded-full bg-zinc-500/35" />
           {showHeader && title && (
@@ -338,9 +356,31 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
           )}
         </div>
 
+        {/* Desktop: Minimalist Top Bar with Title (optional) and Backgroundless Right X Button */}
+        <div className="hidden sm:flex items-center justify-between gap-3 px-5 pt-4 pb-2">
+          <div className="min-w-0 flex-1">
+            {title && (
+              <h3 className="font-display text-[14.5px] font-semibold tracking-tight text-[var(--text-primary)] truncate">
+                {title}
+              </h3>
+            )}
+            {subtitle && (
+              <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{subtitle}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" strokeWidth={2} />
+          </button>
+        </div>
+
         <div
           ref={contentRef}
-          className={`px-4 pt-2 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 ${
+          className={`px-4 sm:px-5 pt-2 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 ${
             tall ? 'h-[82dvh]' : 'max-h-[78dvh]'
           } overflow-y-auto overflow-x-hidden no-scrollbar`}
         >
@@ -409,11 +449,7 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <p
-            className="text-[14px] font-medium leading-snug truncate"
-          >
-            {label}
-          </p>
+          <p className="text-[14px] font-medium leading-snug truncate">{label}</p>
           {description && (
             <p
               className={`text-[11.5px] leading-tight truncate mt-0.5 ${

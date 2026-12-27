@@ -1276,6 +1276,382 @@ async function startServer() {
     }
   });
 
+  // Live match details: stats, scorers, lineups/formations, venue/referee, and live league standings
+  const matchDetailCache = new Map<string, { fetchedAt: number; payload: unknown }>();
+  const standingsCache = new Map<
+    string,
+    {
+      fetchedAt: number;
+      rows: Array<{
+        rank: number;
+        teamName: string;
+        logo: string;
+        played: string;
+        won: string;
+        drawn: string;
+        lost: string;
+        gd: string;
+        points: string;
+      }>;
+    }
+  >();
+
+  app.get('/api/koora/match/:eventId', async (req, res) => {
+    const eventId = String(req.params.eventId || '').trim();
+    if (!/^\d{4,16}$/.test(eventId)) {
+      res.status(400).json({ ok: false, error: 'Invalid match ID' });
+      return;
+    }
+
+    const now = Date.now();
+    const cached = matchDetailCache.get(eventId);
+    if (cached && now - cached.fetchedAt < 30_000) {
+      res.json(cached.payload);
+      return;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      let sd: Record<string, unknown> = {};
+      try {
+        const upstream = await fetch(
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${eventId}`,
+          {
+            signal: controller.signal,
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'AD-Rusty/1.2',
+            },
+          }
+        );
+        if (!upstream.ok) {
+          res.status(upstream.status).json({ ok: false, error: 'Match details unavailable' });
+          return;
+        }
+        sd = (await upstream.json()) as Record<string, unknown>;
+      } finally {
+        clearTimeout(timer);
+      }
+
+      const header = (sd.header || {}) as Record<string, unknown>;
+      const leagueObj = (header.league || {}) as Record<string, unknown>;
+      const leagueName = String(leagueObj.name || '');
+      const leagueSlug = String(leagueObj.slug || '').replace(/[^a-zA-Z0-9._-]/g, '');
+
+      const comps = Array.isArray(header.competitions)
+        ? (header.competitions as Array<Record<string, unknown>>)
+        : [];
+      const headerComp = comps[0] || {};
+      const headerCompetitors = Array.isArray(headerComp.competitors)
+        ? (headerComp.competitors as Array<Record<string, unknown>>)
+        : [];
+      const homeComp = headerCompetitors.find((c) => c.homeAway === 'home') || headerCompetitors[0];
+      const awayComp = headerCompetitors.find((c) => c.homeAway === 'away') || headerCompetitors[1];
+      const homeTeamObj = (homeComp?.team || {}) as Record<string, unknown>;
+      const awayTeamObj = (awayComp?.team || {}) as Record<string, unknown>;
+      const homeTeamId = String(homeTeamObj.id || '');
+      const awayTeamId = String(awayTeamObj.id || '');
+
+      // Venue & officials
+      const gameInfo = (sd.gameInfo || {}) as Record<string, unknown>;
+      const venueObj = (gameInfo.venue || {}) as Record<string, unknown>;
+      const venueAddr = (venueObj.address || {}) as Record<string, unknown>;
+      const officials = Array.isArray(gameInfo.officials)
+        ? (gameInfo.officials as Array<Record<string, unknown>>)
+        : [];
+      const referee = String(officials[0]?.displayName || officials[0]?.fullName || '').trim();
+      const venue = {
+        name: String(venueObj.fullName || venueObj.shortName || '').trim(),
+        city: String(venueAddr.city || '').trim(),
+        country: String(venueAddr.country || '').trim(),
+        attendance: typeof gameInfo.attendance === 'number' ? gameInfo.attendance : null,
+      };
+
+      // Key goal events
+      const rawKeyEvents = Array.isArray(sd.keyEvents)
+        ? (sd.keyEvents as Array<Record<string, unknown>>)
+        : [];
+      const goals = rawKeyEvents
+        .filter((ev) => Boolean(ev.scoringPlay))
+        .map((ev) => {
+          const team = (ev.team || {}) as Record<string, unknown>;
+          const teamId = String(team.id || '');
+          const clockObj = (ev.clock || {}) as Record<string, unknown>;
+          const typeObj = (ev.type || {}) as Record<string, unknown>;
+          const participants = Array.isArray(ev.participants)
+            ? (ev.participants as Array<Record<string, unknown>>)
+            : [];
+          const p0 = (participants[0]?.athlete || {}) as Record<string, unknown>;
+          const rawText = String(ev.shortText || ev.text || '');
+          const cleanedText = rawText
+            .replace(/\s+(Goal|Penalty\s*-\s*Scored|Own\s*Goal).*$/i, '')
+            .trim();
+          const scorer = String(p0.shortName || p0.displayName || cleanedText || 'Goal').trim();
+          const typeText = String(typeObj.text || '').toLowerCase();
+          return {
+            clock: String(clockObj.displayValue || ''),
+            teamName: String(team.displayName || ''),
+            homeAway:
+              teamId && teamId === homeTeamId
+                ? ('home' as const)
+                : teamId && teamId === awayTeamId
+                  ? ('away' as const)
+                  : ('home' as const),
+            scorer,
+            isPenalty: typeText.includes('penalty'),
+            isOwnGoal: typeText.includes('own goal'),
+          };
+        });
+
+      // Boxscore stats comparison
+      const boxscore = (sd.boxscore || {}) as Record<string, unknown>;
+      const boxTeams = Array.isArray(boxscore.teams)
+        ? (boxscore.teams as Array<Record<string, unknown>>)
+        : [];
+      const homeBox = boxTeams.find((t) => t.homeAway === 'home') || boxTeams[0];
+      const awayBox = boxTeams.find((t) => t.homeAway === 'away') || boxTeams[1];
+      const toStatMap = (teamObj: Record<string, unknown> | undefined) => {
+        const m = new Map<string, string>();
+        const arr = Array.isArray(teamObj?.statistics)
+          ? (teamObj.statistics as Array<Record<string, unknown>>)
+          : [];
+        for (const s of arr) {
+          const n = String(s.name || '');
+          if (n) m.set(n, String(s.displayValue ?? '0'));
+        }
+        return m;
+      };
+      const hMap = toStatMap(homeBox);
+      const aMap = toStatMap(awayBox);
+
+      const statDefs: Array<{ key: string; label: string; isPercent?: boolean; fmt?: 'pct01' }> = [
+        { key: 'possessionPct', label: 'Possession', isPercent: true },
+        { key: 'totalShots', label: 'Total Shots' },
+        { key: 'shotsOnTarget', label: 'Shots on Target' },
+        { key: 'wonCorners', label: 'Corners' },
+        { key: 'accuratePasses', label: 'Accurate Passes' },
+        { key: 'passPct', label: 'Pass Accuracy', isPercent: true, fmt: 'pct01' },
+        { key: 'saves', label: 'Saves' },
+        { key: 'foulsCommitted', label: 'Fouls' },
+        { key: 'offsides', label: 'Offsides' },
+        { key: 'yellowCards', label: 'Yellow Cards' },
+        { key: 'redCards', label: 'Red Cards' },
+      ];
+
+      const stats = statDefs
+        .filter((d) => hMap.has(d.key) || aMap.has(d.key))
+        .map((d) => {
+          let hRaw = hMap.get(d.key) ?? '0';
+          let aRaw = aMap.get(d.key) ?? '0';
+          let hNum = Number.parseFloat(hRaw) || 0;
+          let aNum = Number.parseFloat(aRaw) || 0;
+          if (d.fmt === 'pct01') {
+            if (hNum <= 1 && hNum > 0) hNum = Math.round(hNum * 100);
+            if (aNum <= 1 && aNum > 0) aNum = Math.round(aNum * 100);
+            hRaw = `${Math.round(hNum)}%`;
+            aRaw = `${Math.round(aNum)}%`;
+          } else if (d.isPercent) {
+            hRaw = `${Math.round(hNum)}%`;
+            aRaw = `${Math.round(aNum)}%`;
+          }
+          return {
+            key: d.key,
+            label: d.label,
+            home: hRaw,
+            away: aRaw,
+            homeNum: hNum,
+            awayNum: aNum,
+            isPercent: Boolean(d.isPercent),
+          };
+        });
+
+      // Rosters & Formations
+      const rawRosters = Array.isArray(sd.rosters)
+        ? (sd.rosters as Array<Record<string, unknown>>)
+        : [];
+      const parseSideRoster = (side: 'home' | 'away') => {
+        const r =
+          rawRosters.find((item) => item.homeAway === side) ||
+          rawRosters[side === 'home' ? 0 : 1];
+        if (!r) return null;
+        const team = (r.team || {}) as Record<string, unknown>;
+        const playersRaw = Array.isArray(r.roster)
+          ? (r.roster as Array<Record<string, unknown>>)
+          : [];
+        const mapPlayer = (p: Record<string, unknown>) => {
+          const ath = (p.athlete || {}) as Record<string, unknown>;
+          const pos = (p.position || {}) as Record<string, unknown>;
+          return {
+            jersey: String(p.jersey || ''),
+            name: String(ath.shortName || ath.displayName || ''),
+            pos: String(pos.abbreviation || ''),
+            place: Number.parseInt(String(p.formationPlace || '0'), 10) || 0,
+            subbedIn: Boolean(p.subbedIn),
+            subbedOut: Boolean(p.subbedOut),
+          };
+        };
+        const starters = playersRaw
+          .filter((p) => Boolean(p.starter))
+          .map(mapPlayer)
+          .sort((a, b) => (a.place || 99) - (b.place || 99));
+        const subs = playersRaw.filter((p) => !p.starter).map(mapPlayer);
+        return {
+          teamName: String(team.shortDisplayName || team.displayName || ''),
+          logo: String(team.logo || ''),
+          formation: String(r.formation || ''),
+          starters,
+          subs,
+        };
+      };
+
+      const rosters = {
+        home: parseSideRoster('home'),
+        away: parseSideRoster('away'),
+      };
+
+      // Standings (prefer v2 endpoint for team crests; fall back to summary.standings)
+      let standingsRows: Array<{
+        rank: number;
+        teamName: string;
+        logo: string;
+        played: string;
+        won: string;
+        drawn: string;
+        lost: string;
+        gd: string;
+        points: string;
+      }> = [];
+
+      if (leagueSlug) {
+        const stCached = standingsCache.get(leagueSlug);
+        if (stCached && now - stCached.fetchedAt < 180_000) {
+          standingsRows = stCached.rows;
+        } else {
+          try {
+            const stCtrl = new AbortController();
+            const stTimer = setTimeout(() => stCtrl.abort(), 5000);
+            try {
+              const stRes = await fetch(
+                `https://site.api.espn.com/apis/v2/sports/soccer/${encodeURIComponent(leagueSlug)}/standings`,
+                {
+                  signal: stCtrl.signal,
+                  headers: { Accept: 'application/json', 'User-Agent': 'AD-Rusty/1.2' },
+                }
+              );
+              if (stRes.ok) {
+                const stJson = (await stRes.json()) as Record<string, unknown>;
+                const children = Array.isArray(stJson.children)
+                  ? (stJson.children as Array<Record<string, unknown>>)
+                  : [];
+                const stObj = (children[0]?.standings || stJson.standings || {}) as Record<
+                  string,
+                  unknown
+                >;
+                const entries = Array.isArray(stObj.entries)
+                  ? (stObj.entries as Array<Record<string, unknown>>)
+                  : [];
+                standingsRows = entries.map((ent, idx) => {
+                  const tm = (ent.team || {}) as Record<string, unknown>;
+                  const logos = Array.isArray(tm.logos)
+                    ? (tm.logos as Array<Record<string, unknown>>)
+                    : [];
+                  const statsArr = Array.isArray(ent.stats)
+                    ? (ent.stats as Array<Record<string, unknown>>)
+                    : [];
+                  const getS = (keys: string[]) => {
+                    const found = statsArr.find(
+                      (x) =>
+                        keys.includes(String(x.name || '')) ||
+                        keys.includes(String(x.abbreviation || ''))
+                    );
+                    return String(found?.displayValue ?? '0');
+                  };
+                  const rankNum = Number.parseInt(getS(['rank', 'R']), 10) || idx + 1;
+                  return {
+                    rank: rankNum,
+                    teamName: String(tm.shortDisplayName || tm.displayName || tm.name || ''),
+                    logo: String(logos[0]?.href || ''),
+                    played: getS(['gamesPlayed', 'GP']),
+                    won: getS(['wins', 'W']),
+                    drawn: getS(['ties', 'D']),
+                    lost: getS(['losses', 'L']),
+                    gd: getS(['pointDifferential', 'GD']),
+                    points: getS(['points', 'P', 'PTS']),
+                  };
+                });
+                standingsRows.sort((a, b) => a.rank - b.rank);
+                if (standingsRows.length > 0) {
+                  standingsCache.set(leagueSlug, { fetchedAt: now, rows: standingsRows });
+                }
+              }
+            } finally {
+              clearTimeout(stTimer);
+            }
+          } catch {
+            // Fall through to summary standings
+          }
+        }
+      }
+
+      if (standingsRows.length === 0) {
+        const sumStandings = (sd.standings || {}) as Record<string, unknown>;
+        const groups = Array.isArray(sumStandings.groups)
+          ? (sumStandings.groups as Array<Record<string, unknown>>)
+          : [];
+        const g0 = (groups[0]?.standings || {}) as Record<string, unknown>;
+        const entries = Array.isArray(g0.entries)
+          ? (g0.entries as Array<Record<string, unknown>>)
+          : [];
+        standingsRows = entries.map((ent, idx) => {
+          const statsArr = Array.isArray(ent.stats)
+            ? (ent.stats as Array<Record<string, unknown>>)
+            : [];
+          const getS = (keys: string[]) => {
+            const found = statsArr.find(
+              (x) =>
+                keys.includes(String(x.name || '')) || keys.includes(String(x.abbreviation || ''))
+            );
+            return String(found?.displayValue ?? '0');
+          };
+          const rankNum = Number.parseInt(getS(['rank', 'R']), 10) || idx + 1;
+          return {
+            rank: rankNum,
+            teamName: typeof ent.team === 'string' ? ent.team : '',
+            logo: '',
+            played: getS(['gamesPlayed', 'GP']),
+            won: getS(['wins', 'W']),
+            drawn: getS(['ties', 'D']),
+            lost: getS(['losses', 'L']),
+            gd: getS(['pointDifferential', 'GD']),
+            points: getS(['points', 'P', 'PTS']),
+          };
+        });
+        standingsRows.sort((a, b) => a.rank - b.rank);
+      }
+
+      const payload = {
+        ok: true,
+        eventId,
+        league: leagueName,
+        venue,
+        referee,
+        goals,
+        stats,
+        rosters,
+        standings: standingsRows,
+      };
+      if (matchDetailCache.size > 50) {
+        const firstKey = matchDetailCache.keys().next().value;
+        if (firstKey) matchDetailCache.delete(firstKey);
+      }
+      matchDetailCache.set(eventId, { fetchedAt: now, payload });
+      res.json(payload);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Failed to load match details' });
+    }
+  });
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({
     noServer: true,

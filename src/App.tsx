@@ -46,6 +46,7 @@ import { PhoneFramePopout } from './components/PhoneFramePopout';
 import { DesktopPermissionToastWindow } from './components/DesktopPermissionToastWindow';
 import { DisconnectConfirmDialog } from './components/DisconnectConfirmDialog';
 import { FloatingPipWindow } from './components/FloatingPipWindow';
+import { OverlayScrollArea } from './components/OverlayScrollArea';
 
 const MOBILE_PAIR_STORAGE_KEY = 'ad_rusty_mobile_pair_v1';
 const DESKTOP_TAB_STORAGE_KEY = 'ad_rusty_desktop_active_tab_v1';
@@ -927,10 +928,11 @@ const DesktopWorkspaceInner: React.FC<{
                 >
                   <button
                     type="button"
+                    data-snow-frost={kooraSubTab === 'channels' ? 'tab' : undefined}
                     onClick={() => setKooraSubTab('channels')}
-                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-all cursor-pointer ${
                       kooraSubTab === 'channels'
-                        ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                        ? 'frost-tab-active'
                         : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -938,10 +940,11 @@ const DesktopWorkspaceInner: React.FC<{
                   </button>
                   <button
                     type="button"
+                    data-snow-frost={kooraSubTab === 'matches' ? 'tab' : undefined}
                     onClick={() => setKooraSubTab('matches')}
-                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-all cursor-pointer ${
                       kooraSubTab === 'matches'
-                        ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                        ? 'frost-tab-active'
                         : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -964,74 +967,84 @@ const DesktopWorkspaceInner: React.FC<{
             </div>
           </header>
 
-          {/* Stable Internal Scroll Area */}
-          <main
-            key={`desk-${activeTab}`}
-            className={`flex-1 min-h-0 desktop-scroll-pane section-transition ${
-              activeTab === 'mirror' || activeTab === 'pip'
-                ? 'overflow-hidden px-5 py-4 flex flex-col'
-                : 'overflow-y-auto px-7 py-6'
-            }`}
-          >
-            {activeTab === 'connect' && (
-              <ConnectHubView
-                session={session}
-                pwa={pwa}
-                onOpenSettings={() => setActiveTab('settings')}
-                onSelectTab={setActiveTab}
-              />
-            )}
-            {activeTab === 'clipboard' && <ClipboardView session={session} selfRole="pc" />}
-            {activeTab === 'handoff' && <HandoffView session={session} selfRole="pc" />}
-            {activeTab === 'otp' && <OtpMirrorView session={session} selfRole="pc" />}
-            {activeTab === 'keyboard' && <KeyboardView session={session} selfRole="pc" />}
-            {activeTab === 'audio' && <AudioMixerView session={session} selfRole="pc" />}
-            {activeTab === 'apps' && (
-              <AppsLauncherView
-                session={session}
-                selfRole="pc"
-                sheetOpen={toolSheetOpen}
-                onCloseSheet={() => setToolSheetOpen(false)}
-                onOpenMirror={() => setActiveTab('mirror')}
-              />
-            )}
-            {activeTab === 'pip' && (
-              <VideoPipView
-                session={session}
-                selfRole="pc"
-                autoStartCapture={autoStartPip}
-                onAutoStartHandled={() => setAutoStartPip(false)}
-              />
-            )}
-            {activeTab === 'mirror' && <PhoneMirrorView session={session} selfRole="pc" />}
-            {activeTab === 'gallery' && (
-              <GalleryView
-                session={session}
-                selfRole="pc"
-                menuOpen={toolSheetOpen}
-                onCloseMenu={() => setToolSheetOpen(false)}
-              />
-            )}
-            {activeTab === 'network' && <NetworkMonitorView session={session} />}
-            {activeTab === 'koora' && (
-              <KooraLiveView
-                selfRole="pc"
-                apiBase={session.serverOrigin}
-                activeSubTab={kooraSubTab}
-                onChangeSubTab={setKooraSubTab}
-              />
-            )}
-            {activeTab === 'lock' && <ProximityLockView session={session} selfRole="pc" />}
-            {activeTab === 'settings' && (
-              <SettingsView
-                session={session}
-                selfRole="pc"
-                pwa={pwa}
-                onReplayWalkthrough={onReplayWalkthrough}
-                onOpenConnectQr={openConnectQr}
-              />
-            )}
+          {/* Stable Internal Scroll Area (zero-width overlay scrollbars; independent dual-pane frame for Koora Live) */}
+          {activeTab === 'mirror' || activeTab === 'pip' || activeTab === 'koora' ? (
+            <main
+              key={`desk-${activeTab}`}
+              className={`flex-1 min-h-0 desktop-scroll-pane section-transition ${
+                activeTab === 'koora'
+                  ? 'overflow-y-auto lg:overflow-hidden px-5 py-5 lg:px-7 lg:py-5 flex flex-col'
+                  : 'overflow-hidden px-5 py-4 flex flex-col'
+              }`}
+            >
+              {activeTab === 'pip' && (
+                <VideoPipView
+                  session={session}
+                  selfRole="pc"
+                  autoStartCapture={autoStartPip}
+                  onAutoStartHandled={() => setAutoStartPip(false)}
+                />
+              )}
+              {activeTab === 'mirror' && <PhoneMirrorView session={session} selfRole="pc" />}
+              {activeTab === 'koora' && (
+                <KooraLiveView
+                  selfRole="pc"
+                  apiBase={session.serverOrigin}
+                  activeSubTab={kooraSubTab}
+                  onChangeSubTab={setKooraSubTab}
+                />
+              )}
             </main>
+          ) : (
+            <OverlayScrollArea
+              key={`desk-${activeTab}`}
+              className="flex-1 min-h-0 section-transition"
+              viewportClassName="desktop-scroll-pane px-7 py-6"
+              containOverscroll={false}
+            >
+              {activeTab === 'connect' && (
+                <ConnectHubView
+                  session={session}
+                  pwa={pwa}
+                  onOpenSettings={() => setActiveTab('settings')}
+                  onSelectTab={setActiveTab}
+                />
+              )}
+              {activeTab === 'clipboard' && <ClipboardView session={session} selfRole="pc" />}
+              {activeTab === 'handoff' && <HandoffView session={session} selfRole="pc" />}
+              {activeTab === 'otp' && <OtpMirrorView session={session} selfRole="pc" />}
+              {activeTab === 'keyboard' && <KeyboardView session={session} selfRole="pc" />}
+              {activeTab === 'audio' && <AudioMixerView session={session} selfRole="pc" />}
+              {activeTab === 'apps' && (
+                <AppsLauncherView
+                  session={session}
+                  selfRole="pc"
+                  sheetOpen={toolSheetOpen}
+                  onCloseSheet={() => setToolSheetOpen(false)}
+                  onOpenMirror={() => setActiveTab('mirror')}
+                />
+              )}
+              {activeTab === 'gallery' && (
+                <GalleryView
+                  session={session}
+                  selfRole="pc"
+                  menuOpen={toolSheetOpen}
+                  onCloseMenu={() => setToolSheetOpen(false)}
+                />
+              )}
+              {activeTab === 'network' && <NetworkMonitorView session={session} />}
+              {activeTab === 'lock' && <ProximityLockView session={session} selfRole="pc" />}
+              {activeTab === 'settings' && (
+                <SettingsView
+                  session={session}
+                  selfRole="pc"
+                  pwa={pwa}
+                  onReplayWalkthrough={onReplayWalkthrough}
+                  onOpenConnectQr={openConnectQr}
+                />
+              )}
+            </OverlayScrollArea>
+          )}
           </>
         )}
       </div>

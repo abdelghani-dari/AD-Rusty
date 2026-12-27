@@ -476,34 +476,30 @@ mod win {
         let mut ev: InputEvent = unsafe { std::mem::zeroed() };
         let scan = unsafe { MapVirtualKeyW(vk as u32, 0) as u16 };
         ev.r#type = INPUT_KEYBOARD;
-        unsafe {
-            ev.u.ki = KeybdInput {
-                w_vk: vk,
-                w_scan: scan,
-                dw_flags: flags,
-                time: 0,
-                dw_extra_info: 0,
-            };
-        }
+        ev.u.ki = KeybdInput {
+            w_vk: vk,
+            w_scan: scan,
+            dw_flags: flags,
+            time: 0,
+            dw_extra_info: 0,
+        };
         ev
     }
 
     fn make_unicode_event(code_unit: u16, up: bool) -> InputEvent {
         let mut ev: InputEvent = unsafe { std::mem::zeroed() };
         ev.r#type = INPUT_KEYBOARD;
-        unsafe {
-            ev.u.ki = KeybdInput {
-                w_vk: 0,
-                w_scan: code_unit,
-                dw_flags: if up {
-                    KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
-                } else {
-                    KEYEVENTF_UNICODE
-                },
-                time: 0,
-                dw_extra_info: 0,
-            };
-        }
+        ev.u.ki = KeybdInput {
+            w_vk: 0,
+            w_scan: code_unit,
+            dw_flags: if up {
+                KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+            } else {
+                KEYEVENTF_UNICODE
+            },
+            time: 0,
+            dw_extra_info: 0,
+        };
         ev
     }
 
@@ -725,7 +721,7 @@ mod win {
 
         // Fast-path for pure ASCII: direct batched KEYEVENTF_UNICODE / VK injection (0ms latency)
         let mut batch: Vec<InputEvent> = Vec::with_capacity(cleaned.len() * 2);
-        let mut flush_batch = |events: &mut Vec<InputEvent>| -> bool {
+        let flush_batch = |events: &mut Vec<InputEvent>| -> bool {
             if events.is_empty() {
                 return true;
             }
@@ -4711,16 +4707,16 @@ pub use win::{
     apply_device_network_control, clear_pc_unlock_password, download_and_apply_web_ota,
     download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
     get_bluetooth_enabled, get_pc_unlock_status, get_startup_tray_enabled, get_system_metrics,
-    https_get_string, install_npcap_engine, is_clipboard_watch_suppressed, is_npcap_present,
-    kill_process, launch_app, launch_scrcpy, list_running_processes, load_saved_network_controls,
-    lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
-    open_external_url, read_clipboard_text, restore_all_network_controls_sync,
+    http_fetch_single_hop, https_get_string, install_npcap_engine, is_clipboard_watch_suppressed,
+    is_npcap_present, kill_process, launch_app, launch_scrcpy, list_running_processes,
+    load_saved_network_controls, lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute,
+    move_mouse_relative, open_external_url, read_clipboard_text, restore_all_network_controls_sync,
     run_post_update_self_heal, save_download_file, save_pc_unlock_password, scan_installed_apps,
-    scan_wifi_network, send_hotkey, send_keyboard_key, send_media_key, send_unicode_text, set_app_channel_volume,
-    set_bluetooth_enabled, set_brightness, set_default_audio_device, set_master_volume,
-    set_mic_mute, set_startup_tray_enabled, setup_pc_unlock_helper, start_wasapi_loopback_relay,
-    stop_wasapi_loopback_relay, trigger_pc_unlock, try_acquire_single_instance,
-    uninstall_desktop_app, web_ota_dir, write_clipboard_text,
+    scan_wifi_network, send_hotkey, send_keyboard_key, send_media_key, send_unicode_text,
+    set_app_channel_volume, set_bluetooth_enabled, set_brightness, set_default_audio_device,
+    set_master_volume, set_mic_mute, set_startup_tray_enabled, setup_pc_unlock_helper,
+    start_wasapi_loopback_relay, stop_wasapi_loopback_relay, trigger_pc_unlock,
+    try_acquire_single_instance, uninstall_desktop_app, web_ota_dir, write_clipboard_text,
 };
 
 fn execute_keyboard_payload_sync(

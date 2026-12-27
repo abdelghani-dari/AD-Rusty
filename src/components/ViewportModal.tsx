@@ -89,9 +89,9 @@ export const ViewportModal: React.FC<ViewportModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 transition-colors"
+              className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" strokeWidth={2} />
             </button>
           </div>
         )}
