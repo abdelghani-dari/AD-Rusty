@@ -478,6 +478,7 @@ const DesktopWorkspaceInner: React.FC<{
   const [autoStartPip, setAutoStartPip] = useState(false);
   const [lastSeenChatTs, setLastSeenChatTs] = useState<number>(() => Date.now());
   const [lastSeenClipTs, setLastSeenClipTs] = useState<number>(() => Date.now());
+  const [kooraSubTab, setKooraSubTab] = useState<'channels' | 'matches'>('channels');
 
   const remoteFiles = useRemoteFiles();
   const mirror = useMirrorStream();
@@ -919,6 +920,36 @@ const DesktopWorkspaceInner: React.FC<{
                 </button>
               )}
 
+              {activeTab === 'koora' && (
+                <div
+                  data-snow-frost="tab"
+                  className="tab-tray-specular h-9 p-1 rounded-xl inline-flex items-center gap-0.5 shrink-0"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setKooraSubTab('channels')}
+                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                      kooraSubTab === 'channels'
+                        ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Channels
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setKooraSubTab('matches')}
+                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                      kooraSubTab === 'matches'
+                        ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Matches
+                  </button>
+                </div>
+              )}
+
               {!remotePeer && activeTab !== 'connect' && (
                 <button
                   type="button"
@@ -982,7 +1013,14 @@ const DesktopWorkspaceInner: React.FC<{
               />
             )}
             {activeTab === 'network' && <NetworkMonitorView session={session} />}
-            {activeTab === 'koora' && <KooraLiveView selfRole="pc" apiBase={session.serverOrigin} />}
+            {activeTab === 'koora' && (
+              <KooraLiveView
+                selfRole="pc"
+                apiBase={session.serverOrigin}
+                activeSubTab={kooraSubTab}
+                onChangeSubTab={setKooraSubTab}
+              />
+            )}
             {activeTab === 'lock' && <ProximityLockView session={session} selfRole="pc" />}
             {activeTab === 'settings' && (
               <SettingsView

@@ -214,6 +214,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   const [pendingTool, setPendingTool] = useState<MobileToolId | null>(null);
   const [unpairedSettingsOpen, setUnpairedSettingsOpen] = useState(false);
   const [unpairedKooraOpen, setUnpairedKooraOpen] = useState(false);
+  const [unpairedKooraSubTab, setUnpairedKooraSubTab] = useState<'channels' | 'matches'>('channels');
   const [unpairedExitToast, setUnpairedExitToast] = useState(false);
   const lastUnpairedBackRef = useRef<number>(0);
   const pwa = usePWAInstall();
@@ -374,22 +375,55 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
               </button>
               <h1 className="font-display text-[15px] font-semibold truncate">Koora Live</h1>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPendingTool(null);
-                setScannerOpen(true);
-              }}
-              aria-label="Scan PC QR"
-              className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
-            >
-              <QrCode className="w-[19px] h-[19px]" strokeWidth={1.9} />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div
+                data-snow-frost="tab"
+                className="tab-tray-specular h-9 p-1 rounded-xl inline-flex items-center gap-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => setUnpairedKooraSubTab('channels')}
+                  className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
+                    unpairedKooraSubTab === 'channels'
+                      ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                      : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Channels
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUnpairedKooraSubTab('matches')}
+                  className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
+                    unpairedKooraSubTab === 'matches'
+                      ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                      : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Matches
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingTool(null);
+                  setScannerOpen(true);
+                }}
+                aria-label="Scan PC QR"
+                className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
+              >
+                <QrCode className="w-[19px] h-[19px]" strokeWidth={1.9} />
+              </button>
+            </div>
           </div>
         </header>
 
         <main className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
-          <KooraLiveView selfRole="mobile" />
+          <KooraLiveView
+            selfRole="mobile"
+            activeSubTab={unpairedKooraSubTab}
+            onChangeSubTab={setUnpairedKooraSubTab}
+          />
         </main>
 
         {scannerOpen && (
@@ -525,6 +559,7 @@ const PairedMobileWorkspaceInner: React.FC<
   const [menuOpen, setMenuOpen] = useState(false);
   const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const [exitToast, setExitToast] = useState(false);
+  const [kooraSubTab, setKooraSubTab] = useState<'channels' | 'matches'>('channels');
 
   const remoteFiles = useRemoteFiles();
   const mirror = useMirrorStream();
@@ -845,6 +880,36 @@ const PairedMobileWorkspaceInner: React.FC<
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {activeTool === 'koora' && (
+                  <div
+                    data-snow-frost="tab"
+                    className="tab-tray-specular h-9 p-1 rounded-xl inline-flex items-center gap-0.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setKooraSubTab('channels')}
+                      className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
+                        kooraSubTab === 'channels'
+                          ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                          : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      Channels
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setKooraSubTab('matches')}
+                      className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
+                        kooraSubTab === 'matches'
+                          ? 'bg-[var(--text-primary)]/[0.065] text-[#FF7A33] font-semibold'
+                          : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      Matches
+                    </button>
+                  </div>
+                )}
+
                 {!connected && (
                   <button
                     type="button"
@@ -922,6 +987,8 @@ const PairedMobileWorkspaceInner: React.FC<
               onOpenMirror={() => setActiveTool('mirror', true)}
               onOpenKeyboard={() => setActiveTool('keyboard', true)}
               onOpenConnectQr={onOpenScanner}
+              kooraSubTab={kooraSubTab}
+              onChangeKooraSubTab={setKooraSubTab}
               pwa={pwa}
               onReplayWalkthrough={onReplayWalkthrough}
             />
@@ -1036,6 +1103,8 @@ const ActiveToolBody: React.FC<{
   onOpenMirror: () => void;
   onOpenKeyboard: () => void;
   onOpenConnectQr: () => void;
+  kooraSubTab: 'channels' | 'matches';
+  onChangeKooraSubTab: (tab: 'channels' | 'matches') => void;
   pwa: ReturnType<typeof usePWAInstall>;
   onReplayWalkthrough?: () => void;
 }> = ({
@@ -1046,6 +1115,8 @@ const ActiveToolBody: React.FC<{
   onOpenMirror,
   onOpenKeyboard,
   onOpenConnectQr,
+  kooraSubTab,
+  onChangeKooraSubTab,
   pwa,
   onReplayWalkthrough,
 }) => {
@@ -1097,7 +1168,14 @@ const ActiveToolBody: React.FC<{
     case 'network':
       return <NetworkMonitorView session={session} />;
     case 'koora':
-      return <KooraLiveView selfRole="mobile" apiBase={session.serverOrigin} />;
+      return (
+        <KooraLiveView
+          selfRole="mobile"
+          apiBase={session.serverOrigin}
+          activeSubTab={kooraSubTab}
+          onChangeSubTab={onChangeKooraSubTab}
+        />
+      );
     case 'lock':
       return <ProximityLockView session={session} selfRole="mobile" />;
     case 'settings':

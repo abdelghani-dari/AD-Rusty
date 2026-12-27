@@ -4,7 +4,7 @@
 @theme {
   --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-sans: "DM Sans", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-mono: "DM Sans", system-ui, sans-serif;
 }
 
 @layer base {
@@ -361,6 +361,35 @@
   box-shadow:
     0 1px 3px rgba(15, 23, 42, 0.06),
     0 8px 24px -14px rgba(15, 23, 42, 0.12);
+}
+
+.surface-card.surface-card-selected {
+  background-color: rgba(234, 88, 12, 0.065);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 0 0 1px rgba(255, 255, 255, 0.035);
+}
+
+[data-theme="light"] .surface-card.surface-card-selected {
+  background-color: rgba(234, 88, 12, 0.065);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 0 0 1px rgba(15, 23, 42, 0.045);
+}
+
+.tab-tray-specular {
+  background: var(--bg-subtle);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 1px var(--border-hairline);
+}
+
+[data-theme="light"] .tab-tray-specular {
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 0 0 1px rgba(15, 23, 42, 0.1),
+    0 2px 8px -2px rgba(15, 23, 42, 0.08);
 }
 
 .surface-elevated {
@@ -1144,6 +1173,11 @@ html[data-snow-frost-mode="on"] [data-snow-surface="circle"]::before {
   background-position: center;
   background-size: 100% 100%;
   --ad-frost-op: 0.56;
+}
+
+/* Opt-out elements where snow/frost must not stack (e.g. scrollable channel & match rows) */
+html[data-snow-frost-mode="on"] [data-no-snow="true"]::before {
+  display: none !important;
 }
 
 /* Light theme glacial blue edge contrast */

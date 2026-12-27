@@ -386,6 +386,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
       const seenVisualEls = new WeakSet<HTMLElement>();
       els.forEach((el, idx) => {
+        if (el.dataset.noSnow === 'true' || el.closest('[data-no-snow="true"]')) return;
         const visualEl =
           el.dataset.toolTile && el.firstElementChild instanceof HTMLElement
             ? el.firstElementChild

@@ -4407,6 +4407,135 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+async fn api_koora_matches() -> Response {
+    let url = "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard";
+    let fetched = tokio::task::spawn_blocking(move || windows_host::https_get_string(url))
+        .await
+        .ok()
+        .and_then(|r| r.ok());
+
+    let mut matches: Vec<Value> = Vec::new();
+    if let Some(raw) = fetched {
+        if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+            if let Some(events) = parsed.get("events").and_then(|v| v.as_array()) {
+                for ev in events {
+                    let id = ev.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                    if id.is_empty() {
+                        continue;
+                    }
+                    let date = ev.get("date").and_then(|v| v.as_str()).unwrap_or("");
+                    let comp = ev
+                        .get("competitions")
+                        .and_then(|v| v.as_array())
+                        .and_then(|a| a.first());
+                    let competitors = comp
+                        .and_then(|c| c.get("competitors"))
+                        .and_then(|v| v.as_array());
+                    let Some(comps) = competitors else {
+                        continue;
+                    };
+                    let home = comps
+                        .iter()
+                        .find(|c| c.get("homeAway").and_then(|v| v.as_str()) == Some("home"))
+                        .or_else(|| comps.first());
+                    let away = comps
+                        .iter()
+                        .find(|c| c.get("homeAway").and_then(|v| v.as_str()) == Some("away"))
+                        .or_else(|| comps.get(1));
+                    let (Some(home), Some(away)) = (home, away) else {
+                        continue;
+                    };
+                    let home_team = home.get("team");
+                    let away_team = away.get("team");
+                    let slug = ev
+                        .get("season")
+                        .and_then(|s| s.get("slug"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let league = if slug.is_empty() {
+                        "Football".to_string()
+                    } else {
+                        slug.split('-')
+                            .skip_while(|part| part.chars().all(|c| c.is_ascii_digit()))
+                            .map(|w| {
+                                let mut ch = w.chars();
+                                match ch.next() {
+                                    None => String::new(),
+                                    Some(first) => {
+                                        first.to_uppercase().collect::<String>() + ch.as_str()
+                                    }
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    };
+                    let status_type = ev.get("status").and_then(|s| s.get("type"));
+                    let state_str = status_type
+                        .and_then(|t| t.get("state"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("pre");
+                    let state = match state_str {
+                        "in" | "post" => state_str,
+                        _ => "pre",
+                    };
+                    let status_detail = status_type
+                        .and_then(|t| t.get("shortDetail"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let clock = ev
+                        .get("status")
+                        .and_then(|s| s.get("displayClock"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let broadcast = comp
+                        .and_then(|c| c.get("broadcasts"))
+                        .and_then(|b| b.as_array())
+                        .and_then(|arr| arr.first())
+                        .and_then(|b| b.get("names"))
+                        .and_then(|n| n.as_array())
+                        .and_then(|n| n.first())
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+
+                    matches.push(json!({
+                        "id": id,
+                        "date": date,
+                        "league": league,
+                        "state": state,
+                        "statusDetail": status_detail,
+                        "clock": clock,
+                        "broadcast": broadcast,
+                        "home": {
+                            "name": home_team.and_then(|t| t.get("shortDisplayName").or_else(|| t.get("displayName"))).and_then(|v| v.as_str()).unwrap_or("Home"),
+                            "logo": home_team.and_then(|t| t.get("logo")).and_then(|v| v.as_str()).unwrap_or(""),
+                            "score": home.get("score").and_then(|v| v.as_str()).unwrap_or(""),
+                        },
+                        "away": {
+                            "name": away_team.and_then(|t| t.get("shortDisplayName").or_else(|| t.get("displayName"))).and_then(|v| v.as_str()).unwrap_or("Away"),
+                            "logo": away_team.and_then(|t| t.get("logo")).and_then(|v| v.as_str()).unwrap_or(""),
+                            "score": away.get("score").and_then(|v| v.as_str()).unwrap_or(""),
+                        }
+                    }));
+                }
+            }
+        }
+    }
+
+    matches.sort_by_key(|m| match m.get("state").and_then(|v| v.as_str()).unwrap_or("pre") {
+        "in" => 0,
+        "pre" => 1,
+        _ => 2,
+    });
+
+    Json(json!({
+        "ok": !matches.is_empty(),
+        "source": "espn",
+        "updatedAt": now_ms(),
+        "matches": matches
+    }))
+    .into_response()
+}
+
     let app = Router::new()
         .route("/api/host/info", get(api_host_info))
         .route("/api/window/mirror-frame", post(api_window_mirror_frame))
@@ -4464,6 +4593,7 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
         .route("/api/updates/status", get(api_updates_status))
         .route("/api/app/uninstall", post(api_app_uninstall))
         .route("/api/koora/proxy", get(api_koora_proxy))
+        .route("/api/koora/matches", get(api_koora_matches))
         .route("/ws", get(ws_upgrade_handler))
         .fallback(static_embed_handler)
         .layer(cors)

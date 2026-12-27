@@ -253,7 +253,7 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
       {/* Low-opacity numeric readout inside top (never blocks touch sliding) */}
       <span
         ref={valueTextRef}
-        className={`relative z-10 text-[10px] font-mono font-semibold tabular-nums leading-none pointer-events-none select-none transition-colors ${
+        className={`relative z-10 text-[10.5px] font-semibold tabular-nums leading-none pointer-events-none select-none transition-colors ${
           tone === 'neutral'
             ? 'text-[var(--text-primary)] opacity-70'
             : clamped >= 86

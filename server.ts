@@ -1142,6 +1142,105 @@ async function startServer() {
     }
   });
 
+  // Live & today's football matches from ESPN public soccer scoreboard (60s server cache)
+  let matchesCache: { fetchedAt: number; payload: unknown } | null = null;
+  app.get('/api/koora/matches', async (_req, res) => {
+    const now = Date.now();
+    if (matchesCache && now - matchesCache.fetchedAt < 60_000) {
+      res.json(matchesCache.payload);
+      return;
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      let data: { events?: Array<Record<string, unknown>> } = {};
+      try {
+        const upstream = await fetch(
+          'https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard',
+          {
+            signal: controller.signal,
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'AD-Rusty/1.2',
+            },
+          }
+        );
+        if (upstream.ok) {
+          data = (await upstream.json()) as { events?: Array<Record<string, unknown>> };
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+
+      const rawEvents = Array.isArray(data.events) ? data.events : [];
+      const matches = rawEvents
+        .map((ev) => {
+          const competitions = Array.isArray(ev.competitions)
+            ? (ev.competitions as Array<Record<string, unknown>>)
+            : [];
+          const comp = competitions[0];
+          const competitors = Array.isArray(comp?.competitors)
+            ? (comp.competitors as Array<Record<string, unknown>>)
+            : [];
+          const home = competitors.find((c) => c.homeAway === 'home') || competitors[0];
+          const away = competitors.find((c) => c.homeAway === 'away') || competitors[1];
+          const homeTeam = (home?.team || {}) as Record<string, unknown>;
+          const awayTeam = (away?.team || {}) as Record<string, unknown>;
+          const statusObj = (ev.status || {}) as Record<string, unknown>;
+          const statusType = (statusObj.type || {}) as Record<string, unknown>;
+          const seasonObj = (ev.season || {}) as Record<string, unknown>;
+          const rawSlug = String(seasonObj.slug || '');
+          const leagueName = rawSlug
+            ? rawSlug
+                .replace(/^\d{4}-\d{2}-/, '')
+                .split('-')
+                .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+                .join(' ')
+            : 'Football';
+          const broadcastsArr = Array.isArray(comp?.broadcasts)
+            ? (comp.broadcasts as Array<{ names?: string[] }>)
+            : [];
+          const broadcastNames = broadcastsArr.flatMap((b) => (Array.isArray(b.names) ? b.names : []));
+          const stateRaw = String(statusType.state || 'pre');
+          const state: 'in' | 'pre' | 'post' =
+            stateRaw === 'in' || stateRaw === 'post' ? stateRaw : 'pre';
+
+          return {
+            id: String(ev.id || ''),
+            date: String(ev.date || ''),
+            league: leagueName,
+            state,
+            statusDetail: String(statusType.shortDetail || ''),
+            clock: String(statusObj.displayClock || ''),
+            broadcast: broadcastNames[0] || '',
+            home: {
+              name: String(homeTeam.shortDisplayName || homeTeam.displayName || 'Home'),
+              logo: String(homeTeam.logo || ''),
+              score: String(home?.score ?? ''),
+            },
+            away: {
+              name: String(awayTeam.shortDisplayName || awayTeam.displayName || 'Away'),
+              logo: String(awayTeam.logo || ''),
+              score: String(away?.score ?? ''),
+            },
+          };
+        })
+        .filter((m) => m.id && m.home.name && m.away.name);
+
+      const rank = { in: 0, pre: 1, post: 2 } as const;
+      matches.sort((a, b) => {
+        if (rank[a.state] !== rank[b.state]) return rank[a.state] - rank[b.state];
+        return new Date(a.date).getTime() - new Date(b.date).getTime();
+      });
+
+      const payload = { ok: true, source: 'espn', updatedAt: now, matches };
+      matchesCache = { fetchedAt: now, payload };
+      res.json(payload);
+    } catch {
+      res.json({ ok: false, source: 'espn', updatedAt: now, matches: [] });
+    }
+  });
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({
     noServer: true,
