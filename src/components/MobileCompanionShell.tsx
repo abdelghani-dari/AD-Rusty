@@ -968,7 +968,7 @@ const PairedMobileWorkspaceInner: React.FC<
       </div>
 
       {activeTool === 'drop' && (
-        <div key="tool-drop" className="h-full w-full app-canvas section-transition overflow-hidden">
+        <div key="tool-drop" className="fixed inset-0 z-30 app-canvas overflow-hidden">
           <DropChatView
             session={session}
             selfRole="mobile"

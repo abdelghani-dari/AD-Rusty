@@ -3743,7 +3743,7 @@ public class MainActivity extends BridgeActivity {
                 HttpURLConnection prev = activeMacSlots.remove(slotKey);
                 if (prev != null) {
                     try { prev.disconnect(); } catch (Throwable ignored) {}
-                    try { Thread.sleep(180L); } catch (InterruptedException ignored) {}
+                    try { Thread.sleep(280L); } catch (InterruptedException ignored) {}
                 }
             }
 
@@ -3751,7 +3751,7 @@ public class MainActivity extends BridgeActivity {
             try {
                 int status = 502;
                 for (int hop = 0; hop < 5; hop++) {
-                    HttpURLConnection conn = openHop(current, ua, ref, 7000, 15000);
+                    HttpURLConnection conn = openHop(current, ua, ref, 10000, 25000);
                     status = conn.getResponseCode();
                     if (status >= 300 && status < 400) {
                         String loc = conn.getHeaderField("Location");
@@ -3838,7 +3838,7 @@ public class MainActivity extends BridgeActivity {
                 os.write(respHeaders.getBytes(StandardCharsets.US_ASCII));
                 os.flush();
 
-                byte[] buf = new byte[16384];
+                byte[] buf = new byte[65536];
                 byte[] crlf = new byte[]{'\r', '\n'};
                 int n;
                 while ((n = is.read(buf)) > 0) {

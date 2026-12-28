@@ -21,10 +21,10 @@ export class FrameLoopDetector {
   private lastPlayTime = -1;
   private sameHashCount = 0;
   private frozenPlayTicks = 0;
-  private readonly maxHistoryMs = 85_000;
-  private readonly minLoopAgeMs = 14_000;
-  private readonly maxLoopAgeMs = 70_000;
-  private readonly sequenceLen = 3;
+  private readonly maxHistoryMs = 100_000;
+  private readonly minLoopAgeMs = 16_000;
+  private readonly maxLoopAgeMs = 80_000;
+  private readonly sequenceLen = 4;
 
   private ensureContext(): CanvasRenderingContext2D | null {
     if (this.ctx) return this.ctx;
@@ -111,8 +111,8 @@ export class FrameLoopDetector {
 
     // If canvas sampling isn't available (e.g. tainted cross-origin frame), use clock-based stall checks only
     if (!frame || frame.meanLuma < 8) {
-      if (this.frozenPlayTicks === 3) return 'frozen_12s';
-      if (this.frozenPlayTicks >= 5) return 'dead_stall';
+      if (this.frozenPlayTicks === 4) return 'frozen_12s';
+      if (this.frozenPlayTicks >= 7) return 'dead_stall';
       return 'healthy';
     }
 
@@ -124,10 +124,10 @@ export class FrameLoopDetector {
     }
     this.lastHash = frame.hash;
 
-    if (this.sameHashCount >= 4 || this.frozenPlayTicks >= 5) {
+    if (this.sameHashCount >= 6 || this.frozenPlayTicks >= 7) {
       return 'dead_stall';
     }
-    if (this.sameHashCount === 3 || this.frozenPlayTicks === 3) {
+    if (this.sameHashCount === 4 || this.frozenPlayTicks === 4) {
       return 'frozen_12s';
     }
 
@@ -188,7 +188,7 @@ export class SmartRefreshController {
   public noteHealthy(now = Date.now()): void {
     if (this.healthySince === 0) {
       this.healthySince = now;
-    } else if (this.attempts > 0 && now - this.healthySince >= 25_000) {
+    } else if (this.attempts > 0 && now - this.healthySince >= 35_000) {
       this.attempts = 0;
     }
   }
@@ -209,8 +209,8 @@ export class SmartRefreshController {
 
     this.healthySince = 0;
 
-    // Enforce small minimum guard so simultaneous error + EOF events never double-fire
-    const minGuardMs = reason === 'loop_detected' ? 5_000 : 2_800;
+    // Never thrash or turn live video into a 2-5s slideshow!
+    const minGuardMs = reason === 'loop_detected' ? 20_000 : 18_000;
     if (this.lastRefreshAt > 0 && now - this.lastRefreshAt < minGuardMs) {
       return { action: 'none', reason, attempt: this.attempts, backoffMs: 0 };
     }
@@ -221,14 +221,14 @@ export class SmartRefreshController {
         this.lastRefreshAt = now;
         return { action: 'failover', reason, attempt: this.maxAttemptsPerServer, backoffMs: 0 };
       }
-      // Single-server channel: slow down gracefully instead of hammering upstream
+      // Single-server channel: back off calmly instead of hammering upstream
       this.lastRefreshAt = now;
-      return { action: 'smart_refresh', reason, attempt: this.attempts + 1, backoffMs: 12_000 };
+      return { action: 'smart_refresh', reason, attempt: this.attempts + 1, backoffMs: 18_000 };
     }
 
     this.attempts += 1;
     this.lastRefreshAt = now;
-    const backoffMs = this.attempts === 1 ? 300 : this.attempts === 2 ? 1200 : 2800;
+    const backoffMs = this.attempts === 1 ? 4_000 : this.attempts === 2 ? 9_000 : 18_000;
     return {
       action: 'smart_refresh',
       reason,
@@ -259,11 +259,13 @@ export function getMpegTsProfileConfig(profile: StreamProfile, isAndroidNative: 
   }
   return {
     enableStashBuffer: true,
-    stashInitialSize: isAndroidNative ? 512 * 1024 : 1024 * 1024,
+    // Generous 1.5MB Android / 2MB Desktop initial buffer so 4K & FHD live bursts
+    // never starve and freeze every 2-3 seconds.
+    stashInitialSize: isAndroidNative ? 1536 * 1024 : 2 * 1024 * 1024,
     lazyLoad: false,
     autoCleanupSourceBuffer: true,
-    autoCleanupMaxBackwardDuration: 60,
-    autoCleanupMinBackwardDuration: 30,
+    autoCleanupMaxBackwardDuration: 90,
+    autoCleanupMinBackwardDuration: 45,
     fixAudioTimestampGap: true,
     isLive: true,
     liveBufferLatencyChasing: false,

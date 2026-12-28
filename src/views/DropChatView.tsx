@@ -1055,8 +1055,50 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       ? 'Desktop PC'
       : 'Android Phone';
 
+  const [mobileVvStyle, setMobileVvStyle] = useState<React.CSSProperties | undefined>(undefined);
+
+  useEffect(() => {
+    if (selfRole !== 'mobile' || typeof window === 'undefined') return;
+    const syncViewport = () => {
+      const vv = window.visualViewport;
+      if (vv) {
+        if (window.scrollY !== 0 || window.scrollX !== 0) {
+          window.scrollTo(0, 0);
+        }
+        setMobileVvStyle({
+          position: 'fixed',
+          left: 0,
+          right: 0,
+          top: `${Math.max(0, Math.round(vv.offsetTop))}px`,
+          height: `${Math.max(240, Math.round(vv.height))}px`,
+          zIndex: 35,
+        });
+      } else {
+        setMobileVvStyle({
+          position: 'fixed',
+          inset: 0,
+          height: '100dvh',
+          zIndex: 35,
+        });
+      }
+    };
+    syncViewport();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('scroll', syncViewport, { passive: true });
+    return () => {
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('scroll', syncViewport);
+    };
+  }, [selfRole]);
+
   return (
     <div
+      style={selfRole === 'mobile' ? mobileVvStyle : undefined}
       onDragOver={(e) => {
         e.preventDefault();
         setDragging(true);
@@ -1067,7 +1109,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         setDragging(false);
         void handleFilesSelected(e.dataTransfer.files);
       }}
-      className="relative flex flex-col w-full h-full app-canvas overflow-hidden select-none"
+      className="relative flex flex-col w-full h-full app-canvas overflow-hidden overscroll-none select-none"
     >
       {/* Subtle low-opacity atmospheric dark depth + wallpaper pattern + chat theme tint */}
       <div
@@ -1084,13 +1126,16 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         className="pointer-events-none absolute inset-0 z-0 chat-wallpaper-pattern"
       />
 
-      {/* Dedicated Status-Bar Safe Area Strip on Mobile (stays locked even during Search/Keyboard) */}
+      {/* Dedicated Status-Bar Safe Area Strip on Mobile (stays locked & opaque even during Search/Keyboard) */}
       {selfRole === 'mobile' && (
-        <div aria-hidden="true" className="relative z-20 mobile-status-bar-strip w-full shrink-0" />
+        <div
+          aria-hidden="true"
+          className="relative z-30 mobile-status-bar-strip w-full shrink-0 bg-[var(--bg-canvas)]"
+        />
       )}
 
       {/* Slim Clean Top Navbar — Peer Name Only + WhatsApp 3-Vertical-Dots Menu */}
-      <header className="relative z-20 app-header rounded-b-[18px] shrink-0 no-mobile-select">
+      <header className="relative z-30 app-header rounded-b-[18px] shrink-0 no-mobile-select">
         <div
           className={`h-[54px] pl-3 sm:pl-5 flex items-center justify-between gap-2.5 ${
             selfRole === 'pc' &&
@@ -1279,7 +1324,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         onClick={() => {
           if (desktopPopover) setDesktopPopover(null);
         }}
-        className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden px-3.5 sm:px-6 py-3 space-y-[3px] no-scrollbar"
+        className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-3.5 sm:px-6 py-3 space-y-[3px] no-scrollbar"
       >
         {loadingOlder && (
           <div className="flex items-center justify-center py-2.5">

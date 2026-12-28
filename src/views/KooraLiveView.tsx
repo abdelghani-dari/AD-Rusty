@@ -2299,37 +2299,37 @@ const MoroccoTabMiniFlag: React.FC = () => (
 const SportsFtaTabMiniIcon: React.FC = () => (
   <svg
     viewBox="0 0 24 24"
-    className="w-[18px] h-[18px] rounded-[4px] shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.3)]"
+    className="w-[18px] h-[18px] rounded-[4px] shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.32)]"
     aria-hidden="true"
   >
     <defs>
       <linearGradient id="sfta-bg" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#0F2957" />
-        <stop offset="100%" stopColor="#1D4ED8" />
+        <stop offset="0%" stopColor="#0F172A" />
+        <stop offset="100%" stopColor="#1E293B" />
       </linearGradient>
-      <linearGradient id="sfta-arc" x1="3" y1="20" x2="21" y2="4" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#EA580C" />
-        <stop offset="100%" stopColor="#FB923C" />
-      </linearGradient>
+      <radialGradient id="sfta-ball" cx="35%" cy="30%" r="72%">
+        <stop offset="0%" stopColor="#FFFFFF" />
+        <stop offset="68%" stopColor="#F1F5F9" />
+        <stop offset="100%" stopColor="#94A3B8" />
+      </radialGradient>
     </defs>
     <rect width="24" height="24" fill="url(#sfta-bg)" />
-    <path
-      d="M2.5 18.8C6.5 14.5 11.2 10.6 21.5 5.2"
-      fill="none"
-      stroke="url(#sfta-arc)"
-      strokeWidth="2.8"
-      strokeLinecap="round"
-      opacity="0.92"
-    />
-    <circle cx="12" cy="12" r="6.4" fill="#FFFFFF" />
-    <polygon points="12,8.4 14.8,10.5 13.7,13.8 10.3,13.8 9.2,10.5" fill="#F97316" />
-    <g stroke="#1E3A8A" strokeWidth="1.05" strokeLinecap="round" fill="none" opacity="0.72">
-      <line x1="12" y1="8.4" x2="12" y2="5.9" />
-      <line x1="14.8" y1="10.5" x2="17.8" y2="9.4" />
-      <line x1="13.7" y1="13.8" x2="15.8" y2="16.8" />
-      <line x1="10.3" y1="13.8" x2="8.2" y2="16.8" />
-      <line x1="9.2" y1="10.5" x2="6.2" y2="9.4" />
+    <circle cx="12" cy="12" r="8.8" fill="url(#sfta-ball)" />
+    {/* Classic bold pentagon core + crisp soccer panel seams */}
+    <polygon points="12,7.3 16.0,10.2 14.5,14.9 9.5,14.9 8.0,10.2" fill="#0F172A" />
+    <g stroke="#0F172A" strokeWidth="1.1" strokeLinecap="round" fill="none" opacity="0.88">
+      <line x1="12" y1="7.3" x2="12" y2="3.4" />
+      <line x1="16.0" y1="10.2" x2="20.4" y2="8.8" />
+      <line x1="14.5" y1="14.9" x2="17.2" y2="19.1" />
+      <line x1="9.5" y1="14.9" x2="6.8" y2="19.1" />
+      <line x1="8.0" y1="10.2" x2="3.6" y2="8.8" />
     </g>
+    {/* Subtle curved side edge patches */}
+    <path d="M9.6,3.6 L12,4.4 L14.4,3.6" fill="#0F172A" />
+    <path d="M19.8,7.0 L19.6,9.5 L20.8,11.3" fill="#0F172A" />
+    <path d="M4.2,7.0 L4.4,9.5 L3.2,11.3" fill="#0F172A" />
+    <path d="M14.9,20.3 L16.6,18.4 L18.6,18.0" fill="#0F172A" />
+    <path d="M9.1,20.3 L7.4,18.4 L5.4,18.0" fill="#0F172A" />
   </svg>
 );
 
@@ -4896,11 +4896,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               hls.recoverMediaError();
               return;
             }
-            // Recover transient HLS network drops straight at LIVE EDGE (-1) so old segments NEVER replay!
+            // Continue from the exact next unloaded segment first so NO scene is skipped or jumped!
+            // Only jump to live edge (-1) on the final retry if the old segment fell off the server window.
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR && frameConfirmed && networkRetries < 3) {
               networkRetries += 1;
               try {
-                hls.startLoad(-1);
+                if (networkRetries <= 2) {
+                  hls.startLoad();
+                } else {
+                  hls.startLoad(-1);
+                }
               } catch {
                 // Fall through
               }
@@ -5076,6 +5081,28 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         );
         mpegtsRef.current = player;
         player.attachMediaElement(video);
+        const getBufferedRemainingSec = () => {
+          try {
+            if (!video.buffered || video.buffered.length === 0) return 0;
+            const end = video.buffered.end(video.buffered.length - 1);
+            return Math.max(0, end - video.currentTime);
+          } catch {
+            return 0;
+          }
+        };
+        const deferRefreshUntilBufferDrains = (reason: 'stream_ended' | 'fatal_error') => {
+          const remaining = getBufferedRemainingSec();
+          if (remaining > 0.75) {
+            // Play every remaining buffered frame right down to the exact millisecond before reconnecting!
+            const waitMs = Math.min(8000, Math.floor((remaining - 0.35) * 1000));
+            window.setTimeout(() => {
+              if (cancelled || mpegtsRef.current !== player || userPausedRef.current) return;
+              triggerSmartRefresh(reason);
+            }, waitMs);
+            return;
+          }
+          triggerSmartRefresh(reason);
+        };
         let handledInstanceError = false;
         player.on(mpegts.Events.ERROR, (errType, errDetail) => {
           if (cancelled || handledInstanceError || mpegtsRef.current !== player) return;
@@ -5085,7 +5112,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           window.setTimeout(() => {
             if (cancelled || mpegtsRef.current !== player) return;
             if (frameConfirmed && !userPausedRef.current) {
-              triggerSmartRefresh('fatal_error');
+              deferRefreshUntilBufferDrains('fatal_error');
               return;
             }
             runTsFallbackChain(reason);
@@ -5098,7 +5125,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           handledInstanceError = true;
           window.setTimeout(() => {
             if (cancelled || mpegtsRef.current !== player) return;
-            triggerSmartRefresh('stream_ended');
+            deferRefreshUntilBufferDrains('stream_ended');
           }, 0);
         });
         player.load();
