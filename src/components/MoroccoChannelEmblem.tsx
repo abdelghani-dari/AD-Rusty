@@ -166,25 +166,19 @@ const TWO_M_BLADES: Array<{ deg: number; color: string }> = [
   { deg: 315, color: '#EAB308' },
 ];
 
-/* Abu Dhabi Sports brand emblem: full-bleed royal blue + golden sheen, big brilliant numeral | vertical bar | Ad over golden sports */
+/* Abu Dhabi Sports brand emblem: clean royal blue background, bold golden-white numeral, subtle white divider, flush-left Ad over sports */
 const AdSportsSvg: React.FC<{ num: '1' | '2' }> = ({ num }) => {
   const bgId = React.useId();
   const goldId = React.useId();
   const numId = React.useId();
-  const glowId = React.useId();
   return (
     <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
       <defs>
         <linearGradient id={bgId} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#071947" />
-          <stop offset="52%" stopColor="#0F3585" />
-          <stop offset="100%" stopColor="#1B2A52" />
+          <stop offset="55%" stopColor="#0F3585" />
+          <stop offset="100%" stopColor="#162D66" />
         </linearGradient>
-        <radialGradient id={glowId} cx="78%" cy="76%" r="62%">
-          <stop offset="0%" stopColor="#FACC15" stopOpacity="0.34" />
-          <stop offset="60%" stopColor="#F59E0B" stopOpacity="0.08" />
-          <stop offset="100%" stopColor="#071947" stopOpacity="0" />
-        </radialGradient>
         <linearGradient id={numId} x1="0" y1="12" x2="0" y2="50" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#FFFFFF" />
           <stop offset="55%" stopColor="#FEF08A" />
@@ -197,9 +191,6 @@ const AdSportsSvg: React.FC<{ num: '1' | '2' }> = ({ num }) => {
         </linearGradient>
       </defs>
       <rect width="64" height="64" fill={`url(#${bgId})`} />
-      <rect width="64" height="64" fill={`url(#${glowId})`} />
-      {/* Subtle diagonal premium glass facet */}
-      <polygon points="0,0 32,0 18,64 0,64" fill="#FFFFFF" fillOpacity="0.05" />
       {/* Big brilliant golden-silver channel number on the left */}
       <text
         x="14.5"
@@ -213,30 +204,30 @@ const AdSportsSvg: React.FC<{ num: '1' | '2' }> = ({ num }) => {
       >
         {num}
       </text>
-      {/* Crisp vertical golden-white separator bar */}
-      <rect x="25.5" y="16" width="1.9" height="32" rx="0.95" fill="#FDE047" fillOpacity="0.88" />
-      {/* Compact 'Ad' (uppercase A, lowercase d) over brilliant golden 'sports' */}
+      {/* Subtle low-opacity white vertical separator bar */}
+      <rect x="25.5" y="16" width="1.7" height="32" rx="0.85" fill="#FFFFFF" fillOpacity="0.28" />
+      {/* Flush-left 'Ad' and 'sports' sharing the exact same starting X coordinate right beside the divider */}
       <text
-        x="45.5"
+        x="30.5"
         y="31.5"
-        textAnchor="middle"
+        textAnchor="start"
         fill="#F8FAFC"
         fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize="17"
+        fontSize="16.5"
         fontWeight="900"
-        letterSpacing="-0.5"
+        letterSpacing="-0.4"
       >
         Ad
       </text>
       <text
-        x="45.5"
+        x="30.5"
         y="44.2"
-        textAnchor="middle"
+        textAnchor="start"
         fill={`url(#${goldId})`}
         fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize="9.8"
+        fontSize="9.2"
         fontWeight="900"
-        letterSpacing="0.2"
+        letterSpacing="0.05"
       >
         sports
       </text>
@@ -285,11 +276,11 @@ const AlKassSvg: React.FC<{ num: '1' | '2' | '3' | '4' }> = ({ num }) => {
       />
       <text
         x="44.25"
-        y="37.2"
+        y="37.4"
         textAnchor="middle"
         fill="#FFFFFF"
         fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize={word.length >= 5 ? '7.8' : word.length === 4 ? '8.6' : '9.6'}
+        fontSize={word.length >= 5 ? '8.5' : word.length === 4 ? '9.3' : '10.3'}
         fontWeight="700"
         letterSpacing="-0.15"
       >
@@ -299,48 +290,47 @@ const AlKassSvg: React.FC<{ num: '1' | '2' | '3' | '4' }> = ({ num }) => {
   );
 };
 
+/* Eurosport 1 & 2 sleek dark minimal brand emblems matching official reference marks (no long footer text) */
 const EurosportSvg: React.FC<{ num: '1' | '2' }> = ({ num }) => {
-  const bgId = React.useId();
+  const starColor = num === '1' ? '#0A4EC4' : '#E50914';
   return (
     <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
-      <defs>
-        <linearGradient id={bgId} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#071236" />
-          <stop offset="100%" stopColor="#12276B" />
-        </linearGradient>
-      </defs>
-      <rect width="64" height="64" fill={`url(#${bgId})`} />
-      {/* Signature Eurosport red corner accent */}
-      <rect x="0" y="55" width="64" height="9" fill="#E11D48" />
-      {/* Crisp white star + E1 / E2 */}
+      <rect width="64" height="64" fill="#0A0D14" />
+      {/* Iconic Eurosport 5-pointed star on the left */}
       <polygon
-        points="16,15 17.9,20.2 23.4,20.2 18.9,23.4 20.6,28.6 16,25.5 11.4,28.6 13.1,23.4 8.6,20.2 14.1,20.2"
-        fill="#FFFFFF"
+        points="20,17 23.1,26.1 32.8,26.1 25,31.8 27.9,41 20,35.4 12.1,41 15,31.8 7.2,26.1 16.9,26.1"
+        fill={starColor}
       />
-      <text
-        x="41"
-        y="37.5"
-        textAnchor="middle"
-        fill="#FFFFFF"
-        fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize="24"
-        fontWeight="900"
-        letterSpacing="-1"
-      >
-        E{num}
-      </text>
-      <text
-        x="32"
-        y="50.5"
-        textAnchor="middle"
-        fill="#93C5FD"
-        fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize="7.4"
-        fontWeight="800"
-        letterSpacing="1.1"
-      >
-        EUROSPORT
-      </text>
+      {num === '1' ? (
+        <>
+          <rect x="35.5" y="19.5" width="20.5" height="25" rx="4.2" fill="#07266B" />
+          <text
+            x="45.75"
+            y="40.2"
+            textAnchor="middle"
+            fill="#FFFFFF"
+            fontFamily="system-ui, -apple-system, sans-serif"
+            fontSize="22"
+            fontWeight="900"
+          >
+            1
+          </text>
+        </>
+      ) : (
+        <text
+          x="45.5"
+          y="42.5"
+          textAnchor="middle"
+          fill="#E50914"
+          fontFamily="system-ui, -apple-system, sans-serif"
+          fontSize="30"
+          fontWeight="900"
+          fontStyle="italic"
+          letterSpacing="-1"
+        >
+          2
+        </text>
+      )}
     </svg>
   );
 };
@@ -614,48 +604,50 @@ export const MoroccoChannelEmblem: React.FC<{
             <rect width="64" height="64" fill="#D91920" />
             <text
               x="32"
-              y="36.5"
+              y="37.5"
               textAnchor="middle"
               fill="#FFFFFF"
               fontFamily="system-ui, -apple-system, sans-serif"
-              fontSize="11.5"
+              fontSize="16.5"
               fontWeight="900"
-              letterSpacing="0.3"
+              fontStyle="italic"
+              letterSpacing="-0.4"
             >
-              L&apos;ÉQUIPE
+              L&apos;ÉQ
             </text>
-            <rect x="14" y="42.5" width="36" height="2.2" rx="1.1" fill="#FFFFFF" fillOpacity="0.85" />
+            <rect x="14" y="44" width="36" height="2.6" rx="1.3" fill="#FFFFFF" fillOpacity="0.9" />
           </svg>
         );
 
       case 'dubai-sports-1':
         return (
           <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
-            <rect width="64" height="64" fill="#0B2466" />
-            <polygon points="36,0 64,0 64,64 24,64" fill="#1D4ED8" fillOpacity="0.45" />
+            {/* Sleek dark tile with stylized geometric navy/crimson/gold D-slash emblem + minimal 1 */}
+            <rect width="64" height="64" fill="#0B0E14" />
+            {/* Top crimson cap */}
+            <path d="M12.5 14H36.5L42 19.5L38 23.5L33 19H16.5Z" fill="#E11D48" />
+            {/* Deep navy vertical spine & lower bowl */}
+            <path d="M16.5 23.5H24.5V43.5L36.5 34.5L40.5 39L32 49H12.5L19.5 42V23.5Z" fill="#172C4B" />
+            {/* Curved crimson outer right arc */}
+            <path d="M40.5 25.5L46.5 23.5C50.5 29.5 49.5 41 38.5 48.5L33 48.5C40.5 43.2 44.5 34.5 40.5 25.5Z" fill="#E11D48" />
+            {/* Metallic gold inner accent highlight */}
+            <path d="M38.5 25.8L41.8 24.7C42.8 27 43 29.3 42.6 31.4L39.6 32.5C40 30.2 39.6 27.8 38.5 25.8Z" fill="#D4BE8C" />
+            {/* Bold diagonal crimson slash cutting across the D */}
+            <polygon points="10.5,47.5 48.5,14.5 45.2,21.5 18.5,44.5" fill="#E11D48" />
+            {/* Secondary sharp gold swoosh line */}
+            <polygon points="15.5,49.5 33.5,35.5 29.5,41.5" fill="#D4BE8C" />
+            {/* Crisp minimal channel number 1 badge in bottom-right */}
             <text
-              x="32"
-              y="34"
+              x="51.5"
+              y="52.5"
               textAnchor="middle"
-              fill="#FFFFFF"
+              fill="#F8FAFC"
               fontFamily="system-ui, -apple-system, sans-serif"
-              fontSize="20"
+              fontSize="16"
               fontWeight="900"
-              letterSpacing="-0.5"
+              fontStyle="italic"
             >
-              DS<tspan fill="#38BDF8">1</tspan>
-            </text>
-            <text
-              x="32"
-              y="50"
-              textAnchor="middle"
-              fill="#CBD5E1"
-              fontFamily="system-ui, -apple-system, sans-serif"
-              fontSize="7.4"
-              fontWeight="800"
-              letterSpacing="1.1"
-            >
-              DUBAI SPORTS
+              1
             </text>
           </svg>
         );
@@ -663,31 +655,32 @@ export const MoroccoChannelEmblem: React.FC<{
       case 'esport3':
         return (
           <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
-            <rect width="64" height="64" fill="#065F46" />
-            <polygon points="0,44 64,34 64,64 0,64" fill="#047857" />
+            {/* Sleek black tile matching Esport3 reference: bold white italic E + rounded yellow 3 tile */}
+            <rect width="64" height="64" fill="#09090B" />
             <text
-              x="32"
-              y="39"
+              x="16.5"
+              y="42.5"
               textAnchor="middle"
               fill="#FFFFFF"
               fontFamily="system-ui, -apple-system, sans-serif"
+              fontSize="30"
+              fontWeight="900"
+              fontStyle="italic"
+            >
+              E
+            </text>
+            <rect x="29.5" y="18.5" width="26.5" height="27" rx="6" fill="#FFD400" />
+            <text
+              x="42.75"
+              y="41.5"
+              textAnchor="middle"
+              fill="#09090B"
+              fontFamily="system-ui, -apple-system, sans-serif"
               fontSize="24"
               fontWeight="900"
-              letterSpacing="-0.8"
+              fontStyle="italic"
             >
-              E<tspan fill="#6EE7B7">3</tspan>
-            </text>
-            <text
-              x="32"
-              y="53"
-              textAnchor="middle"
-              fill="#D1FAE5"
-              fontFamily="system-ui, -apple-system, sans-serif"
-              fontSize="7.5"
-              fontWeight="800"
-              letterSpacing="1"
-            >
-              ESPORT3
+              3
             </text>
           </svg>
         );

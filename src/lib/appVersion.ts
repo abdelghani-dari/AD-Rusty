@@ -112,7 +112,35 @@ export function useAppUpdater(
   });
 
   const pollTimerRef = useRef<number | null>(null);
+  const stallWatchdogRef = useRef<number | null>(null);
+  const phaseRef = useRef<UpdateInstallPhase>('idle');
   const initialCheckedRef = useRef(false);
+
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+
+  const clearStallWatchdog = useCallback(() => {
+    if (stallWatchdogRef.current !== null) {
+      window.clearTimeout(stallWatchdogRef.current);
+      stallWatchdogRef.current = null;
+    }
+  }, []);
+
+  const armStallWatchdog = useCallback(
+    (timeoutMs: number, message: string) => {
+      clearStallWatchdog();
+      stallWatchdogRef.current = window.setTimeout(() => {
+        stallWatchdogRef.current = null;
+        if (phaseRef.current === 'downloading' || phaseRef.current === 'installing') {
+          setPhase('error');
+          setStatusMessage('');
+          setErrorMessage(message);
+        }
+      }, timeoutMs);
+    },
+    [clearStallWatchdog]
+  );
 
   const setAutoCheck = useCallback((next: boolean) => {
     setAutoCheckState(next);
@@ -144,20 +172,53 @@ export function useAppUpdater(
         error?: string | null;
       }>).detail;
       if (!detail) return;
-      if (detail.status) setPhase(detail.status);
+      if (detail.status) {
+        setPhase(detail.status);
+        if (detail.status === 'downloading') {
+          armStallWatchdog(
+            45_000,
+            'Download stalled — tap Update to retry or use Installer below.'
+          );
+        } else if (detail.status === 'installing') {
+          armStallWatchdog(
+            18_000,
+            'Installer took too long — tap Update to retry or use Installer below.'
+          );
+        } else {
+          clearStallWatchdog();
+        }
+      }
       if (typeof detail.percent === 'number') setPercent(detail.percent);
       if (typeof detail.message === 'string') setStatusMessage(detail.message);
       setErrorMessage(detail.error ?? null);
     };
+    // Also recover cleanly if user returns from Android's package installer on an older APK build
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (phaseRef.current === 'installing' && getAndroidBridge()?.downloadAndInstallUpdate) {
+        window.setTimeout(() => {
+          if (phaseRef.current === 'installing') {
+            clearStallWatchdog();
+            setPhase('idle');
+            setStatusMessage('Install paused or cancelled — tap Update to retry');
+          }
+        }, 1200);
+      }
+    };
     window.addEventListener('ad-rusty-update-progress', onAndroidProgress);
-    return () => window.removeEventListener('ad-rusty-update-progress', onAndroidProgress);
-  }, [disabled]);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('ad-rusty-update-progress', onAndroidProgress);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [disabled, armStallWatchdog, clearStallWatchdog]);
 
   useEffect(() => {
     return () => {
       if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+      clearStallWatchdog();
     };
-  }, []);
+  }, [clearStallWatchdog]);
 
   const checkForUpdates = useCallback(async (repoOverride?: string, quiet = false): Promise<UpdateCheckInfo | null> => {
     if (!quiet) setPhase('checking');
@@ -322,6 +383,10 @@ export function useAppUpdater(
         setPercent(2);
         setStatusMessage('Downloading full Android update...');
         setErrorMessage(null);
+        armStallWatchdog(
+          45_000,
+          'Download stalled — tap Update to retry or use Installer below.'
+        );
         androidBridge.downloadAndInstallUpdate(targetInfo.androidApkUrl);
         return;
       }
@@ -330,6 +395,10 @@ export function useAppUpdater(
         setPercent(4);
         setStatusMessage('Downloading live update...');
         setErrorMessage(null);
+        armStallWatchdog(
+          45_000,
+          'Live update stalled — tap Update to retry or use Installer below.'
+        );
         androidBridge.downloadAndApplyLiveUpdate(targetInfo.webZipUrl, targetInfo.latestVersion);
         return;
       }

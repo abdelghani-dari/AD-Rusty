@@ -1013,11 +1013,101 @@ async function startServer() {
     }
   };
 
+  const trimLiveHlsWindow = (manifest: string): string => {
+    if (manifest.includes('#EXT-X-ENDLIST') || manifest.includes('#EXT-X-STREAM-INF:')) {
+      return manifest;
+    }
+    const lines = manifest.split(/\r?\n/);
+    const headers: string[] = [];
+    const segments: string[][] = [];
+    let currentSeg: string[] = [];
+    let seenSeg = false;
+    for (const raw of lines) {
+      const t = raw.trim();
+      if (!t) continue;
+      if (
+        !seenSeg &&
+        t.startsWith('#') &&
+        !t.startsWith('#EXTINF:') &&
+        !t.startsWith('#EXT-X-PROGRAM-DATE-TIME:')
+      ) {
+        headers.push(raw);
+        continue;
+      }
+      seenSeg = true;
+      currentSeg.push(raw);
+      if (!t.startsWith('#')) {
+        segments.push(currentSeg);
+        currentSeg = [];
+      }
+    }
+    if (segments.length <= 32) {
+      return manifest;
+    }
+    const keepCount = 22;
+    const dropCount = segments.length - keepCount;
+    let lastKey: string | null = null;
+    let lastMap: string | null = null;
+    let droppedDisc = 0;
+    for (let i = 0; i < dropCount; i += 1) {
+      for (const sLine of segments[i]) {
+        const st = sLine.trim();
+        if (st.startsWith('#EXT-X-KEY:')) lastKey = sLine;
+        else if (st.startsWith('#EXT-X-MAP:')) lastMap = sLine;
+        else if (
+          st.startsWith('#EXT-X-DISCONTINUITY') &&
+          !st.startsWith('#EXT-X-DISCONTINUITY-SEQUENCE:')
+        ) {
+          droppedDisc += 1;
+        }
+      }
+    }
+    let hasMediaSeq = false;
+    let hasDiscSeq = false;
+    let hasKeyInHeader = false;
+    let hasMapInHeader = false;
+    const out: string[] = [];
+    for (const h of headers) {
+      const ht = h.trim();
+      if (ht.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
+        hasMediaSeq = true;
+        const seq = Number.parseInt(ht.slice('#EXT-X-MEDIA-SEQUENCE:'.length).trim(), 10);
+        out.push(Number.isFinite(seq) ? `#EXT-X-MEDIA-SEQUENCE:${seq + dropCount}` : h);
+      } else if (ht.startsWith('#EXT-X-DISCONTINUITY-SEQUENCE:')) {
+        hasDiscSeq = true;
+        const dseq = Number.parseInt(
+          ht.slice('#EXT-X-DISCONTINUITY-SEQUENCE:'.length).trim(),
+          10
+        );
+        out.push(
+          Number.isFinite(dseq) ? `#EXT-X-DISCONTINUITY-SEQUENCE:${dseq + droppedDisc}` : h
+        );
+      } else if (ht.startsWith('#EXT-X-KEY:')) {
+        hasKeyInHeader = true;
+        out.push(lastKey ?? h);
+      } else if (ht.startsWith('#EXT-X-MAP:')) {
+        hasMapInHeader = true;
+        out.push(lastMap ?? h);
+      } else {
+        out.push(h);
+      }
+    }
+    if (!hasMediaSeq) out.push(`#EXT-X-MEDIA-SEQUENCE:${dropCount}`);
+    if (!hasDiscSeq && droppedDisc > 0) out.push(`#EXT-X-DISCONTINUITY-SEQUENCE:${droppedDisc}`);
+    if (!hasKeyInHeader && lastKey) out.push(lastKey);
+    if (!hasMapInHeader && lastMap) out.push(lastMap);
+    for (let i = dropCount; i < segments.length; i += 1) {
+      out.push(...segments[i]);
+    }
+    return out.join('\n');
+  };
+
   const rewriteHlsManifest = (
-    manifest: string,
+    rawManifest: string,
     baseUrl: string,
     extraQuery = ''
   ): string => {
+    const manifest = trimLiveHlsWindow(rawManifest);
     const wrap = (ref: string): string => {
       try {
         const abs = new URL(ref, baseUrl);
@@ -1224,7 +1314,7 @@ async function startServer() {
 
       if (looksLikePlaylist) {
         const buf = Buffer.from(await upstream.arrayBuffer());
-        if (buf.length > 2 * 1024 * 1024) {
+        if (buf.length > 4 * 1024 * 1024) {
           res.status(502).json({ ok: false, error: 'Manifest too large' });
           return;
         }

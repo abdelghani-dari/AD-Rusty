@@ -4269,12 +4269,118 @@ fn encode_proxy_url(abs_url: &str, custom_ua: Option<&str>, custom_referer: Opti
     out
 }
 
+fn trim_live_hls_window(manifest: &str) -> String {
+    if manifest.contains("#EXT-X-ENDLIST") || manifest.contains("#EXT-X-STREAM-INF:") {
+        return manifest.to_string();
+    }
+    let mut headers: Vec<&str> = Vec::new();
+    let mut segments: Vec<Vec<&str>> = Vec::new();
+    let mut current_seg: Vec<&str> = Vec::new();
+    let mut seen_seg = false;
+    for raw in manifest.lines() {
+        let t = raw.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if !seen_seg
+            && t.starts_with('#')
+            && !t.starts_with("#EXTINF:")
+            && !t.starts_with("#EXT-X-PROGRAM-DATE-TIME:")
+        {
+            headers.push(raw);
+            continue;
+        }
+        seen_seg = true;
+        current_seg.push(raw);
+        if !t.starts_with('#') {
+            segments.push(current_seg);
+            current_seg = Vec::new();
+        }
+    }
+    if segments.len() <= 32 {
+        return manifest.to_string();
+    }
+    let keep_count = 22usize;
+    let drop_count = segments.len() - keep_count;
+    let mut last_key: Option<&str> = None;
+    let mut last_map: Option<&str> = None;
+    let mut dropped_disc: u64 = 0;
+    for seg in &segments[..drop_count] {
+        for s_line in seg {
+            let st = s_line.trim();
+            if st.starts_with("#EXT-X-KEY:") {
+                last_key = Some(*s_line);
+            } else if st.starts_with("#EXT-X-MAP:") {
+                last_map = Some(*s_line);
+            } else if st.starts_with("#EXT-X-DISCONTINUITY")
+                && !st.starts_with("#EXT-X-DISCONTINUITY-SEQUENCE:")
+            {
+                dropped_disc += 1;
+            }
+        }
+    }
+    let mut has_media_seq = false;
+    let mut has_disc_seq = false;
+    let mut has_key_in_header = false;
+    let mut has_map_in_header = false;
+    let mut out: Vec<String> = Vec::new();
+    for h in headers {
+        let ht = h.trim();
+        if let Some(rest) = ht.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
+            has_media_seq = true;
+            if let Ok(seq) = rest.trim().parse::<u64>() {
+                out.push(format!("#EXT-X-MEDIA-SEQUENCE:{}", seq + drop_count as u64));
+            } else {
+                out.push(h.to_string());
+            }
+        } else if let Some(rest) = ht.strip_prefix("#EXT-X-DISCONTINUITY-SEQUENCE:") {
+            has_disc_seq = true;
+            if let Ok(dseq) = rest.trim().parse::<u64>() {
+                out.push(format!("#EXT-X-DISCONTINUITY-SEQUENCE:{}", dseq + dropped_disc));
+            } else {
+                out.push(h.to_string());
+            }
+        } else if ht.starts_with("#EXT-X-KEY:") {
+            has_key_in_header = true;
+            out.push(last_key.unwrap_or(h).to_string());
+        } else if ht.starts_with("#EXT-X-MAP:") {
+            has_map_in_header = true;
+            out.push(last_map.unwrap_or(h).to_string());
+        } else {
+            out.push(h.to_string());
+        }
+    }
+    if !has_media_seq {
+        out.push(format!("#EXT-X-MEDIA-SEQUENCE:{drop_count}"));
+    }
+    if !has_disc_seq && dropped_disc > 0 {
+        out.push(format!("#EXT-X-DISCONTINUITY-SEQUENCE:{dropped_disc}"));
+    }
+    if !has_key_in_header {
+        if let Some(k) = last_key {
+            out.push(k.to_string());
+        }
+    }
+    if !has_map_in_header {
+        if let Some(m) = last_map {
+            out.push(m.to_string());
+        }
+    }
+    for seg in &segments[drop_count..] {
+        for s_line in seg {
+            out.push((*s_line).to_string());
+        }
+    }
+    out.join("\n")
+}
+
 fn rewrite_hls_manifest(
-    manifest: &str,
+    raw_manifest: &str,
     base: &url::Url,
     custom_ua: Option<&str>,
     custom_referer: Option<&str>,
 ) -> String {
+    let manifest = trim_live_hls_window(raw_manifest);
     let wrap_ref = |r: &str| -> String {
         match base.join(r.trim()) {
             Ok(abs) if abs.scheme() == "http" || abs.scheme() == "https" => {
@@ -4292,16 +4398,23 @@ fn rewrite_hls_manifest(
                 return line.to_string();
             }
             if trimmed.starts_with('#') {
-                if let Some(uri_idx) = line.find("URI=\"") {
-                    let prefix = &line[..uri_idx + 5];
-                    let rest = &line[uri_idx + 5..];
-                    if let Some(end_q) = rest.find('"') {
-                        let orig = &rest[..end_q];
-                        let suffix = &rest[end_q..];
-                        return format!("{}{}{}", prefix, wrap_ref(orig), suffix);
+                let mut rebuilt = String::with_capacity(line.len() + 64);
+                let mut rest = line;
+                while let Some(uri_idx) = rest.find("URI=\"") {
+                    rebuilt.push_str(&rest[..uri_idx + 5]);
+                    let after_open = &rest[uri_idx + 5..];
+                    if let Some(end_q) = after_open.find('"') {
+                        rebuilt.push_str(&wrap_ref(&after_open[..end_q]));
+                        rebuilt.push('"');
+                        rest = &after_open[end_q + 1..];
+                    } else {
+                        rebuilt.push_str(after_open);
+                        rest = "";
+                        break;
                     }
                 }
-                return line.to_string();
+                rebuilt.push_str(rest);
+                return rebuilt;
             }
             wrap_ref(trimmed)
         })
@@ -4780,7 +4893,7 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
         let mut buf = Vec::new();
         let mut exceeded = false;
         while let Some(chunk) = rx.recv().await {
-            if buf.len().saturating_add(chunk.len()) > 2 * 1024 * 1024 {
+            if buf.len().saturating_add(chunk.len()) > 4 * 1024 * 1024 {
                 exceeded = true;
                 break;
             }

@@ -20,6 +20,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -129,6 +130,8 @@ public class MainActivity extends BridgeActivity {
     private long lastBackgroundMs = 0L;
     private boolean biometricPromptActive = false;
     private boolean systemDialogActive = false;
+    private volatile boolean pendingApkInstallReset = false;
+    private volatile boolean pendingInstallPermCheck = false;
     private boolean pendingAudioCaptureAfterMicPerm = false;
     private int pendingScreenCastResultCode = 0;
     private Intent pendingScreenCastData = null;
@@ -1476,6 +1479,14 @@ public class MainActivity extends BridgeActivity {
         // Refresh permission statuses when returning from Android App Settings
         notifyWebPermissionsChanged();
         flushPendingNativeOtps();
+        if (pendingInstallPermCheck) {
+            pendingInstallPermCheck = false;
+            notifyWebUpdateProgress("idle", 0, "", null);
+        }
+        if (pendingApkInstallReset) {
+            pendingApkInstallReset = false;
+            notifyWebUpdateProgress("idle", 0, "Install paused or cancelled — tap Update to retry", null);
+        }
         if (wentToBackground) {
             wentToBackground = false;
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
@@ -1927,11 +1938,17 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void openInstallUnknownAppsSettings() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                pendingInstallPermCheck = true;
                 runOnUiThread(() -> {
-                    Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
-                    intent.setData(Uri.parse("package:" + getPackageName()));
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(intent);
+                    try {
+                        Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                        intent.setData(Uri.parse("package:" + getPackageName()));
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Exception e) {
+                        pendingInstallPermCheck = false;
+                        notifyWebUpdateProgress("error", 0, "Could not open install settings", e.getMessage());
+                    }
                 });
             }
         }
@@ -1951,34 +1968,46 @@ public class MainActivity extends BridgeActivity {
                 return;
             }
 
+            pendingApkInstallReset = false;
             new Thread(() -> {
                 HttpURLConnection conn = null;
+                File updatesDir = new File(getCacheDir(), "updates");
+                File apkFile = new File(updatesDir, "AD-Rusty-Update.apk");
                 try {
                     notifyWebUpdateProgress("downloading", 2, "Connecting to release server...", null);
                     String currentUrl = apkUrl;
-                    for (int hop = 0; hop < 6; hop++) {
+                    int finalCode = -1;
+                    for (int hop = 0; hop < 8; hop++) {
                         URL url = new URL(currentUrl);
                         conn = (HttpURLConnection) url.openConnection();
                         conn.setInstanceFollowRedirects(false);
-                        conn.setConnectTimeout(15000);
-                        conn.setReadTimeout(30000);
-                        conn.setRequestProperty("User-Agent", "AD-Rusty-Android/1.1");
-                        int code = conn.getResponseCode();
-                        if (code == HttpURLConnection.HTTP_MOVED_PERM
-                                || code == HttpURLConnection.HTTP_MOVED_TEMP
-                                || code == HttpURLConnection.HTTP_SEE_OTHER
-                                || code == 307 || code == 308) {
+                        conn.setConnectTimeout(12000);
+                        conn.setReadTimeout(20000);
+                        conn.setRequestProperty("User-Agent", "AD-Rusty-Android/1.2");
+                        conn.setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream, */*");
+                        finalCode = conn.getResponseCode();
+                        if (finalCode == HttpURLConnection.HTTP_MOVED_PERM
+                                || finalCode == HttpURLConnection.HTTP_MOVED_TEMP
+                                || finalCode == HttpURLConnection.HTTP_SEE_OTHER
+                                || finalCode == 307 || finalCode == 308) {
                             String nextLoc = conn.getHeaderField("Location");
                             conn.disconnect();
+                            conn = null;
                             if (nextLoc == null || nextLoc.isEmpty()) break;
-                            currentUrl = nextLoc;
+                            currentUrl = new URL(url, nextLoc).toString();
                             continue;
                         }
                         break;
                     }
 
-                    if (conn == null || conn.getResponseCode() >= 400) {
-                        notifyWebUpdateProgress("error", 0, "Download failed", "Release file could not be downloaded");
+                    if (conn == null || finalCode < 200 || finalCode >= 300) {
+                        notifyWebUpdateProgress("error", 0, "Download failed", "Release file could not be downloaded (HTTP " + finalCode + ")");
+                        return;
+                    }
+
+                    String ct = conn.getContentType() != null ? conn.getContentType().toLowerCase(Locale.ROOT) : "";
+                    if (ct.contains("text/html") || ct.contains("application/json")) {
+                        notifyWebUpdateProgress("error", 0, "Update unavailable", "Release server returned an invalid file");
                         return;
                     }
 
@@ -1991,15 +2020,13 @@ public class MainActivity extends BridgeActivity {
                     } catch (Exception ignored) {
                         total = -1L;
                     }
-                    File updatesDir = new File(getCacheDir(), "updates");
                     if (!updatesDir.exists()) updatesDir.mkdirs();
-                    File apkFile = new File(updatesDir, "AD-Rusty-Update.apk");
                     if (apkFile.exists()) apkFile.delete();
 
+                    long downloaded = 0L;
                     try (InputStream in = conn.getInputStream();
                          FileOutputStream out = new FileOutputStream(apkFile)) {
                         byte[] buf = new byte[16384];
-                        long downloaded = 0;
                         long lastNotify = 0;
                         int n;
                         while ((n = in.read(buf)) != -1) {
@@ -2009,15 +2036,34 @@ public class MainActivity extends BridgeActivity {
                             if (nowMs - lastNotify >= 120) {
                                 lastNotify = nowMs;
                                 int pct = total > 0
-                                    ? (int) Math.min(98, (downloaded * 98) / total)
-                                    : (int) Math.min(95, downloaded / 65536);
-                                notifyWebUpdateProgress("downloading", pct, "Downloading Android update...", null);
+                                    ? (int) Math.min(97, (downloaded * 97) / total)
+                                    : (int) Math.min(94, downloaded / 65536);
+                                notifyWebUpdateProgress("downloading", Math.max(2, pct), "Downloading Android update...", null);
                             }
                         }
                         out.flush();
                     }
 
-                    notifyWebUpdateProgress("installing", 100, "Opening Android installer...", null);
+                    if (downloaded < 100_000L || (total > 0 && downloaded < total)) {
+                        apkFile.delete();
+                        notifyWebUpdateProgress("error", 0, "Incomplete download", "Connection dropped before the APK finished downloading");
+                        return;
+                    }
+
+                    byte[] magic = new byte[4];
+                    int magicRead;
+                    try (java.io.FileInputStream fis = new java.io.FileInputStream(apkFile)) {
+                        magicRead = fis.read(magic);
+                    }
+                    if (magicRead < 4
+                            || magic[0] != 0x50 || magic[1] != 0x4B
+                            || (magic[2] != 0x03 && magic[2] != 0x05)
+                            || (magic[3] != 0x04 && magic[3] != 0x06)) {
+                        apkFile.delete();
+                        notifyWebUpdateProgress("error", 0, "Corrupt update file", "Downloaded package failed verification");
+                        return;
+                    }
+
                     Uri apkUri = FileProvider.getUriForFile(
                         MainActivity.this,
                         getPackageName() + ".fileprovider",
@@ -2025,9 +2071,30 @@ public class MainActivity extends BridgeActivity {
                     );
                     Intent installIntent = new Intent(Intent.ACTION_VIEW);
                     installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                    installIntent.setClipData(ClipData.newUri(getContentResolver(), "AD Rusty Update", apkUri));
                     installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                    runOnUiThread(() -> startActivity(installIntent));
+                    try {
+                        List<ResolveInfo> resolvers = getPackageManager().queryIntentActivities(installIntent, PackageManager.MATCH_DEFAULT_ONLY);
+                        for (ResolveInfo info : resolvers) {
+                            if (info.activityInfo != null && info.activityInfo.packageName != null) {
+                                grantUriPermission(info.activityInfo.packageName, apkUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+
+                    notifyWebUpdateProgress("installing", 100, "Opening Android installer...", null);
+                    pendingApkInstallReset = true;
+                    runOnUiThread(() -> {
+                        try {
+                            startActivity(installIntent);
+                        } catch (Exception launchErr) {
+                            pendingApkInstallReset = false;
+                            notifyWebUpdateProgress("error", 0, "Installer could not open", launchErr.getMessage());
+                        }
+                    });
                 } catch (Exception e) {
+                    pendingApkInstallReset = false;
+                    if (apkFile.exists()) apkFile.delete();
                     notifyWebUpdateProgress("error", 0, "Update failed", e.getMessage());
                 } finally {
                     if (conn != null) conn.disconnect();
@@ -3284,8 +3351,95 @@ public class MainActivity extends BridgeActivity {
             } catch (Throwable ignored) {}
         }
 
-        private String rewriteHlsManifest(String manifest, URL baseUrl, String ua, String referer) {
-            StringBuilder out = new StringBuilder(manifest.length() + 512);
+        private static String trimLiveHlsWindow(String manifest) {
+            if (manifest.contains("#EXT-X-ENDLIST") || manifest.contains("#EXT-X-STREAM-INF:")) {
+                return manifest;
+            }
+            String[] lines = manifest.split("\\r?\\n");
+            List<String> headers = new ArrayList<>();
+            List<List<String>> segments = new ArrayList<>();
+            List<String> currentSeg = new ArrayList<>();
+            boolean seenSeg = false;
+            for (String raw : lines) {
+                String t = raw.trim();
+                if (t.isEmpty()) continue;
+                if (!seenSeg && t.startsWith("#") && !t.startsWith("#EXTINF:") && !t.startsWith("#EXT-X-PROGRAM-DATE-TIME:")) {
+                    headers.add(raw);
+                    continue;
+                }
+                seenSeg = true;
+                currentSeg.add(raw);
+                if (!t.startsWith("#")) {
+                    segments.add(currentSeg);
+                    currentSeg = new ArrayList<>();
+                }
+            }
+            if (segments.size() <= 32) {
+                return manifest;
+            }
+            int keepCount = 22;
+            int dropCount = segments.size() - keepCount;
+            String lastKey = null;
+            String lastMap = null;
+            int droppedDisc = 0;
+            for (int i = 0; i < dropCount; i++) {
+                for (String sLine : segments.get(i)) {
+                    String st = sLine.trim();
+                    if (st.startsWith("#EXT-X-KEY:")) lastKey = sLine;
+                    else if (st.startsWith("#EXT-X-MAP:")) lastMap = sLine;
+                    else if (st.startsWith("#EXT-X-DISCONTINUITY") && !st.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:")) {
+                        droppedDisc++;
+                    }
+                }
+            }
+            boolean hasMediaSeq = false;
+            boolean hasDiscSeq = false;
+            boolean hasKeyInHeader = false;
+            boolean hasMapInHeader = false;
+            StringBuilder out = new StringBuilder(16384);
+            for (String h : headers) {
+                String ht = h.trim();
+                if (ht.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                    hasMediaSeq = true;
+                    try {
+                        long seq = Long.parseLong(ht.substring("#EXT-X-MEDIA-SEQUENCE:".length()).trim());
+                        out.append("#EXT-X-MEDIA-SEQUENCE:").append(seq + dropCount).append("\n");
+                    } catch (Throwable ignored) {
+                        out.append(h).append("\n");
+                    }
+                } else if (ht.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:")) {
+                    hasDiscSeq = true;
+                    try {
+                        long dseq = Long.parseLong(ht.substring("#EXT-X-DISCONTINUITY-SEQUENCE:".length()).trim());
+                        out.append("#EXT-X-DISCONTINUITY-SEQUENCE:").append(dseq + droppedDisc).append("\n");
+                    } catch (Throwable ignored) {
+                        out.append(h).append("\n");
+                    }
+                } else if (ht.startsWith("#EXT-X-KEY:")) {
+                    hasKeyInHeader = true;
+                    out.append(lastKey != null ? lastKey : h).append("\n");
+                } else if (ht.startsWith("#EXT-X-MAP:")) {
+                    hasMapInHeader = true;
+                    out.append(lastMap != null ? lastMap : h).append("\n");
+                } else {
+                    out.append(h).append("\n");
+                }
+            }
+            if (!hasMediaSeq) out.append("#EXT-X-MEDIA-SEQUENCE:").append(dropCount).append("\n");
+            if (!hasDiscSeq && droppedDisc > 0) out.append("#EXT-X-DISCONTINUITY-SEQUENCE:").append(droppedDisc).append("\n");
+            if (!hasKeyInHeader && lastKey != null) out.append(lastKey).append("\n");
+            if (!hasMapInHeader && lastMap != null) out.append(lastMap).append("\n");
+            for (int i = dropCount; i < segments.size(); i++) {
+                for (String sLine : segments.get(i)) {
+                    out.append(sLine).append("\n");
+                }
+            }
+            return out.toString();
+        }
+
+        private String rewriteHlsManifest(String rawManifest, URL baseUrl, String ua, String referer) {
+            String manifest = trimLiveHlsWindow(rawManifest);
+            StringBuilder out = new StringBuilder(manifest.length() + 1024);
             String proxyPrefix = getOrigin() + "/api/koora/proxy?url=";
             String extra = "";
             try {
@@ -3302,21 +3456,32 @@ public class MainActivity extends BridgeActivity {
                     continue;
                 }
                 if (trimmed.startsWith("#")) {
-                    // Rewrite URI="..." attributes inside EXT-X-KEY / EXT-X-MAP / EXT-X-MEDIA
-                    int uriPos = line.indexOf("URI=\"");
-                    if (uriPos >= 0) {
+                    // Rewrite ALL URI="..." attributes on the line (EXT-X-KEY, EXT-X-MAP, EXT-X-MEDIA, etc.)
+                    StringBuilder lb = new StringBuilder(line.length() + 128);
+                    int cursor = 0;
+                    while (cursor < line.length()) {
+                        int uriPos = line.indexOf("URI=\"", cursor);
+                        if (uriPos < 0) {
+                            lb.append(line, cursor, line.length());
+                            break;
+                        }
                         int valStart = uriPos + 5;
                         int valEnd = line.indexOf('"', valStart);
-                        if (valEnd > valStart) {
-                            String rawUri = line.substring(valStart, valEnd);
-                            try {
-                                URL resolved = new URL(baseUrl, rawUri);
-                                String proxied = proxyPrefix + URLEncoder.encode(resolved.toString(), "UTF-8") + extra;
-                                line = line.substring(0, valStart) + proxied + line.substring(valEnd);
-                            } catch (Throwable ignored) {}
+                        if (valEnd <= valStart) {
+                            lb.append(line, cursor, line.length());
+                            break;
                         }
+                        lb.append(line, cursor, valStart);
+                        String rawUri = line.substring(valStart, valEnd);
+                        try {
+                            URL resolved = new URL(baseUrl, rawUri);
+                            lb.append(proxyPrefix).append(URLEncoder.encode(resolved.toString(), "UTF-8")).append(extra);
+                        } catch (Throwable ignored) {
+                            lb.append(rawUri);
+                        }
+                        cursor = valEnd;
                     }
-                    out.append(line).append("\n");
+                    out.append(lb).append("\n");
                     continue;
                 }
                 try {
@@ -3558,7 +3723,7 @@ public class MainActivity extends BridgeActivity {
             try {
                 int status = 502;
                 for (int hop = 0; hop < 5; hop++) {
-                    HttpURLConnection conn = openHop(current, ua, ref, 7000, 30000);
+                    HttpURLConnection conn = openHop(current, ua, ref, 7000, 15000);
                     status = conn.getResponseCode();
                     if (status >= 300 && status < 400) {
                         String loc = conn.getHeaderField("Location");
@@ -3607,7 +3772,7 @@ public class MainActivity extends BridgeActivity {
                     int n;
                     boolean exceeded = false;
                     while ((n = is.read(buf)) > 0) {
-                        if (baos.size() + n > 2 * 1024 * 1024) {
+                        if (baos.size() + n > 4 * 1024 * 1024) {
                             exceeded = true;
                             break;
                         }

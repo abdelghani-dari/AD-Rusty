@@ -4593,7 +4593,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     let triedNativeHls = false;
     let triedDirectFallback = false;
 
-    const rawDirectUrl = splitStreamUrlWithHeaders(activeServer.url).url;
+    let hlsTargetDurationSec = 4;
+    const parsedActiveServer = splitStreamUrlWithHeaders(activeServer.url);
+    const rawDirectUrl = parsedActiveServer.url;
+    const requiresCustomHeaders = Boolean(
+      parsedActiveServer.referer || parsedActiveServer.userAgent
+    );
 
     const clearTimers = () => {
       if (frameCheckTimer !== null) {
@@ -4747,10 +4752,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         }
       }
 
-      // 2. Catch up automatically if IPTV ring-buffer burst or lag spike dropped playback > 6.5s behind live edge
+      // 2. Catch up automatically ONLY on genuine large drift or IPTV ring-buffer bursts.
+      //    Scale cushion & threshold to the active HLS segment target duration so 4–8s Moroccan streams NEVER stall!
+      const isHlsActive = Boolean(hlsRef.current);
+      const safeCushion = isHlsActive
+        ? Math.max(3.5, Math.min(14.0, hlsTargetDurationSec * 1.5))
+        : 2.4;
+      const driftThreshold = isHlsActive
+        ? Math.max(12.0, Math.min(36.0, hlsTargetDurationSec * 3.0))
+        : 7.5;
       const lag = bEnd - cur;
-      if (lag > 6.5) {
-        const target = Math.max(cur + 0.5, Math.max(bStart, bEnd - 2.4));
+      if (lag > driftThreshold) {
+        const target = Math.max(cur + 0.5, Math.max(bStart, bEnd - safeCushion));
         if (target > cur + 0.4) {
           try {
             video.currentTime = target;
@@ -4835,8 +4848,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           const hls = new Hls({
             enableWorker: true,
             lowLatencyMode: false,
-            liveSyncDuration: 3.5,
-            liveMaxLatencyDurationCount: 6,
+            liveSyncDurationCount: 3,
+            liveMaxLatencyDurationCount: 8,
             maxLiveSyncPlaybackRate: 1.05,
             liveDurationInfinity: true,
             backBufferLength: 45,
@@ -4865,13 +4878,22 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           let lastSeqKey = '';
           let staleSeqCount = 0;
           hls.on(Hls.Events.LEVEL_UPDATED, (_ev, data) => {
-            if (cancelled || userPausedRef.current || manualBehindLiveRef.current) return;
             const details = data?.details;
-            if (!details || !details.live) return;
+            if (!details) return;
+            if (
+              typeof details.targetduration === 'number' &&
+              Number.isFinite(details.targetduration) &&
+              details.targetduration > 0
+            ) {
+              hlsTargetDurationSec = Math.max(2, Math.min(12, details.targetduration));
+            }
+            if (cancelled || userPausedRef.current || manualBehindLiveRef.current || !details.live) {
+              return;
+            }
             const seqKey = `${details.startSN}:${details.endSN}`;
             if (seqKey === lastSeqKey) {
               staleSeqCount += 1;
-              if (staleSeqCount >= 5) {
+              if (staleSeqCount >= 8) {
                 staleSeqCount = 0;
                 triggerSilentLiveReconnect();
               }
@@ -4904,6 +4926,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             if (
               !frameConfirmed &&
               !triedDirectFallback &&
+              !requiresCustomHeaders &&
               hlsTargetUrl !== rawDirectUrl &&
               rawDirectUrl.startsWith('https://')
             ) {
@@ -5216,6 +5239,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         if (
           !frameConfirmed &&
           !triedDirectFallback &&
+          !requiresCustomHeaders &&
           playableUrl !== rawDirectUrl &&
           rawDirectUrl.startsWith('https://')
         ) {
