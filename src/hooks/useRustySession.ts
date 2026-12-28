@@ -567,7 +567,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     }, 3400);
   }, []);
 
-  // Detect real device brand/model once
+  // Detect real device brand/model once and pre-warm ECDH keypair in parallel for instant QR/PIN handshake
   useEffect(() => {
     let active = true;
     void detectDeviceIdentity(role).then((id) => {
@@ -576,6 +576,17 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       setDeviceBrand(id.brand);
       setIdentityReady(true);
     });
+    if (!ecdhIdentityRef.current && typeof crypto !== 'undefined' && crypto.subtle) {
+      void generateEcdhIdentity()
+        .then((ident) => {
+          if (active && !ecdhIdentityRef.current) {
+            ecdhIdentityRef.current = ident;
+          }
+        })
+        .catch(() => {
+          // Subtle crypto unavailable on insecure non-localhost origin
+        });
+    }
     return () => {
       active = false;
     };
@@ -802,7 +813,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [apiBase, pushToast, refreshHostInfo]
   );
 
-  // Bootstrap room credentials
+  // Bootstrap room credentials (zero-delay QR/PIN handoff; WebSocket enforces 4003/4001 in 1 RTT)
   useEffect(() => {
     let cancelled = false;
 
@@ -812,48 +823,33 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       }
 
       if (initialCreds?.roomId && initialCreds?.token) {
-        try {
-          const check = await fetch(
-            `${apiBase}/api/rooms/${encodeURIComponent(initialCreds.roomId)}/verify?token=${encodeURIComponent(initialCreds.token)}`
-          );
-          if (check.ok) {
-            const info = (await check.json()) as {
-              valid: boolean;
-              requirePin?: boolean;
-              lanOrigin?: string;
-            };
-            if (!cancelled) {
-              const upperRoom = initialCreds.roomId.toUpperCase();
-              const existingGrant = pinGrant || readSavedPinGrant(upperRoom);
-              setRoomId(upperRoom);
-              setToken(initialCreds.token);
-              if (info.lanOrigin) {
-                const cleanLan = sanitizeServerOrigin(info.lanOrigin);
-                if (cleanLan) setLanOrigin(cleanLan);
-              }
-              if (existingGrant && !pinGrant) {
-                setPinGrant(existingGrant);
-              }
-              if (role === 'mobile' && info.requirePin && !existingGrant) {
-                setPhase('pin_required');
-              }
-            }
-            return;
-          }
-          if (!cancelled && role === 'mobile') {
-            setPhase('error');
-            setErrorMsg('This QR code session has expired. Scan the latest QR code on your PC.');
-            return;
-          }
-        } catch {
-          if (!cancelled && role === 'mobile') {
-            setPhase('error');
-            setErrorMsg(
-              'Cannot reach your PC on Wi-Fi. Make sure both devices are on the same network and scan the latest QR.'
-            );
-            return;
-          }
+        const upperRoom = initialCreds.roomId.toUpperCase();
+        const existingGrant = readSavedPinGrant(upperRoom);
+        manualDisconnectedRef.current = false;
+        setRoomId(upperRoom);
+        setToken(initialCreds.token);
+        if (existingGrant) {
+          setPinGrant((prev) => prev || existingGrant);
         }
+        setErrorMsg('');
+        setPhase((prev) => (prev === 'error' || prev === 'disconnected' ? 'initializing' : prev));
+
+        // Non-blocking background verify ONLY to pick up lanOrigin (never delays WS connect)
+        void fetch(
+          `${apiBase}/api/rooms/${encodeURIComponent(upperRoom)}/verify?token=${encodeURIComponent(initialCreds.token)}`
+        )
+          .then(async (check) => {
+            if (cancelled || !check.ok) return;
+            const info = (await check.json()) as { lanOrigin?: string };
+            if (!cancelled && info.lanOrigin) {
+              const cleanLan = sanitizeServerOrigin(info.lanOrigin);
+              if (cleanLan) setLanOrigin(cleanLan);
+            }
+          })
+          .catch(() => {
+            // WS close/error handler will surface reachability cleanly
+          });
+        return;
       }
 
       if (role === 'pc') {
@@ -891,7 +887,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     return () => {
       cancelled = true;
     };
-  }, [role, initialCreds?.roomId, initialCreds?.token, apiBase, createFreshRoom, pinGrant, refreshHostInfo]);
+  }, [role, initialCreds?.roomId, initialCreds?.token, apiBase, createFreshRoom, refreshHostInfo]);
 
   const sendRaw = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current;
@@ -932,21 +928,32 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
     let disposed = false;
     let triggerConnect: (() => void) | null = null;
+    let reconnectAttempt = 0;
+    let lastWsActivityAt = Date.now();
     ecdhKeyRef.current = null;
     roomKeyRef.current = null;
     setE2eeMode('room');
     setE2eeFingerprint('');
 
-    async function setupCryptoAndConnect() {
+    // Prepare crypto keys in parallel so WebSocket opens in 0ms without waiting on PBKDF2/ECDH
+    const cryptoReadyPromise: Promise<void> = (async () => {
       try {
         if (typeof crypto !== 'undefined' && crypto.subtle) {
-          roomKeyRef.current = await deriveRoomBaseKey(roomId, token);
-          ecdhIdentityRef.current = await generateEcdhIdentity();
+          const [derivedRoomKey, ecdhIdent] = await Promise.all([
+            deriveRoomBaseKey(roomId, token),
+            ecdhIdentityRef.current ? Promise.resolve(ecdhIdentityRef.current) : generateEcdhIdentity(),
+          ]);
+          if (!disposed) {
+            roomKeyRef.current = derivedRoomKey;
+            ecdhIdentityRef.current = ecdhIdent;
+          }
         }
       } catch {
         // Subtle crypto unavailable on insecure non-localhost origin
       }
+    })();
 
+    function setupCryptoAndConnect() {
       if (disposed) return;
 
       function connect() {
@@ -977,15 +984,23 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
         ws.addEventListener('open', () => {
           if (disposed) return;
+          reconnectAttempt = 0;
+          lastWsActivityAt = Date.now();
           setPhase('connected');
           setErrorMsg('');
-          if (ecdhIdentityRef.current) {
+          const sendPubKey = () => {
+            if (disposed || ws.readyState !== WebSocket.OPEN || !ecdhIdentityRef.current) return;
             ws.send(
               JSON.stringify({
                 type: 'e2ee:pubkey',
                 publicJwk: ecdhIdentityRef.current.publicJwk,
               })
             );
+          };
+          if (ecdhIdentityRef.current) {
+            sendPubKey();
+          } else {
+            void cryptoReadyPromise.then(sendPubKey);
           }
         });
 
@@ -1004,12 +1019,17 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
         ws.addEventListener('message', async (ev) => {
           if (disposed) return;
+          lastWsActivityAt = Date.now();
           try {
             const msg = JSON.parse(String(ev.data));
             if (!msg || typeof msg.type !== 'string') return;
+            if (msg.type === 'pong') return;
 
             switch (msg.type) {
               case 'e2ee:pubkey': {
+                if (!ecdhIdentityRef.current) {
+                  await cryptoReadyPromise;
+                }
                 if (msg.publicJwk && ecdhIdentityRef.current) {
                   try {
                     const derived = await deriveEcdhSessionKey(
@@ -1767,6 +1787,9 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
         ws.addEventListener('close', (ev) => {
           if (disposed) return;
+          if (wsRef.current === ws) {
+            wsRef.current = null;
+          }
           if (ev.code === 4003) {
             clearSavedPinGrant(roomId);
             setPinGrant('');
@@ -1787,7 +1810,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
             return;
           }
           setPhase('reconnecting');
-          reconnectTimerRef.current = window.setTimeout(connect, 1800);
+          const backoffDelays = [250, 600, 1200, 2000];
+          const delayMs = backoffDelays[Math.min(reconnectAttempt, backoffDelays.length - 1)];
+          reconnectAttempt += 1;
+          reconnectTimerRef.current = window.setTimeout(connect, delayMs);
         });
       }
 
@@ -1795,7 +1821,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       connect();
     }
 
-    void setupCryptoAndConnect();
+    setupCryptoAndConnect();
 
     const handlePageHide = () => {
       if (securityRef.current.disconnectOnExit && wsRef.current?.readyState === WebSocket.OPEN) {
@@ -1812,6 +1838,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       const cur = wsRef.current;
       if (cur && cur.readyState === WebSocket.OPEN) {
         try {
+          cur.send(JSON.stringify({ type: 'ping' }));
           cur.send(JSON.stringify({ type: 'room:sync' }));
         } catch {
           // Ignore
@@ -1847,23 +1874,39 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           window.clearTimeout(reconnectTimerRef.current);
           reconnectTimerRef.current = null;
         }
+        reconnectAttempt = 0;
         triggerConnect?.();
       }
     };
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('online', handleVisibilityOrOnline);
+    window.addEventListener('focus', handleVisibilityOrOnline);
     document.addEventListener('visibilitychange', handleVisibilityOrOnline);
 
+    // Fast 4s heartbeat + 9s dead-peer watchdog so backgrounded/stopped peers drop back to QR cleanly
     const pingInterval = window.setInterval(() => {
-      if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'ping' }));
+      const cur = wsRef.current;
+      if (!cur || cur.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - lastWsActivityAt > 9_000) {
+        try {
+          cur.close(4000, 'Heartbeat timeout');
+        } catch {
+          // Ignore
+        }
+        return;
       }
-    }, 20_000);
+      try {
+        cur.send(JSON.stringify({ type: 'ping' }));
+      } catch {
+        // Ignore
+      }
+    }, 4_000);
 
     return () => {
       disposed = true;
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('online', handleVisibilityOrOnline);
+      window.removeEventListener('focus', handleVisibilityOrOnline);
       document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
       window.clearInterval(pingInterval);
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);

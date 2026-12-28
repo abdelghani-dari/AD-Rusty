@@ -331,17 +331,6 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
               </button>
               <h1 className="font-display text-[15px] font-semibold truncate">Settings</h1>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPendingTool(null);
-                setScannerOpen(true);
-              }}
-              aria-label="Scan PC QR"
-              className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
-            >
-              <QrCode className="w-[19px] h-[19px]" strokeWidth={1.9} />
-            </button>
           </div>
         </header>
 
@@ -429,17 +418,6 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
                   </button>
                 </div>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingTool(null);
-                  setScannerOpen(true);
-                }}
-                aria-label="Scan PC QR"
-                className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
-              >
-                <QrCode className="w-[19px] h-[19px]" strokeWidth={1.9} />
-              </button>
             </div>
           </div>
         </header>
@@ -962,7 +940,7 @@ const PairedMobileWorkspaceInner: React.FC<
                   </div>
                 )}
 
-                {!connected && (
+                {!connected && activeTool !== 'koora' && activeTool !== 'settings' && (
                   <button
                     type="button"
                     onClick={onOpenScanner}

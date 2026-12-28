@@ -5025,9 +5025,26 @@ async fn api_koora_probe(Query(params): Query<HashMap<String, String>>) -> Respo
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-async fn api_koora_matches() -> Response {
-    let url = "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard";
-    let fetched = tokio::task::spawn_blocking(move || windows_host::https_get_string(url))
+#[derive(Deserialize)]
+struct MatchesQuery {
+    date: Option<String>,
+}
+
+async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
+    let valid_date = q
+        .date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.len() == 8 && s.chars().all(|c| c.is_ascii_digit()))
+        .map(str::to_string);
+    let url = match valid_date {
+        Some(ref d) => format!(
+            "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates={}",
+            d
+        ),
+        None => "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard".to_string(),
+    };
+    let fetched = tokio::task::spawn_blocking(move || windows_host::https_get_string(&url))
         .await
         .ok()
         .and_then(|r| r.ok());

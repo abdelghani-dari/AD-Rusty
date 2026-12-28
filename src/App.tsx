@@ -1010,17 +1010,20 @@ const DesktopWorkspaceInner: React.FC<{
                 </div>
               )}
 
-              {!remotePeer && activeTab !== 'connect' && (
-                <button
-                  type="button"
-                  onClick={openConnectQr}
-                  aria-label="Connect via QR code"
-                  className="btn-specular h-9 px-3 rounded-xl flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
-                >
-                  <QrCode className="w-4 h-4" />
-                  <span>Connect</span>
-                </button>
-              )}
+              {!remotePeer &&
+                activeTab !== 'connect' &&
+                activeTab !== 'koora' &&
+                activeTab !== 'settings' && (
+                  <button
+                    type="button"
+                    onClick={openConnectQr}
+                    aria-label="Connect via QR code"
+                    className="btn-specular h-9 px-3 rounded-xl flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    <span>Connect</span>
+                  </button>
+                )}
             </div>
           </header>
 

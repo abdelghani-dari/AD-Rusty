@@ -188,35 +188,6 @@ const BASE_CHANNELS: KooraChannel[] = [
     ],
   },
   {
-    id: 'bein-xtra',
-    name: 'beIN SPORTS XTRA',
-    shortCode: 'XTRA',
-    subtitle: 'Live Football & Highlights',
-    category: 'bein',
-    region: 'International',
-    logoUrl: 'https://i.ibb.co/HT49GPmB/XTRA-2.png',
-    accent: '#7C3AED',
-    matchTokens: ['bein sports xtra', 'bein xtra'],
-    servers: [
-      {
-        id: 'bx-s1',
-        label: 'Server 1',
-        url: 'https://bein-xtra-bein.amagi.tv/playlist.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-      {
-        id: 'bx-s2',
-        label: 'Server 2',
-        url: 'https://dc1644a9jazgj.cloudfront.net/beIN_Sports_Xtra_Espanol.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-    ],
-  },
-  {
     id: 'mbc-5',
     name: 'MBC 5 HD',
     shortCode: 'MBC5',
@@ -1082,11 +1053,44 @@ function parseEspnEventsToMatches(events: Array<Record<string, unknown>>): LiveM
   return sortMatchesIntelligently(parsed);
 }
 
+const MATCHES_CACHE_KEY = 'ad_rusty_koora_matches_cache_v1';
+
+function getLocalDateYmd(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}${m}${d}`;
+}
+
+function readCachedMatchesForToday(): LiveMatchItem[] {
+  try {
+    const raw = localStorage.getItem(MATCHES_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { dateKey?: string; matches?: LiveMatchItem[] };
+    if (parsed?.dateKey === getLocalDateYmd() && Array.isArray(parsed.matches)) {
+      return parsed.matches;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return [];
+}
+
+function writeCachedMatchesForToday(dateKey: string, items: LiveMatchItem[]): void {
+  try {
+    localStorage.setItem(MATCHES_CACHE_KEY, JSON.stringify({ dateKey, matches: items }));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
 function formatMatchKickoff(iso: string): string {
   try {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
   } catch {
     return '';
   }
@@ -1452,38 +1456,54 @@ const RadioOffIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3
   </svg>
 );
 
-/* Compact playlist tab mini-logo (reversed split: white top with purple beIN + purple bottom with white SPORTS) */
+/* Crisp pure-SVG playlist tab mini-logo (white top with purple beIN + purple bottom with white SPORTS; immune to Android WebView font inflation) */
 const BeinTabMiniLogo: React.FC = () => (
-  <span
+  <svg
+    viewBox="0 0 24 24"
+    className="w-[18px] h-[18px] rounded-[4px] overflow-hidden shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.25)]"
     aria-hidden="true"
-    className="w-[18px] h-[18px] rounded-[5px] overflow-hidden flex flex-col shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.25)]"
   >
-    <span className="h-[52%] bg-white flex items-center justify-center leading-none">
-      <span className="text-[5.8px] text-[#5B21B6] tracking-[-0.04em] leading-none">
-        <span className="font-normal">be</span>
-        <span className="font-black">IN</span>
-      </span>
-    </span>
-    <span className="h-[48%] bg-[#5B21B6] flex items-center justify-center leading-none">
-      <span className="text-[3.9px] font-black text-white tracking-[-0.03em] leading-none">
-        SPORTS
-      </span>
-    </span>
-  </span>
+    <rect x="0" y="0" width="24" height="12.5" fill="#FFFFFF" />
+    <rect x="0" y="12.5" width="24" height="11.5" fill="#5B21B6" />
+    <text
+      x="12"
+      y="9.3"
+      textAnchor="middle"
+      fill="#5B21B6"
+      fontFamily="system-ui, -apple-system, sans-serif"
+      fontSize="8.2"
+      letterSpacing="-0.35"
+    >
+      <tspan fontWeight="500">be</tspan>
+      <tspan fontWeight="900">IN</tspan>
+    </text>
+    <text
+      x="12"
+      y="20.1"
+      textAnchor="middle"
+      fill="#FFFFFF"
+      fontFamily="system-ui, -apple-system, sans-serif"
+      fontSize="5.1"
+      fontWeight="900"
+      letterSpacing="-0.15"
+    >
+      SPORTS
+    </text>
+  </svg>
 );
 
 const MoroccoTabMiniFlag: React.FC = () => (
   <svg
     viewBox="0 0 24 24"
-    className="w-[18px] h-[18px] rounded-[5px] shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.25)]"
+    className="w-[18px] h-[18px] rounded-[4px] shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.25)]"
     aria-hidden="true"
   >
     <rect width="24" height="24" fill="#C1272D" />
     <polygon
-      points="12,5.8 13.55,10.55 18.55,10.55 14.5,13.48 16.05,18.23 12,15.3 7.95,18.23 9.5,13.48 5.45,10.55 10.45,10.55"
+      points="12,5.6 13.6,10.5 18.7,10.5 14.6,13.5 16.15,18.4 12,15.4 7.85,18.4 9.4,13.5 5.3,10.5 10.4,10.5"
       fill="none"
-      stroke="#006233"
-      strokeWidth="1.45"
+      stroke="#16A34A"
+      strokeWidth="1.55"
       strokeLinejoin="miter"
     />
   </svg>
@@ -1529,10 +1549,10 @@ const BeinVectorEmblem: React.FC<{ name: string; size?: 'sm' | 'md' | 'lg' }> = 
   const { primary, quality, isNumber } = parseBeinMeta(name);
   const boxClass =
     size === 'lg'
-      ? 'w-20 h-20 rounded-[18px]'
+      ? 'w-20 h-20 rounded-[16px]'
       : size === 'sm'
-        ? 'w-9 h-9 rounded-[9px]'
-        : 'w-10 h-10 rounded-[10px]';
+        ? 'w-9 h-9 rounded-[8px]'
+        : 'w-10 h-10 rounded-[9px]';
 
   const beinTextClass =
     size === 'lg' ? 'text-[22px]' : size === 'sm' ? 'text-[10.5px]' : 'text-[11.5px]';
@@ -1656,7 +1676,11 @@ const ChannelLogoBadge: React.FC<{
     setFailed(false);
   }, [logoUrl]);
 
-  const boxClass = size === 'sm' ? 'w-9 h-9 rounded-[10px]' : 'w-10 h-10 rounded-[11px]';
+  const boxClass = size === 'sm' ? 'w-9 h-9 rounded-[8px]' : 'w-10 h-10 rounded-[9px]';
+
+  if (/\bbein\b/i.test(name)) {
+    return <BeinVectorEmblem name={name} size={size} />;
+  }
 
   if (logoUrl && !failed) {
     return (
@@ -1673,10 +1697,6 @@ const ChannelLogoBadge: React.FC<{
         />
       </div>
     );
-  }
-
-  if (/\bbein\b/i.test(name)) {
-    return <BeinVectorEmblem name={name} size={size} />;
   }
 
   return (
@@ -2055,6 +2075,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     draftDeletedPlaylists.length > 0 ||
     draftChannelOrder !== null;
   const [activeDragChannelId, setActiveDragChannelId] = useState<string | null>(null);
+  const channelReorderModeRef = useRef<boolean>(false);
+  channelReorderModeRef.current = channelReorderMode;
+  const activeDragChannelIdRef = useRef<string | null>(null);
+  activeDragChannelIdRef.current = activeDragChannelId;
   const lastLiveAutoReconnectRef = useRef<number>(0);
 
   const dndSensors = useSensors(
@@ -2117,9 +2141,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     return map[initialSession.selectedChannelId] ?? 0;
   });
 
-  // Live Matches state
-  const [matches, setMatches] = useState<LiveMatchItem[]>([]);
-  const [matchesLoading, setMatchesLoading] = useState(false);
+  // Live Matches state (booted immediately from today's local cache for 0ms open)
+  const [matches, setMatches] = useState<LiveMatchItem[]>(() => readCachedMatchesForToday());
+  const [matchesLoading, setMatchesLoading] = useState<boolean>(() => readCachedMatchesForToday().length === 0);
+  const lastMatchesDateKeyRef = useRef<string>(getLocalDateYmd());
   const [matchFilter, setMatchFilter] = useState<'all' | 'in' | 'pre' | 'post'>('all');
   const [matchQuery, setMatchQuery] = useState('');
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(
@@ -2185,6 +2210,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   // Player state
   const [playerState, setPlayerState] = useState<'loading' | 'playing' | 'paused' | 'error'>('loading');
   const [hasVideoFrame, setHasVideoFrame] = useState(false);
+  const [hasFrozenFrame, setHasFrozenFrame] = useState(false);
+  const [isBufferingOverFrame, setIsBufferingOverFrame] = useState(false);
   const [switchingServerLabel, setSwitchingServerLabel] = useState<string | null>(null);
   const [isAtLiveEdge, setIsAtLiveEdge] = useState(true);
   const [canRewind, setCanRewind] = useState(false);
@@ -2193,6 +2220,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [volume, setVolume] = useState(0.85);
   const lastNonZeroVolumeRef = useRef(0.85);
   const [volumeOpen, setVolumeOpen] = useState(false);
+  const soundDragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startVol: number;
+    dragging: boolean;
+    holdTimer: number | null;
+  } | null>(null);
+  const suppressNextSoundClickRef = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
   const effectiveFullscreen = isFullscreen || pseudoFullscreen;
@@ -2215,6 +2251,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const m3uFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const frozenFrameCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastStreamEntityKeyRef = useRef<string | null>(null);
   const playerWrapRef = useRef<HTMLDivElement | null>(null);
   const volumePopoverRef = useRef<HTMLDivElement | null>(null);
   const hlsRef = useRef<HlsType | null>(null);
@@ -2935,10 +2973,19 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   const fetchLiveMatches = useCallback(
     async (opts?: { silent?: boolean }) => {
-      if (!opts?.silent) setMatchesLoading(true);
+      const todayKey = getLocalDateYmd();
+      const dayRolledOver = lastMatchesDateKeyRef.current !== todayKey;
+      if (dayRolledOver) {
+        lastMatchesDateKeyRef.current = todayKey;
+      }
+      if (!opts?.silent && (matchesRef.current.length === 0 || dayRolledOver)) {
+        setMatchesLoading(true);
+      }
       try {
         const cleanBase = (apiBase || '').replace(/\/+$/, '');
-        const localUrl = cleanBase ? `${cleanBase}/api/koora/matches` : '/api/koora/matches';
+        const localUrl = cleanBase
+          ? `${cleanBase}/api/koora/matches?date=${todayKey}`
+          : `/api/koora/matches?date=${todayKey}`;
         let nextMatches: LiveMatchItem[] = [];
 
         if (hasLocalBackend(apiBase)) {
@@ -2957,7 +3004,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
         if (nextMatches.length === 0) {
           const res = await fetch(
-            'https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard'
+            `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${todayKey}`
           );
           if (res.ok) {
             const data = (await res.json()) as { events?: Array<Record<string, unknown>> };
@@ -2967,15 +3014,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           }
         }
 
-        if (nextMatches.length > 0) {
+        if (nextMatches.length > 0 || dayRolledOver) {
           nextMatches = sortMatchesIntelligently(nextMatches);
           setMatches(nextMatches);
+          writeCachedMatchesForToday(todayKey, nextMatches);
         }
         lastMatchesRefreshRef.current = Date.now();
       } catch {
         // Non-fatal
       } finally {
-        if (!opts?.silent) setMatchesLoading(false);
+        setMatchesLoading(false);
       }
     },
     [apiBase]
@@ -2985,22 +3033,24 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     void syncLivePlaylists();
   }, [syncLivePlaylists]);
 
-  // Smart visibility-aware live match refresh (25s when visible & live matches exist, 90s idle, silent re-entry refresh with 15s cooldown)
+  // Smart visibility-aware live match refresh + automatic 00:00 local midnight rollover
   useEffect(() => {
-    void fetchLiveMatches();
+    void fetchLiveMatches({ silent: matchesRef.current.length > 0 });
     const interval = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const dayChanged = lastMatchesDateKeyRef.current !== getLocalDateYmd();
       const hasLive = matchesRef.current.some((m) => m.state === 'in');
       const elapsed = Date.now() - lastMatchesRefreshRef.current;
-      if (hasLive ? elapsed >= 23_000 : elapsed >= 88_000) {
-        void fetchLiveMatches({ silent: true });
+      if (dayChanged || (hasLive ? elapsed >= 23_000 : elapsed >= 88_000)) {
+        void fetchLiveMatches({ silent: !dayChanged });
       }
     }, 25_000);
 
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
-      if (Date.now() - lastMatchesRefreshRef.current >= 15_000) {
-        void fetchLiveMatches({ silent: true });
+      const dayChanged = lastMatchesDateKeyRef.current !== getLocalDateYmd();
+      if (dayChanged || Date.now() - lastMatchesRefreshRef.current >= 15_000) {
+        void fetchLiveMatches({ silent: !dayChanged });
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -3427,9 +3477,36 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     };
   }, [showStage, activeEntityKey, activeServerUrlsKey, apiBase]);
 
+  // Capture last rendered video frame into a backing canvas so stalls/reconnects NEVER flash a black screen
+  const captureFrozenFrame = useCallback(() => {
+    const video = videoRef.current;
+    const canvas = frozenFrameCanvasRef.current;
+    if (!video || !canvas || video.videoWidth <= 0 || video.videoHeight <= 0) return false;
+    try {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return false;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      setHasFrozenFrame(true);
+      setIsBufferingOverFrame(true);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   // Attach VLC-grade MPEG-TS / HLS Light / local H.264 transcode / native video stream only when stage is active
   useEffect(() => {
     engineActiveRef.current = false;
+    const switchedChannel = lastStreamEntityKeyRef.current !== activeEntityKey;
+    lastStreamEntityKeyRef.current = activeEntityKey;
+
+    if (switchedChannel) {
+      setHasFrozenFrame(false);
+      setIsBufferingOverFrame(false);
+    }
+
     const destroyEngines = () => {
       if (hlsRef.current) {
         try {
@@ -3456,6 +3533,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     if (!showStage || !activeServer || !activeEntityKey) {
       setHasVideoFrame(false);
+      setHasFrozenFrame(false);
+      setIsBufferingOverFrame(false);
       setSwitchingServerLabel(null);
       setPlayerState('error');
       const v = videoRef.current;
@@ -3468,6 +3547,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     if (activeServer.kind === 'iframe') {
       setHasVideoFrame(true);
+      setHasFrozenFrame(false);
+      setIsBufferingOverFrame(false);
       setSwitchingServerLabel(null);
       setPlayerState('playing');
       return;
@@ -3524,6 +3605,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       const now = Date.now();
       if (now - lastLiveAutoReconnectRef.current < 9000) return;
       lastLiveAutoReconnectRef.current = now;
+      captureFrozenFrame();
       setReloadNonce((n) => n + 1);
     };
 
@@ -3624,6 +3706,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         markActiveUrlHealth('online');
         setSwitchingServerLabel(null);
         setHasVideoFrame(true);
+        setHasFrozenFrame(false);
+        setIsBufferingOverFrame(false);
         if (!wasConfirmed && !userPausedRef.current && !volumeOpen) {
           setControlsVisible(false);
         }
@@ -3639,8 +3723,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         markActiveUrlHealth('online');
         setSwitchingServerLabel(null);
         setHasVideoFrame(true);
+        setHasFrozenFrame(false);
       }
+      setIsBufferingOverFrame(false);
       syncLiveBufferIndicators();
+    };
+
+    const onVideoWaiting = () => {
+      if (cancelled || !frameConfirmed || userPausedRef.current) return;
+      setIsBufferingOverFrame(true);
     };
 
     const tryAutoPlay = (timeoutMs = 11000) => {
@@ -3678,8 +3769,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             enableWorker: true,
             lowLatencyMode: false,
             liveSyncDurationCount: 3,
-            liveMaxLatencyDurationCount: 8,
-            maxLiveSyncPlaybackRate: 1.08,
+            liveMaxLatencyDurationCount: 10,
+            maxLiveSyncPlaybackRate: 1.05,
             liveDurationInfinity: true,
             backBufferLength: 90,
             maxBufferLength: 30,
@@ -3876,7 +3967,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           {
             enableWorker: effectiveWorker,
             enableStashBuffer: true,
-            stashInitialSize: 128 * 1024,
+            stashInitialSize: 256 * 1024,
             lazyLoad: false,
             autoCleanupSourceBuffer: true,
             autoCleanupMaxBackwardDuration: 90,
@@ -3911,7 +4002,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
-    // Lightweight live stall watchdog: if currentTime freezes for >7.5s while actively playing, silently reconnect live
+    // Lightweight live stall watchdog: if currentTime freezes for >10s while actively playing, freeze last frame & silently reconnect
     let lastCheckedPlayTime = -1;
     let frozenTickCount = 0;
     liveWatchdogTimer = window.setInterval(() => {
@@ -3926,7 +4017,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       const cur = video.currentTime;
       if (lastCheckedPlayTime >= 0 && Math.abs(cur - lastCheckedPlayTime) < 0.04) {
         frozenTickCount += 1;
-        if (frozenTickCount >= 3) {
+        if (frozenTickCount >= 2) {
+          setIsBufferingOverFrame(true);
+        }
+        if (frozenTickCount >= 4) {
           frozenTickCount = 0;
           triggerSilentLiveReconnect();
         }
@@ -3940,6 +4034,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     video.addEventListener('resize', onFrameReady);
     video.addEventListener('playing', onFrameReady);
     video.addEventListener('timeupdate', onTimeUpdate);
+    video.addEventListener('waiting', onVideoWaiting);
+    video.addEventListener('stalled', onVideoWaiting);
     video.addEventListener('seeked', syncLiveBufferIndicators);
 
     const playableUrl = resolvePlayableHlsUrl(activeServer.url, apiBase);
@@ -4024,6 +4120,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       video.removeEventListener('resize', onFrameReady);
       video.removeEventListener('playing', onFrameReady);
       video.removeEventListener('timeupdate', onTimeUpdate);
+      video.removeEventListener('waiting', onVideoWaiting);
+      video.removeEventListener('stalled', onVideoWaiting);
       video.removeEventListener('seeked', syncLiveBufferIndicators);
       nativeCleanup?.();
       destroyEngines();
@@ -4040,6 +4138,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     reloadNonce,
     safeServerIdx,
     persistServerForChannel,
+    captureFrozenFrame,
   ]);
 
   // Smooth GPU-composited mobile top pull-to-refresh (matching Home page rubber-band feel)
@@ -4094,9 +4193,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (badge) {
         const progress = Math.min(1, px / THRESHOLD);
         badge.style.transition = animate ? `transform ${ease}, opacity 180ms ease-out` : 'none';
-        badge.style.opacity = px > 4 ? String(Math.min(1, progress * 1.15)) : '0';
-        badge.style.transform = `translate3d(-50%, ${Math.max(-18, px * 0.55 - 18)}px, 0) scale(${
-          0.75 + progress * 0.25
+        badge.style.opacity = px > 2 ? String(Math.min(1, (px - 2) / 36)) : '0';
+        badge.style.transform = `translate3d(0, ${Math.max(0, px * 0.42)}px, 0) scale(${
+          0.72 + progress * 0.28
         })`;
       }
       if (spinner && !animate) {
@@ -4106,6 +4205,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
+      if (channelReorderModeRef.current || activeDragChannelIdRef.current) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-no-pull="true"], input, textarea, [role="dialog"]')) return;
       if (scrollEl.scrollTop > 1) return;
@@ -4124,6 +4224,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     const onTouchMove = (e: TouchEvent) => {
       if (!tracking || e.touches.length !== 1) return;
+      if (channelReorderModeRef.current || activeDragChannelIdRef.current) {
+        tracking = false;
+        engaged = false;
+        pullY = 0;
+        applyPullDom(0, true);
+        return;
+      }
       const t = e.touches[0];
       const dx = t.clientX - startX;
       const dy = t.clientY - startY;
@@ -4564,10 +4671,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     [isAtLiveEdge, canRewind, stopSeekHold, applySeekStep]
   );
 
-  // Clicking the bottom-left Live button performs a clean live reconnect (same fresh edge as Reload/Actualiser)
+  // Clicking the bottom-left Live button performs a clean live reconnect while keeping last frame visible
   const handleJumpToLive = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
+      captureFrozenFrame();
       manualBehindLiveRef.current = false;
       userPausedRef.current = false;
       setIsAtLiveEdge(true);
@@ -4583,7 +4691,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       setReloadNonce((n) => n + 1);
       scheduleHideControls(2000);
     },
-    [scheduleHideControls]
+    [captureFrozenFrame, scheduleHideControls]
   );
 
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -4675,24 +4783,93 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   const handleSoundButtonClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const isEffectivelyMuted = muted || volume <= 0.001;
-    // Closed & muted -> single click immediately unmutes
-    if (!volumeOpen && isEffectivelyMuted) {
-      const restored = lastNonZeroVolumeRef.current > 0.05 ? lastNonZeroVolumeRef.current : 0.8;
-      setVolume(restored);
-      setMuted(false);
+    if (suppressNextSoundClickRef.current) {
+      suppressNextSoundClickRef.current = false;
       return;
     }
-    // Already open -> clicking icon mutes immediately
-    if (volumeOpen) {
+    setVolumeOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        clearHideTimer();
+        setControlsVisible(true);
+      } else if (playerState === 'playing') {
+        scheduleHideControls(2000);
+      }
+      return next;
+    });
+  };
+
+  const handleSoundPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore unsupported capture
+    }
+    const startVol = muted ? 0 : volume;
+    const holdTimer = window.setTimeout(() => {
+      const st = soundDragStateRef.current;
+      if (!st || st.pointerId !== e.pointerId) return;
+      st.dragging = true;
+      suppressNextSoundClickRef.current = true;
+      clearHideTimer();
+      setControlsVisible(true);
+      setVolumeOpen(true);
+    }, 150);
+    soundDragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startVol,
+      dragging: false,
+      holdTimer,
+    };
+  };
+
+  const handleSoundPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const st = soundDragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+    if (!st.dragging && Math.hypot(dx, dy) >= 6) {
+      st.dragging = true;
+      suppressNextSoundClickRef.current = true;
+      if (st.holdTimer !== null) {
+        window.clearTimeout(st.holdTimer);
+        st.holdTimer = null;
+      }
+      clearHideTimer();
+      setControlsVisible(true);
+      setVolumeOpen(true);
+    }
+    if (!st.dragging) return;
+    e.stopPropagation();
+    // Vertical drag (up = +, down = -) OR Horizontal drag (right = +, left = -)
+    const primaryDelta = Math.abs(dy) >= Math.abs(dx) ? -dy : dx;
+    const nextVol = Math.max(0, Math.min(1, st.startVol + primaryDelta / 130));
+    setVolume(nextVol);
+    if (nextVol <= 0.005) {
       setMuted(true);
-      setVolumeOpen(false);
-      return;
+    } else {
+      lastNonZeroVolumeRef.current = nextVol;
+      setMuted(false);
     }
-    // Closed & unmuted -> reveal Audio-style VerticalControlPill popover
-    clearHideTimer();
-    setControlsVisible(true);
-    setVolumeOpen(true);
+  };
+
+  const handleSoundPointerEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const st = soundDragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    if (st.holdTimer !== null) {
+      window.clearTimeout(st.holdTimer);
+    }
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+    soundDragStateRef.current = null;
   };
 
   const handleVerticalVolumeChange = (pct: number) => {
@@ -4728,6 +4905,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   const handleReloadStream = (e: React.MouseEvent) => {
     e.stopPropagation();
+    captureFrozenFrame();
     autoTriedRef.current.clear();
     setReloadSpinning(true);
     if (reloadSpinTimerRef.current !== null) {
@@ -5116,7 +5294,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   const showWatermarkBackdrop =
     noMatchStreamAvailable ||
-    (activeServer?.kind === 'hls' && (!hasVideoFrame || playerState === 'error' || playerState === 'loading'));
+    (activeServer?.kind === 'hls' &&
+      !hasFrozenFrame &&
+      (!hasVideoFrame || playerState === 'error' || playerState === 'loading'));
 
   const isReloadActive = reloadSpinning || (activeServer?.kind === 'hls' && playerState === 'loading');
 
@@ -5142,37 +5322,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       onContextMenu={handleDesktopContextMenu}
       className="relative w-full max-w-6xl mx-auto pb-8 lg:pb-0 lg:pr-3 lg:flex-1 lg:min-h-0 lg:h-full lg:flex lg:flex-col lg:overflow-y-hidden lg:overflow-x-visible select-none"
     >
-      {/* Mobile GPU-composited pull-to-refresh floating indicator */}
-      {!isDesktopViewport && (
-        <div
-          ref={pullBadgeRef}
-          aria-hidden="true"
-          style={{ opacity: 0, transform: 'translate3d(-50%, -18px, 0) scale(0.75)' }}
-          className="pointer-events-none absolute top-1 left-1/2 z-30 w-9 h-9 rounded-full surface-card shadow-lg flex items-center justify-center will-change-transform"
-        >
-          <div ref={pullSpinnerRef} className="flex items-center justify-center">
-            <MinimalResetIcon
-              className={`w-[18px] h-[18px] ${
-                pullRefreshing ? 'animate-reload-spin text-[#FF7A33]' : 'text-[var(--text-primary)]'
-              }`}
-            />
-          </div>
-        </div>
-      )}
-
       {/* Adaptive Layout:
           - Desktop Browse (no selection yet): centered ~2x-width list, zero player stage
           - Desktop Watch (selected): 12-col split (8 cols Stage + 4 cols Sidebar, one-time FLIP glide)
           - Mobile Browse (no detail open): full-width Matches/Channels cards, zero player stage
           - Mobile Watch (detail open): full-width dedicated Match/Channel Watch & Stats page */}
       <div
-        ref={pullContentRef}
         className={
           isDesktopBrowseCentered
             ? 'w-full flex-1 min-h-0 flex justify-center overflow-y-hidden overflow-x-visible'
             : isDesktopViewport
               ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch flex-1 min-h-0 overflow-y-hidden overflow-x-visible'
-              : 'w-full flex flex-col gap-3.5 will-change-transform'
+              : 'w-full flex flex-col gap-3.5'
         }
       >
         {/* Stage Column (Rendered ONLY when a Match or Channel is actively selected) */}
@@ -5262,6 +5423,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 </div>
               )}
 
+              {/* Backing frozen-frame canvas: keeps the last decoded video frame visible during stalls/reconnects (zero black screen) */}
+              <canvas
+                ref={frozenFrameCanvasRef}
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-0 w-full h-full object-contain bg-black transition-opacity duration-200 ${
+                  hasFrozenFrame && !hasVideoFrame ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+
               {activeServer?.kind === 'hls' && (
                 <video
                   ref={videoRef}
@@ -5272,7 +5442,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     setPlayerState('playing');
                   }}
                   onPause={handleVideoPauseEvent}
-                  className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-300 ${
+                  className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
                     hasVideoFrame ? 'opacity-100 bg-black' : 'opacity-0'
                   }`}
                 />
@@ -5329,10 +5499,24 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               </div>
             )}
 
-            {/* Center flat open-arc reset icon: spins in place when clicked/reloading */}
+            {/* Subtle matte corner pill over frozen/buffering video frame (never shiny, never blocks center) */}
             {!noMatchStreamAvailable &&
               activeServer?.kind === 'hls' &&
               !switchingServerLabel &&
+              playerState !== 'error' &&
+              playerState !== 'paused' &&
+              (isBufferingOverFrame || (hasFrozenFrame && !hasVideoFrame)) && (
+                <div className="pointer-events-none absolute top-3 right-3 z-20 px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/10 flex items-center gap-1.5 text-white/80 text-[11px] font-medium tracking-tight">
+                  <ArcSpinner size={12} className="text-white/75 shrink-0" />
+                  <span>{hasFrozenFrame && !hasVideoFrame ? 'Reconnecting' : 'Buffering'}</span>
+                </div>
+              )}
+
+            {/* Center flat open-arc reset icon: spins in place when clicked/reloading (hidden when frozen frame is holding) */}
+            {!noMatchStreamAvailable &&
+              activeServer?.kind === 'hls' &&
+              !switchingServerLabel &&
+              !hasFrozenFrame &&
               (playerState === 'error' || (playerState === 'loading' && !hasVideoFrame)) && (
                 <div className="absolute inset-0 flex items-center justify-center">
                   <button
@@ -5480,8 +5664,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           muted={muted}
                           onChange={handleVerticalVolumeChange}
                           onIconClick={() => {
-                            setMuted(true);
-                            setVolumeOpen(false);
+                            if (muted || volume <= 0.005) {
+                              const restored = lastNonZeroVolumeRef.current > 0.05 ? lastNonZeroVolumeRef.current : 0.8;
+                              setVolume(restored);
+                              setMuted(false);
+                            } else {
+                              setMuted(true);
+                            }
                           }}
                           label="Stream volume"
                           heightClass="h-36"
@@ -5494,8 +5683,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     <button
                       type="button"
                       onClick={handleSoundButtonClick}
-                      aria-label={muted || volume === 0 ? 'Unmute' : volumeOpen ? 'Mute' : 'Volume'}
-                      className="w-9 h-9 text-white/90 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                      onPointerDown={handleSoundPointerDown}
+                      onPointerMove={handleSoundPointerMove}
+                      onPointerUp={handleSoundPointerEnd}
+                      onPointerCancel={handleSoundPointerEnd}
+                      aria-label={volumeOpen ? 'Hide volume slider' : 'Show volume slider'}
+                      title="Click to toggle volume · Hold and drag up/down or left/right"
+                      className="w-9 h-9 text-white/90 hover:text-white flex items-center justify-center transition-colors cursor-pointer touch-none"
                     >
                       <FilledVolumeIcon muted={muted} level={volume} className="w-5 h-5" />
                     </button>
@@ -5887,7 +6081,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           key={tab.id}
                           className={`relative shrink-0 flex items-center rounded-[8px] transition-colors duration-150 ${
                             active
-                              ? 'frost-tab-active'
+                              ? 'frost-tab-active !font-medium'
                               : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
                           }`}
                           data-snow-frost={active ? 'tab' : undefined}
@@ -5897,7 +6091,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                             onClick={() => setCategory(tab.id)}
                             className={`h-7 ${
                               playlistDeleteMode && tab.deletable ? 'pl-2.5 pr-1' : 'px-2.5'
-                            } rounded-[8px] text-[11.5px] whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer`}
+                            } rounded-[8px] text-[11.5px] font-medium whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer`}
                           >
                             {tab.icon === 'bein' && <BeinTabMiniLogo />}
                             {tab.icon === 'morocco' && <MoroccoTabMiniFlag />}
@@ -5943,7 +6137,29 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               </div>
             </div>
 
-            {/* Channel Card List (100% full-width cards aligned with header; external floating scrollbar + Apple inertia) */}
+            {/* Channel Card List (Home-matched pull-to-refresh sits cleanly below Search header, above cards only) */}
+            <div className="relative lg:flex-1 lg:min-h-0 lg:flex lg:flex-col">
+              {!isDesktopViewport && (
+                <div
+                  ref={pullBadgeRef}
+                  aria-hidden="true"
+                  style={{ opacity: 0, transform: 'translate3d(0, 0px, 0) scale(0.72)' }}
+                  className="pointer-events-none absolute -top-1 left-0 right-0 z-20 flex items-center justify-center will-change-transform"
+                >
+                  <div ref={pullSpinnerRef} className="will-change-transform">
+                    <ArcSpinner
+                      size={26}
+                      className="text-[var(--text-primary)] opacity-75"
+                      progress={1}
+                      spinning={pullRefreshing}
+                    />
+                  </div>
+                </div>
+              )}
+              <div
+                ref={pullContentRef}
+                className="lg:flex-1 lg:min-h-0 lg:flex lg:flex-col will-change-transform"
+              >
             <OverlayScrollArea
               desktopOnly
               disableInertia={channelReorderMode}
@@ -6033,6 +6249,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 </DndContext>
               )}
             </OverlayScrollArea>
+              </div>
+            </div>
               </>
             ) : (
               <>
@@ -6089,7 +6307,29 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               </div>
             </div>
 
-            {/* Match Card List (100% full-width cards aligned with header; external floating scrollbar + Apple inertia) */}
+            {/* Match Card List (Home-matched pull-to-refresh sits cleanly below Search header, above cards only) */}
+            <div className="relative lg:flex-1 lg:min-h-0 lg:flex lg:flex-col">
+              {!isDesktopViewport && (
+                <div
+                  ref={pullBadgeRef}
+                  aria-hidden="true"
+                  style={{ opacity: 0, transform: 'translate3d(0, 0px, 0) scale(0.72)' }}
+                  className="pointer-events-none absolute -top-1 left-0 right-0 z-20 flex items-center justify-center will-change-transform"
+                >
+                  <div ref={pullSpinnerRef} className="will-change-transform">
+                    <ArcSpinner
+                      size={26}
+                      className="text-[var(--text-primary)] opacity-75"
+                      progress={1}
+                      spinning={pullRefreshing}
+                    />
+                  </div>
+                </div>
+              )}
+              <div
+                ref={pullContentRef}
+                className="lg:flex-1 lg:min-h-0 lg:flex lg:flex-col will-change-transform"
+              >
             <OverlayScrollArea
               desktopOnly
               className="lg:flex-1 lg:min-h-0"
@@ -6097,8 +6337,34 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               containOverscroll
             >
               {matchesLoading && matches.length === 0 ? (
-                <div className="surface-card rounded-[16px] py-12 flex items-center justify-center">
-                  <ArcSpinner size={24} className="text-[#EA580C]" />
+                <div className="space-y-2" aria-label="Loading matches">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className={`relative overflow-hidden w-full rounded-[16px] surface-card ${
+                        isDesktopBrowseCentered ? 'px-6 py-3.5' : 'px-3 py-2.5'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-[16px] koora-match-pattern opacity-60"
+                      />
+                      <div className="relative z-10 grid grid-cols-3 items-center gap-2 animate-pulse">
+                        <div className="flex flex-col items-center gap-1.5">
+                          <FlatTeamEmblem className="w-8 h-8 opacity-35" />
+                          <div className="h-2.5 w-14 rounded bg-[var(--bg-subtle)]" />
+                        </div>
+                        <div className="flex flex-col items-center gap-1.5">
+                          <div className="h-4 w-12 rounded bg-[var(--bg-subtle)]" />
+                          <div className="h-2.5 w-16 rounded bg-[var(--bg-subtle)]/75" />
+                        </div>
+                        <div className="flex flex-col items-center gap-1.5">
+                          <FlatTeamEmblem className="w-8 h-8 opacity-35" />
+                          <div className="h-2.5 w-14 rounded bg-[var(--bg-subtle)]" />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : filteredMatches.length === 0 ? (
                 <div className="surface-card rounded-[16px] py-10 px-5 text-center">
@@ -6183,6 +6449,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 })
               )}
             </OverlayScrollArea>
+              </div>
+            </div>
               </>
             )}
           </section>

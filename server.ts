@@ -1467,29 +1467,33 @@ async function startServer() {
     });
   });
 
-  // Live & today's football matches from ESPN public soccer scoreboard (60s server cache)
-  let matchesCache: { fetchedAt: number; payload: unknown } | null = null;
-  app.get('/api/koora/matches', async (_req, res) => {
+  // Live & today's football matches from ESPN public soccer scoreboard (60s per-date server cache)
+  const matchesCacheByDate = new Map<string, { fetchedAt: number; payload: unknown }>();
+  app.get('/api/koora/matches', async (req, res) => {
     const now = Date.now();
-    if (matchesCache && now - matchesCache.fetchedAt < 60_000) {
-      res.json(matchesCache.payload);
+    const rawDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+    const dateKey = /^\d{8}$/.test(rawDate) ? rawDate : 'default';
+    const cached = matchesCacheByDate.get(dateKey);
+    if (cached && now - cached.fetchedAt < 60_000) {
+      res.json(cached.payload);
       return;
     }
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 9000);
       let data: { events?: Array<Record<string, unknown>> } = {};
+      const espnUrl =
+        dateKey === 'default'
+          ? 'https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard'
+          : `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${dateKey}`;
       try {
-        const upstream = await fetch(
-          'https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard',
-          {
-            signal: controller.signal,
-            headers: {
-              Accept: 'application/json',
-              'User-Agent': 'AD-Rusty/1.2',
-            },
-          }
-        );
+        const upstream = await fetch(espnUrl, {
+          signal: controller.signal,
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'AD-Rusty/1.2',
+          },
+        });
         if (upstream.ok) {
           data = (await upstream.json()) as { events?: Array<Record<string, unknown>> };
         }
@@ -1558,11 +1562,12 @@ async function startServer() {
         return new Date(a.date).getTime() - new Date(b.date).getTime();
       });
 
-      const payload = { ok: true, source: 'espn', updatedAt: now, matches };
-      matchesCache = { fetchedAt: now, payload };
+      const payload = { ok: true, source: 'espn', date: dateKey, updatedAt: now, matches };
+      if (matchesCacheByDate.size > 10) matchesCacheByDate.clear();
+      matchesCacheByDate.set(dateKey, { fetchedAt: now, payload });
       res.json(payload);
     } catch {
-      res.json({ ok: false, source: 'espn', updatedAt: now, matches: [] });
+      res.json({ ok: false, source: 'espn', date: dateKey, updatedAt: now, matches: [] });
     }
   });
 

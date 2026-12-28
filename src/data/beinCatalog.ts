@@ -107,4 +107,31 @@ export const BUILTIN_BEIN_CHANNELS: BuiltinBeinChannelSpec[] = [
       },
     ],
   },
+  {
+    id: 'bein-xtra',
+    name: 'beIN SPORTS XTRA',
+    shortCode: 'XTRA',
+    subtitle: 'Live Football & Highlights',
+    category: 'bein',
+    region: 'International',
+    logoUrl: '',
+    accent: '#6D28D9',
+    matchTokens: ['bein sports xtra', 'bein xtra'],
+    servers: [
+      {
+        id: 'bx-s1',
+        label: 'Server 1',
+        url: 'https://bein-xtra-bein.amagi.tv/playlist.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+      },
+      {
+        id: 'bx-s2',
+        label: 'Server 2',
+        url: 'https://dc1644a9jazgj.cloudfront.net/beIN_Sports_Xtra_Espanol.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+      },
+    ],
+  },
 ];
