@@ -18,6 +18,7 @@ import { RustButton } from './RustButton';
 interface LandingPageProps {
   isMobileViewport: boolean;
   onScanQr: () => void;
+  onOpenDashboard?: () => void;
 }
 
 interface ReleaseDownloadState {
@@ -37,6 +38,7 @@ const DEFAULT_RELEASES: ReleaseDownloadState = {
 export const LandingPage: React.FC<LandingPageProps> = ({
   isMobileViewport,
   onScanQr,
+  onOpenDashboard,
 }) => {
   const [release, setRelease] = useState<ReleaseDownloadState>(DEFAULT_RELEASES);
 
@@ -502,6 +504,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             >
               Releases
             </a>
+            {onOpenDashboard && (
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label="Open web workspace"
+                onDoubleClick={onOpenDashboard}
+                className="inline-flex items-center justify-center w-5 h-5 cursor-default select-none group"
+              >
+                <span className="w-[5px] h-[5px] rounded-full bg-zinc-600/55 group-hover:bg-zinc-400/75 transition-colors" />
+              </span>
+            )}
           </div>
         </div>
       </footer>

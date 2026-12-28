@@ -1147,6 +1147,8 @@ async function startServer() {
     const upstreamHeaders: Record<string, string> = {
       'User-Agent': safeUa || defaultStreamUaForUrl(currentUrl.toString()),
       Accept: '*/*',
+      'Cache-Control': 'no-cache, no-store',
+      Pragma: 'no-cache',
     };
     if (safeReferer) {
       upstreamHeaders.Referer = safeReferer.toString();
@@ -1345,6 +1347,8 @@ async function startServer() {
     const upstreamHeaders: Record<string, string> = {
       'User-Agent': safeUa || defaultStreamUaForUrl(currentUrl.toString()),
       Accept: '*/*',
+      'Cache-Control': 'no-cache, no-store',
+      Pragma: 'no-cache',
     };
     if (safeReferer) {
       upstreamHeaders.Referer = safeReferer.toString();

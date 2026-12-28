@@ -255,6 +255,13 @@ function AppRoot() {
   const isOnline = useOnlineStatus();
   const [replayTutorial, setReplayTutorial] = useState(false);
   const [landingScannerOpen, setLandingScannerOpen] = useState(false);
+  const [webDashboardUnlocked, setWebDashboardUnlocked] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('ad_rusty_web_dashboard_unlocked_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const [mobilePair, setMobilePair] = useState<{
     roomId: string;
@@ -354,7 +361,7 @@ function AppRoot() {
   // Public website shows Landing Page directing visitors to install the Windows (.exe) or Android (.apk) native app.
   // Desktop dashboard is strictly exclusive to the native Desktop app; mobile web only enters if explicitly paired via QR.
   const hasExplicitMobilePair = Boolean(isMobileViewport && (mobilePair || (launch.roomId && launch.token)));
-  const showPublicLanding = !isNativeApp && !hasExplicitMobilePair;
+  const showPublicLanding = !isNativeApp && !hasExplicitMobilePair && !webDashboardUnlocked;
 
   useEffect(() => {
     if (showPublicLanding) return;
@@ -376,12 +383,22 @@ function AppRoot() {
     [mobilePair]
   );
 
+  const handleOpenWebDashboard = () => {
+    try {
+      sessionStorage.setItem('ad_rusty_web_dashboard_unlocked_v1', '1');
+    } catch {
+      // Ignore storage errors
+    }
+    setWebDashboardUnlocked(true);
+  };
+
   if (showPublicLanding) {
     return (
       <>
         <LandingPage
           isMobileViewport={isMobileViewport}
           onScanQr={() => setLandingScannerOpen(true)}
+          onOpenDashboard={handleOpenWebDashboard}
         />
         {landingScannerOpen && (
           <MobileQrScanner

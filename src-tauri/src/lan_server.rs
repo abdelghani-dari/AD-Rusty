@@ -20,8 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
@@ -4454,56 +4453,41 @@ fn default_koora_ua_for_url(url_str: &str) -> &'static str {
     }
 }
 
-/// Pure async HTTP/1.1 streaming hop for `http://` IPTV/HLS endpoints.
-/// Bypasses legacy WinINet (which enforces IE's 2-connection-per-host cap and stalls on infinite MPEG-TS streams),
-/// giving exact parity with Node's undici/fetch relay in web preview.
-async fn open_http_stream_hop_async(
+static KOORA_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+fn koora_http_client() -> &'static reqwest::Client {
+    KOORA_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(7))
+            .tcp_nodelay(true)
+            .pool_max_idle_per_host(8)
+            .build()
+            .expect("failed to initialize Koora HTTP streaming client")
+    })
+}
+
+/// Unified pure-Rust async HTTP/1.1 + HTTP/2 + TLS 1.3 streaming relay via reqwest (rustls).
+/// Replaces legacy WinINet so both HTTPS CDNs (CloudFront/Cloudflare HLS) and raw HTTP MPEG-TS
+/// IPTV streams behave identically to Node's fetch() in web preview, with automatic gzip
+/// manifest decoding, no-cache upstream headers, and instant socket abort on channel switch.
+async fn open_stream_hop_unified(
     target: &url::Url,
     custom_ua: Option<&str>,
     custom_referer: Option<&str>,
 ) -> Result<windows_host::HttpStreamHead, String> {
-    let host = target
-        .host_str()
-        .ok_or_else(|| "Missing stream host".to_string())?
-        .to_string();
-    let port = target.port_or_known_default().unwrap_or(80);
-    let addr = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    };
-
-    let mut stream = tokio::time::timeout(
-        std::time::Duration::from_secs(7),
-        TcpStream::connect(&addr),
-    )
-    .await
-    .map_err(|_| "Upstream stream connect timeout".to_string())?
-    .map_err(|e| format!("Upstream stream connect failed: {e}"))?;
-    let _ = stream.set_nodelay(true);
-
-    let mut path_and_query = target.path().to_string();
-    if path_and_query.is_empty() {
-        path_and_query.push('/');
-    }
-    if let Some(q) = target.query() {
-        path_and_query.push('?');
-        path_and_query.push_str(q);
-    }
-
-    let host_header = match target.port() {
-        Some(p) if p != 80 => format!("{host}:{p}"),
-        _ => host.clone(),
-    };
-
     let ua = custom_ua
         .map(|s| s.replace(['\r', '\n'], "").trim().chars().take(240).collect::<String>())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_koora_ua_for_url(target.as_str()).to_string());
 
-    let mut req = format!(
-        "GET {path_and_query} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: {ua}\r\nAccept: */*\r\nConnection: close\r\n"
-    );
+    let mut req = koora_http_client()
+        .get(target.as_str())
+        .header(reqwest::header::USER_AGENT, ua)
+        .header(reqwest::header::ACCEPT, "*/*")
+        .header(reqwest::header::CACHE_CONTROL, "no-cache, no-store")
+        .header(reqwest::header::PRAGMA, "no-cache");
+
     if let Some(raw_ref) = custom_referer {
         let ref_clean = raw_ref
             .replace(['\r', '\n'], "")
@@ -4515,69 +4499,37 @@ async fn open_http_stream_hop_async(
         if !ref_clean.is_empty()
             && (ref_lower.starts_with("http://") || ref_lower.starts_with("https://"))
         {
-            req.push_str(&format!("Referer: {ref_clean}\r\n"));
-        }
-    }
-    req.push_str("\r\n");
-
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        stream.write_all(req.as_bytes()),
-    )
-    .await
-    .map_err(|_| "Upstream request write timeout".to_string())?
-    .map_err(|e| format!("Upstream request write failed: {e}"))?;
-
-    // Read response header block up to \r\n\r\n
-    let mut header_buf: Vec<u8> = Vec::with_capacity(4096);
-    let mut tmp = [0u8; 4096];
-    let header_end_pos = loop {
-        if let Some(pos) = header_buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos;
-        }
-        if header_buf.len() > 32768 {
-            return Err("Upstream response headers too large".to_string());
-        }
-        let n = tokio::time::timeout(std::time::Duration::from_secs(8), stream.read(&mut tmp))
-            .await
-            .map_err(|_| "Upstream response header timeout".to_string())?
-            .map_err(|e| format!("Upstream response read failed: {e}"))?;
-        if n == 0 {
-            return Err("Upstream closed before headers".to_string());
-        }
-        header_buf.extend_from_slice(&tmp[..n]);
-    };
-
-    let header_bytes = &header_buf[..header_end_pos];
-    let leftover = header_buf[header_end_pos + 4..].to_vec();
-    let header_text = String::from_utf8_lossy(header_bytes);
-    let mut lines = header_text.split("\r\n");
-    let status_line = lines.next().unwrap_or("");
-    let status_code: u16 = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse::<u16>().ok())
-        .unwrap_or(502);
-
-    let mut content_type = String::new();
-    let mut location: Option<String> = None;
-    let mut is_chunked = false;
-
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim().to_ascii_lowercase();
-            let val = v.trim();
-            if key == "content-type" {
-                content_type = val.to_string();
-            } else if key == "location" {
-                if !val.is_empty() {
-                    location = Some(val.to_string());
+            req = req.header(reqwest::header::REFERER, ref_clean.as_str());
+            if let Ok(ref_url) = url::Url::parse(&ref_clean) {
+                let origin = ref_url.origin().ascii_serialization();
+                if origin != "null" {
+                    req = req.header(reqwest::header::ORIGIN, origin);
                 }
-            } else if key == "transfer-encoding" && val.to_ascii_lowercase().contains("chunked") {
-                is_chunked = true;
             }
         }
     }
+
+    let resp = tokio::time::timeout(std::time::Duration::from_secs(10), req.send())
+        .await
+        .map_err(|_| "Upstream stream connect timeout".to_string())?
+        .map_err(|e| format!("Upstream stream request failed: {e}"))?;
+
+    let status_code = resp.status().as_u16();
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let location = if (300..400).contains(&status_code) {
+        resp.headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
 
     if !(200..300).contains(&status_code) {
         return Ok(windows_host::HttpStreamHead {
@@ -4591,72 +4543,18 @@ async fn open_http_stream_hop_async(
 
     let (tx, rx) = mpsc::channel::<Vec<u8>>(48);
     let task = tokio::spawn(async move {
-        if is_chunked {
-            let mut pending = leftover;
-            let mut read_buf = [0u8; 32768];
-            'chunk_loop: loop {
-                // Read chunk-size header line
-                let line_end = loop {
-                    if let Some(pos) = pending.windows(2).position(|w| w == b"\r\n") {
-                        break pos;
+        let mut byte_stream = resp.bytes_stream();
+        while let Some(item) = byte_stream.next().await {
+            match item {
+                Ok(bytes) => {
+                    if bytes.is_empty() {
+                        continue;
                     }
-                    if pending.len() > 256 {
-                        break 'chunk_loop;
-                    }
-                    match stream.read(&mut read_buf).await {
-                        Ok(0) | Err(_) => break 'chunk_loop,
-                        Ok(n) => pending.extend_from_slice(&read_buf[..n]),
-                    }
-                };
-                let size_line = String::from_utf8_lossy(&pending[..line_end]).to_string();
-                pending.drain(..line_end + 2);
-                let hex_part = size_line.split(';').next().unwrap_or("").trim();
-                let Ok(mut remaining) = usize::from_str_radix(hex_part, 16) else {
-                    break 'chunk_loop;
-                };
-                if remaining == 0 {
-                    break 'chunk_loop;
-                }
-                while remaining > 0 {
-                    if pending.is_empty() {
-                        match stream.read(&mut read_buf).await {
-                            Ok(0) | Err(_) => break 'chunk_loop,
-                            Ok(n) => pending.extend_from_slice(&read_buf[..n]),
-                        }
-                    }
-                    let take = pending.len().min(remaining);
-                    let chunk: Vec<u8> = pending.drain(..take).collect();
-                    remaining -= take;
-                    if tx.send(chunk).await.is_err() {
-                        break 'chunk_loop;
+                    if tx.send(bytes.to_vec()).await.is_err() {
+                        break;
                     }
                 }
-                // Consume trailing \r\n after chunk data
-                while pending.len() < 2 {
-                    match stream.read(&mut read_buf).await {
-                        Ok(0) | Err(_) => break 'chunk_loop,
-                        Ok(n) => pending.extend_from_slice(&read_buf[..n]),
-                    }
-                }
-                if pending.len() >= 2 && &pending[..2] == b"\r\n" {
-                    pending.drain(..2);
-                }
-            }
-        } else {
-            if !leftover.is_empty() && tx.send(leftover).await.is_err() {
-                return;
-            }
-            loop {
-                let mut buf = vec![0u8; 32768];
-                match stream.read(&mut buf).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        buf.truncate(n);
-                        if tx.send(buf).await.is_err() {
-                            break;
-                        }
-                    }
-                }
+                Err(_) => break,
             }
         }
     });
@@ -4672,29 +4570,6 @@ async fn open_http_stream_hop_async(
         rx: Some(rx),
         abort: Some(abort_handle),
     })
-}
-
-async fn open_stream_hop_unified(
-    target: &url::Url,
-    custom_ua: Option<&str>,
-    custom_referer: Option<&str>,
-) -> Result<windows_host::HttpStreamHead, String> {
-    if target.scheme().eq_ignore_ascii_case("http") {
-        open_http_stream_hop_async(target, custom_ua, custom_referer).await
-    } else {
-        let target_str = target.as_str().to_string();
-        let ua_arg = custom_ua.map(|s| s.to_string());
-        let ref_arg = custom_referer.map(|s| s.to_string());
-        tokio::task::spawn_blocking(move || {
-            windows_host::http_open_stream_hop(
-                &target_str,
-                ua_arg.as_deref(),
-                ref_arg.as_deref(),
-            )
-        })
-        .await
-        .map_err(|_| "Stream worker task failed".to_string())?
-    }
 }
 
 async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Response {

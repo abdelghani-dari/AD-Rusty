@@ -10,10 +10,28 @@ import { createPortal } from 'react-dom';
 import type HlsType from 'hls.js';
 import type mpegtsType from 'mpegts.js';
 import {
+  DndContext,
+  PointerSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import {
+  ArrowUpDown,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  GripVertical,
   Maximize2,
   Minimize2,
   MoreVertical,
@@ -109,6 +127,7 @@ const MATCH_STREAMS_KEY = 'ad_rusty_koora_match_streams_v1';
 const GOALS_EXPANDED_KEY = 'ad_rusty_koora_goals_expanded_v1';
 const HIDDEN_CHANNELS_KEY = 'ad_rusty_koora_hidden_channels_v1';
 const HIDDEN_PLAYLISTS_KEY = 'ad_rusty_koora_hidden_playlists_v1';
+const CHANNEL_ORDER_KEY = 'ad_rusty_koora_channel_order_v1';
 
 const IPTV_ORG_MA = 'https://iptv-org.github.io/iptv/countries/ma.m3u';
 const IPTV_ORG_SPORTS = 'https://iptv-org.github.io/iptv/categories/sports.m3u';
@@ -671,16 +690,41 @@ function getNativeAndroidStreamProxyOrigin(): string {
   return '';
 }
 
+function getDesktopLoopbackProxyOrigin(): string {
+  if (typeof window === 'undefined') return '';
+  const loc = window.location;
+  if (
+    loc.protocol === 'http:' &&
+    (loc.hostname === '127.0.0.1' || loc.hostname === 'localhost') &&
+    Boolean(loc.port)
+  ) {
+    return loc.origin.replace(/\/+$/, '');
+  }
+  return '';
+}
+
 function resolveStreamProxyBase(apiBase: string): string {
+  // 1. Standalone Android APK: ALWAYS prefer the phone's own on-device loopback relay
+  //    so streams work identically to Preview even when PC is offline/asleep or on another subnet.
+  const nativeAndroidOrigin = getNativeAndroidStreamProxyOrigin();
+  if (nativeAndroidOrigin) return nativeAndroidOrigin;
+
+  // 2. Desktop Windows Tauri / Local loopback dev server: ALWAYS prefer same-origin loopback
+  //    (e.g. http://127.0.0.1:47321) over LAN IP (http://192.168.x.x:47321) to avoid CORS & firewall blocks.
+  const desktopLoopback = getDesktopLoopbackProxyOrigin();
+  if (desktopLoopback) return desktopLoopback;
+
+  // 3. Fallback to explicit paired LAN server origin if provided.
   const cleanBase = (apiBase || '').replace(/\/+$/, '');
   if (cleanBase) return cleanBase;
-  return getNativeAndroidStreamProxyOrigin();
+  return '';
 }
 
 function hasLocalBackend(apiBase: string): boolean {
   if (resolveStreamProxyBase(apiBase)) return true;
   if (typeof window === 'undefined') return false;
   const loc = window.location;
+  if (loc.hostname.endsWith('.github.io')) return false;
   const isStandaloneCapacitor =
     (loc.protocol === 'capacitor:' || loc.hostname === 'localhost') && !loc.port;
   return !isStandaloneCapacitor;
@@ -1406,20 +1450,20 @@ const RadioOffIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3
   </svg>
 );
 
-/* Compact playlist tab mini-logos (matched to tab height) */
+/* Compact playlist tab mini-logo (reversed split: white top with purple beIN + purple bottom with white SPORTS) */
 const BeinTabMiniLogo: React.FC = () => (
   <span
     aria-hidden="true"
     className="w-[18px] h-[18px] rounded-[5px] overflow-hidden flex flex-col shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.25)]"
   >
-    <span className="h-[54%] bg-[#5B21B6] flex items-center justify-center leading-none">
-      <span className="text-[5.8px] text-white tracking-[-0.04em] leading-none">
+    <span className="h-[52%] bg-white flex items-center justify-center leading-none">
+      <span className="text-[5.8px] text-[#5B21B6] tracking-[-0.04em] leading-none">
         <span className="font-normal">be</span>
         <span className="font-black">IN</span>
       </span>
     </span>
-    <span className="h-[46%] bg-white flex items-center justify-center leading-none">
-      <span className="text-[3.9px] font-black text-[#5B21B6] tracking-[-0.03em] leading-none">
+    <span className="h-[48%] bg-[#5B21B6] flex items-center justify-center leading-none">
+      <span className="text-[3.9px] font-black text-white tracking-[-0.03em] leading-none">
         SPORTS
       </span>
     </span>
@@ -1456,7 +1500,9 @@ function parseBeinMeta(name: string): { primary: string; quality: string; isNumb
           ? 'FHD'
           : clean.includes('HD')
             ? 'HD'
-            : '';
+            : clean.includes('MAX')
+              ? 'MAX'
+              : '';
 
   if (numMatch) {
     return { primary: numMatch[1], quality, isNumber: true };
@@ -1473,7 +1519,7 @@ function parseBeinMeta(name: string): { primary: string; quality: string; isNumb
   return { primary: 'SPORTS', quality, isNumber: false };
 }
 
-/* Official-style split two-tone beIN badge: rich purple top with white "beIN" + crisp white bottom with purple channel ID */
+/* Reversed split two-tone beIN badge: crisp white top with purple "beIN" + deep purple bottom with white channel ID & matched-size low-opacity quality tag */
 const BeinVectorEmblem: React.FC<{ name: string; size?: 'sm' | 'md' | 'lg' }> = ({
   name,
   size = 'md',
@@ -1489,48 +1535,52 @@ const BeinVectorEmblem: React.FC<{ name: string; size?: 'sm' | 'md' | 'lg' }> = 
   const beinTextClass =
     size === 'lg' ? 'text-[22px]' : size === 'sm' ? 'text-[10.5px]' : 'text-[11.5px]';
 
-  const bottomWordClass = isNumber
+  const hasPairedQuality = isNumber && Boolean(quality);
+  const bottomWordClass = hasPairedQuality
     ? size === 'lg'
-      ? 'text-[22px]'
+      ? 'text-[16px]'
       : size === 'sm'
-        ? 'text-[11.5px]'
-        : 'text-[12.5px]'
-    : primary.length >= 6
+        ? 'text-[8.5px]'
+        : 'text-[9.5px]'
+    : isNumber
       ? size === 'lg'
-        ? 'text-[13px]'
+        ? 'text-[21px]'
         : size === 'sm'
-          ? 'text-[6.8px]'
-          : 'text-[7.5px]'
-      : size === 'lg'
-        ? 'text-[15.5px]'
-        : size === 'sm'
-          ? 'text-[8px]'
-          : 'text-[8.8px]';
-
-  const qualityClass =
-    size === 'lg' ? 'text-[10.5px]' : size === 'sm' ? 'text-[6.2px]' : 'text-[6.8px]';
+          ? 'text-[11px]'
+          : 'text-[12px]'
+      : primary.length >= 6
+        ? size === 'lg'
+          ? 'text-[12.5px]'
+          : size === 'sm'
+            ? 'text-[6.5px]'
+            : 'text-[7.2px]'
+        : size === 'lg'
+          ? 'text-[15px]'
+          : size === 'sm'
+            ? 'text-[7.8px]'
+            : 'text-[8.5px]';
 
   return (
     <div
       className={`${boxClass} relative flex flex-col shrink-0 overflow-hidden select-none shadow-[0_1px_3px_rgba(0,0,0,0.22)]`}
     >
-      {/* Top half: Official beIN Purple with crisp white "beIN" ("be" lighter, "IN" bolder) */}
-      <div className="h-[52%] w-full bg-[#5B21B6] flex items-center justify-center px-0.5 leading-none">
-        <span className={`${beinTextClass} font-display text-white tracking-[-0.04em] leading-none`}>
+      {/* Top half: Clean White with deep beIN purple "beIN" ("be" lighter, "IN" bolder) */}
+      <div className="h-[50%] w-full bg-white flex items-center justify-center px-0.5 leading-none">
+        <span className={`${beinTextClass} font-display text-[#5B21B6] tracking-[-0.04em] leading-none`}>
           <span className="font-normal">be</span>
           <span className="font-black">IN</span>
         </span>
       </div>
-      {/* Bottom half: Clean White with purple channel number / identifier + subtle quality tag */}
-      <div className="h-[48%] w-full bg-white flex items-center justify-center gap-[2px] px-0.5 leading-none">
+      {/* Bottom half: Official beIN Purple with white channel ID + matched-size lower-opacity quality tag */}
+      <div className="h-[50%] w-full bg-[#5B21B6] flex items-center justify-center gap-[2px] px-0.5 leading-none">
         <span
-          className={`${bottomWordClass} font-display font-black text-[#5B21B6] tracking-[-0.03em] tabular-nums leading-none`}
+          className={`${bottomWordClass} font-display font-black text-white tracking-[-0.03em] tabular-nums leading-none`}
         >
           {primary}
         </span>
-        {isNumber && quality && (
+        {hasPairedQuality && (
           <span
-            className={`${qualityClass} font-bold text-[#5B21B6]/55 tracking-tight leading-none`}
+            className={`${bottomWordClass} font-display font-bold text-white/55 tracking-[-0.03em] leading-none`}
           >
             {quality}
           </span>
@@ -1787,6 +1837,128 @@ const StackedVsMark: React.FC<{ className?: string }> = ({ className = 'w-14 h-1
   );
 };
 
+interface SortableChannelRowProps {
+  channel: KooraChannel;
+  isSelected: boolean;
+  showSelectedBadge: boolean;
+  isDesktopBrowseCentered: boolean;
+  deleteMode: boolean;
+  reorderMode: boolean;
+  onSelect: (ch: KooraChannel) => void;
+  onStageDelete: (ch: KooraChannel, e: React.MouseEvent) => void;
+}
+
+const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
+  channel,
+  isSelected,
+  showSelectedBadge,
+  isDesktopBrowseCentered,
+  deleteMode,
+  reorderMode,
+  onSelect,
+  onStageDelete,
+}) => {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: channel.id, disabled: !reorderMode });
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    zIndex: isDragging ? 40 : undefined,
+    opacity: isDragging ? 0.92 : 1,
+  };
+
+  const primarySource = channel.servers[0]?.sourceSiteLabel || 'iptv-org.github.io';
+  const serverCountLabel = `${channel.servers.length} ${channel.servers.length === 1 ? 'server' : 'servers'}`;
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      {...(reorderMode ? attributes : {})}
+      {...(reorderMode ? listeners : {})}
+      role="button"
+      tabIndex={0}
+      onClick={() => {
+        if (reorderMode) return;
+        onSelect(channel);
+      }}
+      onKeyDown={(e) => {
+        if (reorderMode) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect(channel);
+        }
+      }}
+      className={`group w-full rounded-[16px] surface-card ${
+        isDesktopBrowseCentered ? 'px-5 py-3.5' : 'px-3.5 py-3'
+      } flex items-center justify-between gap-3 ${
+        reorderMode
+          ? 'cursor-grab active:cursor-grabbing touch-none select-none'
+          : 'cursor-pointer hover:brightness-105 active:scale-[0.995]'
+      } transition-all focus-visible:outline-none ${
+        showSelectedBadge ? 'surface-card-selected' : ''
+      } ${isDragging ? 'shadow-[0_14px_34px_rgba(0,0,0,0.45)] ring-1 ring-[#EA580C]/45' : ''}`}
+    >
+      <div className="flex items-center gap-3 min-w-0 flex-1">
+        <ChannelLogoBadge
+          name={channel.name}
+          shortCode={channel.shortCode}
+          logoUrl={channel.logoUrl}
+          accent={channel.accent}
+          size="md"
+        />
+        <div className="min-w-0 flex-1">
+          <p className="text-[13.5px] font-medium truncate text-[var(--text-primary)]">
+            {channel.name}
+          </p>
+          <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5 tabular-nums">
+            {serverCountLabel} · {primarySource}
+          </p>
+        </div>
+      </div>
+
+      {(reorderMode || showSelectedBadge || deleteMode) && (
+        <div className="flex items-center gap-2 shrink-0">
+          {reorderMode && (
+            <span
+              aria-hidden="true"
+              className="text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] flex items-center justify-center"
+            >
+              <GripVertical className="w-4 h-4" />
+            </span>
+          )}
+          {showSelectedBadge && (
+            <span
+              aria-hidden="true"
+              className="w-4 h-4 rounded-full bg-[#EA580C] text-white inline-flex items-center justify-center shrink-0 animate-check-pop"
+            >
+              <Check className="w-2.5 h-2.5" strokeWidth={3.2} />
+            </span>
+          )}
+          {deleteMode && (
+            <button
+              type="button"
+              onClick={(e) => onStageDelete(channel, e)}
+              aria-label={`Delete ${channel.name}`}
+              title={`Delete ${channel.name}`}
+              className="w-7 h-7 flex items-center justify-center text-[var(--text-primary)]/35 hover:text-red-400 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export interface KooraMobileDetailState {
   active: boolean;
   title: string;
@@ -1836,7 +2008,26 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [hiddenPlaylists, setHiddenPlaylists] = useState<string[]>(() =>
     readStringArrayStorage(HIDDEN_PLAYLISTS_KEY)
   );
+  const [channelOrder, setChannelOrder] = useState<string[]>(() =>
+    readStringArrayStorage(CHANNEL_ORDER_KEY)
+  );
+  const [channelDeleteMode, setChannelDeleteMode] = useState(false);
+  const [channelReorderMode, setChannelReorderMode] = useState(false);
   const [playlistDeleteMode, setPlaylistDeleteMode] = useState(false);
+  const [draftChannelOrder, setDraftChannelOrder] = useState<string[] | null>(null);
+  const [draftDeletedChannelIds, setDraftDeletedChannelIds] = useState<string[]>([]);
+  const [draftDeletedPlaylists, setDraftDeletedPlaylists] = useState<string[]>([]);
+  const hasPendingChannelEdits =
+    draftDeletedChannelIds.length > 0 ||
+    draftDeletedPlaylists.length > 0 ||
+    draftChannelOrder !== null;
+  const lastLiveAutoReconnectRef = useRef<number>(0);
+
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 160, tolerance: 8 } })
+  );
+
   const [confirmAction, setConfirmAction] = useState<
     | { kind: 'delete-channel'; channel: KooraChannel }
     | { kind: 'delete-playlist'; playlistId: string; label: string; count: number }
@@ -2259,8 +2450,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     };
   }, [clearHideTimer]);
 
-  const hiddenChannelSet = useMemo(() => new Set(hiddenChannelIds), [hiddenChannelIds]);
-  const hiddenPlaylistSet = useMemo(() => new Set(hiddenPlaylists), [hiddenPlaylists]);
+  const hiddenChannelSet = useMemo(
+    () => new Set([...hiddenChannelIds, ...draftDeletedChannelIds]),
+    [hiddenChannelIds, draftDeletedChannelIds]
+  );
+  const hiddenPlaylistSet = useMemo(
+    () => new Set([...hiddenPlaylists, ...draftDeletedPlaylists]),
+    [hiddenPlaylists, draftDeletedPlaylists]
+  );
+
+  const effectiveChannelOrder = draftChannelOrder ?? channelOrder;
 
   const allChannels = useMemo<KooraChannel[]>(() => {
     const mergedBase = BASE_CHANNELS.map((ch) => {
@@ -2279,13 +2478,27 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     });
 
     const combined: KooraChannel[] = [...BUILTIN_BEIN_CHANNELS, ...mergedBase, ...customChannels];
-    return combined.filter((ch) => {
+    const visible = combined.filter((ch) => {
       if (hiddenChannelSet.has(ch.id)) return false;
       if (!ch.isCustom && ch.category === 'bein' && hiddenPlaylistSet.has('bein')) return false;
       if (!ch.isCustom && ch.category === 'morocco' && hiddenPlaylistSet.has('morocco')) return false;
+      if (ch.isCustom && !ch.playlistId && hiddenPlaylistSet.has('my-streams')) return false;
+      if (ch.playlistId && hiddenPlaylistSet.has(ch.playlistId)) return false;
       return true;
     });
-  }, [dynamicServers, customChannels, hiddenChannelSet, hiddenPlaylistSet]);
+
+    if (effectiveChannelOrder.length === 0) return visible;
+    const rankMap = new Map<string, number>();
+    effectiveChannelOrder.forEach((id, idx) => rankMap.set(id, idx));
+    return [...visible].sort((a, b) => {
+      const ra = rankMap.get(a.id);
+      const rb = rankMap.get(b.id);
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      if (ra !== undefined) return -1;
+      if (rb !== undefined) return 1;
+      return 0;
+    });
+  }, [dynamicServers, customChannels, hiddenChannelSet, hiddenPlaylistSet, effectiveChannelOrder]);
 
   const activeMatch = useMemo(
     () => (selectedMatchId ? matches.find((m) => m.id === selectedMatchId) ?? null : null),
@@ -2470,11 +2683,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     let hasLooseCustom = false;
     for (const ch of customChannels) {
       if (ch.playlistId && ch.playlistName) {
+        if (hiddenPlaylistSet.has(ch.playlistId)) continue;
         if (!seenImported.has(ch.playlistId)) {
           seenImported.add(ch.playlistId);
           tabs.push({ id: ch.playlistId, label: ch.playlistName, deletable: true });
         }
-      } else {
+      } else if (!hiddenPlaylistSet.has('my-streams')) {
         hasLooseCustom = true;
       }
     }
@@ -3168,12 +3382,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     let cancelled = false;
     let frameCheckTimer: number | null = null;
     let fallbackDelayTimer: number | null = null;
+    let liveWatchdogTimer: number | null = null;
     let frameConfirmed = false;
     let nativeCleanup: (() => void) | null = null;
     let triedNoWorker = false;
     let triedTranscode = false;
     let triedM3u8 = false;
     let triedNativeHls = false;
+    let triedDirectFallback = false;
+
+    const rawDirectUrl = splitStreamUrlWithHeaders(activeServer.url).url;
 
     const clearTimers = () => {
       if (frameCheckTimer !== null) {
@@ -3184,6 +3402,21 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         window.clearTimeout(fallbackDelayTimer);
         fallbackDelayTimer = null;
       }
+    };
+
+    const clearWatchdog = () => {
+      if (liveWatchdogTimer !== null) {
+        window.clearInterval(liveWatchdogTimer);
+        liveWatchdogTimer = null;
+      }
+    };
+
+    const triggerSilentLiveReconnect = () => {
+      if (cancelled || userPausedRef.current || manualBehindLiveRef.current) return;
+      const now = Date.now();
+      if (now - lastLiveAutoReconnectRef.current < 9000) return;
+      lastLiveAutoReconnectRef.current = now;
+      setReloadNonce((n) => n + 1);
     };
 
     const markActiveUrlHealth = (status: 'online' | 'offline') => {
@@ -3316,6 +3549,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           const hls = new Hls({
             enableWorker: true,
             lowLatencyMode: false,
+            liveSyncDurationCount: 3,
+            liveMaxLatencyDurationCount: 8,
+            maxLiveSyncPlaybackRate: 1.08,
+            liveDurationInfinity: true,
             backBufferLength: 90,
             maxBufferLength: 30,
             fragLoadingTimeOut: 14000,
@@ -3331,6 +3568,26 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             tryAutoPlay(12000);
           });
 
+          // Anti-loop detector: if the exact same live HLS segment repeats consecutively, silently refresh live edge
+          let lastFragSn: number | null = null;
+          let repeatedFragCount = 0;
+          hls.on(Hls.Events.FRAG_CHANGED, (_ev, data) => {
+            if (cancelled || !frameConfirmed) return;
+            const sn = data?.frag?.sn;
+            if (typeof sn === 'number') {
+              if (lastFragSn === sn) {
+                repeatedFragCount += 1;
+                if (repeatedFragCount >= 2) {
+                  repeatedFragCount = 0;
+                  triggerSilentLiveReconnect();
+                }
+              } else {
+                lastFragSn = sn;
+                repeatedFragCount = 0;
+              }
+            }
+          });
+
           let mediaRetries = 0;
           let triedTsFromHls = false;
           hls.on(Hls.Events.ERROR, (_ev, data) => {
@@ -3338,6 +3595,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
               mediaRetries += 1;
               hls.recoverMediaError();
+              return;
+            }
+            if (
+              !frameConfirmed &&
+              !triedDirectFallback &&
+              hlsTargetUrl !== rawDirectUrl &&
+              rawDirectUrl.startsWith('https://')
+            ) {
+              triedDirectFallback = true;
+              void startHlsEngine(rawDirectUrl).then((ok) => {
+                if (!ok && !cancelled) failOrAutoAdvance();
+              });
               return;
             }
             if (!frameConfirmed && !triedTsFromHls && data.details === 'manifestParsingError') {
@@ -3358,6 +3627,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               armPatientHealthCheck(9000);
               video.load();
               tryAutoPlay(9000);
+              return;
+            }
+            if (frameConfirmed && !userPausedRef.current && !manualBehindLiveRef.current) {
+              triggerSilentLiveReconnect();
               return;
             }
             failOrAutoAdvance();
@@ -3486,7 +3759,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         player.attachMediaElement(video);
         player.on(mpegts.Events.ERROR, (errType, errDetail) => {
           if (cancelled) return;
+          if (frameConfirmed && !userPausedRef.current) {
+            triggerSilentLiveReconnect();
+            return;
+          }
           runTsFallbackChain(`${String(errType || '')}:${String(errDetail || '')}`);
+        });
+        player.on(mpegts.Events.LOADING_COMPLETE, () => {
+          if (cancelled || !frameConfirmed || userPausedRef.current) return;
+          triggerSilentLiveReconnect();
         });
         player.load();
         const waitMs =
@@ -3499,6 +3780,31 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         return false;
       }
     };
+
+    // Lightweight live stall watchdog: if currentTime freezes for >7.5s while actively playing, silently reconnect live
+    let lastCheckedPlayTime = -1;
+    let frozenTickCount = 0;
+    liveWatchdogTimer = window.setInterval(() => {
+      if (cancelled || !frameConfirmed || userPausedRef.current || manualBehindLiveRef.current) {
+        frozenTickCount = 0;
+        return;
+      }
+      if (video.paused || video.ended) {
+        frozenTickCount = 0;
+        return;
+      }
+      const cur = video.currentTime;
+      if (lastCheckedPlayTime >= 0 && Math.abs(cur - lastCheckedPlayTime) < 0.04) {
+        frozenTickCount += 1;
+        if (frozenTickCount >= 3) {
+          frozenTickCount = 0;
+          triggerSilentLiveReconnect();
+        }
+      } else {
+        lastCheckedPlayTime = cur;
+        frozenTickCount = 0;
+      }
+    }, 2500);
 
     video.addEventListener('loadeddata', onFrameReady);
     video.addEventListener('resize', onFrameReady);
@@ -3541,7 +3847,21 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (cancelled) return;
       video.src = playableUrl;
       const onCanPlay = () => tryAutoPlay(11500);
-      const onError = () => failOrAutoAdvance();
+      const onError = () => {
+        if (
+          !frameConfirmed &&
+          !triedDirectFallback &&
+          playableUrl !== rawDirectUrl &&
+          rawDirectUrl.startsWith('https://')
+        ) {
+          triedDirectFallback = true;
+          video.src = rawDirectUrl;
+          armPatientHealthCheck(9500);
+          video.load();
+          return;
+        }
+        failOrAutoAdvance();
+      };
       video.addEventListener('canplay', onCanPlay);
       video.addEventListener('error', onError);
       nativeCleanup = () => {
@@ -3558,6 +3878,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       cancelled = true;
       engineActiveRef.current = false;
       clearTimers();
+      clearWatchdog();
       video.removeEventListener('loadeddata', onFrameReady);
       video.removeEventListener('resize', onFrameReady);
       video.removeEventListener('playing', onFrameReady);
@@ -4084,34 +4405,26 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     [isAtLiveEdge, canRewind, stopSeekHold, applySeekStep]
   );
 
+  // Clicking the bottom-left Live button performs a clean live reconnect (same fresh edge as Reload/Actualiser)
   const handleJumpToLive = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
-      if (isAtLiveEdge) return;
-      const video = videoRef.current;
-      if (!video) return;
-      const bounds = getVideoLiveBounds(video);
       manualBehindLiveRef.current = false;
       userPausedRef.current = false;
       setIsAtLiveEdge(true);
-      if (bounds) {
-        try {
-          video.currentTime = Math.max(bounds.start, bounds.end - 0.5);
-        } catch {
-          // Ignore seek clamp error
-        }
+      autoTriedRef.current.clear();
+      setReloadSpinning(true);
+      if (reloadSpinTimerRef.current !== null) {
+        window.clearTimeout(reloadSpinTimerRef.current);
       }
-      if (video.paused) {
-        void video
-          .play()
-          .then(() => {
-            setPlayerState('playing');
-            scheduleHideControls(2000);
-          })
-          .catch(() => {});
-      }
+      reloadSpinTimerRef.current = window.setTimeout(() => {
+        setReloadSpinning(false);
+        reloadSpinTimerRef.current = null;
+      }, 1160);
+      setReloadNonce((n) => n + 1);
+      scheduleHideControls(2000);
     },
-    [isAtLiveEdge, getVideoLiveBounds, scheduleHideControls]
+    [scheduleHideControls]
   );
 
   const handleStageClick = () => {
@@ -4423,88 +4736,144 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     setFormError(null);
   };
 
-  const requestDeleteChannel = (channel: KooraChannel, e: React.MouseEvent) => {
+  const stageDeleteChannel = (channel: KooraChannel, e: React.MouseEvent) => {
     e.stopPropagation();
-    setConfirmAction({ kind: 'delete-channel', channel });
+    setDraftDeletedChannelIds((prev) => (prev.includes(channel.id) ? prev : [...prev, channel.id]));
   };
 
-  const requestDeletePlaylist = (playlistId: string, label: string, e: React.MouseEvent) => {
+  const stageDeletePlaylist = (playlistId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    const count = allChannels.filter((ch) => {
-      if (playlistId === 'my-streams') return Boolean(ch.isCustom && !ch.playlistId);
-      if (playlistId.startsWith('pl:')) return ch.playlistId === playlistId || ch.category === playlistId;
-      return ch.category === playlistId;
-    }).length;
-    setConfirmAction({ kind: 'delete-playlist', playlistId, label, count });
+    setDraftDeletedPlaylists((prev) => (prev.includes(playlistId) ? prev : [...prev, playlistId]));
+    if (category === playlistId) {
+      setCategory('all');
+    }
+  };
+
+  const handleChannelDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const activeId = String(active.id);
+    const overId = String(over.id);
+    const currentVisibleIds = allChannels.map((c) => c.id);
+    const oldIdx = currentVisibleIds.indexOf(activeId);
+    const newIdx = currentVisibleIds.indexOf(overId);
+    if (oldIdx < 0 || newIdx < 0) return;
+    const reordered = arrayMove(currentVisibleIds, oldIdx, newIdx);
+    setDraftChannelOrder(reordered);
+  };
+
+  const handleSaveChannelEdits = () => {
+    let nextCustom = customChannels;
+    let customChanged = false;
+    let nextHiddenChannels = hiddenChannelIds;
+    let hiddenChannelsChanged = false;
+    let nextHiddenPlaylists = hiddenPlaylists;
+    let hiddenPlaylistsChanged = false;
+
+    if (draftDeletedChannelIds.length > 0) {
+      const delSet = new Set(draftDeletedChannelIds);
+      const customIdsToRemove = new Set(
+        nextCustom.filter((c) => delSet.has(c.id)).map((c) => c.id)
+      );
+      if (customIdsToRemove.size > 0) {
+        nextCustom = nextCustom.filter((c) => !customIdsToRemove.has(c.id));
+        customChanged = true;
+      }
+      const builtInToHide = draftDeletedChannelIds.filter((id) => !customIdsToRemove.has(id));
+      if (builtInToHide.length > 0) {
+        nextHiddenChannels = Array.from(new Set([...nextHiddenChannels, ...builtInToHide]));
+        hiddenChannelsChanged = true;
+      }
+    }
+
+    if (draftDeletedPlaylists.length > 0) {
+      for (const pid of draftDeletedPlaylists) {
+        if (pid === 'bein' || pid === 'morocco') {
+          if (!nextHiddenPlaylists.includes(pid)) {
+            nextHiddenPlaylists = [...nextHiddenPlaylists, pid];
+            hiddenPlaylistsChanged = true;
+          }
+        } else if (pid === 'my-streams') {
+          nextCustom = nextCustom.filter((c) => Boolean(c.playlistId));
+          customChanged = true;
+        } else {
+          nextCustom = nextCustom.filter((c) => c.playlistId !== pid && c.category !== pid);
+          customChanged = true;
+        }
+      }
+    }
+
+    if (customChanged) {
+      setCustomChannels(nextCustom);
+      try {
+        localStorage.setItem(CUSTOM_CHANNELS_KEY, JSON.stringify(nextCustom));
+      } catch {
+        // Ignore
+      }
+    }
+    if (hiddenChannelsChanged) {
+      setHiddenChannelIds(nextHiddenChannels);
+      try {
+        localStorage.setItem(HIDDEN_CHANNELS_KEY, JSON.stringify(nextHiddenChannels));
+      } catch {
+        // Ignore
+      }
+    }
+    if (hiddenPlaylistsChanged) {
+      setHiddenPlaylists(nextHiddenPlaylists);
+      try {
+        localStorage.setItem(HIDDEN_PLAYLISTS_KEY, JSON.stringify(nextHiddenPlaylists));
+      } catch {
+        // Ignore
+      }
+    }
+    if (draftChannelOrder !== null) {
+      const delSet = new Set(draftDeletedChannelIds);
+      const cleanedOrder = draftChannelOrder.filter((id) => !delSet.has(id));
+      setChannelOrder(cleanedOrder);
+      try {
+        localStorage.setItem(CHANNEL_ORDER_KEY, JSON.stringify(cleanedOrder));
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (selectedId && draftDeletedChannelIds.includes(selectedId)) {
+      const fallback = allChannels.find((c) => c.id !== selectedId) ?? null;
+      if (fallback) {
+        handleSelectChannel(fallback);
+      } else {
+        setSelectedId(null);
+      }
+    }
+
+    setDraftDeletedChannelIds([]);
+    setDraftDeletedPlaylists([]);
+    setDraftChannelOrder(null);
+    setChannelDeleteMode(false);
+    setChannelReorderMode(false);
+    setPlaylistDeleteMode(false);
   };
 
   const executeConfirmAction = () => {
     if (!confirmAction) return;
-    if (confirmAction.kind === 'delete-channel') {
-      const ch = confirmAction.channel;
-      if (ch.isCustom) {
-        const nextCustom = customChannels.filter((c) => c.id !== ch.id);
-        setCustomChannels(nextCustom);
-        try {
-          localStorage.setItem(CUSTOM_CHANNELS_KEY, JSON.stringify(nextCustom));
-        } catch {
-          // Ignore
-        }
-      } else {
-        const nextHidden = Array.from(new Set([...hiddenChannelIds, ch.id]));
-        setHiddenChannelIds(nextHidden);
-        try {
-          localStorage.setItem(HIDDEN_CHANNELS_KEY, JSON.stringify(nextHidden));
-        } catch {
-          // Ignore
-        }
-      }
-      if (selectedId === ch.id) {
-        const fallback = allChannels.find((c) => c.id !== ch.id) ?? null;
-        if (fallback) {
-          handleSelectChannel(fallback);
-        } else {
-          setSelectedId(null);
-        }
-      }
-    } else if (confirmAction.kind === 'delete-playlist') {
-      const pid = confirmAction.playlistId;
-      if (pid === 'bein' || pid === 'morocco') {
-        const nextHiddenPl = Array.from(new Set([...hiddenPlaylists, pid]));
-        setHiddenPlaylists(nextHiddenPl);
-        try {
-          localStorage.setItem(HIDDEN_PLAYLISTS_KEY, JSON.stringify(nextHiddenPl));
-        } catch {
-          // Ignore
-        }
-      } else if (pid === 'my-streams') {
-        const nextCustom = customChannels.filter((c) => Boolean(c.playlistId));
-        setCustomChannels(nextCustom);
-        try {
-          localStorage.setItem(CUSTOM_CHANNELS_KEY, JSON.stringify(nextCustom));
-        } catch {
-          // Ignore
-        }
-      } else {
-        const nextCustom = customChannels.filter((c) => c.playlistId !== pid && c.category !== pid);
-        setCustomChannels(nextCustom);
-        try {
-          localStorage.setItem(CUSTOM_CHANNELS_KEY, JSON.stringify(nextCustom));
-        } catch {
-          // Ignore
-        }
-      }
-      if (category === pid) setCategory('all');
-    } else if (confirmAction.kind === 'reset-all') {
+    if (confirmAction.kind === 'reset-all') {
       setHiddenChannelIds([]);
       setHiddenPlaylists([]);
       setCustomChannels([]);
+      setChannelOrder([]);
+      setDraftDeletedChannelIds([]);
+      setDraftDeletedPlaylists([]);
+      setDraftChannelOrder(null);
+      setChannelDeleteMode(false);
+      setChannelReorderMode(false);
       setPlaylistDeleteMode(false);
       setCategory('all');
       try {
         localStorage.removeItem(HIDDEN_CHANNELS_KEY);
         localStorage.removeItem(HIDDEN_PLAYLISTS_KEY);
         localStorage.removeItem(CUSTOM_CHANNELS_KEY);
+        localStorage.removeItem(CHANNEL_ORDER_KEY);
       } catch {
         // Ignore
       }
@@ -4565,7 +4934,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     <div
       ref={rootRef}
       onContextMenu={handleDesktopContextMenu}
-      className="relative w-full max-w-6xl mx-auto pb-8 lg:pb-0 lg:flex-1 lg:min-h-0 lg:h-full lg:flex lg:flex-col lg:overflow-hidden select-none"
+      className="relative w-full max-w-6xl mx-auto pb-8 lg:pb-0 lg:pr-3 lg:flex-1 lg:min-h-0 lg:h-full lg:flex lg:flex-col lg:overflow-y-hidden lg:overflow-x-visible select-none"
     >
       {/* Mobile GPU-composited pull-to-refresh floating indicator */}
       {!isDesktopViewport && (
@@ -4594,9 +4963,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         ref={pullContentRef}
         className={
           isDesktopBrowseCentered
-            ? 'w-full flex-1 min-h-0 flex justify-center overflow-hidden'
+            ? 'w-full flex-1 min-h-0 flex justify-center overflow-y-hidden overflow-x-visible'
             : isDesktopViewport
-              ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch flex-1 min-h-0 overflow-hidden'
+              ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch flex-1 min-h-0 overflow-y-hidden overflow-x-visible'
               : 'w-full flex flex-col gap-3.5 will-change-transform'
         }
       >
@@ -4609,7 +4978,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 ? `lg:col-span-8 lg:h-full ${shouldAnimateStageRef.current ? 'koora-stage-enter' : ''}`
                 : 'w-full koora-mobile-detail-enter'
             }
-            viewportClassName="flex flex-col gap-3.5 lg:pb-6 lg:pr-2.5"
+            viewportClassName="flex flex-col gap-3.5 lg:pb-6"
             containOverscroll
           >
             <div
@@ -4922,29 +5291,31 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     </button>
                   </div>
 
-                  {/* Bottom-left LIVE Status & Catch-Up Button (Right next to Sound) */}
-                  {isAtLiveEdge ? (
-                    <div
-                      aria-label="Live broadcast"
-                      className="ml-0.5 flex items-center gap-1.5 px-2 h-7 rounded-full select-none"
+                  {/* Bottom-left LIVE Status & Reconnect Button (Always clickable to refresh live edge cleanly) */}
+                  <button
+                    type="button"
+                    onClick={handleJumpToLive}
+                    title={isAtLiveEdge ? 'Reconnect live edge' : 'Jump back to live'}
+                    aria-label={isAtLiveEdge ? 'Reconnect live edge' : 'Jump back to live'}
+                    className="ml-0.5 flex items-center gap-1.5 px-2 h-7 rounded-full hover:bg-white/[0.12] active:scale-95 transition-all cursor-pointer group/live select-none"
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full transition-colors ${
+                        isAtLiveEdge
+                          ? 'bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.75)]'
+                          : 'bg-white/40 group-hover/live:bg-red-500/80'
+                      }`}
+                    />
+                    <span
+                      className={`text-[11.5px] font-semibold tracking-tight transition-colors ${
+                        isAtLiveEdge
+                          ? 'text-white/95'
+                          : 'text-white/65 group-hover/live:text-white'
+                      }`}
                     >
-                      <span className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.75)]" />
-                      <span className="text-[11.5px] font-semibold text-white/95 tracking-tight">Live</span>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleJumpToLive}
-                      title="Jump back to live"
-                      aria-label="Jump back to live"
-                      className="ml-0.5 flex items-center gap-1.5 px-2 h-7 rounded-full hover:bg-white/[0.12] active:scale-95 transition-all cursor-pointer group/live"
-                    >
-                      <span className="w-2 h-2 rounded-full bg-white/40 group-hover/live:bg-red-500/80 transition-colors" />
-                      <span className="text-[11.5px] font-semibold text-white/65 group-hover/live:text-white tracking-tight transition-colors">
-                        Live
-                      </span>
-                    </button>
-                  )}
+                      Live
+                    </span>
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -5219,9 +5590,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             ref={listPanelRef}
             className={
               isDesktopBrowseCentered
-                ? 'w-full max-w-[760px] mx-auto flex flex-col gap-3 h-full min-h-0 overflow-hidden'
+                ? 'w-full max-w-[760px] mx-auto flex flex-col gap-3 h-full min-h-0 overflow-y-hidden overflow-x-visible'
                 : isDesktopViewport
-                  ? 'lg:col-span-4 flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-hidden'
+                  ? 'lg:col-span-4 flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-y-hidden lg:overflow-x-visible'
                   : 'w-full flex flex-col gap-3'
             }
           >
@@ -5240,6 +5611,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     className="w-full h-9 pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/20"
                   />
                 </div>
+                {hasPendingChannelEdits && (
+                  <button
+                    type="button"
+                    onClick={handleSaveChannelEdits}
+                    className="h-9 px-3.5 rounded-full bg-[#EA580C] hover:bg-[#F97316] active:scale-95 text-white text-xs font-semibold shrink-0 transition-all cursor-pointer shadow-[0_2px_10px_rgba(234,88,12,0.3)]"
+                  >
+                    Save
+                  </button>
+                )}
                 <button
                   ref={channelMenuTriggerRef}
                   type="button"
@@ -5249,7 +5629,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   aria-haspopup="menu"
                   aria-expanded={channelMenuOpen || channelMenuSheetOpen}
                   title="Channel & playlist options"
-                  className="w-9 h-9 rounded-full bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-all cursor-pointer"
+                  className="w-9 h-9 rounded-full bg-[var(--bg-subtle)]/50 hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-all cursor-pointer"
                 >
                   {syncingSources ? (
                     <ArcSpinner size={15} className="text-[#FF7A33]" />
@@ -5307,10 +5687,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           {playlistDeleteMode && tab.deletable && (
                             <button
                               type="button"
-                              onClick={(e) => requestDeletePlaylist(tab.id, tab.label, e)}
+                              onClick={(e) => stageDeletePlaylist(tab.id, e)}
                               aria-label={`Delete ${tab.label} playlist`}
                               title={`Delete ${tab.label} playlist`}
-                              className="w-5 h-5 mr-1 rounded-[6px] text-[var(--text-primary)]/40 hover:text-red-400 hover:bg-red-500/15 flex items-center justify-center transition-colors cursor-pointer"
+                              className="w-5 h-5 mr-1 text-[var(--text-primary)]/40 hover:text-red-400 flex items-center justify-center transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -5332,7 +5712,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   )}
                 </div>
 
-                {playlistDeleteMode && (
+                {playlistDeleteMode && !hasPendingChannelEdits && (
                   <button
                     type="button"
                     onClick={() => setPlaylistDeleteMode(false)}
@@ -5344,11 +5724,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               </div>
             </div>
 
-            {/* Channel Card List (desktop isolated scroll with dedicated right gutter, mobile natural vertical flow) */}
+            {/* Channel Card List (100% full-width cards aligned with header; external floating scrollbar + Apple inertia) */}
             <OverlayScrollArea
               desktopOnly
+              disableInertia={channelReorderMode}
               className="lg:flex-1 lg:min-h-0"
-              viewportClassName="space-y-2 pb-2 lg:pr-2.5"
+              viewportClassName="space-y-2 pb-2"
               containOverscroll
             >
               {filteredChannels.length === 0 ? (
@@ -5372,67 +5753,33 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   </RustButton>
                 </div>
               ) : (
-                filteredChannels.map((ch) => {
-                  const isSelected = ch.id === activeChannel?.id;
-                  const primarySource = ch.servers[0]?.sourceSiteLabel || 'iptv-org.github.io';
-                  return (
-                    <div
-                      key={ch.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => handleSelectChannel(ch)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleSelectChannel(ch);
-                        }
-                      }}
-                      className={`group w-full rounded-[16px] surface-card ${
-                        isDesktopBrowseCentered ? 'px-5 py-3.5' : 'px-3.5 py-3'
-                      } flex items-center justify-between gap-3 cursor-pointer hover:brightness-105 active:scale-[0.995] transition-all focus-visible:outline-none ${
-                        showStage && stageKind === 'channel' && isSelected ? 'surface-card-selected' : ''
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <ChannelLogoBadge
-                          name={ch.name}
-                          shortCode={ch.shortCode}
-                          logoUrl={ch.logoUrl}
-                          accent={ch.accent}
-                          size="md"
+                <DndContext
+                  sensors={dndSensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={handleChannelDragEnd}
+                >
+                  <SortableContext
+                    items={filteredChannels.map((c) => c.id)}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    {filteredChannels.map((ch) => {
+                      const isSelected = ch.id === activeChannel?.id;
+                      return (
+                        <SortableChannelRow
+                          key={ch.id}
+                          channel={ch}
+                          isSelected={isSelected}
+                          showSelectedBadge={showStage && stageKind === 'channel' && isSelected}
+                          isDesktopBrowseCentered={isDesktopBrowseCentered}
+                          deleteMode={channelDeleteMode}
+                          reorderMode={channelReorderMode}
+                          onSelect={handleSelectChannel}
+                          onStageDelete={stageDeleteChannel}
                         />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[13.5px] font-medium truncate text-[var(--text-primary)]">
-                            {ch.name}
-                          </p>
-                          <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5 tabular-nums">
-                            {primarySource} · {ch.servers.length} {ch.servers.length === 1 ? 'server' : 'servers'}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={(e) => requestDeleteChannel(ch, e)}
-                          aria-label={`Delete ${ch.name}`}
-                          title={`Delete ${ch.name}`}
-                          className="w-7 h-7 rounded-lg text-[var(--text-primary)]/25 hover:text-red-400 hover:bg-red-500/12 flex items-center justify-center transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                        {showStage && stageKind === 'channel' && isSelected && (
-                          <span
-                            aria-hidden="true"
-                            className="w-4 h-4 rounded-full bg-[#EA580C] text-white inline-flex items-center justify-center shrink-0 animate-check-pop"
-                          >
-                            <Check className="w-2.5 h-2.5" strokeWidth={3.2} />
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
+                      );
+                    })}
+                  </SortableContext>
+                </DndContext>
               )}
             </OverlayScrollArea>
               </>
@@ -5458,7 +5805,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   data-snow-surface="circle"
                   aria-label="Refresh matches"
                   title="Refresh matches"
-                  className="group w-9 h-9 rounded-full bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-all cursor-pointer"
+                  className="group w-9 h-9 rounded-full bg-[var(--bg-subtle)]/50 hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-all cursor-pointer"
                 >
                   <MinimalResetIcon
                     gradientHover
@@ -5491,11 +5838,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               </div>
             </div>
 
-            {/* Match Card List (desktop isolated scroll with dedicated right gutter, mobile natural vertical flow, hover prefetch) */}
+            {/* Match Card List (100% full-width cards aligned with header; external floating scrollbar + Apple inertia) */}
             <OverlayScrollArea
               desktopOnly
               className="lg:flex-1 lg:min-h-0"
-              viewportClassName="space-y-2 pb-2 lg:pr-2.5"
+              viewportClassName="space-y-2 pb-2"
               containOverscroll
             >
               {matchesLoading && matches.length === 0 ? (
@@ -6093,6 +6440,48 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               role="menuitem"
               onClick={() => {
                 setChannelMenuOpen(false);
+                setChannelReorderMode((prev) => {
+                  const next = !prev;
+                  if (next) setChannelDeleteMode(false);
+                  return next;
+                });
+              }}
+              className={`w-full h-9 px-2.5 rounded-[9px] text-[12.5px] font-medium flex items-center gap-2.5 transition-colors cursor-pointer ${
+                channelReorderMode
+                  ? 'bg-[#EA580C]/14 text-[#FF7A33]'
+                  : 'hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+              }`}
+            >
+              <ArrowUpDown className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              <span>{channelReorderMode ? 'Done Reordering' : 'Reorder Channels'}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setChannelMenuOpen(false);
+                setChannelDeleteMode((prev) => {
+                  const next = !prev;
+                  if (next) setChannelReorderMode(false);
+                  return next;
+                });
+              }}
+              className={`w-full h-9 px-2.5 rounded-[9px] text-[12.5px] font-medium flex items-center gap-2.5 transition-colors cursor-pointer ${
+                channelDeleteMode
+                  ? 'bg-red-500/12 text-red-400'
+                  : 'hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+              }`}
+            >
+              <Trash2 className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              <span>{channelDeleteMode ? 'Done Deleting Channels' : 'Delete Channels'}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setChannelMenuOpen(false);
                 setPlaylistDeleteMode((prev) => !prev);
               }}
               className={`w-full h-9 px-2.5 rounded-[9px] text-[12.5px] font-medium flex items-center gap-2.5 transition-colors cursor-pointer ${
@@ -6161,6 +6550,48 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               }`}
             />
             <span>Refresh Channels</span>
+          </button>
+
+          <button
+            type="button"
+            data-snow-frost="row"
+            onClick={() => {
+              setChannelMenuSheetOpen(false);
+              setChannelReorderMode((prev) => {
+                const next = !prev;
+                if (next) setChannelDeleteMode(false);
+                return next;
+              });
+            }}
+            className={`relative overflow-hidden w-full min-h-[50px] px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-medium flex items-center gap-3 text-left transition-transform active:scale-[0.985] cursor-pointer ${
+              channelReorderMode
+                ? 'bg-[#EA580C]/15 text-[#FF7A33]'
+                : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-[var(--text-primary)]'
+            }`}
+          >
+            <ArrowUpDown className="w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0" />
+            <span>{channelReorderMode ? 'Done Reordering' : 'Reorder Channels'}</span>
+          </button>
+
+          <button
+            type="button"
+            data-snow-frost="row"
+            onClick={() => {
+              setChannelMenuSheetOpen(false);
+              setChannelDeleteMode((prev) => {
+                const next = !prev;
+                if (next) setChannelReorderMode(false);
+                return next;
+              });
+            }}
+            className={`relative overflow-hidden w-full min-h-[50px] px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-medium flex items-center gap-3 text-left transition-transform active:scale-[0.985] cursor-pointer ${
+              channelDeleteMode
+                ? 'bg-red-500/15 text-red-400'
+                : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-[var(--text-primary)]'
+            }`}
+          >
+            <Trash2 className="w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0" />
+            <span>{channelDeleteMode ? 'Done Deleting Channels' : 'Delete Channels'}</span>
           </button>
 
           <button

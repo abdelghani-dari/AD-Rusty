@@ -1380,7 +1380,18 @@ html[data-snow-frost-mode="on"] [data-snow-surface="circle"]::before {
   background-image: var(--ad-frost-circle);
   background-position: center;
   background-size: 100% 100%;
-  --ad-frost-op: 0.56;
+  --ad-frost-op: 0.22;
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html[data-snow-frost-mode="on"] [data-snow-surface="circle"]:hover::before,
+html[data-snow-frost-mode="on"] [data-snow-surface="circle"]:focus-visible::before {
+  --ad-frost-op: 0.52;
+}
+
+/* Native hardware-accelerated momentum scrolling on touch devices */
+.apple-inertial-scroll {
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Opt-out elements where snow/frost must not stack (e.g. scrollable channel & match rows) */

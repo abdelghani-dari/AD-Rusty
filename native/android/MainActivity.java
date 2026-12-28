@@ -87,6 +87,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -3175,15 +3176,32 @@ public class MainActivity extends BridgeActivity {
             String ua = !TextUtils.isEmpty(customUa) ? customUa : defaultUaForUrl(url.toString());
             conn.setRequestProperty("User-Agent", ua);
             conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Cache-Control", "no-cache, no-store");
+            conn.setRequestProperty("Pragma", "no-cache");
             conn.setRequestProperty("Connection", "close");
             if (!TextUtils.isEmpty(customReferer)) {
                 String lowerRef = customReferer.toLowerCase(Locale.ROOT);
                 if (lowerRef.startsWith("http://") || lowerRef.startsWith("https://")) {
                     conn.setRequestProperty("Referer", customReferer);
+                    try {
+                        URL refUrl = new URL(customReferer);
+                        int refPort = refUrl.getPort();
+                        String origin = refUrl.getProtocol() + "://" + refUrl.getHost() + (refPort > 0 ? ":" + refPort : "");
+                        conn.setRequestProperty("Origin", origin);
+                    } catch (Throwable ignored) {}
                 }
             }
             conn.connect();
             return conn;
+        }
+
+        private static InputStream openDecodedStream(HttpURLConnection conn) throws Exception {
+            InputStream raw = conn.getInputStream();
+            String enc = conn.getContentEncoding();
+            if (enc != null && enc.toLowerCase(Locale.ROOT).contains("gzip")) {
+                return new GZIPInputStream(raw);
+            }
+            return raw;
         }
 
         private static void writeSimpleResponse(OutputStream os, int status, String reason, String contentType, byte[] body) {
@@ -3202,8 +3220,9 @@ public class MainActivity extends BridgeActivity {
             } catch (Throwable ignored) {}
         }
 
-        private static String rewriteHlsManifest(String manifest, URL baseUrl, String ua, String referer) {
+        private String rewriteHlsManifest(String manifest, URL baseUrl, String ua, String referer) {
             StringBuilder out = new StringBuilder(manifest.length() + 512);
+            String proxyPrefix = getOrigin() + "/api/koora/proxy?url=";
             String extra = "";
             try {
                 if (!TextUtils.isEmpty(ua)) extra += "&ua=" + URLEncoder.encode(ua, "UTF-8");
@@ -3228,7 +3247,7 @@ public class MainActivity extends BridgeActivity {
                             String rawUri = line.substring(valStart, valEnd);
                             try {
                                 URL resolved = new URL(baseUrl, rawUri);
-                                String proxied = "/api/koora/proxy?url=" + URLEncoder.encode(resolved.toString(), "UTF-8") + extra;
+                                String proxied = proxyPrefix + URLEncoder.encode(resolved.toString(), "UTF-8") + extra;
                                 line = line.substring(0, valStart) + proxied + line.substring(valEnd);
                             } catch (Throwable ignored) {}
                         }
@@ -3238,7 +3257,7 @@ public class MainActivity extends BridgeActivity {
                 }
                 try {
                     URL resolved = new URL(baseUrl, trimmed);
-                    out.append("/api/koora/proxy?url=")
+                    out.append(proxyPrefix)
                             .append(URLEncoder.encode(resolved.toString(), "UTF-8"))
                             .append(extra)
                             .append("\n");
@@ -3331,6 +3350,8 @@ public class MainActivity extends BridgeActivity {
                 while ((line = reader.readLine()) != null && !line.isEmpty()) {
                     // Drain request headers
                 }
+                // Disable client socket read timeout after request headers so live MPEG-TS streams never drop at 15s
+                sock.setSoTimeout(0);
 
                 String[] parts = reqLine.split(" ");
                 if (parts.length < 2) {
@@ -3400,7 +3421,7 @@ public class MainActivity extends BridgeActivity {
                     String pathLower = current.getPath() != null ? current.getPath().toLowerCase(Locale.ROOT) : "";
                     boolean isHtml = ct.contains("text/html") && !pathLower.endsWith(".html");
                     if (status >= 200 && status < 300 && !isHtml) {
-                        InputStream is = conn.getInputStream();
+                        InputStream is = openDecodedStream(conn);
                         byte[] sample = new byte[32768];
                         int total = 0;
                         long deadline = System.currentTimeMillis() + 3000L;
@@ -3473,7 +3494,7 @@ public class MainActivity extends BridgeActivity {
             try {
                 int status = 502;
                 for (int hop = 0; hop < 5; hop++) {
-                    HttpURLConnection conn = openHop(current, ua, ref, 7000, 12000);
+                    HttpURLConnection conn = openHop(current, ua, ref, 7000, 15000);
                     status = conn.getResponseCode();
                     if (status >= 300 && status < 400) {
                         String loc = conn.getHeaderField("Location");
@@ -3515,7 +3536,7 @@ public class MainActivity extends BridgeActivity {
                         || pathLower.endsWith(".m3u8")
                         || pathLower.endsWith(".m3u"));
 
-                InputStream is = activeConn.getInputStream();
+                InputStream is = openDecodedStream(activeConn);
                 if (looksLikePlaylist) {
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
                     byte[] buf = new byte[16384];
