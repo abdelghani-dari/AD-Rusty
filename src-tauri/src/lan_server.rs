@@ -4597,7 +4597,7 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
         )
             .into_response();
     };
-    let head_abort = head.abort.take();
+    let mut head_abort = head.abort.take();
 
     let ct_lower = head.content_type.to_ascii_lowercase();
     let path_lower = current_url.path().to_ascii_lowercase();
@@ -4620,8 +4620,10 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
             }
             buf.extend_from_slice(&chunk);
         }
-        drop(head_abort);
         if !exceeded {
+            if let Some(mut h) = head_abort.take() {
+                h.abort();
+            }
             if let Ok(text) = std::str::from_utf8(&buf) {
                 if text.trim_start().starts_with("#EXTM3U") {
                     let rewritten = rewrite_hls_manifest(

@@ -5128,7 +5128,7 @@ pub use win::{
     apply_device_network_control, clear_pc_unlock_password, download_and_apply_web_ota,
     download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
     get_bluetooth_enabled, get_pc_unlock_status, get_startup_tray_enabled, get_system_metrics,
-    has_local_transcoder, http_fetch_single_hop, http_open_stream_hop, https_get_string,
+    has_local_transcoder, http_open_stream_hop, https_get_string,
     install_npcap_engine, is_clipboard_watch_suppressed, is_npcap_present, kill_process,
     launch_app, launch_scrcpy, list_running_processes, load_saved_network_controls,
     lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
