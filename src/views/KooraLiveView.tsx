@@ -74,7 +74,22 @@ function loadHlsLight(): Promise<typeof HlsType> {
 let mpegtsPromise: Promise<typeof mpegtsType> | null = null;
 function loadMpegTs(): Promise<typeof mpegtsType> {
   if (!mpegtsPromise) {
-    mpegtsPromise = import('mpegts.js').then((mod) => mod.default);
+    mpegtsPromise = import('mpegts.js').then((mod) => {
+      const lib = mod.default;
+      try {
+        if (lib?.LoggingControl) {
+          lib.LoggingControl.enableAll = false;
+          lib.LoggingControl.enableError = false;
+          lib.LoggingControl.enableWarn = false;
+          lib.LoggingControl.enableInfo = false;
+          lib.LoggingControl.enableVerbose = false;
+          lib.LoggingControl.enableDebug = false;
+        }
+      } catch {
+        // Ignore if LoggingControl is read-only
+      }
+      return lib;
+    });
   }
   return mpegtsPromise;
 }
@@ -90,6 +105,7 @@ export interface StreamServer {
   kind: StreamServerKind;
   sourceSiteLabel?: string;
   sourceSiteUrl?: string;
+  languageCode?: string;
 }
 
 export interface KooraChannel {
@@ -106,6 +122,7 @@ export interface KooraChannel {
   playlistId?: string;
   playlistName?: string;
   matchTokens?: string[];
+  languageCode?: string;
 }
 
 export interface LiveMatchTeam {
@@ -433,255 +450,112 @@ const BASE_CHANNELS: KooraChannel[] = [
     ],
   },
   {
-    id: 'real-madrid-tv',
-    name: 'Real Madrid TV HD',
-    shortCode: 'RMTV',
-    subtitle: 'Club Football Live',
+    id: 'ad-sports-1',
+    name: 'AD Sports 1 HD',
+    shortCode: 'AD1',
+    subtitle: 'Italian & Arab Football FTA',
     category: 'sports',
-    region: 'Spain',
-    logoUrl: 'https://i.imgur.com/5pMo7dL.png',
-    accent: '#2563EB',
-    matchTokens: ['real madrid tv'],
+    region: 'UAE',
+    logoUrl: '',
+    accent: '#1D4ED8',
+    languageCode: 'AR',
+    matchTokens: ['ad sports 1', 'abu dhabi sports 1', 'ad sports', 'abu dhabi sports'],
     servers: [
       {
-        id: 'rm-s1',
+        id: 'ads1-s1',
         label: 'Server 1',
-        url: 'https://rmtv.akamaized.net/hls/live/2043154/rmtv-en-web/master.m3u8',
+        url: 'https://admdn1.cdn.mangomolo.com/adsports1/smil:adsports1.stream.smil/playlist.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
         sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
       },
       {
-        id: 'rm-s2',
+        id: 'ads1-s2',
         label: 'Server 2',
-        url: 'http://88.212.15.50/live/real_madrid_tv/index.m3u8',
+        url: 'https://vo-live.cdb.cdn.orange.com/Content/Channel/AbuDhabiSportsChannel1/HLS/index.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
         sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-      {
-        id: 'rm-s3',
-        label: 'Server 3',
-        url: 'http://90.163.85.113:8093/stream/26/index.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
       },
     ],
   },
   {
-    id: 'fifa-plus',
-    name: 'FIFA+ Live HD',
-    shortCode: 'FIFA',
-    subtitle: 'World Football Coverage',
+    id: 'ad-sports-2',
+    name: 'AD Sports 2 HD',
+    shortCode: 'AD2',
+    subtitle: 'Serie A Cups & Live Football',
     category: 'sports',
-    region: 'Global',
-    logoUrl: 'https://i.imgur.com/xy9ZxVO.png',
-    accent: '#059669',
-    matchTokens: ['fifa+'],
+    region: 'UAE',
+    logoUrl: '',
+    accent: '#1D4ED8',
+    languageCode: 'AR',
+    matchTokens: ['ad sports 2', 'abu dhabi sports 2'],
     servers: [
       {
-        id: 'fp-s1',
+        id: 'ads2-s1',
         label: 'Server 1',
-        url: 'https://95cedebd.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/Vml6aW9fRklGQVBsdXNFbmdsaXNoX0hMUw/playlist.m3u8',
+        url: 'https://admdn5.cdn.mangomolo.com/adsports2/smil:adsports2.stream.smil/playlist.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
         sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
+      },
+    ],
+  },
+  {
+    id: 'alkass-1',
+    name: 'Al Kass 1 HD',
+    shortCode: 'AK1',
+    subtitle: 'AFC & Arab Football FTA',
+    category: 'sports',
+    region: 'Qatar',
+    logoUrl: '',
+    accent: '#9F1239',
+    languageCode: 'AR',
+    matchTokens: ['alkass 1', 'al kass 1', 'alkass one', 'alkass'],
+    servers: [
+      {
+        id: 'ak1-s1',
+        label: 'Server 1',
+        url: 'https://alkasmsl4.akamaized.net/hls/live/2003123/alkass1laoGlw/master.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
       },
       {
-        id: 'fp-s2',
+        id: 'ak1-s2',
         label: 'Server 2',
-        url: 'https://37b4c228.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWZyX0ZJRkFQbHVzRnJlbmNoX0hMUw/playlist.m3u8',
+        url: 'https://liveakgr.alkassdigital.net/hls/live/2097037/Alkass1muytrdc/master.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
         sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-      {
-        id: 'fp-s3',
-        label: 'Server 3',
-        url: 'https://d2w9q46ikgrcwx.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-of5cbk3sav3w5/v1/sysdata_s_p_a_fifa_7/samsungheadend_us/latest/main/hls/playlist.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-      {
-        id: 'fp-s4',
-        label: 'Server 4',
-        url: 'https://d63fabad.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWVzX0ZJRkFQbHVzU3BhbmlzaF9ITFM/playlist.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
       },
     ],
   },
   {
-    id: 'cbs-golazo',
-    name: 'CBS Sports Golazo',
-    shortCode: 'GOL',
-    subtitle: '24/7 Football Studio',
+    id: 'alkass-2',
+    name: 'Al Kass 2 HD',
+    shortCode: 'AK2',
+    subtitle: 'AFC & Cup Matches FTA',
     category: 'sports',
-    region: 'International',
-    logoUrl: 'https://i.imgur.com/eMjutHS.png',
-    accent: '#0284C7',
-    matchTokens: ['cbs sports golazo', 'cbs sports hq'],
+    region: 'Qatar',
+    logoUrl: '',
+    accent: '#9F1239',
+    languageCode: 'AR',
+    matchTokens: ['alkass 2', 'al kass 2', 'alkass two'],
     servers: [
       {
-        id: 'cbs-s1',
+        id: 'ak2-s1',
         label: 'Server 1',
-        url: 'https://dai.google.com/linear/hls/event/7f3Wv6f7QEKfQna22jHqLQ/master.m3u8',
+        url: 'https://alkasmsl4.akamaized.net/hls/live/2003123/alkass2baIzzy/master.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
         sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-      {
-        id: 'cbs-s2',
-        label: 'Server 2',
-        url: 'https://jmp2.uk/plu-5e9f2c05172a0f0007db4786.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-    ],
-  },
-  {
-    id: 'al-iraqia-sport',
-    name: 'Al Iraqia Sport',
-    shortCode: 'IRQ',
-    subtitle: 'MENA Football Live',
-    category: 'sports',
-    region: 'MENA',
-    logoUrl: 'https://i.imgur.com/DrrlxTO.png',
-    accent: '#059669',
-    matchTokens: ['al iraqia sport', 'iraqia sport'],
-    servers: [
-      {
-        id: 'irq-s1',
-        label: 'Server 1',
-        url: 'https://imn-live.esite-lab.com/hls/iraqia-sports-1.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-    ],
-  },
-  {
-    id: 'bahrain-sports-1',
-    name: 'Bahrain Sports 1',
-    shortCode: 'BHR',
-    subtitle: 'Gulf Sports Live',
-    category: 'sports',
-    region: 'Bahrain',
-    logoUrl: 'https://i.imgur.com/fBpLsbC.png',
-    accent: '#DC2626',
-    matchTokens: ['bahrain sports 1'],
-    servers: [
-      {
-        id: 'bhr-s1',
-        label: 'Server 1',
-        url: 'https://5c7b683162943.streamlock.net/live/ngrp:sportsone_all/playlist.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-    ],
-  },
-  {
-    id: 'oman-sports',
-    name: 'Oman Sports TV',
-    shortCode: 'OMN',
-    subtitle: 'Arab Sports Live',
-    category: 'sports',
-    region: 'Oman',
-    logoUrl: 'https://i.imgur.com/1omi7p8.png',
-    accent: '#EA580C',
-    matchTokens: ['oman sports'],
-    servers: [
-      {
-        id: 'omn-s1',
-        label: 'Server 1',
-        url: 'https://partneta.cdn.mgmlcdn.com/omsport/smil:omsport.stream.smil/chunklist.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-    ],
-  },
-  {
-    id: 'jordan-sport',
-    name: 'Jordan Sport HD',
-    shortCode: 'JOR',
-    subtitle: 'MENA Matches HD',
-    category: 'sports',
-    region: 'Jordan',
-    logoUrl: 'https://i.imgur.com/2EmrZPQ.png',
-    accent: '#16A34A',
-    matchTokens: ['jordan sport'],
-    servers: [
-      {
-        id: 'jor-s1',
-        label: 'Server 1',
-        url: 'https://jrtv-live.ercdn.net/jordansporthd/jordansporthd.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-    ],
-  },
-  {
-    id: 'africa24-sport',
-    name: 'Africa 24 Sport',
-    shortCode: 'AF24',
-    subtitle: 'African Football Live',
-    category: 'sports',
-    region: 'Africa',
-    logoUrl: 'https://i0.wp.com/africa24tv.com/wp-content/uploads/2023/12/LOGO-AFRICASPORT-4-HD-sans-fond.png?fit=512%2C107&ssl=1',
-    accent: '#059669',
-    matchTokens: ['africa 24 sport'],
-    servers: [
-      {
-        id: 'af24-s1',
-        label: 'Server 1',
-        url: 'https://africa24.vedge.infomaniak.com/livecast/ik:africa24sport/manifest.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-    ],
-  },
-  {
-    id: 'red-bull-tv',
-    name: 'Red Bull TV HD',
-    shortCode: 'RBTV',
-    subtitle: 'Live Sports & Events',
-    category: 'sports',
-    region: 'Global',
-    logoUrl: 'https://images.pluto.tv/channels/5e7cb84a172a0f0007da69e4/colorLogoPNG.png',
-    accent: '#DC2626',
-    matchTokens: ['red bull tv'],
-    servers: [
-      {
-        id: 'rb-s1',
-        label: 'Server 1',
-        url: 'https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-      {
-        id: 'rb-s2',
-        label: 'Server 2',
-        url: 'https://3ea22335.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWdiX1JlZEJ1bGxUVl9ITFM/playlist.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
-      },
-      {
-        id: 'rb-s3',
-        label: 'Server 3',
-        url: 'https://0b73ace69ebb45eaa249bb87837cb958.mediatailor.us-west-2.amazonaws.com/v1/master/ba62fe743df0fe93366eba3a257d792884136c7f/LINEAR-644-WORBUSENFAST-LG_US/644/lgtv/hls/master/playlist.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
       },
     ],
   },
@@ -1043,6 +917,58 @@ function buildShortCode(name: string): string {
   return name.slice(0, 3).toUpperCase() || 'TV';
 }
 
+function detectChannelLanguageCode(
+  name?: string,
+  subtitle?: string,
+  playlistName?: string
+): string | undefined {
+  const raw = `${name || ''} ${subtitle || ''} ${playlistName || ''}`.trim();
+  if (!raw) return undefined;
+  const upper = raw.toUpperCase();
+
+  // Explicit 2-letter / country-prefix markers: [EN], (FR), UK:, FR |, ES -, etc.
+  if (/(^|[\s[\](|:_-])(EN|ENG|UK|USA|US|ENGLISH)([\s[\])|:_-]|$)/.test(upper)) return 'EN';
+  if (/(^|[\s[\](|:_-])(FR|FRA|FRENCH|FRANCE)([\s[\])|:_-]|$)/.test(upper)) return 'FR';
+  if (/(^|[\s[\](|:_-])(ES|ESP|SPAIN|SPANISH|LATAM)([\s[\])|:_-]|$)/.test(upper)) return 'ES';
+  if (/(^|[\s[\](|:_-])(IT|ITA|ITALY|ITALIAN)([\s[\])|:_-]|$)/.test(upper)) return 'IT';
+  if (/(^|[\s[\](|:_-])(DE|GER|GERMAN|GERMANY)([\s[\])|:_-]|$)/.test(upper)) return 'DE';
+  if (/(^|[\s[\](|:_-])(PT|POR|PORTUGAL|BR|BRAZIL)([\s[\])|:_-]|$)/.test(upper)) return 'PT';
+  if (/(^|[\s[\](|:_-])(TR|TUR|TURKEY|TURKISH)([\s[\])|:_-]|$)/.test(upper)) return 'TR';
+  if (/(^|[\s[\](|:_-])(NL|NED|DUTCH)([\s[\])|:_-]|$)/.test(upper)) return 'NL';
+  if (/(^|[\s[\](|:_-])(AR|ARA|ARABIC|MENA|MAROC|MOROCCO)([\s[\])|:_-]|$)/.test(upper)) return 'AR';
+
+  // Broadcaster-based commentary language inference
+  if (/\b(CANAL\+|CANAL PLUS|RMC SPORT|L['’]EQUIPE|TF1|M6|BEIN SPORTS? FR|DAZN FR)\b/i.test(raw)) {
+    return 'FR';
+  }
+  if (/\b(SKY SPORTS|TNT SPORTS|BT SPORT|PREMIER SPORTS|NBC SPORTS|USA NETWORK|PEACOCK|CBS SPORTS|ESPN|OPTUS|SUPERSPORT|ASTRO|HUB PREMIER|STAN SPORT|BEIN SPORTS? EN|ENGLISH)\b/i.test(raw)) {
+    return 'EN';
+  }
+  if (/\b(MOVISTAR|DAZN LALIGA|GOL PLAY|TUDN|ESPN DEPORTES|FOX DEPORTES|DIRECTV SPORTS)\b/i.test(raw)) {
+    return 'ES';
+  }
+  if (/\b(SKY SPORT UNO|SKY SPORT CALCIO|DAZN IT|RAI SPORT|MEDIASET)\b/i.test(raw)) {
+    return 'IT';
+  }
+  if (/\b(SKY SPORT DE|SKY BUNDESLIGA|SPORT1|DAZN DE|RTL)\b/i.test(raw)) {
+    return 'DE';
+  }
+  if (/\b(SPORT TV|ELEVEN PT|BENFICA TV|PREMIERE BR)\b/i.test(raw)) {
+    return 'PT';
+  }
+  if (/\b(BEIN|AD SPORTS|ABU DHABI SPORTS|ALKASS|AL KASS|ARRYADIA|AL AOULA|2M|SSC|SHAHID|ON TIME|MBC|CHADA|MEDI1)\b/i.test(raw)) {
+    return 'AR';
+  }
+  return undefined;
+}
+
+function isSportsChannelCandidate(ch: KooraChannel): boolean {
+  const hay = `${ch.name} ${ch.subtitle || ''} ${ch.playlistName || ''}`.toLowerCase();
+  return /\b(sport|sports|football|soccer|foot|futbol|calcio|liga|laliga|premier|epl|ucl|champions|bein|sky sport|tnt|bt sport|canal\+|canal plus|rmc|dazn|espn|fox sports|nbc|supersport|optus|movistar|ssc|ad sports|alkass|al kass|arryadia|arena sport|eleven|setanta|viaplay|ziggo|cosmote|nova sport|tudn|gol|match tv)\b/i.test(
+    hay
+  );
+}
+
 function parseImportedM3uToChannels(rawText: string, fileName: string): KooraChannel[] {
   const cleanFileName = (fileName || 'playlist.m3u').trim();
   const entries = parseM3uEntries(rawText, cleanFileName, '');
@@ -1056,15 +982,19 @@ function parseImportedM3uToChannels(rawText: string, fileName: string): KooraCha
       group: string;
       servers: StreamServer[];
       seenUrls: Set<string>;
+      languageCode?: string;
     }
   >();
 
   const stamp = Date.now();
+  const playlistDisplayName = cleanFileName.replace(/\.(m3u8?|txt)$/i, '').trim() || 'Playlist';
+  const playlistSlug = `pl:${playlistDisplayName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || stamp}`;
 
   for (const entry of entries) {
     const cleanName = normalizeImportedChannelName(entry.name) || entry.name.trim();
     if (!cleanName) continue;
     const key = cleanName.toLowerCase();
+    const detectedLang = detectChannelLanguageCode(cleanName, entry.group, playlistDisplayName);
 
     let bucket = grouped.get(key);
     if (!bucket) {
@@ -1075,12 +1005,16 @@ function parseImportedM3uToChannels(rawText: string, fileName: string): KooraCha
         group: entry.group || cleanFileName,
         servers: [],
         seenUrls: new Set<string>(),
+        languageCode: detectedLang,
       };
       grouped.set(key, bucket);
     }
 
     if (!bucket.logo && entry.logo) {
       bucket.logo = entry.logo;
+    }
+    if (!bucket.languageCode && detectedLang) {
+      bucket.languageCode = detectedLang;
     }
 
     if (bucket.seenUrls.has(entry.url) || bucket.servers.length >= 8) continue;
@@ -1093,11 +1027,9 @@ function parseImportedM3uToChannels(rawText: string, fileName: string): KooraCha
       url: entry.url,
       kind: inferServerKind(entry.url),
       sourceSiteLabel: cleanFileName,
+      languageCode: detectedLang || bucket.languageCode,
     });
   }
-
-  const playlistDisplayName = cleanFileName.replace(/\.(m3u8?|txt)$/i, '').trim() || 'Playlist';
-  const playlistSlug = `pl:${playlistDisplayName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || stamp}`;
 
   const channels: KooraChannel[] = [];
   let idx = 0;
@@ -1116,6 +1048,7 @@ function parseImportedM3uToChannels(rawText: string, fileName: string): KooraCha
       isCustom: true,
       playlistId: playlistSlug,
       playlistName: playlistDisplayName,
+      languageCode: bucket.languageCode,
     });
   }
   return channels;
@@ -1452,30 +1385,49 @@ function normalizeMatchToken(str: string): string {
   return (str || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-function findStrictBroadcastChannel(
+function hashMatchSlot(seed: string, modulo: number): number {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) {
+    h = (h * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return modulo > 0 ? Math.abs(h) % modulo : 0;
+}
+
+function findSmartBroadcastChannels(
   match: LiveMatchItem,
   channels: KooraChannel[]
-): KooraChannel | null {
+): { primary: KooraChannel | null; secondary: KooraChannel[] } {
   const broadcastNorm = normalizeMatchToken(match.broadcast);
   const leagueNorm = normalizeMatchToken(match.league);
   const homeNorm = normalizeMatchToken(match.home.name);
   const awayNorm = normalizeMatchToken(match.away.name);
+  const combinedText = `${leagueNorm} ${homeNorm} ${awayNorm} ${broadcastNorm}`;
+
+  const picked: KooraChannel[] = [];
+  const seenIds = new Set<string>();
+  const addChannel = (ch: KooraChannel | undefined | null) => {
+    if (!ch || seenIds.has(ch.id) || ch.servers.length === 0) return;
+    seenIds.add(ch.id);
+    picked.push(ch);
+  };
 
   // 1. Direct custom/imported channel matching the exact fixture teams (e.g. "Arsenal vs Chelsea")
   if (homeNorm.length >= 3 && awayNorm.length >= 3) {
-    const exactMatchChannel = channels.find((ch) => {
+    for (const ch of channels) {
       const chNorm = normalizeMatchToken(ch.name);
-      return chNorm.includes(homeNorm) && chNorm.includes(awayNorm);
-    });
-    if (exactMatchChannel) return exactMatchChannel;
+      if (chNorm.includes(homeNorm) && chNorm.includes(awayNorm)) {
+        addChannel(ch);
+      }
+    }
   }
 
-  // 2. Strict broadcaster match against the fixture's official broadcast string (preferring custom -> built-in beIN -> other channels)
+  // 2. Explicit broadcast string match against official fixture broadcast string
   if (broadcastNorm.length >= 3) {
     const prioritized = [
       ...channels.filter((c) => c.isCustom),
       ...channels.filter((c) => !c.isCustom && c.category === 'bein'),
-      ...channels.filter((c) => !c.isCustom && c.category !== 'bein'),
+      ...channels.filter((c) => !c.isCustom && c.category === 'sports'),
+      ...channels.filter((c) => !c.isCustom && c.category === 'morocco'),
     ];
     for (const ch of prioritized) {
       const chNorm = normalizeMatchToken(ch.name);
@@ -1484,22 +1436,134 @@ function findStrictBroadcastChannel(
         (chNorm.length >= 3 && (chNorm === broadcastNorm || chNorm.includes(broadcastNorm) || broadcastNorm.includes(chNorm))) ||
         tokens.some((tok) => broadcastNorm.includes(tok) || tok.includes(broadcastNorm))
       ) {
-        return ch;
+        addChannel(ch);
       }
     }
   }
 
-  // 3. Moroccan Botola / Moroccan domestic fixtures explicitly broadcast on Arryadia
-  const moroccanMatch =
-    /\b(botola|morocco|moroccan|raja|wydad|berkane|far rabat|fus rabat|hassania|ittihad tanger)\b/i.test(
-      `${leagueNorm} ${homeNorm} ${awayNorm}`
+  const beinChannels = channels.filter((c) => !c.isCustom && c.category === 'bein' && c.servers.length > 0);
+  const findBeinByNum = (num: number) =>
+    beinChannels.find((c) => new RegExp(`\\b${num}\\b`).test(c.name)) ?? beinChannels[num - 1];
+  const ad1 = channels.find((c) => c.id === 'ad-sports-1' || /ad sports 1|abu dhabi sports 1/i.test(c.name));
+  const ad2 = channels.find((c) => c.id === 'ad-sports-2' || /ad sports 2|abu dhabi sports 2/i.test(c.name));
+  const ak1 = channels.find((c) => c.id === 'alkass-1' || /alkass 1|al kass 1/i.test(c.name));
+  const ak2 = channels.find((c) => c.id === 'alkass-2' || /alkass 2|al kass 2/i.test(c.name));
+  const arryadia = channels.find((c) => c.id === 'arryadia' || /arryadia/i.test(c.name));
+  const alAoula = channels.find((c) => c.id === 'al-aoula' || /al aoula/i.test(c.name));
+  const twoM = channels.find((c) => c.id === '2m-maroc' || /\b2m\b/i.test(c.name));
+
+  // 3. Competition & Team-Aware Broadcaster Mapping (covers Live AND Replays!)
+  const isMoroccanFixture =
+    /\b(botola|morocco|moroccan|raja|wydad|berkane|far rabat|fus rabat|hassania|ittihad tanger|mas fez|olympic safi|kawkab|difaa)\b/i.test(
+      combinedText
     );
-  if (moroccanMatch) {
-    const arryadia = channels.find((c) => c.id === 'arryadia' || /arryadia/i.test(c.name));
-    if (arryadia) return arryadia;
+  const isItalianFixture =
+    /\b(serie a|coppa italia|supercoppa|italian|juventus|inter milan|internazionale|ac milan|milan|napoli|roma|lazio|atalanta|fiorentina|bologna|torino)\b/i.test(
+      combinedText
+    );
+  const isAfcOrArabFixture =
+    /\b(afc|asian|qatar|saudi|uae|gulf|arab cup|al hilal|al nassr|al ittihad|al ahli|al sadd|al duhail|al ain)\b/i.test(
+      combinedText
+    );
+  const isEnglishFixture =
+    /\b(premier league|fa cup|efl|carabao|english|arsenal|chelsea|liverpool|manchester|tottenham|newcastle|aston villa|west ham|brighton|everton|fulham|wolves|crystal palace|brentford|nottingham)\b/i.test(
+      combinedText
+    );
+  const isSpanishFixture =
+    /\b(la liga|laliga|spanish|copa del rey|real madrid|barcelona|atletico|sevilla|valencia|villarreal|real sociedad|athletic bilbao|betis|girona)\b/i.test(
+      combinedText
+    );
+  const isFrenchFixture =
+    /\b(ligue 1|french|coupe de france|paris saint germain|psg|marseille|lyon|monaco|lille|nice|lens|rennes)\b/i.test(
+      combinedText
+    );
+  const isGermanFixture =
+    /\b(bundesliga|german|dfb|bayern|dortmund|leverkusen|leipzig|stuttgart|frankfurt)\b/i.test(
+      combinedText
+    );
+  const isEuropeanOrCafFixture =
+    /\b(champions league|ucl|europa league|conference league|uefa|afcon|caf|world cup|nations league|euro)\b/i.test(
+      combinedText
+    );
+
+  if (isMoroccanFixture) {
+    addChannel(arryadia);
+    addChannel(alAoula);
+    addChannel(twoM);
+  } else if (isItalianFixture) {
+    addChannel(ad1);
+    addChannel(ad2);
+    addChannel(findBeinByNum(3));
+    addChannel(findBeinByNum(1));
+  } else if (isAfcOrArabFixture) {
+    addChannel(ak1);
+    addChannel(ak2);
+    addChannel(ad1);
+    addChannel(findBeinByNum(1));
+  } else if (isEnglishFixture) {
+    const slot = hashMatchSlot(match.id, 2) + 1; // beIN 1 or 2
+    addChannel(findBeinByNum(slot));
+    addChannel(findBeinByNum(slot === 1 ? 2 : 1));
+  } else if (isSpanishFixture) {
+    addChannel(findBeinByNum(3));
+    addChannel(findBeinByNum(1));
+  } else if (isFrenchFixture) {
+    addChannel(findBeinByNum(4));
+    addChannel(findBeinByNum(2));
+  } else if (isGermanFixture) {
+    addChannel(findBeinByNum(5));
+    addChannel(findBeinByNum(3));
+  } else if (isEuropeanOrCafFixture) {
+    const slot = hashMatchSlot(match.id, 3) + 1;
+    addChannel(findBeinByNum(slot));
+    addChannel(findBeinByNum((slot % 3) + 1));
   }
 
-  return null;
+  // Fallback for Replays & live matches without explicit MENA broadcast tags so streams play reliably
+  if (picked.length === 0 && (match.state === 'post' || match.state === 'in')) {
+    const slot = hashMatchSlot(match.id, Math.max(1, Math.min(4, beinChannels.length))) + 1;
+    addChannel(findBeinByNum(slot));
+    addChannel(ad1);
+    addChannel(ak1);
+  }
+
+  // 4. Auto-attach custom/imported M3U sports channels (English, French, Spanish, etc.) as extra match servers
+  const customSports = channels.filter((c) => c.isCustom && isSportsChannelCandidate(c) && c.servers.length > 0);
+  if (customSports.length > 0) {
+    const scored = customSports
+      .map((ch) => {
+        const chNorm = normalizeMatchToken(`${ch.name} ${ch.subtitle || ''} ${ch.playlistName || ''}`);
+        let score = 0;
+        if (broadcastNorm && chNorm.includes(broadcastNorm)) score += 100;
+        if (isEnglishFixture && /\b(sky|tnt|bt|premier|epl|nbc|usa|peacock|optus|en|uk)\b/.test(chNorm)) score += 45;
+        if (isSpanishFixture && /\b(movistar|laliga|dazn|espn|gol|es|esp)\b/.test(chNorm)) score += 45;
+        if (isFrenchFixture && /\b(canal|rmc|ligue|dazn|fr|fra)\b/.test(chNorm)) score += 45;
+        if (isItalianFixture && /\b(serie|calcio|dazn|sky sport|it|ita|ad sports)\b/.test(chNorm)) score += 45;
+        if (isGermanFixture && /\b(bundesliga|sky|dazn|de|ger)\b/.test(chNorm)) score += 45;
+        if (isEuropeanOrCafFixture && /\b(champions|ucl|tnt|canal|sky|bein|cbs|movistar)\b/.test(chNorm)) score += 35;
+        if (/\b1\b|\bmain\b|\bevent\b|\bhd\b|\b4k\b/.test(chNorm)) score += 5;
+        return { ch, score };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    // Pick up to 4 diverse custom sports channels (favoring distinct languages/networks)
+    const addedLangs = new Set<string>();
+    let customAdded = 0;
+    for (const item of scored) {
+      if (customAdded >= 4) break;
+      if (seenIds.has(item.ch.id)) continue;
+      const lang = item.ch.languageCode || detectChannelLanguageCode(item.ch.name, item.ch.subtitle, item.ch.playlistName) || '';
+      if (customAdded >= 2 && lang && addedLangs.has(lang) && item.score < 40) continue;
+      addChannel(item.ch);
+      if (lang) addedLangs.add(lang);
+      customAdded += 1;
+    }
+  }
+
+  return {
+    primary: picked[0] ?? null,
+    secondary: picked.slice(1),
+  };
 }
 
 function buildMatchServers(
@@ -1507,28 +1571,42 @@ function buildMatchServers(
   channels: KooraChannel[],
   customMatchServers: StreamServer[]
 ): { servers: StreamServer[]; matchedChannel: KooraChannel | null } {
-  const matchedChannel = findStrictBroadcastChannel(match, channels);
+  const { primary, secondary } = findSmartBroadcastChannels(match, channels);
   const pool: StreamServer[] = [...customMatchServers];
   const seen = new Set(pool.map((s) => s.url));
 
-  if (matchedChannel) {
-    for (const srv of matchedChannel.servers) {
+  const appendChannelServers = (ch: KooraChannel, maxPerChannel: number) => {
+    const lang =
+      ch.languageCode || detectChannelLanguageCode(ch.name, ch.subtitle, ch.playlistName);
+    let added = 0;
+    for (const srv of ch.servers) {
+      if (added >= maxPerChannel) break;
       if (seen.has(srv.url)) continue;
       seen.add(srv.url);
       pool.push({
         ...srv,
-        id: `m-${match.id}-${srv.id}`,
-        sourceSiteLabel: matchedChannel.name,
+        id: `m-${match.id}-${ch.id}-${srv.id}`,
+        sourceSiteLabel: ch.name,
+        languageCode: srv.languageCode || lang,
       });
+      added += 1;
     }
+  };
+
+  if (primary) {
+    appendChannelServers(primary, 4);
+  }
+  for (const extraCh of secondary) {
+    if (pool.length >= 10) break;
+    appendChannelServers(extraCh, extraCh.isCustom ? 1 : 2);
   }
 
-  const servers = pool.slice(0, 8).map((srv, idx) => ({
+  const servers = pool.slice(0, 10).map((srv, idx) => ({
     ...srv,
     label: `Server ${idx + 1}`,
   }));
 
-  return { servers, matchedChannel };
+  return { servers, matchedChannel: primary };
 }
 
 function readMatchStreams(): Record<string, StreamServer[]> {
@@ -1564,18 +1642,23 @@ function readCustomChannels(): KooraChannel[] {
         (c): c is KooraChannel =>
           Boolean(c && typeof c.id === 'string' && typeof c.name === 'string' && Array.isArray(c.servers))
       )
-      .map((c) => ({
-        ...c,
-        shortCode: c.shortCode || c.name.slice(0, 3).toUpperCase(),
-        logoUrl: c.logoUrl || '',
-        servers: c.servers
-          .filter((s) => s && (s.kind === 'hls' || s.kind === 'iframe'))
-          .map((s) => ({
-            ...s,
-            sourceSiteLabel: s.sourceSiteLabel || 'custom',
-            sourceSiteUrl: s.sourceSiteUrl || s.url,
-          })),
-      }))
+      .map((c) => {
+        const lang = c.languageCode || detectChannelLanguageCode(c.name, c.subtitle, c.playlistName);
+        return {
+          ...c,
+          shortCode: c.shortCode || c.name.slice(0, 3).toUpperCase(),
+          logoUrl: c.logoUrl || '',
+          languageCode: lang,
+          servers: c.servers
+            .filter((s) => s && (s.kind === 'hls' || s.kind === 'iframe'))
+            .map((s) => ({
+              ...s,
+              sourceSiteLabel: s.sourceSiteLabel || 'custom',
+              sourceSiteUrl: s.sourceSiteUrl || s.url,
+              languageCode: s.languageCode || lang,
+            })),
+        };
+      })
       .filter((c) => c.servers.length > 0);
   } catch {
     return [];
@@ -1858,6 +1941,18 @@ const MoroccoTabMiniFlag: React.FC = () => (
       strokeWidth="1.4"
       strokeLinejoin="miter"
     />
+  </svg>
+);
+
+const SportsFtaTabMiniIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    className="w-[18px] h-[18px] rounded-[4px] shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.25)]"
+    aria-hidden="true"
+  >
+    <rect width="24" height="24" fill="#1E3A8A" />
+    <circle cx="12" cy="12" r="7.2" fill="none" stroke="#FFFFFF" strokeWidth="1.45" />
+    <polygon points="12,8.5 14.9,10.6 13.8,14.1 10.2,14.1 9.1,10.6" fill="#38BDF8" />
   </svg>
 );
 
@@ -3008,6 +3103,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (hiddenChannelSet.has(ch.id)) return false;
       if (!ch.isCustom && ch.category === 'bein' && hiddenPlaylistSet.has('bein')) return false;
       if (!ch.isCustom && ch.category === 'morocco' && hiddenPlaylistSet.has('morocco')) return false;
+      if (!ch.isCustom && ch.category === 'sports' && hiddenPlaylistSet.has('sports')) return false;
       if (ch.isCustom && !ch.playlistId && hiddenPlaylistSet.has('my-streams')) return false;
       if (ch.playlistId && hiddenPlaylistSet.has(ch.playlistId)) return false;
       return true;
@@ -3201,11 +3297,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     };
   }, [hasDesktopSelection, isDesktopViewport]);
 
-  // Dynamic Playlist Tabs: All, beIN (mini logo), Morocco (flag), plus any imported M3U playlists (Sports & Custom removed)
+  // Dynamic Playlist Tabs: All, Morocco (flag), BeIN Sports, Sports FTA (AD Sports / Al Kass), plus imported M3U playlists
   const playlistTabs = useMemo<
-    Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' }>
+    Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' | 'sports' }>
   >(() => {
-    const tabs: Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' }> = [
+    const tabs: Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' | 'sports' }> = [
       { id: 'all', label: 'All', deletable: false },
     ];
     if (!hiddenPlaylistSet.has('morocco')) {
@@ -3213,6 +3309,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     }
     if (!hiddenPlaylistSet.has('bein')) {
       tabs.push({ id: 'bein', label: 'BeIN Sports', deletable: true, icon: 'bein' });
+    }
+    if (!hiddenPlaylistSet.has('sports')) {
+      tabs.push({ id: 'sports', label: 'Sports FTA', deletable: true, icon: 'sports' });
     }
     const seenImported = new Set<string>();
     let hasLooseCustom = false;
@@ -4358,12 +4457,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (cancelled || frameConfirmed) return;
       destroyEngines();
       const lowReason = reason.toLowerCase();
+      const isFormatUnsupported =
+        lowReason.includes('formatunsupported') ||
+        lowReason.includes('non mpeg-ts') ||
+        lowReason.includes('unsupported media');
       const likelyCodecReject =
-        lowReason.includes('mse') ||
-        lowReason.includes('codec') ||
-        lowReason.includes('media') ||
-        lowReason.includes('demux') ||
-        !hevcMseSupported;
+        !isFormatUnsupported &&
+        (lowReason.includes('mse') ||
+          lowReason.includes('codec') ||
+          lowReason.includes('media') ||
+          lowReason.includes('demux') ||
+          !hevcMseSupported);
 
       // 1. If desktop lacks HEVC MSE decode (or MSE rejected the stream), switch to local H.264+AAC transcode relay
       if (!triedTranscode && localBackendReady && !getNativeAndroidStreamProxyOrigin() && likelyCodecReject) {
@@ -4380,8 +4484,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         return;
       }
 
-      // 2. If worker mode failed before any frame, retry inline without Blob Worker
-      if (!triedNoWorker && !triedTranscode) {
+      // 2. If worker mode failed before any frame (and payload wasn't an outright non-TS format error), retry inline without Blob Worker
+      if (!isFormatUnsupported && !triedNoWorker && !triedTranscode) {
         triedNoWorker = true;
         fallbackDelayTimer = window.setTimeout(() => {
           if (cancelled || frameConfirmed) return;
@@ -4471,17 +4575,30 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         );
         mpegtsRef.current = player;
         player.attachMediaElement(video);
+        let handledInstanceError = false;
         player.on(mpegts.Events.ERROR, (errType, errDetail) => {
-          if (cancelled) return;
-          if (frameConfirmed && !userPausedRef.current) {
-            triggerSilentLiveReconnect();
-            return;
-          }
-          runTsFallbackChain(`${String(errType || '')}:${String(errDetail || '')}`);
+          if (cancelled || handledInstanceError || mpegtsRef.current !== player) return;
+          handledInstanceError = true;
+          const reason = `${String(errType || '')}:${String(errDetail || '')}`;
+          // Defer teardown/fallback off mpegts.js's internal emit call stack so destroy() never nulls _emitter mid-dispatch!
+          window.setTimeout(() => {
+            if (cancelled || mpegtsRef.current !== player) return;
+            if (frameConfirmed && !userPausedRef.current) {
+              triggerSilentLiveReconnect();
+              return;
+            }
+            runTsFallbackChain(reason);
+          }, 0);
         });
         player.on(mpegts.Events.LOADING_COMPLETE, () => {
-          if (cancelled || !frameConfirmed || userPausedRef.current) return;
-          triggerSilentLiveReconnect();
+          if (cancelled || handledInstanceError || mpegtsRef.current !== player || !frameConfirmed || userPausedRef.current) {
+            return;
+          }
+          handledInstanceError = true;
+          window.setTimeout(() => {
+            if (cancelled || mpegtsRef.current !== player) return;
+            triggerSilentLiveReconnect();
+          }, 0);
         });
         player.load();
         const waitMs =
@@ -6033,10 +6150,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     (controlsVisible || volumeOpen || playerState === 'paused');
 
   const effectiveVolumePct = muted ? 0 : Math.round(volume * 100);
+  const isReplayMode = isMatchMode && activeMatch?.state === 'post';
   const noMatchStreamAvailable =
-    isMatchMode &&
-    Boolean(activeMatch) &&
-    (activeServersList.length === 0 || (activeMatch?.state === 'post' && playerState === 'error'));
+    isMatchMode && Boolean(activeMatch) && activeServersList.length === 0;
 
   const showWatermarkBackdrop =
     noMatchStreamAvailable ||
@@ -6457,30 +6573,53 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     </button>
                   </div>
 
-                  {/* Bottom-left LIVE Status & Reconnect Button (Always clickable to refresh live edge cleanly) */}
+                  {/* Bottom-left LIVE / REPLAY Status & Reconnect Button (Always clickable to refresh stream cleanly) */}
                   <button
                     type="button"
                     onClick={handleJumpToLive}
-                    title={isAtLiveEdge ? 'Reconnect live edge' : 'Jump back to live'}
-                    aria-label={isAtLiveEdge ? 'Reconnect live edge' : 'Jump back to live'}
+                    title={
+                      isReplayMode
+                        ? 'Refresh broadcast replay'
+                        : isAtLiveEdge
+                          ? 'Reconnect live edge'
+                          : 'Jump back to live'
+                    }
+                    aria-label={
+                      isReplayMode
+                        ? 'Refresh broadcast replay'
+                        : isAtLiveEdge
+                          ? 'Reconnect live edge'
+                          : 'Jump back to live'
+                    }
                     className="ml-0.5 flex items-center gap-1.5 px-2 h-7 rounded-full hover:bg-white/[0.12] active:scale-95 transition-all cursor-pointer group/live select-none"
                   >
-                    <span
-                      className={`w-2 h-2 rounded-full transition-colors ${
-                        isAtLiveEdge
-                          ? 'bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.75)]'
-                          : 'bg-white/40 group-hover/live:bg-red-500/80'
-                      }`}
-                    />
-                    <span
-                      className={`text-[11.5px] font-semibold tracking-tight transition-colors ${
-                        isAtLiveEdge
-                          ? 'text-white/95'
-                          : 'text-white/65 group-hover/live:text-white'
-                      }`}
-                    >
-                      Live
-                    </span>
+                    {isReplayMode ? (
+                      <>
+                        <span className="w-2 h-2 rounded-full bg-[#FF7A33] shadow-[0_0_6px_rgba(255,122,51,0.65)]" />
+                        <span className="text-[11.5px] font-semibold tracking-tight text-white/95">
+                          Replay
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span
+                          className={`w-2 h-2 rounded-full transition-colors ${
+                            isAtLiveEdge
+                              ? 'bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.75)]'
+                              : 'bg-white/40 group-hover/live:bg-red-500/80'
+                          }`}
+                        />
+                        <span
+                          className={`text-[11.5px] font-semibold tracking-tight transition-colors ${
+                            isAtLiveEdge
+                              ? 'text-white/95'
+                              : 'text-white/65 group-hover/live:text-white'
+                          }`}
+                        >
+                          Live
+                        </span>
+                      </>
+                    )}
                   </button>
                 </div>
 
@@ -6558,17 +6697,24 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     </span>
                   </div>
                   <span
-                    className={`mt-1 text-[11px] font-semibold tabular-nums leading-none truncate max-w-[120px] ${
+                    className={`mt-1 text-[11px] font-semibold tabular-nums leading-none truncate max-w-[140px] ${
                       activeMatch.state === 'in'
                         ? 'text-[#FF7A33]'
                         : 'text-[var(--text-muted)]'
                     }`}
                   >
-                    {activeMatch.state === 'in'
-                      ? activeMatch.clock || activeMatch.statusDetail
-                      : activeMatch.state === 'post'
-                        ? activeMatch.statusDetail || 'FT'
-                        : activeMatch.league}
+                    {activeMatch.state === 'in' ? (
+                      activeMatch.clock || activeMatch.statusDetail
+                    ) : activeMatch.state === 'post' ? (
+                      <>
+                        {activeMatch.statusDetail || 'FT'}
+                        {activeServersList.length > 0 && (
+                          <span className="text-[#FF7A33]/85 font-medium"> · Replay</span>
+                        )}
+                      </>
+                    ) : (
+                      activeMatch.league
+                    )}
                   </span>
                 </div>
 
@@ -6718,6 +6864,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       <span className="whitespace-nowrap">
                         {activeServer?.label || 'Server 1'}
                       </span>
+                      {activeServer?.languageCode && (
+                        <span className="text-[10px] font-semibold tracking-wider text-[var(--text-muted)] opacity-75">
+                          {activeServer.languageCode}
+                        </span>
+                      )}
                       {activeServersList.length > 1 && (
                         <span className="hidden sm:inline text-[11px] text-[var(--text-muted)] tabular-nums">
                           ({activeServersList.length})
@@ -6858,6 +7009,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           >
                             {tab.icon === 'bein' && <BeinTabMiniLogo />}
                             {tab.icon === 'morocco' && <MoroccoTabMiniFlag />}
+                            {tab.icon === 'sports' && <SportsFtaTabMiniIcon />}
                             <span className="max-w-[110px] truncate">{tab.label}</span>
                           </button>
                           {playlistDeleteMode && tab.deletable && (
@@ -7489,8 +7641,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     <ServerStatusTile index={idx} status={health} />
                     <div className="min-w-0 flex-1">
-                      <p className="text-[12px] font-medium truncate text-[var(--text-primary)] leading-tight">
-                        {srv.label}
+                      <p className="text-[12px] font-medium truncate text-[var(--text-primary)] leading-tight flex items-center gap-1.5">
+                        <span className="truncate">{srv.label}</span>
+                        {srv.languageCode && (
+                          <span className="text-[9.5px] font-semibold tracking-wider text-[var(--text-muted)] opacity-70 shrink-0">
+                            {srv.languageCode}
+                          </span>
+                        )}
                       </p>
                       <p className="text-[10px] text-[var(--text-muted)] truncate mt-0.5 leading-tight">
                         {srv.sourceSiteLabel || srcMeta.label}
@@ -7536,7 +7693,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <ServerStatusTile index={idx} status={health} />
                   <div className="min-w-0 flex-1">
-                    <p className="text-[13.5px] font-medium leading-snug truncate">{srv.label}</p>
+                    <p className="text-[13.5px] font-medium leading-snug truncate flex items-center gap-1.5">
+                      <span className="truncate">{srv.label}</span>
+                      {srv.languageCode && (
+                        <span className="text-[10px] font-semibold tracking-wider text-[var(--text-muted)] opacity-70 shrink-0">
+                          {srv.languageCode}
+                        </span>
+                      )}
+                    </p>
                     <p className="text-[11px] leading-tight text-[var(--text-muted)] truncate mt-0.5">
                       {srv.sourceSiteLabel || srcMeta.label}
                     </p>

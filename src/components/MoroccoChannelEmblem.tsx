@@ -13,7 +13,11 @@ export type MoroccoChannelKey =
   | 'medi1tv'
   | 'mbc-5'
   | 'chada-tv'
-  | 'tele-maroc';
+  | 'tele-maroc'
+  | 'ad-sports-1'
+  | 'ad-sports-2'
+  | 'alkass-1'
+  | 'alkass-2';
 
 export function resolveMoroccoChannelKey(
   id?: string | null,
@@ -26,7 +30,13 @@ export function resolveMoroccoChannelKey(
   }
   if (s.includes('laayoune') || s.includes('العيون')) return 'laayoune';
   if (s.includes('arryadia') || s.includes('arriadia') || s.includes('الرياضية')) return 'arryadia';
-  if (s.includes('al-aoula') || s.includes('al aoula') || s.includes('alaoula') || s.includes('al oula') || s.includes('الأولى')) {
+  if (
+    s.includes('al-aoula') ||
+    s.includes('al aoula') ||
+    s.includes('alaoula') ||
+    s.includes('al oula') ||
+    s.includes('الأولى')
+  ) {
     return 'al-aoula';
   }
   if (s.includes('athaqafia') || s.includes('arrabia') || s.includes('الرابعة') || s.includes('الثقافية')) {
@@ -42,10 +52,24 @@ export function resolveMoroccoChannelKey(
   if (s.includes('mbc-5') || s.includes('mbc 5') || s.includes('mbc5')) return 'mbc-5';
   if (s.includes('chada')) return 'chada-tv';
   if (s.includes('tele maroc') || s.includes('telemaroc') || s.includes('tele-maroc')) return 'tele-maroc';
+  if (s.includes('ad-sports-2') || s.includes('ad sports 2') || s.includes('abu dhabi sports 2')) {
+    return 'ad-sports-2';
+  }
+  if (s.includes('ad-sports-1') || s.includes('ad sports 1') || s.includes('abu dhabi sports 1') || s.includes('ad sports')) {
+    return 'ad-sports-1';
+  }
+  if (s.includes('alkass-2') || s.includes('alkass 2') || s.includes('al kass 2')) {
+    return 'alkass-2';
+  }
+  if (s.includes('alkass-1') || s.includes('alkass 1') || s.includes('al kass 1') || s.includes('alkass')) {
+    return 'alkass-1';
+  }
   return null;
 }
 
-/* Official SNRT 5-pointed Moroccan star emblem with bold channel number and Arabic wordmark */
+const SNRT_ANGLES = [0, 72, 144, 216, 288] as const;
+
+/* Official SNRT 5-pointed Moroccan star: 5 mathematically identical 72°-rotated arms around an inverted inner pentagon */
 const SnrtStarSvg: React.FC<{
   color: string;
   colorDark: string;
@@ -63,24 +87,37 @@ const SnrtStarSvg: React.FC<{
         </linearGradient>
       </defs>
       <rect width="64" height="64" fill={darkTile ? '#181A20' : '#FFFFFF'} />
-      {/* 5-pointed SNRT star */}
-      <polygon
-        points="32,6 37.9,22.2 55,22.2 41.2,32.2 46.5,48.3 32,38.4 17.5,48.3 22.8,32.2 9,22.2 26.1,22.2"
-        fill={`url(#${gradId})`}
-      />
-      {/* Interlaced inner pentagon highlight */}
-      <polygon
-        points="32,18.2 39.8,24.1 36.8,33.4 27.2,33.4 24.2,24.1"
-        fill={darkTile ? '#181A20' : '#FFFFFF'}
-      />
-      {/* Channel number centered inside the star */}
+      {/* 5 identical arms rotated every 72° around (32, 27.5) so the top triangle matches the exact size & thickness of all 4 others */}
+      <g fill={`url(#${gradId})`}>
+        {SNRT_ANGLES.map((deg) => (
+          <polygon
+            key={deg}
+            points="32,5.3 37.9,19.1 26.1,19.1"
+            transform={`rotate(${deg} 32 27.5)`}
+          />
+        ))}
+      </g>
+      {/* Crisp subtle white interlocking separators between the 5 arms */}
+      <g stroke={darkTile ? '#181A20' : '#FFFFFF'} strokeWidth="0.9" strokeLinecap="round">
+        {SNRT_ANGLES.map((deg) => (
+          <line
+            key={deg}
+            x1="37.9"
+            y1="19.1"
+            x2="35.3"
+            y2="23.0"
+            transform={`rotate(${deg} 32 27.5)`}
+          />
+        ))}
+      </g>
+      {/* Channel number optically centered inside the inverted pentagon */}
       <text
         x="32"
-        y="31.5"
+        y="32.2"
         textAnchor="middle"
-        fill={colorDark}
+        fill={darkTile ? '#F59E0B' : colorDark}
         fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize="13.5"
+        fontSize="14.2"
         fontWeight="900"
       >
         {num}
@@ -88,7 +125,7 @@ const SnrtStarSvg: React.FC<{
       {/* Arabic channel title underneath */}
       <text
         x="32"
-        y="58.2"
+        y="58.4"
         textAnchor="middle"
         fill={darkTile ? '#F59E0B' : colorDark}
         fontFamily="system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif"
@@ -96,6 +133,122 @@ const SnrtStarSvg: React.FC<{
         fontWeight="800"
       >
         {arabic}
+      </text>
+    </svg>
+  );
+};
+
+const TWO_M_BLADES: Array<{ deg: number; color: string }> = [
+  { deg: 0, color: '#F97316' },
+  { deg: 45, color: '#E11D48' },
+  { deg: 90, color: '#C026D3' },
+  { deg: 135, color: '#7C3AED' },
+  { deg: 180, color: '#2563EB' },
+  { deg: 225, color: '#0891B2' },
+  { deg: 270, color: '#16A34A' },
+  { deg: 315, color: '#EAB308' },
+];
+
+const AdSportsSvg: React.FC<{ num: '1' | '2' }> = ({ num }) => {
+  const gradId = React.useId();
+  return (
+    <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#0C2D6B" />
+          <stop offset="100%" stopColor="#1D4ED8" />
+        </linearGradient>
+      </defs>
+      <rect width="64" height="64" fill={`url(#${gradId})`} />
+      {/* Subtle diagonal broadcast ribbon */}
+      <polygon points="38,0 64,0 64,64 26,64" fill="#FFFFFF" fillOpacity="0.07" />
+      <text
+        x="24"
+        y="34"
+        textAnchor="middle"
+        fill="#FFFFFF"
+        fontFamily="system-ui, -apple-system, sans-serif"
+        fontSize="21"
+        fontWeight="900"
+        letterSpacing="-1"
+      >
+        AD
+      </text>
+      <rect x="40" y="15" width="16" height="21" rx="4" fill="#38BDF8" />
+      <text
+        x="48"
+        y="31.5"
+        textAnchor="middle"
+        fill="#082F49"
+        fontFamily="system-ui, -apple-system, sans-serif"
+        fontSize="16"
+        fontWeight="900"
+      >
+        {num}
+      </text>
+      <text
+        x="32"
+        y="51.5"
+        textAnchor="middle"
+        fill="#BAE6FD"
+        fontFamily="system-ui, -apple-system, sans-serif"
+        fontSize="9.5"
+        fontWeight="800"
+        letterSpacing="1.1"
+      >
+        SPORTS
+      </text>
+    </svg>
+  );
+};
+
+const AlKassSvg: React.FC<{ num: '1' | '2' }> = ({ num }) => {
+  const gradId = React.useId();
+  return (
+    <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#6D102A" />
+          <stop offset="100%" stopColor="#9F1239" />
+        </linearGradient>
+      </defs>
+      <rect width="64" height="64" fill={`url(#${gradId})`} />
+      <rect x="0" y="42" width="64" height="22" fill="#18080E" fillOpacity="0.45" />
+      <text
+        x="26"
+        y="33"
+        textAnchor="middle"
+        fill="#FFFFFF"
+        fontFamily="system-ui, -apple-system, sans-serif"
+        fontSize="14.5"
+        fontWeight="900"
+        letterSpacing="-0.3"
+      >
+        KASS
+      </text>
+      <rect x="46" y="16" width="12.5" height="20" rx="3.5" fill="#F59E0B" />
+      <text
+        x="52.25"
+        y="31"
+        textAnchor="middle"
+        fill="#2A0A12"
+        fontFamily="system-ui, -apple-system, sans-serif"
+        fontSize="14.5"
+        fontWeight="900"
+      >
+        {num}
+      </text>
+      <text
+        x="32"
+        y="55.5"
+        textAnchor="middle"
+        fill="#FDE68A"
+        fontFamily="system-ui, -apple-system, sans-serif"
+        fontSize="8.6"
+        fontWeight="800"
+        letterSpacing="1"
+      >
+        AL KASS HD
       </text>
     </svg>
   );
@@ -118,31 +271,32 @@ export const MoroccoChannelEmblem: React.FC<{
         return (
           <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
             <rect width="64" height="64" fill="#FFFFFF" />
-            {/* Left solid black square with crisp white 2M */}
-            <rect x="6" y="15" width="27" height="34" rx="2.5" fill="#111114" />
+            {/* Left solid charcoal-black rectangle with bold white 2M */}
+            <rect x="4.5" y="14.5" width="27.5" height="35" rx="1.6" fill="#18181B" />
             <text
-              x="19.5"
-              y="38.2"
+              x="18.25"
+              y="38.5"
               textAnchor="middle"
               fill="#FFFFFF"
               fontFamily="system-ui, -apple-system, sans-serif"
-              fontSize="17"
+              fontSize="17.5"
               fontWeight="900"
-              letterSpacing="-0.8"
+              letterSpacing="-0.9"
             >
               2M
             </text>
-            {/* Right colorful 8-petal geometric pinwheel burst */}
-            <g transform="translate(46.5 32)">
-              <polygon points="0,-3 2.8,-11.5 -1.4,-12.2" fill="#EF4444" />
-              <polygon points="2.2,-2.2 10.6,-6.8 8.2,-10.2" fill="#F97316" />
-              <polygon points="3,0 12.2,1.6 11.4,-2.6" fill="#EAB308" />
-              <polygon points="2.2,2.2 9.4,9.2 11.4,5.4" fill="#22C55E" />
-              <polygon points="0,3 -1.2,12.2 3,11.4" fill="#06B6D4" />
-              <polygon points="-2.2,2.2 -9.4,9.2 -5.4,11.4" fill="#2563EB" />
-              <polygon points="-3,0 -11.8,-2.2 -11.4,2.2" fill="#7C3AED" />
-              <polygon points="-2.2,-2.2 -8.4,-10.0 -10.8,-6.2" fill="#EC4899" />
-              <circle cx="0" cy="0" r="3.4" fill="#FFFFFF" />
+            {/* Right pale sky-tinted square housing the tight 8-blade interlocking pinwheel */}
+            <rect x="33" y="14.5" width="26.5" height="35" rx="1.6" fill="#EFF6FF" />
+            <g transform="translate(46.25 32)">
+              {TWO_M_BLADES.map((blade) => (
+                <polygon
+                  key={blade.deg}
+                  points="1.4,-3.8 6.4,-4.9 2.3,-11.9 -2.5,-8.6"
+                  fill={blade.color}
+                  transform={`rotate(${blade.deg})`}
+                />
+              ))}
+              <circle cx="0" cy="0" r="3.6" fill="#EFF6FF" />
             </g>
           </svg>
         );
@@ -278,42 +432,32 @@ export const MoroccoChannelEmblem: React.FC<{
         return (
           <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
             <rect width="64" height="64" fill="#FFFFFF" />
-            <rect x="6" y="6" width="52" height="52" rx="10" fill="#E11D2A" />
-            <path d="M6 42h52v6a10 10 0 0 1-10 10H16A10 10 0 0 1 6 48v-6Z" fill="#111114" />
+            <rect x="5" y="5" width="54" height="54" rx="10" fill="#DC1F2A" />
+            <path d="M5 42.5h54V49a10 10 0 0 1-10 10H15A10 10 0 0 1 5 49v-6.5Z" fill="#111114" />
+            {/* Centered Arabic شدى with generous side margins — never overflows left or collides with TV */}
             <text
-              x="30"
-              y="32"
+              x="32"
+              y="29.5"
               textAnchor="middle"
               fill="#FFFFFF"
               fontFamily="system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif"
-              fontSize="18"
+              fontSize="16"
               fontWeight="800"
             >
               شدى
             </text>
-            <text
-              x="49"
-              y="37"
-              textAnchor="middle"
-              fill="#FFFFFF"
-              fillOpacity="0.92"
-              fontFamily="system-ui, -apple-system, sans-serif"
-              fontSize="7.2"
-              fontWeight="800"
-            >
-              TV
-            </text>
+            {/* Clean non-overlapping CHADA TV wordmark in the dark base strip */}
             <text
               x="32"
-              y="52.8"
+              y="53.6"
               textAnchor="middle"
               fill="#FFFFFF"
               fontFamily="system-ui, -apple-system, sans-serif"
-              fontSize="9.2"
+              fontSize="8.4"
               fontWeight="800"
-              letterSpacing="1.1"
+              letterSpacing="0.7"
             >
-              CHADA
+              CHADA <tspan fill="#F87171">TV</tspan>
             </text>
           </svg>
         );
@@ -348,6 +492,18 @@ export const MoroccoChannelEmblem: React.FC<{
             </text>
           </svg>
         );
+
+      case 'ad-sports-1':
+        return <AdSportsSvg num="1" />;
+
+      case 'ad-sports-2':
+        return <AdSportsSvg num="2" />;
+
+      case 'alkass-1':
+        return <AlKassSvg num="1" />;
+
+      case 'alkass-2':
+        return <AlKassSvg num="2" />;
     }
   };
 

@@ -38,6 +38,7 @@ interface SurfaceTracker {
   isSwitch: boolean;
   isModal: boolean;
   isInput: boolean;
+  isSnowPileOptIn: boolean;
   rowRank: number;
   locked: boolean;
   opacity: number;
@@ -337,6 +338,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     ): string =>
       el.dataset.toolTile ||
       el.dataset.snowSurface ||
+      (el.dataset.snowPile === 'true' ? 'koora-mode-tabs' : '') ||
       (el.dataset.snowFrost === 'input' ? 'chat-composer-input' : '') ||
       `${isHeader ? 'hdr' : isSwitch ? 'sw' : isButton ? 'btn' : 'card'}-${idx}-${Math.round(rect.left)}-${Math.round(rect.width)}`;
 
@@ -360,7 +362,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
 
     const syncSurfaces = () => {
       const els = document.querySelectorAll<HTMLElement>(
-        '[data-tool-tile], [data-snow-surface], [data-snow-modal], .floating-sidebar, .surface-card, .app-header, .btn-primary-rust, .btn-specular, [data-snow-frost], [role="switch"]'
+        '[data-tool-tile], [data-snow-surface], [data-snow-pile="true"], [data-snow-modal], .floating-sidebar, .surface-card, .app-header, .btn-primary-rust, .btn-specular, [data-snow-frost], [role="switch"]'
       );
       const activeKeys = new Set<string>();
       const collected: Array<{
@@ -378,6 +380,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         isSwitch: boolean;
         isModal: boolean;
         isInput: boolean;
+        isSnowPileOptIn: boolean;
       }> = [];
 
       circleExcludeSpan = null;
@@ -403,20 +406,25 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
         const isBar = el.dataset.snowSurface === 'bar';
         const isSidebar = el.dataset.snowFrost === 'sidebar' || el.classList.contains('floating-sidebar');
         const isInput = el.dataset.snowFrost === 'input';
+        const isSnowPileOptIn = el.dataset.snowPile === 'true';
         const isModal = Boolean(el.dataset.snowModal) || Boolean(el.closest('[data-snow-modal], [role="dialog"]'));
         const isHomeTile = Boolean(el.dataset.toolTile);
         const isHeader =
-          (el.classList.contains('app-header') || Boolean(el.closest('header, nav, .app-header'))) && !isBar && !isSidebar;
+          (el.classList.contains('app-header') || Boolean(el.closest('header, nav, .app-header'))) &&
+          !isBar &&
+          !isSidebar &&
+          !isSnowPileOptIn;
         const isSwitch = el.getAttribute('role') === 'switch';
         const isOrangeBtn = el.classList.contains('btn-primary-rust');
         const isButton =
-          isOrangeBtn ||
-          el.classList.contains('btn-specular') ||
-          el.dataset.snowFrost === 'btn' ||
-          el.dataset.snowFrost === 'tab';
+          !isSnowPileOptIn &&
+          (isOrangeBtn ||
+            el.classList.contains('btn-specular') ||
+            el.dataset.snowFrost === 'btn' ||
+            el.dataset.snowFrost === 'tab');
 
         // Tag large content containers so CSS renders wider, lower-opacity glacial frost instead of small intense corners
-        if (!isButton && !isHeader && !isCircle && !isBar && !isSidebar && !isSwitch && !isHomeTile && !isInput) {
+        if (!isButton && !isHeader && !isCircle && !isBar && !isSidebar && !isSwitch && !isHomeTile && !isInput && !isSnowPileOptIn) {
           const isLargeBox =
             (rect.width >= 300 && rect.height >= 165) || rect.width * rect.height >= 54000;
           if (isLargeBox) {
@@ -451,6 +459,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           isSwitch,
           isModal,
           isInput,
+          isSnowPileOptIn,
         });
       });
 
@@ -483,6 +492,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           isSwitch,
           isModal,
           isInput,
+          isSnowPileOptIn,
         } = item;
         const radius = Math.max(radii[0], radii[1], radii[2], radii[3]);
         activeKeys.add(key);
@@ -542,6 +552,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
             isSwitch,
             isModal,
             isInput,
+            isSnowPileOptIn,
             rowRank,
             locked,
             opacity,
@@ -586,6 +597,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           existing.isSwitch = isSwitch;
           existing.isModal = isModal;
           existing.isInput = isInput;
+          existing.isSnowPileOptIn = isSnowPileOptIn;
           existing.rowRank = rowRank;
           existing.lastCapSig = -1;
           existing.bins = fresh;
@@ -603,6 +615,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           existing.isSwitch = isSwitch;
           existing.isModal = isModal;
           existing.isInput = isInput;
+          existing.isSnowPileOptIn = isSnowPileOptIn;
           existing.rowRank = rowRank;
         }
       }
@@ -808,9 +821,9 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
     };
 
     const getSnowOpacity = (s: SurfaceTracker): number => {
+      if (s.isSnowPileOptIn) return 0.88 * s.opacity;
       if (s.isBar) return 0.82 * s.opacity;
-      if (s.isInput) return 0.86 * s.opacity;
-      if (s.isButton || s.isHeader || s.isSwitch || s.isModal) return 0;
+      if (s.isInput || s.isButton || s.isHeader || s.isSwitch || s.isModal) return 0;
       const factor = maxRowRank > 0 ? Math.max(0.28, 1 - (s.rowRank / maxRowRank) * 0.72) : 1;
       const base = s.isHomeTile ? 0.92 : 0.72;
       return base * factor * s.opacity;
@@ -840,12 +853,14 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
       if (!el.isConnected) return;
       const eligible =
         allowStacking &&
-        !s.isCircle &&
-        !s.isBar &&
-        !s.isButton &&
-        !s.isHeader &&
-        !s.isSwitch &&
-        !s.isModal;
+        (s.isSnowPileOptIn ||
+          (!s.isCircle &&
+            !s.isBar &&
+            !s.isButton &&
+            !s.isHeader &&
+            !s.isSwitch &&
+            !s.isModal &&
+            !s.isInput));
 
       const snowAlpha = eligible ? getSnowOpacity(s) : 0;
       const displayBins = s.displayBins;
@@ -1235,7 +1250,12 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
           let hitHandled = false;
           if (allowStacking) {
             for (const s of sortedSurfaces) {
-              if (s.isButton || s.isHeader || s.isSwitch || s.isModal) continue;
+              if (
+                !s.isSnowPileOptIn &&
+                (s.isButton || s.isHeader || s.isSwitch || s.isModal || s.isInput)
+              ) {
+                continue;
+              }
               if (f.x < s.left || f.x > s.left + s.width) continue;
               const surfY = getSurfaceTopAt(s, f.x);
               if (surfY === null) continue;

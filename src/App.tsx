@@ -983,6 +983,7 @@ const DesktopWorkspaceInner: React.FC<{
               {activeTab === 'koora' && (
                 <div
                   data-snow-frost="tab"
+                  data-snow-pile="true"
                   className="tab-tray-specular h-9 p-1 rounded-xl inline-flex items-center gap-0.5 shrink-0"
                 >
                   <button
