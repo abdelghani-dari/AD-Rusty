@@ -4375,6 +4375,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     const poll = window.setInterval(() => {
       if (
         activeMatch.state === 'in' &&
+        !isActivelyStreamingRef.current &&
         (typeof document === 'undefined' || document.visibilityState === 'visible')
       ) {
         void loadDetails(true);
@@ -4382,7 +4383,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     }, 20_000);
 
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && activeMatch.state === 'in') {
+      if (
+        document.visibilityState === 'visible' &&
+        activeMatch.state === 'in' &&
+        !isActivelyStreamingRef.current
+      ) {
         void loadDetails(true);
       }
     };
@@ -4585,7 +4590,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     let fallbackDelayTimer: number | null = null;
     let liveWatchdogTimer: number | null = null;
     let frameConfirmed = false;
-    let jumpedToLiveOnReconnect = false;
     let nativeCleanup: (() => void) | null = null;
     let triedNoWorker = false;
     let triedTranscode = false;
@@ -4593,7 +4597,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     let triedNativeHls = false;
     let triedDirectFallback = false;
 
-    let hlsTargetDurationSec = 4;
     const parsedActiveServer = splitStreamUrlWithHeaders(activeServer.url);
     const rawDirectUrl = parsedActiveServer.url;
     const requiresCustomHeaders = Boolean(
@@ -4718,61 +4721,27 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
-    // Continuous monotonic anti-repeat / live-edge guard:
-    // - Keeps our safe ~2.4s buffer cushion behind live edge so brief Wi-Fi dips NEVER stall playback
-    // - If an IPTV server bursts 20–60s of old ring-buffer footage on reconnect (or network lag pushes playback behind),
-    //   immediately jumps forward to bEnd - 2.4s so ALREADY-WATCHED scenes NEVER replay!
-    let lastLiveEdgeCheckAt = 0;
-    const enforceLiveEdgeNoRepeat = (force = false) => {
-      if (cancelled || !frameConfirmed || userPausedRef.current || manualBehindLiveRef.current) return;
-      if (video.paused || video.ended || !video.buffered || video.buffered.length === 0) return;
-      const now = Date.now();
-      if (!force && now - lastLiveEdgeCheckAt < 1200) return;
-      lastLiveEdgeCheckAt = now;
-
+    // Pure VLC-style linear playback:
+    // NEVER seek or flush the decoder during healthy live playback — play sequentially from the buffer!
+    // Only bridge a genuine unbuffered hole when the watchdog confirms playback is actually stuck.
+    const bridgeBrokenBufferHole = () => {
+      if (cancelled || !video.buffered || video.buffered.length <= 1) return false;
       const cur = video.currentTime;
       const bCount = video.buffered.length;
-      const bStart = video.buffered.start(0);
       const bEnd = video.buffered.end(bCount - 1);
-      if (!Number.isFinite(bEnd) || !Number.isFinite(bStart) || bEnd <= bStart) return;
-
-      // 1. Bridge any buffer hole immediately instead of freezing
-      if (bCount > 1) {
-        for (let i = 0; i < bCount - 1; i += 1) {
-          const rangeEnd = video.buffered.end(i);
-          const nextStart = video.buffered.start(i + 1);
-          if (cur >= rangeEnd - 0.35 && nextStart > rangeEnd + 0.05) {
-            try {
-              video.currentTime = Math.min(bEnd - 1.5, nextStart + 0.1);
-              return;
-            } catch {
-              // Ignore seek restriction
-            }
-          }
-        }
-      }
-
-      // 2. Catch up automatically ONLY on genuine large drift or IPTV ring-buffer bursts.
-      //    Scale cushion & threshold to the active HLS segment target duration so 4–8s Moroccan streams NEVER stall!
-      const isHlsActive = Boolean(hlsRef.current);
-      const safeCushion = isHlsActive
-        ? Math.max(3.5, Math.min(14.0, hlsTargetDurationSec * 1.5))
-        : 2.4;
-      const driftThreshold = isHlsActive
-        ? Math.max(12.0, Math.min(36.0, hlsTargetDurationSec * 3.0))
-        : 7.5;
-      const lag = bEnd - cur;
-      if (lag > driftThreshold) {
-        const target = Math.max(cur + 0.5, Math.max(bStart, bEnd - safeCushion));
-        if (target > cur + 0.4) {
+      for (let i = 0; i < bCount - 1; i += 1) {
+        const rangeEnd = video.buffered.end(i);
+        const nextStart = video.buffered.start(i + 1);
+        if (cur >= rangeEnd - 0.4 && nextStart > rangeEnd + 0.05) {
           try {
-            video.currentTime = target;
-            jumpedToLiveOnReconnect = true;
+            video.currentTime = Math.min(bEnd - 0.5, nextStart + 0.1);
+            return true;
           } catch {
-            // Ignore seek restriction
+            return false;
           }
         }
       }
+      return false;
     };
 
     const onFrameReady = () => {
@@ -4786,7 +4755,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         setHasVideoFrame(true);
         setHasFrozenFrame(false);
         setIsBufferingOverFrame(false);
-        enforceLiveEdgeNoRepeat(true);
         if (!wasConfirmed && !userPausedRef.current && !volumeOpen) {
           setControlsVisible(false);
         }
@@ -4805,7 +4773,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         setHasFrozenFrame(false);
       }
       setIsBufferingOverFrame(false);
-      enforceLiveEdgeNoRepeat(false);
       syncLiveBufferIndicators();
     };
 
@@ -4849,13 +4816,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             enableWorker: true,
             lowLatencyMode: false,
             liveSyncDurationCount: 3,
-            liveMaxLatencyDurationCount: 8,
-            maxLiveSyncPlaybackRate: 1.05,
+            liveMaxLatencyDurationCount: 10,
+            maxLiveSyncPlaybackRate: 1.0,
             liveDurationInfinity: true,
-            backBufferLength: 45,
+            backBufferLength: 60,
             maxBufferLength: 30,
             maxMaxBufferLength: 60,
-            maxBufferHole: 0.6,
+            maxBufferHole: 0.8,
             nudgeMaxRetry: 8,
             fragLoadingMaxRetry: 6,
             fragLoadingRetryDelay: 700,
@@ -4872,35 +4839,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
             tryAutoPlay(12500);
-          });
-
-          // Detect frozen/looping HLS playlists (CDN serving exact same media sequence repeatedly)
-          let lastSeqKey = '';
-          let staleSeqCount = 0;
-          hls.on(Hls.Events.LEVEL_UPDATED, (_ev, data) => {
-            const details = data?.details;
-            if (!details) return;
-            if (
-              typeof details.targetduration === 'number' &&
-              Number.isFinite(details.targetduration) &&
-              details.targetduration > 0
-            ) {
-              hlsTargetDurationSec = Math.max(2, Math.min(12, details.targetduration));
-            }
-            if (cancelled || userPausedRef.current || manualBehindLiveRef.current || !details.live) {
-              return;
-            }
-            const seqKey = `${details.startSN}:${details.endSN}`;
-            if (seqKey === lastSeqKey) {
-              staleSeqCount += 1;
-              if (staleSeqCount >= 8) {
-                staleSeqCount = 0;
-                triggerSilentLiveReconnect();
-              }
-            } else {
-              lastSeqKey = seqKey;
-              staleSeqCount = 0;
-            }
           });
 
           let mediaRetries = 0;
@@ -5080,18 +5018,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           {
             enableWorker: effectiveWorker,
             enableStashBuffer: true,
-            stashInitialSize: 384 * 1024,
+            // Generous VLC-style continuous buffer so HD/4K IPTV bursts play smoothly without stuttering
+            stashInitialSize: isAndroidNative ? 512 * 1024 : 1024 * 1024,
             lazyLoad: false,
             autoCleanupSourceBuffer: true,
-            autoCleanupMaxBackwardDuration: 45,
-            autoCleanupMinBackwardDuration: 20,
+            autoCleanupMaxBackwardDuration: 60,
+            autoCleanupMinBackwardDuration: 30,
             fixAudioTimestampGap: true,
             isLive: true,
-            // Smart live-edge latency chasing with safe ~2.2s delay cushion (never replays 30-60s IPTV bursts!)
-            liveBufferLatencyChasing: true,
-            liveBufferLatencyMaxLatency: 5.5,
-            liveBufferLatencyMinRemain: 2.2,
-            liveBufferLatencyChasingOnPaused: false,
+            // NEVER force mid-playback seeks (eliminates decoder flush freezes & 13–18s clock jumps!)
+            liveBufferLatencyChasing: false,
           }
         );
         mpegtsRef.current = player;
@@ -5133,10 +5069,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
-    // Gentle non-looping live stall watchdog:
-    // - Keeps playback right behind live edge (~2.4s safety delay) and never replays old bursts
-    // - At 9s frozen: attempts gentle in-place recovery (buffer-gap jump / hls.startLoad(-1) / video.play)
-    // - Only at 15s genuinely dead stall: freezes last frame & performs cache-busted live-edge reconnect
+    // Quiet VLC-style dead-stall watchdog:
+    // - Completely hands-off while video is advancing smoothly (ZERO mid-playback seeks!)
+    // - Only at 12s genuinely frozen: bridges a broken buffer gap (if any) or resumes playback
+    // - Only at 20s genuinely dead stall: freezes last frame & performs one clean reconnect
     let lastCheckedPlayTime = -1;
     let frozenTickCount = 0;
     liveWatchdogTimer = window.setInterval(() => {
@@ -5148,25 +5084,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         frozenTickCount = 0;
         return;
       }
-      enforceLiveEdgeNoRepeat(false);
       const cur = video.currentTime;
       if (lastCheckedPlayTime >= 0 && Math.abs(cur - lastCheckedPlayTime) < 0.04) {
         frozenTickCount += 1;
         if (frozenTickCount === 3) {
-          // Gentle in-place recovery straight to live edge without replaying old footage
           try {
-            if (video.buffered && video.buffered.length > 0) {
-              const bEnd = video.buffered.end(video.buffered.length - 1);
-              if (Number.isFinite(bEnd) && bEnd > cur + 0.35) {
-                video.currentTime = Math.max(cur + 0.15, bEnd - 2.2);
-              }
-            }
+            bridgeBrokenBufferHole();
             if (hlsRef.current) {
               hlsRef.current.startLoad(-1);
             }
             void video.play().catch(() => {});
           } catch {
-            // Ignore gentle nudge error
+            // Ignore gentle resume error
           }
         }
         if (frozenTickCount >= 5) {
@@ -5177,7 +5106,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         lastCheckedPlayTime = cur;
         frozenTickCount = 0;
       }
-    }, 3000);
+    }, 4000);
 
     video.addEventListener('loadeddata', onFrameReady);
     video.addEventListener('resize', onFrameReady);

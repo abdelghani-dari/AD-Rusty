@@ -2288,7 +2288,7 @@ Write-Output "$gpu|$net|$ssh"
         std::thread::spawn(move || {
             let h_url_ptr = h_url_raw as *mut c_void;
             let h_inet_ptr = h_inet_raw as *mut c_void;
-            let mut buf = [0u8; 32768];
+            let mut buf = [0u8; 65536];
             loop {
                 if shared_url.lock().map(|g| g.is_none()).unwrap_or(true) {
                     break;
@@ -2772,13 +2772,38 @@ Write-Output "$gpu|$net|$ssh"
             return;
         }
 
+        // Verify the downloaded file is a real Windows PE executable ("MZ" header) before closing the app
+        let is_valid_pe = std::fs::File::open(&dest_path)
+            .and_then(|mut f| {
+                use std::io::Read;
+                let mut hdr = [0u8; 2];
+                f.read_exact(&mut hdr)?;
+                Ok(hdr == [0x4D, 0x5A])
+            })
+            .unwrap_or(false);
+        if !is_valid_pe {
+            let _ = std::fs::remove_file(&dest_path);
+            set_status(
+                "error",
+                0,
+                "Corrupt installer",
+                Some("Downloaded setup file failed verification. Please retry.".to_string()),
+            );
+            return;
+        }
+
         set_status("installing", 100, "Installing latest AD Rusty...", None);
 
-        // Fast, zero-manual-tray-close NSIS upgrade:
-        // 1. Cleanly release audio/network locks and force-close any background/tray instance immediately
+        // Fast, exact-directory NSIS upgrade:
+        // 1. Cleanly release audio/network locks and close any background/tray instance
         // 2. Wipe stale web_ota overlay so the fresh .exe boots its exact new bundle
-        // 3. Run silent NSIS /S upgrade and immediately relaunch visibly (maximized) without manual tray exit
+        // 3. Run silent NSIS /S /D=<exact install dir> with a 60s timeout; if silent mode hangs/fails,
+        //    launch the installer visibly so the user is never stranded with a closed app.
         let current_exe = std::env::current_exe().ok();
+        let current_install_dir = current_exe
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(|p| p.to_path_buf());
         let current_pid = std::process::id();
         let exe_stem = current_exe
             .as_ref()
@@ -2788,6 +2813,10 @@ Write-Output "$gpu|$net|$ssh"
         let script_path = std::env::temp_dir().join(format!("ad-rusty-apply-update-{}.ps1", stamp));
         let installer_escaped = dest_path.to_string_lossy().replace('\'', "''");
         let exe_escaped = current_exe
+            .as_ref()
+            .map(|p| p.to_string_lossy().replace('\'', "''"))
+            .unwrap_or_default();
+        let install_dir_escaped = current_install_dir
             .as_ref()
             .map(|p| p.to_string_lossy().replace('\'', "''"))
             .unwrap_or_default();
@@ -2803,16 +2832,29 @@ Write-Output "$gpu|$net|$ssh"
              foreach ($procName in @('ad-rusty', 'AD Rusty', '{exe_stem}')) {{\n\
                if ($procName) {{ Get-Process -Name $procName -ErrorAction SilentlyContinue | Stop-Process -Force }}\n\
              }}\n\
-             Start-Sleep -Milliseconds 700\n\
+             Start-Sleep -Milliseconds 500\n\
              if (Test-Path '{ota_dir}') {{ Remove-Item -Recurse -Force '{ota_dir}' -ErrorAction SilentlyContinue }}\n\
              $installer = '{installer}'\n\
              $appExe = '{app_exe}'\n\
-             Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait | Out-Null\n\
-             Start-Sleep -Milliseconds 750\n\
-             foreach ($procName in @('ad-rusty', 'AD Rusty', '{exe_stem}')) {{\n\
-               if ($procName) {{ Get-Process -Name $procName -ErrorAction SilentlyContinue | Stop-Process -Force }}\n\
+             $installDir = '{install_dir}'\n\
+             $nsisArgs = if ($installDir -and (Test-Path $installDir)) {{ \"/S /D=$installDir\" }} else {{ '/S' }}\n\
+             $proc = Start-Process -FilePath $installer -ArgumentList $nsisArgs -PassThru\n\
+             $finished = $false\n\
+             if ($proc) {{\n\
+               $finished = $proc.WaitForExit(60000)\n\
              }}\n\
-             Start-Sleep -Milliseconds 250\n\
+             if (-not $finished) {{\n\
+               if ($proc -and -not $proc.HasExited) {{ $proc.Kill() }}\n\
+               Start-Process -FilePath $installer\n\
+               Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n\
+               exit 1\n\
+             }}\n\
+             if ($proc.ExitCode -ne 0) {{\n\
+               Start-Process -FilePath $installer\n\
+               Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n\
+               exit $proc.ExitCode\n\
+             }}\n\
+             Start-Sleep -Milliseconds 500\n\
              $launchCandidates = @(\n\
                $appExe,\n\
                (Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'),\n\
@@ -2831,7 +2873,8 @@ Write-Output "$gpu|$net|$ssh"
             exe_stem = exe_stem,
             ota_dir = ota_escaped,
             installer = installer_escaped,
-            app_exe = exe_escaped
+            app_exe = exe_escaped,
+            install_dir = install_dir_escaped
         );
 
         let launched = if std::fs::write(&script_path, script_body).is_ok() {

@@ -377,29 +377,31 @@ export function useAppUpdater(
 
     const androidBridge = getAndroidBridge();
     if (selfRole === 'mobile' && androidBridge) {
-      // Always prefer full in-place native APK install so Kotlin stream proxy, WebView, and UI update together!
-      if (androidBridge.downloadAndInstallUpdate && targetInfo.androidApkUrl) {
-        setPhase('downloading');
-        setPercent(2);
-        setStatusMessage('Downloading full Android update...');
-        setErrorMessage(null);
-        armStallWatchdog(
-          45_000,
-          'Download stalled — tap Update to retry or use Installer below.'
-        );
-        androidBridge.downloadAndInstallUpdate(targetInfo.androidApkUrl);
-        return;
-      }
-      if (targetInfo.webZipUrl && androidBridge.downloadAndApplyLiveUpdate) {
+      const mustUpgradeApk = needsNativeApkUpgrade() || Boolean(targetInfo.needsNativeApk);
+      // Use lightweight instant in-place OTA update when no native Android binary upgrade is required
+      if (!mustUpgradeApk && targetInfo.webZipUrl && androidBridge.downloadAndApplyLiveUpdate) {
         setPhase('downloading');
         setPercent(4);
-        setStatusMessage('Downloading live update...');
+        setStatusMessage('Downloading lightweight live update...');
         setErrorMessage(null);
         armStallWatchdog(
           45_000,
           'Live update stalled — tap Update to retry or use Installer below.'
         );
         androidBridge.downloadAndApplyLiveUpdate(targetInfo.webZipUrl, targetInfo.latestVersion);
+        return;
+      }
+      // Full in-place native APK install when native code/proxy needs upgrading or no OTA bundle exists
+      if (androidBridge.downloadAndInstallUpdate && targetInfo.androidApkUrl) {
+        setPhase('downloading');
+        setPercent(2);
+        setStatusMessage('Downloading Android update...');
+        setErrorMessage(null);
+        armStallWatchdog(
+          45_000,
+          'Download stalled — tap Update to retry or use Installer below.'
+        );
+        androidBridge.downloadAndInstallUpdate(targetInfo.androidApkUrl);
         return;
       }
     }
