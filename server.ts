@@ -3452,15 +3452,41 @@ async function startServer() {
   loadPersistedRooms();
 
   if (!IS_PROD) {
+    // Safety kill-switches for browsers that still hold the old dev-mode Workbox SW
+    // or cached index.html importing registerDevSW().
+    app.get('/@vite-plugin-pwa/pwa-entry-point-loaded', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send('export default function registerDevSW() {}\n');
+    });
+    app.get('/dev-dist/sw.js', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(`
+        self.addEventListener('install', () => self.skipWaiting());
+        self.addEventListener('activate', (event) => {
+          event.waitUntil((async () => {
+            try {
+              const keys = await caches.keys();
+              await Promise.all(keys.map((k) => caches.delete(k)));
+            } catch {}
+            try {
+              await self.registration.unregister();
+            } catch {}
+            try {
+              const clients = await self.clients.matchAll({ type: 'window' });
+              for (const client of clients) client.navigate(client.url);
+            } catch {}
+          })());
+        });
+      `);
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
         allowedHosts: true,
-        ws: {
-          server,
-          path: '/__vite_ws',
-        },
+        ws: false,
         hmr: false,
       },
       appType: 'spa',
