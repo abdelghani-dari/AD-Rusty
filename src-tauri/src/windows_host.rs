@@ -10,11 +10,36 @@ pub struct HttpFetchHop {
     pub body: Vec<u8>,
 }
 
+pub struct StreamAbortHandle {
+    on_abort: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl StreamAbortHandle {
+    pub fn new<F: FnOnce() + Send + 'static>(f: F) -> Self {
+        Self {
+            on_abort: Some(Box::new(f)),
+        }
+    }
+
+    pub fn abort(&mut self) {
+        if let Some(f) = self.on_abort.take() {
+            f();
+        }
+    }
+}
+
+impl Drop for StreamAbortHandle {
+    fn drop(&mut self) {
+        self.abort();
+    }
+}
+
 pub struct HttpStreamHead {
     pub status: u16,
     pub content_type: String,
     pub location: Option<String>,
     pub rx: Option<tokio::sync::mpsc::Receiver<Vec<u8>>>,
+    pub abort: Option<StreamAbortHandle>,
 }
 
 #[derive(Clone, Serialize)]
@@ -2115,12 +2140,25 @@ Write-Output "$gpu|$net|$ssh"
         }
     }
 
+    fn default_stream_ua_for_url(url: &str) -> &'static str {
+        let lower = url.to_ascii_lowercase();
+        if lower.contains("extension=ts")
+            || lower.contains("output=ts")
+            || lower.contains("play/live.php")
+            || lower.ends_with(".ts")
+        {
+            "VLC/3.0.20 LibVLC/3.0.20"
+        } else {
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+        }
+    }
+
     pub fn http_open_stream_hop(
         url: &str,
         custom_ua: Option<&str>,
         custom_referer: Option<&str>,
     ) -> Result<super::HttpStreamHead, String> {
-        let default_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+        let default_ua = default_stream_ua_for_url(url);
         let ua_clean = custom_ua
             .map(|s| s.replace(['\r', '\n'], "").trim().to_string())
             .filter(|s| !s.is_empty())
@@ -2224,21 +2262,37 @@ Write-Output "$gpu|$net|$ssh"
                     content_type,
                     location,
                     rx: None,
+                    abort: None,
                 });
             }
 
             (h_inet, h_url, status_code, content_type, location)
         };
 
-        let (tx, rx) = tokio::sync::mpsc::channel::<Vec<u8>>(32);
-        let h_url_raw = h_url as usize;
+        let (tx, rx) = tokio::sync::mpsc::channel::<Vec<u8>>(48);
+        let shared_url = Arc::new(Mutex::new(Some(h_url as usize)));
+        let shared_url_abort = shared_url.clone();
         let h_inet_raw = h_inet as usize;
 
+        let abort_handle = super::StreamAbortHandle::new(move || {
+            if let Ok(mut guard) = shared_url_abort.lock() {
+                if let Some(raw_ptr) = guard.take() {
+                    unsafe {
+                        InternetCloseHandle(raw_ptr as *mut c_void);
+                    }
+                }
+            }
+        });
+
+        let h_url_raw = h_url as usize;
         std::thread::spawn(move || {
             let h_url_ptr = h_url_raw as *mut c_void;
             let h_inet_ptr = h_inet_raw as *mut c_void;
-            let mut buf = [0u8; 16384];
+            let mut buf = [0u8; 32768];
             loop {
+                if shared_url.lock().map(|g| g.is_none()).unwrap_or(true) {
+                    break;
+                }
                 let mut bytes_read: u32 = 0;
                 let ok = unsafe {
                     InternetReadFile(
@@ -2255,8 +2309,14 @@ Write-Output "$gpu|$net|$ssh"
                     break;
                 }
             }
+            if let Ok(mut guard) = shared_url.lock() {
+                if let Some(raw_ptr) = guard.take() {
+                    unsafe {
+                        InternetCloseHandle(raw_ptr as *mut c_void);
+                    }
+                }
+            }
             unsafe {
-                InternetCloseHandle(h_url_ptr);
                 InternetCloseHandle(h_inet_ptr);
             }
         });
@@ -2266,7 +2326,187 @@ Write-Output "$gpu|$net|$ssh"
             content_type,
             location,
             rx: Some(rx),
+            abort: Some(abort_handle),
         })
+    }
+
+    fn find_local_transcoder() -> Option<(&'static str, PathBuf)> {
+        let mut ffmpeg_candidates: Vec<PathBuf> = vec![
+            app_local_data_dir().join("ffmpeg").join("ffmpeg.exe"),
+            PathBuf::from(r"C:\ffmpeg\bin\ffmpeg.exe"),
+        ];
+        if let Ok(path_env) = std::env::var("PATH") {
+            for dir in std::env::split_paths(&path_env) {
+                ffmpeg_candidates.push(dir.join("ffmpeg.exe"));
+            }
+        }
+        for cand in ffmpeg_candidates {
+            if cand.is_file() {
+                return Some(("ffmpeg", cand));
+            }
+        }
+
+        let mut vlc_candidates: Vec<PathBuf> = vec![
+            PathBuf::from(r"C:\Program Files\VideoLAN\VLC\vlc.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe"),
+        ];
+        if let Ok(path_env) = std::env::var("PATH") {
+            for dir in std::env::split_paths(&path_env) {
+                vlc_candidates.push(dir.join("vlc.exe"));
+            }
+        }
+        for cand in vlc_candidates {
+            if cand.is_file() {
+                return Some(("vlc", cand));
+            }
+        }
+        None
+    }
+
+    pub fn has_local_transcoder() -> bool {
+        find_local_transcoder().is_some()
+    }
+
+    pub fn spawn_h264_transcode_stream(
+        url: &str,
+        custom_ua: Option<&str>,
+        custom_referer: Option<&str>,
+    ) -> Result<(tokio::sync::mpsc::Receiver<Vec<u8>>, super::StreamAbortHandle), String> {
+        use std::io::Read;
+
+        let Some((engine, bin_path)) = find_local_transcoder() else {
+            return Err("No local FFmpeg or VLC transcoder found on PC".to_string());
+        };
+        let default_ua = default_stream_ua_for_url(url);
+        let ua_clean = custom_ua
+            .map(|s| s.replace(['\r', '\n'], "").trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(240).collect::<String>())
+            .unwrap_or_else(|| default_ua.to_string());
+
+        let mut cmd = Command::new(&bin_path);
+        cmd.creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        if engine == "ffmpeg" {
+            cmd.args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-user_agent",
+                &ua_clean,
+                "-reconnect",
+                "1",
+                "-reconnect_streamed",
+                "1",
+                "-reconnect_delay_max",
+                "2",
+                "-fflags",
+                "+nobuffer+discardcorrupt",
+                "-flags",
+                "low_delay",
+            ]);
+            if let Some(raw_ref) = custom_referer {
+                let ref_clean = raw_ref.replace(['\r', '\n'], "").trim().to_string();
+                let ref_lower = ref_clean.to_ascii_lowercase();
+                if !ref_clean.is_empty()
+                    && (ref_lower.starts_with("http://") || ref_lower.starts_with("https://"))
+                {
+                    cmd.args(["-headers", &format!("Referer: {}\r\n", ref_clean)]);
+                }
+            }
+            cmd.args([
+                "-i",
+                url,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-tune",
+                "zerolatency",
+                "-pix_fmt",
+                "yuv420p",
+                "-profile:v",
+                "main",
+                "-vf",
+                "scale='min(1920,iw)':-2",
+                "-g",
+                "50",
+                "-keyint_min",
+                "25",
+                "-sc_threshold",
+                "0",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+                "-f",
+                "mpegts",
+                "pipe:1",
+            ]);
+        } else {
+            cmd.args([
+                "-I",
+                "dummy",
+                "--dummy-quiet",
+                "--no-video-title-show",
+                "--network-caching=1000",
+                &format!("--http-user-agent={ua_clean}"),
+                url,
+                "--sout=#transcode{vcodec=h264,vb=4500,venc=x264{preset=ultrafast,tune=zerolatency,keyint=50},acodec=mp4a,ab=128,channels=2,samplerate=48000}:standard{access=file,mux=ts,dst=-}",
+                "vlc://quit",
+            ]);
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to start local {engine} relay: {e}"))?;
+        let Some(mut stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Failed to capture transcoder stdout".to_string());
+        };
+
+        let shared_child = Arc::new(Mutex::new(Some(child)));
+        let shared_child_abort = shared_child.clone();
+
+        let abort_handle = super::StreamAbortHandle::new(move || {
+            if let Ok(mut guard) = shared_child_abort.lock() {
+                if let Some(mut c) = guard.take() {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
+            }
+        });
+
+        let (tx, rx) = tokio::sync::mpsc::channel::<Vec<u8>>(48);
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 32768];
+            loop {
+                match stdout.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if tx.blocking_send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Ok(mut guard) = shared_child.lock() {
+                if let Some(mut c) = guard.take() {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
+            }
+        });
+
+        Ok((rx, abort_handle))
     }
 
     pub fn app_local_data_dir() -> PathBuf {
@@ -4823,6 +5063,16 @@ mod win {
     ) -> Result<super::HttpStreamHead, String> {
         Err("Native Windows stream proxy is only available on Windows".to_string())
     }
+    pub fn has_local_transcoder() -> bool {
+        false
+    }
+    pub fn spawn_h264_transcode_stream(
+        _url: &str,
+        _custom_ua: Option<&str>,
+        _custom_referer: Option<&str>,
+    ) -> Result<(tokio::sync::mpsc::Receiver<Vec<u8>>, super::StreamAbortHandle), String> {
+        Err("Local H.264 stream relay is only available on Windows".to_string())
+    }
     pub fn download_and_apply_web_ota(
         _url: String,
         _target_version: String,
@@ -4878,16 +5128,18 @@ pub use win::{
     apply_device_network_control, clear_pc_unlock_password, download_and_apply_web_ota,
     download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
     get_bluetooth_enabled, get_pc_unlock_status, get_startup_tray_enabled, get_system_metrics,
-    http_fetch_single_hop, http_open_stream_hop, https_get_string, install_npcap_engine, is_clipboard_watch_suppressed,
-    is_npcap_present, kill_process, launch_app, launch_scrcpy, list_running_processes,
-    load_saved_network_controls, lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute,
-    move_mouse_relative, open_external_url, read_clipboard_text, restore_all_network_controls_sync,
+    has_local_transcoder, http_fetch_single_hop, http_open_stream_hop, https_get_string,
+    install_npcap_engine, is_clipboard_watch_suppressed, is_npcap_present, kill_process,
+    launch_app, launch_scrcpy, list_running_processes, load_saved_network_controls,
+    lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
+    open_external_url, read_clipboard_text, restore_all_network_controls_sync,
     run_post_update_self_heal, save_download_file, save_pc_unlock_password, scan_installed_apps,
     scan_wifi_network, send_hotkey, send_keyboard_key, send_media_key, send_unicode_text,
     set_app_channel_volume, set_bluetooth_enabled, set_brightness, set_default_audio_device,
     set_master_volume, set_mic_mute, set_startup_tray_enabled, setup_pc_unlock_helper,
-    start_wasapi_loopback_relay, stop_wasapi_loopback_relay, trigger_pc_unlock,
-    try_acquire_single_instance, uninstall_desktop_app, web_ota_dir, write_clipboard_text,
+    spawn_h264_transcode_stream, start_wasapi_loopback_relay, stop_wasapi_loopback_relay,
+    trigger_pc_unlock, try_acquire_single_instance, uninstall_desktop_app, web_ota_dir,
+    write_clipboard_text,
 };
 
 fn execute_keyboard_payload_sync(

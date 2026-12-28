@@ -6,24 +6,23 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import type HlsType from 'hls.js';
 import type mpegtsType from 'mpegts.js';
 import {
   Check,
   ChevronDown,
-  CircleCheck,
-  CircleOff,
   Maximize2,
   Minimize2,
   PictureInPicture2,
   Plus,
   Search,
-  Server,
   Trash2,
+  Trophy,
   Tv,
   Upload,
 } from 'lucide-react';
-import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
+import { ActionSheet } from '../components/ActionSheet';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner, OrangeCheckCircle } from '../components/CustomIcons';
 import { VerticalControlPill } from '../components/VerticalControlPill';
@@ -656,19 +655,68 @@ function hasLocalBackend(apiBase: string): boolean {
   return !isStandaloneCapacitor;
 }
 
-function resolvePlayableHlsUrl(rawUrl: string, apiBase: string): string {
+function toAbsoluteEndpoint(pathAndQuery: string): string {
+  if (typeof window === 'undefined') return pathAndQuery;
+  try {
+    return new URL(pathAndQuery, window.location.origin).toString();
+  } catch {
+    return pathAndQuery;
+  }
+}
+
+function isSingleConnectionMacUrl(rawUrl: string): boolean {
+  const low = splitStreamUrlWithHeaders(rawUrl).url.toLowerCase();
+  return low.includes('mac=') || low.includes('/play/live.php');
+}
+
+function buildM3u8VariantUrl(rawUrl: string): string | null {
+  const { url, referer, userAgent } = splitStreamUrlWithHeaders(rawUrl);
+  if (!/extension=ts/i.test(url)) return null;
+  const swapped = url.replace(/extension=ts/i, 'extension=m3u8');
+  if (swapped === url) return null;
+  const headerParts: string[] = [];
+  if (userAgent) headerParts.push(`User-Agent=${encodeURIComponent(userAgent)}`);
+  if (referer) headerParts.push(`Referer=${encodeURIComponent(referer)}`);
+  return headerParts.length > 0 ? `${swapped}|${headerParts.join('&')}` : swapped;
+}
+
+let cachedHevcMseSupport: boolean | null = null;
+function browserSupportsHevcMse(): boolean {
+  if (cachedHevcMseSupport !== null) return cachedHevcMseSupport;
+  if (typeof window === 'undefined' || typeof MediaSource === 'undefined') {
+    cachedHevcMseSupport = false;
+    return false;
+  }
+  try {
+    cachedHevcMseSupport =
+      typeof MediaSource.isTypeSupported === 'function' &&
+      (MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L120.90"') ||
+        MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L120.90"') ||
+        MediaSource.isTypeSupported('video/mp4; codecs="hvc1.2.4.L150.90"'));
+  } catch {
+    cachedHevcMseSupport = false;
+  }
+  return cachedHevcMseSupport;
+}
+
+function resolvePlayableHlsUrl(
+  rawUrl: string,
+  apiBase: string,
+  opts?: { transcodeH264?: boolean }
+): string {
   const { url, referer, userAgent } = splitStreamUrlWithHeaders(rawUrl);
   const params = new URLSearchParams();
   params.set('url', url);
   if (referer) params.set('referer', referer);
   if (userAgent) params.set('ua', userAgent);
+  if (opts?.transcodeH264) params.set('transcode', 'h264');
 
   const cleanBase = (apiBase || '').replace(/\/+$/, '');
   if (cleanBase) {
     return `${cleanBase}/api/koora/proxy?${params.toString()}`;
   }
   if (hasLocalBackend(apiBase)) {
-    return `/api/koora/proxy?${params.toString()}`;
+    return toAbsoluteEndpoint(`/api/koora/proxy?${params.toString()}`);
   }
   return url;
 }
@@ -686,7 +734,7 @@ function resolveProbeUrl(rawUrl: string, apiBase: string): string | null {
     return `${cleanBase}/api/koora/probe?${params.toString()}`;
   }
   if (hasLocalBackend(apiBase)) {
-    return `/api/koora/probe?${params.toString()}`;
+    return toAbsoluteEndpoint(`/api/koora/probe?${params.toString()}`);
   }
   return null;
 }
@@ -1410,29 +1458,111 @@ const TeamCrest: React.FC<{ name: string; logo: string; size?: 'sm' | 'md' | 'lg
 
 type ServerProbeStatus = 'checking' | 'online' | 'offline';
 
-const ServerHealthIcon: React.FC<{ status?: ServerProbeStatus }> = ({ status }) => {
+/* Minimalist left-side server status badge matching channel card logo proportion (34x34 rounded square, zero glow, zero red) */
+const ServerStatusTile: React.FC<{
+  index: number;
+  status?: ServerProbeStatus;
+}> = ({ index, status }) => {
   if (status === 'checking') {
-    return <ArcSpinner size={12} className="text-[var(--text-muted)] opacity-50 shrink-0" />;
+    return (
+      <span
+        aria-label="Checking server"
+        className="w-[34px] h-[34px] rounded-[10px] bg-[var(--bg-icon-well)] flex items-center justify-center shrink-0 select-none"
+      >
+        <ArcSpinner size={13} className="text-[var(--text-muted)] opacity-65" />
+      </span>
+    );
+  }
+
+  if (status === 'offline') {
+    return (
+      <span
+        aria-label="Server unavailable"
+        className="w-[34px] h-[34px] rounded-[10px] bg-[var(--bg-icon-well)] text-[var(--text-muted)]/55 flex items-center justify-center shrink-0 select-none"
+      >
+        <svg viewBox="0 0 24 24" fill="none" className="w-[18px] h-[18px]" aria-hidden="true">
+          <path
+            d="M7.8 15.2a5.8 5.8 0 0 1 0-6.4M16.2 8.8a5.8 5.8 0 0 1 0 6.4"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            opacity="0.55"
+          />
+          <circle cx="12" cy="12" r="1.6" fill="currentColor" opacity="0.55" />
+          <path
+            d="M5.5 18.5L18.5 5.5"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+        </svg>
+      </span>
+    );
+  }
+
+  if (status === 'online') {
+    return (
+      <span
+        aria-label="Server verified working"
+        className="relative w-[34px] h-[34px] rounded-[10px] bg-emerald-500/[0.11] text-emerald-500/80 dark:text-emerald-300/85 flex items-center justify-center shrink-0 overflow-hidden select-none"
+      >
+        <svg
+          viewBox="0 0 34 34"
+          fill="none"
+          className="pointer-events-none absolute inset-0 w-full h-full opacity-[0.22]"
+          aria-hidden="true"
+        >
+          <path
+            d="M9.5 24.5A10.6 10.6 0 0 1 24.5 9.5"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          <path
+            d="M13 26.5A12.5 12.5 0 0 1 26.5 13"
+            stroke="currentColor"
+            strokeWidth="1.35"
+            strokeLinecap="round"
+          />
+        </svg>
+        <span className="relative z-10 text-[13px] font-semibold tabular-nums text-[var(--text-primary)]/90 leading-none">
+          {index + 1}
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <span className="w-[34px] h-[34px] rounded-[10px] bg-[var(--bg-icon-well)] flex items-center justify-center shrink-0 select-none">
+      <span className="text-[13px] font-semibold tabular-nums text-[var(--text-secondary)]/85 leading-none">
+        {index + 1}
+      </span>
+    </span>
+  );
+};
+
+/* Quiet minimalist trigger indicator for the Server button */
+const ServerTriggerDot: React.FC<{ status?: ServerProbeStatus }> = ({ status }) => {
+  if (status === 'checking') {
+    return <ArcSpinner size={12} className="text-[var(--text-muted)] opacity-60 shrink-0" />;
   }
   if (status === 'online') {
     return (
-      <CircleCheck
-        className="w-3.5 h-3.5 text-emerald-400/55 shrink-0"
-        strokeWidth={2}
-        aria-label="Stream reachable"
+      <span
+        aria-label="Stream verified"
+        className="w-2 h-2 rounded-full bg-emerald-400/75 shrink-0"
       />
     );
   }
   if (status === 'offline') {
     return (
-      <CircleOff
-        className="w-3.5 h-3.5 text-[var(--text-muted)]/45 shrink-0"
-        strokeWidth={2}
-        aria-label="Stream unreachable"
+      <span
+        aria-label="Stream unavailable"
+        className="w-2 h-2 rounded-full bg-[var(--text-muted)]/40 shrink-0"
       />
     );
   }
-  return null;
+  return <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)]/35 shrink-0" />;
 };
 
 /* Stacked interlocking athletic VS monogram with true transparent SVG mask cutout gap */
@@ -1492,6 +1622,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   selfRole = 'pc',
   apiBase = '',
   activeSubTab: controlledSubTab,
+  onChangeSubTab,
   onMobileDetailStateChange,
 }) => {
   const initialSession = useMemo(() => readKooraSession(), []);
@@ -1573,14 +1704,33 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const pendingFlipRectRef = useRef<DOMRect | null>(null);
   const shouldAnimateStageRef = useRef<boolean>(false);
 
-  // Server picker & background server health state
+  // Server picker, portaled floating popover, desktop context menu & mobile pull-to-refresh refs/state
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const pullContentRef = useRef<HTMLDivElement | null>(null);
+  const pullBadgeRef = useRef<HTMLDivElement | null>(null);
+  const pullSpinnerRef = useRef<HTMLDivElement | null>(null);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
   const [serverSheetOpen, setServerSheetOpen] = useState(false);
   const [serverHealthMap, setServerHealthMap] = useState<Record<string, ServerProbeStatus>>({});
   const serverMenuRef = useRef<HTMLDivElement | null>(null);
+  const serverTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const serverPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [serverMenuPos, setServerMenuPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    placement: 'bottom' | 'top';
+    ready: boolean;
+  }>({ left: 12, placement: 'bottom', ready: false });
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const probeClientCacheRef = useRef<Map<string, { ts: number; status: 'online' | 'offline' }>>(
     new Map()
   );
+  const matchesRef = useRef<LiveMatchItem[]>([]);
+  matchesRef.current = matches;
+  const lastMatchesRefreshRef = useRef<number>(0);
 
   // Instant match detail cache & prefetch tracking
   const matchDetailCacheRef = useRef<Map<string, MatchDetailData>>(new Map());
@@ -1708,7 +1858,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   useEffect(() => {
     if (!serverMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (serverMenuRef.current && !serverMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const insideTrigger = Boolean(serverTriggerRef.current?.contains(target));
+      const insideMenu = Boolean(serverPopoverRef.current?.contains(target));
+      if (!insideTrigger && !insideMenu) {
         setServerMenuOpen(false);
       }
     };
@@ -1722,6 +1875,74 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [serverMenuOpen]);
+
+  // Space-aware floating popover positioning (opens below if space fits, otherwise flips cleanly above with identical 8px gap)
+  useLayoutEffect(() => {
+    if (!serverMenuOpen) {
+      setServerMenuPos((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      return;
+    }
+
+    const computePos = () => {
+      const trigger = serverTriggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const pop = serverPopoverRef.current;
+      const menuW = pop ? Math.max(242, pop.offsetWidth) : 252;
+      const menuH = pop ? pop.offsetHeight : Math.min(320, 62 * Math.max(1, activeServersRef.current.length) + 12);
+      const GAP = 8;
+      const EDGE = 12;
+
+      const spaceBelow = vh - rect.bottom - EDGE;
+      const spaceAbove = rect.top - EDGE;
+      const openAbove = spaceBelow < menuH + GAP && spaceAbove > spaceBelow;
+      const clampedLeft = Math.max(EDGE, Math.min(vw - menuW - EDGE, rect.right - menuW));
+
+      if (openAbove) {
+        setServerMenuPos({
+          bottom: Math.max(EDGE, vh - rect.top + GAP),
+          left: clampedLeft,
+          placement: 'top',
+          ready: true,
+        });
+      } else {
+        setServerMenuPos({
+          top: Math.max(EDGE, rect.bottom + GAP),
+          left: clampedLeft,
+          placement: 'bottom',
+          ready: true,
+        });
+      }
+    };
+
+    computePos();
+    const rafId = window.requestAnimationFrame(computePos);
+    const onViewportChange = () => computePos();
+    window.addEventListener('scroll', onViewportChange, true);
+    window.addEventListener('resize', onViewportChange);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', onViewportChange, true);
+      window.removeEventListener('resize', onViewportChange);
+    };
+  }, [serverMenuOpen]);
+
+  // Close desktop right-click context menu on Escape, resize, or scroll
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    const onDismiss = () => setContextMenu(null);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onDismiss);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onDismiss);
+    };
+  }, [contextMenu]);
 
   useEffect(() => {
     return () => {
@@ -2006,61 +2227,81 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     }
   }, []);
 
-  const fetchLiveMatches = useCallback(async () => {
-    setMatchesLoading(true);
-    try {
-      const cleanBase = (apiBase || '').replace(/\/+$/, '');
-      const localUrl = cleanBase ? `${cleanBase}/api/koora/matches` : '/api/koora/matches';
-      let nextMatches: LiveMatchItem[] = [];
+  const fetchLiveMatches = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!opts?.silent) setMatchesLoading(true);
+      try {
+        const cleanBase = (apiBase || '').replace(/\/+$/, '');
+        const localUrl = cleanBase ? `${cleanBase}/api/koora/matches` : '/api/koora/matches';
+        let nextMatches: LiveMatchItem[] = [];
 
-      if (hasLocalBackend(apiBase)) {
-        try {
-          const res = await fetch(localUrl);
+        if (hasLocalBackend(apiBase)) {
+          try {
+            const res = await fetch(localUrl);
+            if (res.ok) {
+              const data = (await res.json()) as { matches?: LiveMatchItem[] };
+              if (Array.isArray(data.matches)) {
+                nextMatches = data.matches;
+              }
+            }
+          } catch {
+            // Fall through to direct public scoreboard fetch
+          }
+        }
+
+        if (nextMatches.length === 0) {
+          const res = await fetch(
+            'https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard'
+          );
           if (res.ok) {
-            const data = (await res.json()) as { matches?: LiveMatchItem[] };
-            if (Array.isArray(data.matches)) {
-              nextMatches = data.matches;
+            const data = (await res.json()) as { events?: Array<Record<string, unknown>> };
+            if (Array.isArray(data.events)) {
+              nextMatches = parseEspnEventsToMatches(data.events);
             }
           }
-        } catch {
-          // Fall through to direct public scoreboard fetch
         }
-      }
 
-      if (nextMatches.length === 0) {
-        const res = await fetch(
-          'https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard'
-        );
-        if (res.ok) {
-          const data = (await res.json()) as { events?: Array<Record<string, unknown>> };
-          if (Array.isArray(data.events)) {
-            nextMatches = parseEspnEventsToMatches(data.events);
-          }
+        if (nextMatches.length > 0) {
+          nextMatches = sortMatchesIntelligently(nextMatches);
+          setMatches(nextMatches);
         }
+        lastMatchesRefreshRef.current = Date.now();
+      } catch {
+        // Non-fatal
+      } finally {
+        if (!opts?.silent) setMatchesLoading(false);
       }
-
-      if (nextMatches.length > 0) {
-        nextMatches = sortMatchesIntelligently(nextMatches);
-      }
-
-      setMatches(nextMatches);
-    } catch {
-      // Non-fatal
-    } finally {
-      setMatchesLoading(false);
-    }
-  }, [apiBase]);
+    },
+    [apiBase]
+  );
 
   useEffect(() => {
     void syncLivePlaylists();
   }, [syncLivePlaylists]);
 
+  // Smart visibility-aware live match refresh (25s when visible & live matches exist, 90s idle, silent re-entry refresh with 15s cooldown)
   useEffect(() => {
     void fetchLiveMatches();
     const interval = window.setInterval(() => {
-      void fetchLiveMatches();
-    }, 60_000);
-    return () => window.clearInterval(interval);
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const hasLive = matchesRef.current.some((m) => m.state === 'in');
+      const elapsed = Date.now() - lastMatchesRefreshRef.current;
+      if (hasLive ? elapsed >= 23_000 : elapsed >= 88_000) {
+        void fetchLiveMatches({ silent: true });
+      }
+    }, 25_000);
+
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastMatchesRefreshRef.current >= 15_000) {
+        void fetchLiveMatches({ silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [fetchLiveMatches]);
 
   // Shared match detail fetcher + parser with in-memory cache so switching matches is instant (0ms flash)
@@ -2363,15 +2604,36 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     }
 
     const poll = window.setInterval(() => {
-      if (activeMatch.state === 'in') void loadDetails(true);
-    }, 45_000);
+      if (
+        activeMatch.state === 'in' &&
+        (typeof document === 'undefined' || document.visibilityState === 'visible')
+      ) {
+        void loadDetails(true);
+      }
+    }, 20_000);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && activeMatch.state === 'in') {
+        void loadDetails(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [isMatchMode, activeMatch?.id, activeMatch?.state, activeMatch?.league, fetchMatchDetailById]);
 
-  // Background lightweight reachability probe for active servers (only while stage is active)
+  const activeServerUrlsKey = useMemo(
+    () => activeServersList.map((s) => s.url).join('|'),
+    [activeServersList]
+  );
+
+  // Honest byte-level server reachability probe:
+  // - Never spams on dropdown open/close (keyed only by entity/server list)
+  // - Never background-probes single-connection MAC IPTV hosts (prevents HTTP 461 slot lockouts; active playback verifies real frames instead)
+  // - Checks real codec compatibility so incompatible HEVC streams are never marked green falsely
   useEffect(() => {
     if (!showStage || activeServersList.length === 0) return;
     let cancelled = false;
@@ -2385,12 +2647,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         continue;
       }
       const cached = probeClientCacheRef.current.get(srv.url);
-      if (cached && now - cached.ts < 90_000) {
+      if (cached && now - cached.ts < 120_000) {
         immediateUpdates[srv.url] = cached.status;
-      } else {
-        immediateUpdates[srv.url] = 'checking';
-        toProbe.push(srv);
+        continue;
       }
+      // Single-connection MAC hosts cannot be probed in parallel while streaming — let real decoded playback verify them
+      if (isSingleConnectionMacUrl(srv.url)) {
+        continue;
+      }
+      immediateUpdates[srv.url] = 'checking';
+      toProbe.push(srv);
     }
 
     if (Object.keys(immediateUpdates).length > 0) {
@@ -2400,9 +2666,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     if (toProbe.length === 0) return;
 
     const runProbe = async () => {
-      for (let i = 0; i < toProbe.length; i += 3) {
+      for (let i = 0; i < toProbe.length; i += 2) {
         if (cancelled) return;
-        const batch = toProbe.slice(i, i + 3);
+        const batch = toProbe.slice(i, i + 2);
         await Promise.allSettled(
           batch.map(async (srv) => {
             const probeEndpoint = resolveProbeUrl(srv.url, apiBase);
@@ -2412,8 +2678,25 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               const timer = window.setTimeout(() => controller.abort(), 5500);
               try {
                 const res = await fetch(probeEndpoint, { signal: controller.signal });
-                const data = res.ok ? ((await res.json()) as { ok?: boolean }) : { ok: false };
-                const status: 'online' | 'offline' = data.ok ? 'online' : 'offline';
+                const data = res.ok
+                  ? ((await res.json()) as {
+                      ok?: boolean;
+                      busy?: boolean;
+                      videoCodec?: string | null;
+                      localTranscoderAvailable?: boolean;
+                    })
+                  : { ok: false };
+
+                if (data.busy) {
+                  // Upstream temporarily busy — do not falsely mark offline or online
+                  return;
+                }
+                const codecPlayable =
+                  data.videoCodec !== 'hevc' ||
+                  browserSupportsHevcMse() ||
+                  Boolean(data.localTranscoderAvailable);
+                const status: 'online' | 'offline' =
+                  Boolean(data.ok) && codecPlayable ? 'online' : 'offline';
                 probeClientCacheRef.current.set(srv.url, { ts: Date.now(), status });
                 if (!cancelled) {
                   setServerHealthMap((prev) => ({ ...prev, [srv.url]: status }));
@@ -2436,9 +2719,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeServersList, apiBase, serverMenuOpen, serverSheetOpen]);
+  }, [showStage, activeEntityKey, activeServerUrlsKey, apiBase]);
 
-  // Attach lazy-loaded HLS Light / MPEG-TS / native video stream only when stage is active
+  // Attach VLC-grade MPEG-TS / HLS Light / local H.264 transcode / native video stream only when stage is active
   useEffect(() => {
     const destroyEngines = () => {
       if (hlsRef.current) {
@@ -2491,13 +2774,21 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     let cancelled = false;
     let frameCheckTimer: number | null = null;
+    let fallbackDelayTimer: number | null = null;
     let frameConfirmed = false;
     let nativeCleanup: (() => void) | null = null;
+    let triedNoWorker = false;
+    let triedTranscode = false;
+    let triedM3u8 = false;
 
-    const clearFrameTimer = () => {
+    const clearTimers = () => {
       if (frameCheckTimer !== null) {
         window.clearTimeout(frameCheckTimer);
         frameCheckTimer = null;
+      }
+      if (fallbackDelayTimer !== null) {
+        window.clearTimeout(fallbackDelayTimer);
+        fallbackDelayTimer = null;
       }
     };
 
@@ -2508,9 +2799,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       );
     };
 
+    const isMacStream = isSingleConnectionMacUrl(activeServer.url);
+    const localBackendReady = hasLocalBackend(apiBase);
+    const hevcMseSupported = browserSupportsHevcMse();
+    const m3u8Variant = buildM3u8VariantUrl(activeServer.url);
+
     const failOrAutoAdvance = () => {
       if (cancelled) return;
-      clearFrameTimer();
+      clearTimers();
+      destroyEngines();
       markActiveUrlHealth('offline');
       if (!manualServerLockRef.current) {
         const attemptKey = `${activeEntityKey}:${activeServer.id}`;
@@ -2520,8 +2817,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             idx !== safeServerIdx && !autoTriedRef.current.has(`${activeEntityKey}:${srv.id}`)
         );
         if (nextIdx >= 0) {
-          setServerIdx(nextIdx);
-          persistServerForChannel(activeEntityKey, nextIdx);
+          const advance = () => {
+            if (cancelled) return;
+            setServerIdx(nextIdx);
+            persistServerForChannel(activeEntityKey, nextIdx);
+          };
+          // Give single-connection MAC hosts a brief teardown window before opening the next server
+          if (isMacStream) {
+            fallbackDelayTimer = window.setTimeout(advance, 420);
+          } else {
+            advance();
+          }
           return;
         }
       }
@@ -2529,26 +2835,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       setPlayerState('error');
     };
 
-    const armPatientHealthCheck = (timeoutMs = 11500) => {
-      clearFrameTimer();
-      if (frameConfirmed) return;
-      frameCheckTimer = window.setTimeout(() => {
-        if (cancelled) return;
-        if (video.videoWidth > 0 && video.videoHeight > 0) {
-          frameConfirmed = true;
-          markActiveUrlHealth('online');
-          setHasVideoFrame(true);
-        } else {
-          failOrAutoAdvance();
-        }
-      }, timeoutMs);
-    };
-
     const onFrameReady = () => {
       if (cancelled) return;
       if (video.videoWidth > 0 && video.videoHeight > 0) {
         frameConfirmed = true;
-        clearFrameTimer();
+        clearTimers();
         markActiveUrlHealth('online');
         setHasVideoFrame(true);
       }
@@ -2558,14 +2849,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (cancelled || frameConfirmed) return;
       if (video.currentTime > 0 && video.videoWidth > 0) {
         frameConfirmed = true;
-        clearFrameTimer();
+        clearTimers();
         markActiveUrlHealth('online');
         setHasVideoFrame(true);
       }
     };
 
-    const tryAutoPlay = () => {
-      armPatientHealthCheck(11500);
+    const tryAutoPlay = (timeoutMs = 12000) => {
+      armPatientHealthCheck(timeoutMs);
       video.play().then(
         () => {
           if (!cancelled) setPlayerState('playing');
@@ -2585,6 +2876,178 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       );
     };
 
+    const startHlsEngine = async (hlsTargetUrl: string): Promise<boolean> => {
+      if (cancelled) return false;
+      try {
+        const Hls = await loadHlsLight();
+        if (cancelled) return false;
+        if (Hls.isSupported()) {
+          destroyEngines();
+          const hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: false,
+            backBufferLength: 30,
+            maxBufferLength: 26,
+            fragLoadingTimeOut: 14000,
+            manifestLoadingTimeOut: 12000,
+            levelLoadingTimeOut: 12000,
+          });
+          hlsRef.current = hls;
+          armPatientHealthCheck(13000);
+          hls.loadSource(hlsTargetUrl);
+          hls.attachMedia(video);
+
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            tryAutoPlay(12500);
+          });
+
+          let mediaRetries = 0;
+          let triedTsFromHls = false;
+          hls.on(Hls.Events.ERROR, (_ev, data) => {
+            if (!data.fatal || cancelled) return;
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+              mediaRetries += 1;
+              hls.recoverMediaError();
+              return;
+            }
+            if (!frameConfirmed && !triedTsFromHls && data.details === 'manifestParsingError') {
+              triedTsFromHls = true;
+              void startMpegTsEngine(resolvePlayableHlsUrl(activeServer.url, apiBase), true).then(
+                (ok) => {
+                  if (!ok && !cancelled) {
+                    failOrAutoAdvance();
+                  }
+                }
+              );
+              return;
+            }
+            failOrAutoAdvance();
+          });
+          return true;
+        }
+      } catch {
+        // Fall through
+      }
+      return false;
+    };
+
+    const runTsFallbackChain = (reason: string) => {
+      if (cancelled || frameConfirmed) return;
+      destroyEngines();
+      const lowReason = reason.toLowerCase();
+      const likelyCodecReject =
+        lowReason.includes('mse') ||
+        lowReason.includes('codec') ||
+        lowReason.includes('media') ||
+        lowReason.includes('demux') ||
+        !hevcMseSupported;
+
+      // 1. If desktop browser lacks HEVC MSE decode (or MSE rejected the stream), switch to local H.264+AAC transcode relay
+      if (!triedTranscode && localBackendReady && likelyCodecReject) {
+        triedTranscode = true;
+        const transcodeUrl = resolvePlayableHlsUrl(activeServer.url, apiBase, {
+          transcodeH264: true,
+        });
+        fallbackDelayTimer = window.setTimeout(() => {
+          if (cancelled || frameConfirmed) return;
+          void startMpegTsEngine(transcodeUrl, false).then((ok) => {
+            if (!ok && !cancelled) runTsFallbackChain('transcode_init_failed');
+          });
+        }, isMacStream ? 260 : 80);
+        return;
+      }
+
+      // 2. If worker mode failed before any frame, retry inline without Blob Worker
+      if (!triedNoWorker && !triedTranscode) {
+        triedNoWorker = true;
+        fallbackDelayTimer = window.setTimeout(() => {
+          if (cancelled || frameConfirmed) return;
+          void startMpegTsEngine(resolvePlayableHlsUrl(activeServer.url, apiBase), false).then(
+            (ok) => {
+              if (!ok && !cancelled) runTsFallbackChain('inline_worker_failed');
+            }
+          );
+        }, isMacStream ? 240 : 60);
+        return;
+      }
+
+      // 3. If raw TS still stalled and provider supports extension=m3u8 HLS segments, try HLS fallback
+      if (!triedM3u8 && m3u8Variant) {
+        triedM3u8 = true;
+        const hlsUrl = resolvePlayableHlsUrl(m3u8Variant, apiBase);
+        fallbackDelayTimer = window.setTimeout(() => {
+          if (cancelled || frameConfirmed) return;
+          void startHlsEngine(hlsUrl).then((ok) => {
+            if (!ok && !cancelled) failOrAutoAdvance();
+          });
+        }, isMacStream ? 260 : 80);
+        return;
+      }
+
+      failOrAutoAdvance();
+    };
+
+    function armPatientHealthCheck(timeoutMs = 12000) {
+      if (frameCheckTimer !== null) {
+        window.clearTimeout(frameCheckTimer);
+        frameCheckTimer = null;
+      }
+      if (frameConfirmed) return;
+      frameCheckTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+          frameConfirmed = true;
+          markActiveUrlHealth('online');
+          setHasVideoFrame(true);
+        } else if (isTsStream && (!triedTranscode || !triedM3u8)) {
+          runTsFallbackChain('timeout_no_video_frame');
+        } else {
+          failOrAutoAdvance();
+        }
+      }, timeoutMs);
+    }
+
+    const startMpegTsEngine = async (targetUrl: string, useWorker: boolean): Promise<boolean> => {
+      if (cancelled) return false;
+      try {
+        const mpegts = await loadMpegTs();
+        if (cancelled || !mpegts.isSupported()) return false;
+        destroyEngines();
+        const player = mpegts.createPlayer(
+          {
+            type: 'mpegts',
+            isLive: true,
+            cors: true,
+            url: targetUrl,
+          },
+          {
+            enableWorker: useWorker,
+            enableStashBuffer: true,
+            stashInitialSize: 1024 * 1024,
+            lazyLoad: false,
+            autoCleanupSourceBuffer: true,
+            autoCleanupMaxBackwardDuration: 20,
+            autoCleanupMinBackwardDuration: 8,
+            isLive: true,
+            liveBufferLatencyChasing: false,
+          }
+        );
+        mpegtsRef.current = player;
+        player.attachMediaElement(video);
+        player.on(mpegts.Events.ERROR, (errType, errDetail) => {
+          if (cancelled) return;
+          runTsFallbackChain(`${String(errType || '')}:${String(errDetail || '')}`);
+        });
+        player.load();
+        // When desktop lacks native HEVC MSE decode, give native demuxer a brisk 6.5s check before switching to local H.264 transcode
+        const waitMs = !triedTranscode && localBackendReady && !hevcMseSupported ? 6500 : 13500;
+        tryAutoPlay(waitMs);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
     video.addEventListener('loadeddata', onFrameReady);
     video.addEventListener('resize', onFrameReady);
     video.addEventListener('playing', onFrameReady);
@@ -2602,112 +3065,29 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         baseStreamUrlLow.includes('chunklist') ||
         baseStreamUrlLow.includes('master'));
 
-    const startMpegTsEngine = async (): Promise<boolean> => {
-      if (cancelled) return false;
-      try {
-        const mpegts = await loadMpegTs();
-        if (cancelled || !mpegts.isSupported()) return false;
-        destroyEngines();
-        const player = mpegts.createPlayer(
-          {
-            type: 'mpegts',
-            isLive: true,
-            cors: true,
-            url: playableUrl,
-          },
-          {
-            enableWorker: true,
-            enableStashBuffer: true,
-            stashInitialSize: 256 * 1024,
-            isLive: true,
-            liveBufferLatencyChasing: true,
-            liveBufferLatencyMaxLatency: 3.5,
-            liveBufferLatencyMinRemain: 0.8,
-          }
-        );
-        mpegtsRef.current = player;
-        player.attachMediaElement(video);
-        player.on(mpegts.Events.ERROR, (_errType, _errDetail) => {
-          if (cancelled) return;
-          destroyEngines();
-          failOrAutoAdvance();
-        });
-        player.load();
-        tryAutoPlay();
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
     const bootPlayback = async () => {
       if (isTsStream) {
-        const started = await startMpegTsEngine();
+        const started = await startMpegTsEngine(playableUrl, true);
         if (started || cancelled) return;
+        runTsFallbackChain('worker_boot_failed');
+        return;
       }
 
       if (isHlsUrl) {
-        try {
-          const Hls = await loadHlsLight();
-          if (cancelled) return;
-          if (Hls.isSupported()) {
-            const hls = new Hls({
-              enableWorker: true,
-              lowLatencyMode: true,
-              backBufferLength: 30,
-              maxBufferLength: 24,
-              fragLoadingTimeOut: 14000,
-              manifestLoadingTimeOut: 12000,
-              levelLoadingTimeOut: 12000,
-            });
-            hlsRef.current = hls;
-            armPatientHealthCheck(12000);
-            hls.loadSource(playableUrl);
-            hls.attachMedia(video);
-
-            hls.on(Hls.Events.MANIFEST_PARSED, () => {
-              tryAutoPlay();
-            });
-
-            let mediaRetries = 0;
-            let triedMpegTsFallback = false;
-            hls.on(Hls.Events.ERROR, (_ev, data) => {
-              if (!data.fatal) return;
-              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
-                mediaRetries += 1;
-                hls.recoverMediaError();
-                return;
-              }
-              if (!frameConfirmed && !triedMpegTsFallback && data.details === 'manifestParsingError') {
-                triedMpegTsFallback = true;
-                void startMpegTsEngine().then((ok) => {
-                  if (!ok && !cancelled) {
-                    destroyEngines();
-                    failOrAutoAdvance();
-                  }
-                });
-                return;
-              }
-              destroyEngines();
-              failOrAutoAdvance();
-            });
-            return;
-          }
-        } catch {
-          // Fall through to MPEG-TS or native playback
-        }
+        const startedHls = await startHlsEngine(playableUrl);
+        if (startedHls || cancelled) return;
       }
 
       if (cancelled) return;
       const isDirectFile = baseStreamUrlLow.includes('.mp4') || baseStreamUrlLow.includes('.webm');
       if (!isDirectFile) {
-        const started = await startMpegTsEngine();
+        const started = await startMpegTsEngine(playableUrl, true);
         if (started || cancelled) return;
       }
 
       if (cancelled) return;
       video.src = playableUrl;
-      const onCanPlay = () => tryAutoPlay();
+      const onCanPlay = () => tryAutoPlay(11500);
       const onError = () => failOrAutoAdvance();
       video.addEventListener('canplay', onCanPlay);
       video.addEventListener('error', onError);
@@ -2723,7 +3103,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     return () => {
       cancelled = true;
-      clearFrameTimer();
+      clearTimers();
       video.removeEventListener('loadeddata', onFrameReady);
       video.removeEventListener('resize', onFrameReady);
       video.removeEventListener('playing', onFrameReady);
@@ -2744,6 +3124,175 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     safeServerIdx,
     persistServerForChannel,
   ]);
+
+  // Smooth GPU-composited mobile top pull-to-refresh (matching Home page rubber-band feel)
+  const handlePullRefresh = useCallback(async () => {
+    setPullRefreshing(true);
+    try {
+      if (subTab === 'matches') {
+        const tasks: Promise<unknown>[] = [fetchLiveMatches({ silent: true })];
+        if (isMatchMode && activeMatch?.id) {
+          tasks.push(
+            fetchMatchDetailById(activeMatch.id, activeMatch.league).then((res) => {
+              if (res) setMatchDetail(res);
+            })
+          );
+        }
+        await Promise.allSettled(tasks);
+      } else {
+        await syncLivePlaylists();
+      }
+    } finally {
+      setPullRefreshing(false);
+    }
+  }, [subTab, fetchLiveMatches, isMatchMode, activeMatch?.id, activeMatch?.league, fetchMatchDetailById, syncLivePlaylists]);
+
+  const handlePullRefreshRef = useRef(handlePullRefresh);
+  handlePullRefreshRef.current = handlePullRefresh;
+
+  useEffect(() => {
+    if (isDesktopViewport) return;
+    const rootEl = rootRef.current;
+    const scrollEl = (rootEl?.closest('main') as HTMLElement | null) || rootEl;
+    if (!scrollEl) return;
+
+    let startX = 0;
+    let startY = 0;
+    let tracking = false;
+    let engaged = false;
+    let pullY = 0;
+    let hapticFired = false;
+    let snapTimer: number | null = null;
+    const THRESHOLD = 52;
+
+    const applyPullDom = (px: number, animate: boolean) => {
+      const content = pullContentRef.current;
+      const badge = pullBadgeRef.current;
+      const spinner = pullSpinnerRef.current;
+      const ease = '240ms cubic-bezier(0.22, 1, 0.36, 1)';
+      if (content) {
+        content.style.transition = animate ? `transform ${ease}` : 'none';
+        content.style.transform = px > 0.2 ? `translate3d(0, ${px}px, 0)` : '';
+      }
+      if (badge) {
+        const progress = Math.min(1, px / THRESHOLD);
+        badge.style.transition = animate ? `transform ${ease}, opacity 180ms ease-out` : 'none';
+        badge.style.opacity = px > 4 ? String(Math.min(1, progress * 1.15)) : '0';
+        badge.style.transform = `translate3d(-50%, ${Math.max(-18, px * 0.55 - 18)}px, 0) scale(${
+          0.75 + progress * 0.25
+        })`;
+      }
+      if (spinner && !animate) {
+        spinner.style.transform = `rotate(${Math.round(px * 4.2)}deg)`;
+      }
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-no-pull="true"], input, textarea, [role="dialog"]')) return;
+      if (scrollEl.scrollTop > 1) return;
+      if (snapTimer !== null) {
+        window.clearTimeout(snapTimer);
+        snapTimer = null;
+      }
+      const t = e.touches[0];
+      startX = t.clientX;
+      startY = t.clientY;
+      tracking = true;
+      engaged = false;
+      pullY = 0;
+      hapticFired = false;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!tracking || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+
+      if (!engaged) {
+        if (scrollEl.scrollTop > 1 || dy < -4 || (Math.abs(dx) > 10 && Math.abs(dx) > dy)) {
+          tracking = false;
+          return;
+        }
+        if (dy > 7 && dy > Math.abs(dx) * 1.2) {
+          engaged = true;
+          startY = t.clientY;
+          if (e.cancelable) e.preventDefault();
+        }
+        return;
+      }
+
+      if (dy <= 0) {
+        pullY = 0;
+        applyPullDom(0, false);
+        return;
+      }
+
+      if (e.cancelable) e.preventDefault();
+      pullY = 84 * (1 - Math.exp(-dy / 165));
+      if (pullY >= THRESHOLD && !hapticFired) {
+        hapticFired = true;
+        try {
+          navigator.vibrate?.(8);
+        } catch {
+          // Ignore unsupported vibrate
+        }
+      } else if (pullY < THRESHOLD - 6) {
+        hapticFired = false;
+      }
+      applyPullDom(pullY, false);
+    };
+
+    const onTouchEnd = () => {
+      if (!tracking) return;
+      const wasEngaged = engaged;
+      const finalPull = pullY;
+      tracking = false;
+      engaged = false;
+      pullY = 0;
+      if (!wasEngaged) return;
+
+      if (finalPull >= THRESHOLD) {
+        applyPullDom(48, true);
+        void handlePullRefreshRef.current().finally(() => {
+          snapTimer = window.setTimeout(() => {
+            applyPullDom(0, true);
+            snapTimer = null;
+          }, 180);
+        });
+      } else {
+        applyPullDom(0, true);
+      }
+    };
+
+    scrollEl.addEventListener('touchstart', onTouchStart, { passive: true });
+    scrollEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    scrollEl.addEventListener('touchend', onTouchEnd, { passive: true });
+    scrollEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    return () => {
+      if (snapTimer !== null) window.clearTimeout(snapTimer);
+      scrollEl.removeEventListener('touchstart', onTouchStart);
+      scrollEl.removeEventListener('touchmove', onTouchMove);
+      scrollEl.removeEventListener('touchend', onTouchEnd);
+      scrollEl.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [isDesktopViewport]);
+
+  const handleDesktopContextMenu = (e: React.MouseEvent) => {
+    if (!isDesktopViewport) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, textarea, a, [contenteditable="true"]')) return;
+    e.preventDefault();
+    setServerMenuOpen(false);
+    const menuW = 204;
+    const menuH = 196;
+    const x = Math.max(10, Math.min(e.clientX, window.innerWidth - menuW - 10));
+    const y = Math.max(10, Math.min(e.clientY, window.innerHeight - menuH - 10));
+    setContextMenu({ x, y });
+  };
 
   useEffect(() => {
     const video = videoRef.current;
@@ -3318,19 +3867,42 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const showListPanel = isDesktopViewport || !showStage;
 
   return (
-    <div className="w-full max-w-6xl mx-auto pb-8 lg:pb-0 lg:flex-1 lg:min-h-0 lg:h-full lg:flex lg:flex-col lg:overflow-hidden select-none">
+    <div
+      ref={rootRef}
+      onContextMenu={handleDesktopContextMenu}
+      className="relative w-full max-w-6xl mx-auto pb-8 lg:pb-0 lg:flex-1 lg:min-h-0 lg:h-full lg:flex lg:flex-col lg:overflow-hidden select-none"
+    >
+      {/* Mobile GPU-composited pull-to-refresh floating indicator */}
+      {!isDesktopViewport && (
+        <div
+          ref={pullBadgeRef}
+          aria-hidden="true"
+          style={{ opacity: 0, transform: 'translate3d(-50%, -18px, 0) scale(0.75)' }}
+          className="pointer-events-none absolute top-1 left-1/2 z-30 w-9 h-9 rounded-full surface-card shadow-lg flex items-center justify-center will-change-transform"
+        >
+          <div ref={pullSpinnerRef} className="flex items-center justify-center">
+            <MinimalResetIcon
+              className={`w-[18px] h-[18px] ${
+                pullRefreshing ? 'animate-reload-spin text-[#FF7A33]' : 'text-[var(--text-primary)]'
+              }`}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Adaptive Layout:
           - Desktop Browse (no selection yet): centered ~2x-width list, zero player stage
           - Desktop Watch (selected): 12-col split (8 cols Stage + 4 cols Sidebar, one-time FLIP glide)
           - Mobile Browse (no detail open): full-width Matches/Channels cards, zero player stage
           - Mobile Watch (detail open): full-width dedicated Match/Channel Watch & Stats page */}
       <div
+        ref={pullContentRef}
         className={
           isDesktopBrowseCentered
             ? 'w-full flex-1 min-h-0 flex justify-center overflow-hidden'
             : isDesktopViewport
               ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch flex-1 min-h-0 overflow-hidden'
-              : 'w-full flex flex-col gap-3.5'
+              : 'w-full flex flex-col gap-3.5 will-change-transform'
         }
       >
         {/* Stage Column (Rendered ONLY when a Match or Channel is actively selected) */}
@@ -3347,6 +3919,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           >
             <div
               ref={playerWrapRef}
+              data-no-pull="true"
               data-snow-frost="card"
               data-snow-size="lg"
               onClick={handleStageClick}
@@ -3714,16 +4287,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             </div>
           )}
 
-          {/* Clean Borderless Broadcaster Info + Custom Server Picker (omitted completely if match has zero real streams) */}
+          {/* Clean Borderless Broadcaster Info + Space-Aware Server Picker (omitted completely if match has zero real streams) */}
           {showBroadcasterServerBar && (
             <div
-              className={`shrink-0 surface-card rounded-[18px] px-4 py-3 sm:px-5 flex flex-wrap items-center gap-3 ${
+              className={`shrink-0 surface-card rounded-[18px] px-3.5 py-2.5 sm:px-5 sm:py-3 flex flex-nowrap sm:flex-wrap items-center gap-2.5 sm:gap-3 ${
                 displayBroadcasterChannel ? 'justify-between' : 'justify-end'
               }`}
             >
               {/* Borderless channel/broadcaster identity — hidden completely on Matches when broadcaster is unknown */}
               {displayBroadcasterChannel && (
-                <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                   <ChannelLogoBadge
                     name={displayBroadcasterChannel.name}
                     shortCode={displayBroadcasterChannel.shortCode}
@@ -3732,11 +4305,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     size="sm"
                   />
                   <div className="min-w-0">
-                    <h2 className="font-display text-[14.5px] font-semibold tracking-tight text-[var(--text-primary)] truncate">
+                    <h2 className="font-display text-[13px] sm:text-[14.5px] font-semibold tracking-tight text-[var(--text-primary)] truncate leading-snug">
                       {displayBroadcasterChannel.name}
                     </h2>
                     {activeServer && (
-                      <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] mt-0.5 min-w-0">
+                      <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-[var(--text-muted)] mt-0.5 min-w-0">
                         {activeSource && activeSource.href ? (
                           <a
                             href={activeSource.href}
@@ -3781,27 +4354,28 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 </div>
               )}
 
-              {/* Server Picker Trigger (Custom Desktop Popover + Mobile Bottom Sheet) + Add Stream */}
+              {/* Server Picker Trigger (Portaled Floating Popover on Desktop + Bottom Sheet on Mobile) */}
               <div className="flex items-center gap-2 shrink-0">
                 {activeServersList.length > 0 && (
                   <div ref={serverMenuRef} className="relative">
                     <button
+                      ref={serverTriggerRef}
                       type="button"
                       onClick={handleOpenServerPicker}
                       aria-haspopup="listbox"
                       aria-expanded={serverMenuOpen || serverSheetOpen}
-                      className="h-9 min-h-[36px] px-3 rounded-[11px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 transition-colors cursor-pointer"
+                      className="h-9 min-h-[36px] px-2.5 sm:px-3 rounded-[11px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 sm:gap-2 transition-colors cursor-pointer"
                     >
                       {playerState === 'loading' && activeServer?.kind === 'hls' ? (
-                        <ArcSpinner size={13} className="text-[#FF7A33] shrink-0" />
+                        <ArcSpinner size={12} className="text-[#FF7A33] shrink-0" />
                       ) : (
-                        <ServerHealthIcon status={activeServerHealth} />
+                        <ServerTriggerDot status={activeServerHealth} />
                       )}
                       <span className="whitespace-nowrap">
                         {activeServer?.label || 'Server 1'}
                       </span>
                       {activeServersList.length > 1 && (
-                        <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                        <span className="hidden sm:inline text-[11px] text-[var(--text-muted)] tabular-nums">
                           ({activeServersList.length})
                         </span>
                       )}
@@ -3811,54 +4385,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                         }`}
                       />
                     </button>
-
-                    {/* Desktop Custom Themed Dropdown Popover */}
-                    {serverMenuOpen && (
-                      <div
-                        role="listbox"
-                        aria-label="Stream servers"
-                        className="desktop-popover absolute right-0 top-full mt-2 min-w-[236px] max-w-[290px] rounded-[15px] p-1.5 z-40 space-y-0.5"
-                      >
-                        {activeServersList.map((srv, idx) => {
-                          const isSelected = idx === safeServerIdx;
-                          const health = serverHealthMap[srv.url];
-                          const srcMeta = formatStreamSource(srv.url);
-                          return (
-                            <button
-                              key={srv.id}
-                              type="button"
-                              role="option"
-                              aria-selected={isSelected}
-                              onClick={() => handleSelectServer(idx)}
-                              className={`w-full px-3 py-2 rounded-[11px] flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
-                                isSelected
-                                  ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
-                                  : 'hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs font-medium truncate text-[var(--text-primary)]">
-                                  {srv.label}
-                                </p>
-                                <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5">
-                                  {srv.sourceSiteLabel || srcMeta.label}
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <ServerHealthIcon status={health} />
-                                {isSelected && <OrangeCheckCircle checked size="sm" />}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
                   </div>
                 )}
-
-                </div>
               </div>
-            )}
+            </div>
+          )}
 
             {/* Live Match Stats, Formations & League Standings under the stream */}
             {isMatchMode && activeMatch && (
@@ -3907,12 +4438,20 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   type="button"
                   onClick={() => void syncLivePlaylists()}
                   disabled={syncingSources}
-                  className="h-9 px-2.5 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center min-w-[56px] shrink-0 transition-colors cursor-pointer"
+                  aria-label="Refresh channels"
+                  title="Refresh channels"
+                  className="group w-9 sm:w-auto sm:min-w-[56px] h-9 sm:px-2.5 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
+                  <MinimalResetIcon
+                    gradientHover
+                    className={`w-[17px] h-[17px] sm:hidden ${
+                      syncingSources ? 'animate-reload-spin text-[#FF7A33]' : ''
+                    }`}
+                  />
                   {syncingSources ? (
-                    <ArcSpinner size={14} className="text-[var(--text-primary)]" />
+                    <ArcSpinner size={14} className="hidden sm:inline-block text-[var(--text-primary)]" />
                   ) : (
-                    <span>Refresh</span>
+                    <span className="hidden sm:inline">Refresh</span>
                   )}
                 </button>
                 <button
@@ -4056,12 +4595,20 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   type="button"
                   onClick={() => void fetchLiveMatches()}
                   disabled={matchesLoading}
-                  className="h-9 px-2.5 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center min-w-[56px] shrink-0 transition-colors cursor-pointer"
+                  aria-label="Refresh matches"
+                  title="Refresh matches"
+                  className="group w-9 sm:w-auto sm:min-w-[56px] h-9 sm:px-2.5 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
+                  <MinimalResetIcon
+                    gradientHover
+                    className={`w-[17px] h-[17px] sm:hidden ${
+                      matchesLoading ? 'animate-reload-spin text-[#FF7A33]' : ''
+                    }`}
+                  />
                   {matchesLoading ? (
-                    <ArcSpinner size={14} className="text-[var(--text-primary)]" />
+                    <ArcSpinner size={14} className="hidden sm:inline-block text-[var(--text-primary)]" />
                   ) : (
-                    <span>Refresh</span>
+                    <span className="hidden sm:inline">Refresh</span>
                   )}
                 </button>
               </div>
@@ -4431,6 +4978,64 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         </form>
       </ActionSheet>
 
+      {/* Portaled Space-Aware Floating Server Popover (Desktop — never pushes layout, flips above/below with exact 8px gap) */}
+      {serverMenuOpen &&
+        activeServersList.length > 0 &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={serverPopoverRef}
+            role="listbox"
+            aria-label="Stream servers"
+            style={{
+              top: serverMenuPos.placement === 'bottom' ? serverMenuPos.top : undefined,
+              bottom: serverMenuPos.placement === 'top' ? serverMenuPos.bottom : undefined,
+              left: serverMenuPos.left,
+              visibility: serverMenuPos.ready ? 'visible' : 'hidden',
+              transformOrigin: serverMenuPos.placement === 'top' ? 'bottom right' : 'top right',
+            }}
+            className="desktop-popover fixed z-[90] min-w-[244px] max-w-[296px] max-h-[min(340px,calc(100vh-24px))] overflow-y-auto no-scrollbar rounded-[15px] p-1.5 space-y-0.5 animate-popover-pop select-none"
+          >
+            {activeServersList.map((srv, idx) => {
+              const isSelected = idx === safeServerIdx;
+              const health = serverHealthMap[srv.url];
+              const srcMeta = formatStreamSource(srv.url);
+              return (
+                <button
+                  key={srv.id}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => handleSelectServer(idx)}
+                  className={`w-full px-2.5 py-2 rounded-[11px] flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
+                      : 'hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <ServerStatusTile index={idx} status={health} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[12.5px] font-medium truncate text-[var(--text-primary)] leading-tight">
+                        {srv.label}
+                      </p>
+                      <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5 leading-tight">
+                        {srv.sourceSiteLabel || srcMeta.label}
+                      </p>
+                    </div>
+                  </div>
+                  {isSelected && (
+                    <span className="shrink-0">
+                      <OrangeCheckCircle checked size="sm" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
+
       {/* Mobile Bottom Sheet Server Picker */}
       <ActionSheet
         open={serverSheetOpen}
@@ -4444,24 +5049,134 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             const health = serverHealthMap[srv.url];
             const srcMeta = formatStreamSource(srv.url);
             return (
-              <SheetOptionRow
+              <button
                 key={srv.id}
-                icon={<Server className="w-4 h-4" />}
-                label={srv.label}
-                description={srv.sourceSiteLabel || srcMeta.label}
-                active={isSelected}
-                trailing={
-                  <div className="flex items-center gap-2">
-                    <ServerHealthIcon status={health} />
-                    {isSelected ? <OrangeCheckCircle checked size="sm" /> : null}
-                  </div>
-                }
+                type="button"
+                data-snow-frost="row"
                 onClick={() => handleSelectServer(idx)}
-              />
+                className={`relative overflow-hidden w-full min-h-[54px] px-3.5 py-2.5 rounded-[15px] flex items-center justify-between gap-3 text-left transition-transform duration-100 active:scale-[0.985] ${
+                  isSelected
+                    ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-[var(--border-hairline)]'
+                    : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-[var(--text-primary)]'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <ServerStatusTile index={idx} status={health} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13.5px] font-medium leading-snug truncate">{srv.label}</p>
+                    <p className="text-[11px] leading-tight text-[var(--text-muted)] truncate mt-0.5">
+                      {srv.sourceSiteLabel || srcMeta.label}
+                    </p>
+                  </div>
+                </div>
+                {isSelected && (
+                  <span className="shrink-0">
+                    <OrangeCheckCircle checked size="sm" />
+                  </span>
+                )}
+              </button>
             );
           })}
         </div>
       </ActionSheet>
+
+      {/* Desktop Right-Click Context Menu (matching Messages popover style) */}
+      {contextMenu &&
+        isDesktopViewport &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-[95]"
+              onClick={() => setContextMenu(null)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setContextMenu(null);
+              }}
+            />
+            <div
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+              className="fixed z-[96] w-[204px] rounded-[13px] desktop-popover p-1.5 animate-popover-pop select-none overflow-hidden"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setContextMenu(null);
+                  if (subTab === 'matches') {
+                    void fetchLiveMatches();
+                    if (isMatchMode && activeMatch?.id) {
+                      void fetchMatchDetailById(activeMatch.id, activeMatch.league).then((res) => {
+                        if (res) setMatchDetail(res);
+                      });
+                    }
+                  } else {
+                    void syncLivePlaylists();
+                  }
+                }}
+                className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <MinimalResetIcon className="w-[15px] h-[15px] text-[var(--text-secondary)] shrink-0" />
+                <span>{subTab === 'matches' ? 'Refresh Matches' : 'Refresh Channels'}</span>
+              </button>
+
+              {showStage && activeServer && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    setContextMenu(null);
+                    handleReloadStream(e);
+                  }}
+                  className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <MinimalResetIcon className="w-[15px] h-[15px] text-[#FF7A33] shrink-0" />
+                  <span>Reload Stream</span>
+                </button>
+              )}
+
+              {subTab === 'channels' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    setFormError(null);
+                    setAddOpen(true);
+                  }}
+                  className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-[15px] h-[15px] text-[var(--text-secondary)] shrink-0" />
+                  <span>Add Stream / M3U</span>
+                </button>
+              )}
+
+              {onChangeSubTab && (
+                <>
+                  <div className="my-1 h-px bg-[var(--border-hairline)]" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContextMenu(null);
+                      onChangeSubTab(subTab === 'matches' ? 'channels' : 'matches');
+                    }}
+                    className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                  >
+                    {subTab === 'matches' ? (
+                      <>
+                        <Tv className="w-[15px] h-[15px] text-[var(--text-secondary)] shrink-0" />
+                        <span>Switch to Channels</span>
+                      </>
+                    ) : (
+                      <>
+                        <Trophy className="w-[15px] h-[15px] text-[var(--text-secondary)] shrink-0" />
+                        <span>Switch to Matches</span>
+                      </>
+                    )}
+                  </button>
+                </>
+              )}
+            </div>
+          </>,
+          document.body
+        )}
     </div>
   );
 };

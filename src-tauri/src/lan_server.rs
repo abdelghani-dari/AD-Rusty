@@ -4306,6 +4306,140 @@ fn rewrite_hls_manifest(
         .join("\n")
 }
 
+static ACTIVE_MAC_STREAMS: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<String, windows_host::StreamAbortHandle>>,
+> = std::sync::OnceLock::new();
+
+fn mac_slot_key(u: &url::Url) -> Option<String> {
+    let host = u.host_str()?.to_ascii_lowercase();
+    for (k, v) in u.query_pairs() {
+        if k.eq_ignore_ascii_case("mac") && !v.trim().is_empty() {
+            return Some(format!("{}|{}", host, v.trim().to_ascii_lowercase()));
+        }
+    }
+    None
+}
+
+async fn release_mac_slot_before_open(slot_key: Option<&str>) {
+    let Some(key) = slot_key else {
+        return;
+    };
+    let map = ACTIVE_MAC_STREAMS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let prev = map.lock().ok().and_then(|mut g| g.remove(key));
+    if let Some(mut handle) = prev {
+        handle.abort();
+        drop(handle);
+        tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+    }
+}
+
+fn register_mac_slot_handle(slot_key: Option<&str>, abort: windows_host::StreamAbortHandle) {
+    let Some(key) = slot_key else {
+        return;
+    };
+    let map = ACTIVE_MAC_STREAMS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(mut g) = map.lock() {
+        g.insert(key.to_string(), abort);
+    }
+}
+
+fn inspect_mpegts_codecs(buf: &[u8]) -> (bool, &'static str, &'static str) {
+    // Locate valid 188-byte MPEG-TS sync boundary (0x47 ... +188 == 0x47)
+    let mut start_idx = None;
+    let max_scan = buf.len().min(4096);
+    for i in 0..max_scan {
+        if buf[i] == 0x47 && (i + 188 >= buf.len() || buf[i + 188] == 0x47) {
+            if i + 376 >= buf.len() || buf[i + 376] == 0x47 {
+                start_idx = Some(i);
+                break;
+            }
+        }
+    }
+    let Some(start) = start_idx else {
+        return (false, "unknown", "unknown");
+    };
+
+    let mut pmt_pid: Option<u16> = None;
+    let mut video_codec: &'static str = "unknown";
+    let mut audio_codec: &'static str = "unknown";
+
+    let mut i = start;
+    while i + 188 <= buf.len() {
+        if buf[i] != 0x47 {
+            i += 1;
+            continue;
+        }
+        let pid = (((buf[i + 1] & 0x1f) as u16) << 8) | (buf[i + 2] as u16);
+        let pusi = (buf[i + 1] & 0x40) != 0;
+        let afc = (buf[i + 3] >> 4) & 0x03;
+        if afc == 2 || afc == 0 {
+            i += 188;
+            continue;
+        }
+        let mut off = i + 4;
+        if afc == 3 && off < i + 188 {
+            off += 1 + (buf[off] as usize);
+        }
+        if pusi && off < i + 188 {
+            off += 1 + (buf[off] as usize);
+        }
+        if pid == 0 && off + 12 < i + 188 {
+            let sec_len = ((((buf[off + 1] & 0x0f) as usize) << 8) | (buf[off + 2] as usize))
+                .min(i + 188 - off - 3);
+            let mut p = off + 8;
+            let end = (off + 3 + sec_len).saturating_sub(4).min(i + 188);
+            while p + 4 <= end {
+                let prog = ((buf[p] as u16) << 8) | (buf[p + 1] as u16);
+                let mpid = (((buf[p + 2] & 0x1f) as u16) << 8) | (buf[p + 3] as u16);
+                if prog != 0 {
+                    pmt_pid = Some(mpid);
+                    break;
+                }
+                p += 4;
+            }
+        } else if Some(pid) == pmt_pid && off + 12 < i + 188 {
+            let sec_len = ((((buf[off + 1] & 0x0f) as usize) << 8) | (buf[off + 2] as usize))
+                .min(i + 188 - off - 3);
+            let prog_info_len =
+                (((buf[off + 10] & 0x0f) as usize) << 8) | (buf[off + 11] as usize);
+            let mut p = off + 12 + prog_info_len;
+            let end = (off + 3 + sec_len).saturating_sub(4).min(i + 188);
+            while p + 5 <= end {
+                let st = buf[p];
+                let es_len = (((buf[p + 3] & 0x0f) as usize) << 8) | (buf[p + 4] as usize);
+                match st {
+                    0x1b => video_codec = "h264",
+                    0x24 => video_codec = "hevc",
+                    0x01 | 0x02 => {
+                        if video_codec == "unknown" {
+                            video_codec = "mpeg2";
+                        }
+                    }
+                    0x0f | 0x11 => audio_codec = "aac",
+                    0x03 | 0x04 => {
+                        if audio_codec == "unknown" {
+                            audio_codec = "mp2";
+                        }
+                    }
+                    0x81 | 0x87 | 0x06 => {
+                        if audio_codec == "unknown" {
+                            audio_codec = "ac3";
+                        }
+                    }
+                    _ => {}
+                }
+                p += 5 + es_len;
+            }
+            if video_codec != "unknown" {
+                break;
+            }
+        }
+        i += 188;
+    }
+
+    (true, video_codec, audio_codec)
+}
+
 async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Response {
     let raw_target = params.get("url").map(|s| s.trim()).unwrap_or("");
     let Some(mut current_url) = validate_public_stream_url(raw_target).await else {
@@ -4327,6 +4461,66 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
             let lower = s.to_ascii_lowercase();
             lower.starts_with("http://") || lower.starts_with("https://")
         });
+    let want_transcode = params
+        .get("transcode")
+        .map(|s| s.eq_ignore_ascii_case("h264") || s == "1" || s.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+
+    let slot_key = mac_slot_key(&current_url);
+    release_mac_slot_before_open(slot_key.as_deref()).await;
+
+    if want_transcode && windows_host::has_local_transcoder() {
+        let target_str = current_url.as_str().to_string();
+        let ua_arg = custom_ua.clone();
+        let ref_arg = custom_referer.clone();
+        let spawned = tokio::task::spawn_blocking(move || {
+            windows_host::spawn_h264_transcode_stream(
+                &target_str,
+                ua_arg.as_deref(),
+                ref_arg.as_deref(),
+            )
+        })
+        .await;
+
+        if let Ok(Ok((rx, abort_handle))) = spawned {
+            let shared_abort = Arc::new(std::sync::Mutex::new(Some(abort_handle)));
+            let slot_abort = shared_abort.clone();
+            register_mac_slot_handle(
+                slot_key.as_deref(),
+                windows_host::StreamAbortHandle::new(move || {
+                    if let Ok(mut g) = slot_abort.lock() {
+                        if let Some(mut h) = g.take() {
+                            h.abort();
+                        }
+                    }
+                }),
+            );
+            let stream_guard = windows_host::StreamAbortHandle::new(move || {
+                if let Ok(mut g) = shared_abort.lock() {
+                    if let Some(mut h) = g.take() {
+                        h.abort();
+                    }
+                }
+            });
+            let byte_stream =
+                futures_util::stream::unfold((rx, stream_guard), |(mut stream_rx, guard)| async move {
+                    stream_rx.recv().await.map(|chunk| {
+                        (
+                            Ok::<axum::body::Bytes, std::io::Error>(axum::body::Bytes::from(chunk)),
+                            (stream_rx, guard),
+                        )
+                    })
+                });
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "video/mp2t")
+                .header(header::CACHE_CONTROL, "no-store")
+                .header("X-Content-Type-Options", "nosniff")
+                .header("X-Koora-Transcoded", "h264")
+                .body(axum::body::Body::from_stream(byte_stream))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+    }
 
     let mut final_head: Option<windows_host::HttpStreamHead> = None;
     for _ in 0..5 {
@@ -4379,7 +4573,7 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
         break;
     }
 
-    let Some(head) = final_head else {
+    let Some(mut head) = final_head else {
         return (
             StatusCode::BAD_GATEWAY,
             Json(json!({ "ok": false, "error": "Too many redirects" })),
@@ -4391,18 +4585,19 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
         let code = StatusCode::from_u16(head.status).unwrap_or(StatusCode::BAD_GATEWAY);
         return (
             code,
-            Json(json!({ "ok": false, "error": "Upstream stream unavailable" })),
+            Json(json!({ "ok": false, "error": "Upstream stream unavailable", "status": head.status })),
         )
             .into_response();
     }
 
-    let Some(mut rx) = head.rx else {
+    let Some(mut rx) = head.rx.take() else {
         return (
             StatusCode::BAD_GATEWAY,
             Json(json!({ "ok": false, "error": "Empty upstream response" })),
         )
             .into_response();
     };
+    let head_abort = head.abort.take();
 
     let ct_lower = head.content_type.to_ascii_lowercase();
     let path_lower = current_url.path().to_ascii_lowercase();
@@ -4425,6 +4620,7 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
             }
             buf.extend_from_slice(&chunk);
         }
+        drop(head_abort);
         if !exceeded {
             if let Ok(text) = std::str::from_utf8(&buf) {
                 if text.trim_start().starts_with("#EXTM3U") {
@@ -4477,18 +4673,45 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
         head.content_type
     };
 
-    let byte_stream = futures_util::stream::unfold(rx, |mut stream_rx| async move {
-        stream_rx
-            .recv()
-            .await
-            .map(|chunk| (Ok::<axum::body::Bytes, std::io::Error>(axum::body::Bytes::from(chunk)), stream_rx))
+    let shared_abort = Arc::new(std::sync::Mutex::new(head_abort));
+    let slot_abort = shared_abort.clone();
+    register_mac_slot_handle(
+        slot_key.as_deref(),
+        windows_host::StreamAbortHandle::new(move || {
+            if let Ok(mut g) = slot_abort.lock() {
+                if let Some(mut h) = g.take() {
+                    h.abort();
+                }
+            }
+        }),
+    );
+    let stream_guard = windows_host::StreamAbortHandle::new(move || {
+        if let Ok(mut g) = shared_abort.lock() {
+            if let Some(mut h) = g.take() {
+                h.abort();
+            }
+        }
     });
+
+    let byte_stream =
+        futures_util::stream::unfold((rx, stream_guard), |(mut stream_rx, guard)| async move {
+            stream_rx.recv().await.map(|chunk| {
+                (
+                    Ok::<axum::body::Bytes, std::io::Error>(axum::body::Bytes::from(chunk)),
+                    (stream_rx, guard),
+                )
+            })
+        });
 
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, final_ct)
         .header(header::CACHE_CONTROL, "no-store")
         .header("X-Content-Type-Options", "nosniff")
+        .header(
+            "X-Koora-Local-Transcoder",
+            if windows_host::has_local_transcoder() { "1" } else { "0" },
+        )
         .body(axum::body::Body::from_stream(byte_stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
@@ -4516,7 +4739,10 @@ async fn api_koora_probe(Query(params): Query<HashMap<String, String>>) -> Respo
         });
 
     let mut ok = false;
+    let mut busy = false;
     let mut status: u16 = 0;
+    let mut video_codec: &'static str = "unknown";
+    let mut audio_codec: &'static str = "unknown";
 
     for _ in 0..4 {
         let target_str = current_url.as_str().to_string();
@@ -4534,11 +4760,12 @@ async fn api_koora_probe(Query(params): Query<HashMap<String, String>>) -> Respo
         )
         .await;
 
-        let Ok(Ok(Ok(head))) = hop_res else {
+        let Ok(Ok(Ok(mut head))) = hop_res else {
             break;
         };
 
         if (300..400).contains(&head.status) {
+            drop(head.abort);
             let Some(loc) = head.location.as_deref() else {
                 break;
             };
@@ -4553,11 +4780,67 @@ async fn api_koora_probe(Query(params): Query<HashMap<String, String>>) -> Respo
         }
 
         status = head.status;
+        if status == 461 || status == 429 {
+            busy = true;
+            drop(head.abort);
+            break;
+        }
+
         let ct_lower = head.content_type.to_ascii_lowercase();
         let path_lower = current_url.path().to_ascii_lowercase();
         let is_html_error = ct_lower.contains("text/html") && !path_lower.ends_with(".html");
-        ok = (200..300).contains(&head.status) && !is_html_error;
-        drop(head.rx);
+        if (200..300).contains(&head.status) && !is_html_error {
+            // Read up to 48 KB of real media bytes to confirm the stream is genuinely alive and decode-inspectable
+            let mut sample: Vec<u8> = Vec::with_capacity(32768);
+            if let Some(mut rx) = head.rx.take() {
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(3200);
+                while sample.len() < 49152 {
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    match tokio::time::timeout(remaining, rx.recv()).await {
+                        Ok(Some(chunk)) => {
+                            let need = 49152usize.saturating_sub(sample.len());
+                            let take = chunk.len().min(need);
+                            sample.extend_from_slice(&chunk[..take]);
+                            if sample.len() >= 16384 {
+                                break;
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            // Immediately release upstream socket
+            if let Some(mut abort) = head.abort.take() {
+                abort.abort();
+            }
+
+            if !sample.is_empty() {
+                if let Ok(text) = std::str::from_utf8(&sample) {
+                    let trimmed = text.trim_start();
+                    if trimmed.starts_with("#EXTM3U") {
+                        ok = trimmed.lines().any(|l| {
+                            let t = l.trim();
+                            !t.is_empty() && !t.starts_with('#')
+                        });
+                        video_codec = "hls";
+                        break;
+                    }
+                }
+                let (valid_ts, vc, ac) = inspect_mpegts_codecs(&sample);
+                if valid_ts {
+                    ok = true;
+                    video_codec = vc;
+                    audio_codec = ac;
+                } else if ct_lower.contains("video/") || ct_lower.contains("audio/") {
+                    ok = sample.len() >= 512;
+                }
+            }
+        } else if let Some(mut abort) = head.abort.take() {
+            abort.abort();
+        }
         break;
     }
 
@@ -4566,7 +4849,15 @@ async fn api_koora_probe(Query(params): Query<HashMap<String, String>>) -> Respo
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::CACHE_CONTROL, "no-store")
         .body(axum::body::Body::from(
-            json!({ "ok": ok, "status": status }).to_string(),
+            json!({
+                "ok": ok,
+                "busy": busy,
+                "status": status,
+                "videoCodec": video_codec,
+                "audioCodec": audio_codec,
+                "localTranscoderAvailable": windows_host::has_local_transcoder()
+            })
+            .to_string(),
         ))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }

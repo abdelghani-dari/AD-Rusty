@@ -1040,6 +1040,96 @@ async function startServer() {
       .join('\n');
   };
 
+  const activeMacStreamAborts = new Map<string, () => void>();
+  const getMacSlotKey = (parsed: URL): string | null => {
+    const mac = (parsed.searchParams.get('mac') || '').trim().toLowerCase();
+    if (!mac) return null;
+    return `${parsed.hostname.toLowerCase()}|${mac}`;
+  };
+  const releaseMacSlotBeforeOpen = async (slotKey: string | null) => {
+    if (!slotKey) return;
+    const prevAbort = activeMacStreamAborts.get(slotKey);
+    if (prevAbort) {
+      activeMacStreamAborts.delete(slotKey);
+      try {
+        prevAbort();
+      } catch {
+        // Ignore teardown error
+      }
+      await new Promise((r) => setTimeout(r, 180));
+    }
+  };
+  const defaultStreamUaForUrl = (u: string): string => {
+    const low = u.toLowerCase();
+    if (
+      low.includes('extension=ts') ||
+      low.includes('output=ts') ||
+      low.includes('play/live.php') ||
+      low.endsWith('.ts')
+    ) {
+      return 'VLC/3.0.20 LibVLC/3.0.20';
+    }
+    return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+  };
+  const inspectMpegTsCodecs = (buf: Buffer): { validTs: boolean; videoCodec: string; audioCodec: string } => {
+    let startIdx = -1;
+    const maxScan = Math.min(buf.length, 4096);
+    for (let i = 0; i < maxScan; i++) {
+      if (
+        buf[i] === 0x47 &&
+        (i + 188 >= buf.length || buf[i + 188] === 0x47) &&
+        (i + 376 >= buf.length || buf[i + 376] === 0x47)
+      ) {
+        startIdx = i;
+        break;
+      }
+    }
+    if (startIdx < 0) return { validTs: false, videoCodec: 'unknown', audioCodec: 'unknown' };
+    let pmtPid = -1;
+    let videoCodec = 'unknown';
+    let audioCodec = 'unknown';
+    for (let i = startIdx; i + 188 <= buf.length; i += 188) {
+      if (buf[i] !== 0x47) continue;
+      const pid = ((buf[i + 1] & 0x1f) << 8) | buf[i + 2];
+      const pusi = (buf[i + 1] & 0x40) !== 0;
+      const afc = (buf[i + 3] >> 4) & 0x03;
+      if (afc === 2 || afc === 0) continue;
+      let off = i + 4;
+      if (afc === 3 && off < i + 188) off += 1 + buf[off];
+      if (pusi && off < i + 188) off += 1 + buf[off];
+      if (pid === 0 && off + 12 < i + 188) {
+        const secLen = Math.min(((buf[off + 1] & 0x0f) << 8) | buf[off + 2], i + 188 - off - 3);
+        const end = Math.min(off + 3 + secLen - 4, i + 188);
+        for (let p = off + 8; p + 4 <= end; p += 4) {
+          const prog = (buf[p] << 8) | buf[p + 1];
+          const mpid = ((buf[p + 2] & 0x1f) << 8) | buf[p + 3];
+          if (prog !== 0) {
+            pmtPid = mpid;
+            break;
+          }
+        }
+      } else if (pid === pmtPid && off + 12 < i + 188) {
+        const secLen = Math.min(((buf[off + 1] & 0x0f) << 8) | buf[off + 2], i + 188 - off - 3);
+        const progInfoLen = ((buf[off + 10] & 0x0f) << 8) | buf[off + 11];
+        let p = off + 12 + progInfoLen;
+        const end = Math.min(off + 3 + secLen - 4, i + 188);
+        while (p + 5 <= end) {
+          const st = buf[p];
+          const esLen = ((buf[p + 3] & 0x0f) << 8) | buf[p + 4];
+          if (st === 0x1b) videoCodec = 'h264';
+          else if (st === 0x24) videoCodec = 'hevc';
+          else if ((st === 0x01 || st === 0x02) && videoCodec === 'unknown') videoCodec = 'mpeg2';
+          else if (st === 0x0f || st === 0x11) audioCodec = 'aac';
+          else if ((st === 0x03 || st === 0x04) && audioCodec === 'unknown') audioCodec = 'mp2';
+          else if ((st === 0x81 || st === 0x87 || st === 0x06) && audioCodec === 'unknown') audioCodec = 'ac3';
+          p += 5 + esLen;
+        }
+        if (videoCodec !== 'unknown') break;
+      }
+    }
+    return { validTs: true, videoCodec, audioCodec };
+  };
+
   app.get('/api/koora/proxy', async (req, res) => {
     const rawTarget = String(req.query.url || '').trim();
     const safeReferer = validateSafeReferer(String(req.query.referer || ''));
@@ -1051,10 +1141,11 @@ async function startServer() {
       return;
     }
 
+    const slotKey = getMacSlotKey(currentUrl);
+    await releaseMacSlotBeforeOpen(slotKey);
+
     const upstreamHeaders: Record<string, string> = {
-      'User-Agent':
-        safeUa ||
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+      'User-Agent': safeUa || defaultStreamUaForUrl(currentUrl.toString()),
       Accept: '*/*',
     };
     if (safeReferer) {
@@ -1083,6 +1174,7 @@ async function startServer() {
         }
 
         if (upstream.status >= 300 && upstream.status < 400) {
+          void upstream.body?.cancel().catch(() => {});
           const loc = upstream.headers.get('location');
           if (!loc) {
             res.status(502).json({ ok: false, error: 'Invalid redirect from stream server' });
@@ -1101,16 +1193,27 @@ async function startServer() {
       }
 
       if (!upstream || !upstream.ok) {
-        res.status(upstream ? upstream.status : 502).json({ ok: false, error: 'Upstream stream unavailable' });
+        void upstream?.body?.cancel().catch(() => {});
+        res.status(upstream ? upstream.status : 502).json({
+          ok: false,
+          error: 'Upstream stream unavailable',
+          status: upstream ? upstream.status : 502,
+        });
         return;
       }
 
       const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
       const pathname = currentUrl.pathname.toLowerCase();
+      const queryLower = currentUrl.search.toLowerCase();
+      const explicitlyTs =
+        pathname.endsWith('.ts') ||
+        queryLower.includes('extension=ts') ||
+        queryLower.includes('output=ts');
       const looksLikePlaylist =
-        contentType.includes('mpegurl') ||
-        pathname.endsWith('.m3u8') ||
-        pathname.endsWith('.m3u');
+        !explicitlyTs &&
+        (contentType.includes('mpegurl') ||
+          pathname.endsWith('.m3u8') ||
+          pathname.endsWith('.m3u'));
 
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1133,20 +1236,18 @@ async function startServer() {
         return;
       }
 
-      const queryLower = currentUrl.search.toLowerCase();
-      const isTsStream =
-        contentType.includes('mp2t') ||
-        pathname.endsWith('.ts') ||
-        queryLower.includes('extension=ts') ||
-        queryLower.includes('output=ts');
+      const isTsStream = explicitlyTs || contentType.includes('mp2t') || pathname.includes('/live/');
       const fallbackType = isTsStream
         ? 'video/mp2t'
         : pathname.endsWith('.m4s') || pathname.endsWith('.mp4')
           ? 'video/mp4'
           : pathname.endsWith('.aac')
             ? 'audio/aac'
-            : 'application/octet-stream';
-      res.setHeader('Content-Type', isTsStream && !contentType.includes('mp2t') ? 'video/mp2t' : contentType || fallbackType);
+            : 'video/mp2t';
+      res.setHeader(
+        'Content-Type',
+        isTsStream && !contentType.includes('mp2t') ? 'video/mp2t' : contentType || fallbackType
+      );
 
       const reader = upstream.body?.getReader();
       if (!reader) {
@@ -1156,11 +1257,22 @@ async function startServer() {
       }
 
       let clientClosed = false;
-      const onClose = () => {
+      const teardown = () => {
+        if (clientClosed) return;
         clientClosed = true;
         void reader.cancel().catch(() => {});
+        if (!res.writableEnded) {
+          try {
+            res.end();
+          } catch {
+            // Ignore
+          }
+        }
       };
-      req.on('close', onClose);
+      if (slotKey) {
+        activeMacStreamAborts.set(slotKey, teardown);
+      }
+      req.on('close', teardown);
       res.flushHeaders?.();
 
       try {
@@ -1181,7 +1293,10 @@ async function startServer() {
           }
         }
       } finally {
-        req.off('close', onClose);
+        req.off('close', teardown);
+        if (slotKey && activeMacStreamAborts.get(slotKey) === teardown) {
+          activeMacStreamAborts.delete(slotKey);
+        }
         if (!res.writableEnded) {
           res.end();
         }
@@ -1195,8 +1310,11 @@ async function startServer() {
     }
   });
 
-  // Lightweight background server reachability probe (60s TTL cache, SSRF-safe)
-  const probeCache = new Map<string, { ts: number; ok: boolean; status: number }>();
+  // Honest byte-level stream reachability & codec probe (60s TTL cache, SSRF-safe)
+  const probeCache = new Map<
+    string,
+    { ts: number; ok: boolean; busy: boolean; status: number; videoCodec: string; audioCodec: string }
+  >();
   app.get('/api/koora/probe', async (req, res) => {
     const rawTarget = String(req.query.url || '').trim();
     const safeReferer = validateSafeReferer(String(req.query.referer || ''));
@@ -1205,22 +1323,27 @@ async function startServer() {
     const cacheKey = `${rawTarget}|${safeReferer?.toString() || ''}|${safeUa || ''}`;
     const now = Date.now();
     const cached = probeCache.get(cacheKey);
-    if (cached && now - cached.ts < 60_000) {
+    if (cached && !cached.busy && now - cached.ts < 60_000) {
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ ok: cached.ok, status: cached.status });
+      res.json({
+        ok: cached.ok,
+        busy: false,
+        status: cached.status,
+        videoCodec: cached.videoCodec,
+        audioCodec: cached.audioCodec,
+        localTranscoderAvailable: false,
+      });
       return;
     }
 
     let currentUrl = await validatePublicStreamUrl(rawTarget);
     if (!currentUrl) {
-      res.status(400).json({ ok: false, status: 400 });
+      res.status(400).json({ ok: false, busy: false, status: 400 });
       return;
     }
 
     const upstreamHeaders: Record<string, string> = {
-      'User-Agent':
-        safeUa ||
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+      'User-Agent': safeUa || defaultStreamUaForUrl(currentUrl.toString()),
       Accept: '*/*',
     };
     if (safeReferer) {
@@ -1229,7 +1352,10 @@ async function startServer() {
     }
 
     let ok = false;
+    let busy = false;
     let status = 0;
+    let videoCodec = 'unknown';
+    let audioCodec = 'unknown';
     try {
       let upstream: globalThis.Response | null = null;
       for (let hop = 0; hop < 4; hop++) {
@@ -1261,23 +1387,80 @@ async function startServer() {
 
       if (upstream) {
         status = upstream.status;
-        const ct = (upstream.headers.get('content-type') || '').toLowerCase();
-        const isHtmlError = ct.includes('text/html') && !currentUrl.pathname.toLowerCase().endsWith('.html');
-        ok = upstream.ok && !isHtmlError;
-        void upstream.body?.cancel().catch(() => {});
+        if (status === 461 || status === 429) {
+          busy = true;
+          void upstream.body?.cancel().catch(() => {});
+        } else {
+          const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+          const isHtmlError = ct.includes('text/html') && !currentUrl.pathname.toLowerCase().endsWith('.html');
+          if (upstream.ok && !isHtmlError && upstream.body) {
+            const reader = upstream.body.getReader();
+            const chunks: Buffer[] = [];
+            let total = 0;
+            const deadline = Date.now() + 3200;
+            try {
+              while (total < 32_768 && Date.now() < deadline) {
+                const remaining = Math.max(50, deadline - Date.now());
+                const readResult = await Promise.race([
+                  reader.read(),
+                  new Promise<{ done: true; value: undefined }>((resolve) =>
+                    setTimeout(() => resolve({ done: true, value: undefined }), remaining)
+                  ),
+                ]);
+                if (readResult.done || !readResult.value) break;
+                const chunk = Buffer.from(readResult.value);
+                chunks.push(chunk);
+                total += chunk.length;
+                if (total >= 16_384) break;
+              }
+            } finally {
+              void reader.cancel().catch(() => {});
+            }
+            const sample = Buffer.concat(chunks);
+            if (sample.length > 0) {
+              const asText = sample.toString('utf8').trimStart();
+              if (asText.startsWith('#EXTM3U')) {
+                ok = asText
+                  .split(/\r?\n/)
+                  .some((l) => l.trim().length > 0 && !l.trim().startsWith('#'));
+                videoCodec = 'hls';
+              } else {
+                const inspected = inspectMpegTsCodecs(sample);
+                if (inspected.validTs) {
+                  ok = true;
+                  videoCodec = inspected.videoCodec;
+                  audioCodec = inspected.audioCodec;
+                } else if (ct.includes('video/') || ct.includes('audio/')) {
+                  ok = sample.length >= 512;
+                }
+              }
+            }
+          } else {
+            void upstream.body?.cancel().catch(() => {});
+          }
+        }
       }
     } catch {
       ok = false;
       status = 0;
     }
 
-    if (probeCache.size > 400) {
-      const oldestKey = probeCache.keys().next().value;
-      if (oldestKey) probeCache.delete(oldestKey);
+    if (!busy) {
+      if (probeCache.size > 400) {
+        const oldestKey = probeCache.keys().next().value;
+        if (oldestKey) probeCache.delete(oldestKey);
+      }
+      probeCache.set(cacheKey, { ts: now, ok, busy, status, videoCodec, audioCodec });
     }
-    probeCache.set(cacheKey, { ts: now, ok, status });
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok, status });
+    res.json({
+      ok,
+      busy,
+      status,
+      videoCodec,
+      audioCodec,
+      localTranscoderAvailable: false,
+    });
   });
 
   // Live & today's football matches from ESPN public soccer scoreboard (60s server cache)
