@@ -16,16 +16,19 @@ interface OverlayScrollAreaProps {
   thumbRightClass?: string;
   /** Disable custom wheel inertia temporarily (e.g. during active drag-and-drop reordering) */
   disableInertia?: boolean;
+  /** Skip top touch rubber-band when a parent pull-to-refresh gesture owns the top edge */
+  disableTopBounce?: boolean;
 }
 
 /**
  * Zero-displacement external overlay scroll container with Apple UIScrollView
  * inertial momentum scrolling (exponential velocity decay v(t) = v0 * d^t) and
- * subtle rubber-band overscroll resistance b = (1 - 1 / (x * c / D + 1)) * D.
+ * smooth top & bottom rubber-band overscroll resistance b = (1 - 1 / (x * c / D + 1)) * D.
  *
  * - Keeps child list cards 100% full width (no right padding stealing width).
+ * - Never spawns a horizontal scrollbar (`overflow-x-hidden` on scroll viewport).
  * - Renders a single thin floating thumb outside the right edge of the container:
- *   idle -> 0 opacity (after ~1.4s), hover -> subtle low opacity, scrolling -> medium opacity.
+ *   idle -> 0 opacity (after ~1.1s), hover -> subtle low opacity, scrolling -> higher opacity.
  */
 export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
   children,
@@ -34,9 +37,10 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
   containOverscroll = true,
   desktopOnly = false,
   scrollRef: externalRef,
-  idleHideMs = 1400,
+  idleHideMs = 1100,
   thumbRightClass = 'right-[-9px]',
   disableInertia = false,
+  disableTopBounce = false,
 }) => {
   const internalRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = externalRef ?? internalRef;
@@ -83,20 +87,24 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
     return true;
   }, [viewportRef]);
 
-  const applyRubberBandTransform = useCallback((rawOverscroll: number, viewportHeight: number) => {
-    const node = contentBounceRef.current;
-    if (!node) return;
-    if (Math.abs(rawOverscroll) < 0.25) {
-      node.style.transform = '';
-      return;
-    }
-    const dim = Math.max(220, viewportHeight);
-    const c = 0.55; // Apple UIScrollView rubber-band constant
-    const absX = Math.min(Math.abs(rawOverscroll), dim * 0.45);
-    const dampened = (1 - 1 / ((absX * c) / dim + 1)) * dim * 0.32;
-    const signed = rawOverscroll > 0 ? -dampened : dampened;
-    node.style.transform = `translate3d(0, ${signed.toFixed(2)}px, 0)`;
-  }, []);
+  const applyRubberBandTransform = useCallback(
+    (rawOverscroll: number, viewportHeight: number, animate = false) => {
+      const node = contentBounceRef.current;
+      if (!node) return;
+      node.style.transition = animate ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+      if (Math.abs(rawOverscroll) < 0.25) {
+        node.style.transform = '';
+        return;
+      }
+      const dim = Math.max(220, viewportHeight);
+      const c = 0.55; // Apple UIScrollView rubber-band constant
+      const absX = Math.min(Math.abs(rawOverscroll), dim * 0.55);
+      const dampened = (1 - 1 / ((absX * c) / dim + 1)) * dim * 0.36;
+      const signed = rawOverscroll > 0 ? -dampened : dampened;
+      node.style.transform = `translate3d(0, ${signed.toFixed(2)}px, 0)`;
+    },
+    []
+  );
 
   const stopInertiaLoop = useCallback(() => {
     if (inertiaRafRef.current !== null) {
@@ -106,6 +114,7 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
     velocityRef.current = 0;
     overscrollRawRef.current = 0;
     if (contentBounceRef.current) {
+      contentBounceRef.current.style.transition = 'none';
       contentBounceRef.current.style.transform = '';
     }
   }, []);
@@ -132,7 +141,7 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
     bumpScrollIndicator();
   }, [bumpScrollIndicator]);
 
-  // Apple UIScrollView exponential-decay momentum physics for desktop wheel scrolling
+  // Apple UIScrollView exponential-decay momentum physics for desktop wheel scrolling + top/bottom rubber-band
   useEffect(() => {
     const el = viewportRef.current;
     if (!el || typeof window === 'undefined') return;
@@ -166,11 +175,11 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
       let nextPos = exactScrollRef.current + avgVel * dt;
 
       if (nextPos < 0) {
-        overscrollRawRef.current += nextPos * 0.55;
+        overscrollRawRef.current += nextPos * 0.72;
         nextPos = 0;
         velocityRef.current *= 0.62;
       } else if (nextPos > maxScroll) {
-        overscrollRawRef.current += (nextPos - maxScroll) * 0.55;
+        overscrollRawRef.current += (nextPos - maxScroll) * 0.72;
         nextPos = maxScroll;
         velocityRef.current *= 0.62;
       } else if (Math.abs(overscrollRawRef.current) > 0.1) {
@@ -184,11 +193,11 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
 
       // Critically damped spring return for overscroll rubber-band
       if (Math.abs(overscrollRawRef.current) > 0.15) {
-        overscrollRawRef.current *= Math.pow(0.82, dt / 16);
-        applyRubberBandTransform(overscrollRawRef.current, target.clientHeight);
+        overscrollRawRef.current *= Math.pow(0.83, dt / 16);
+        applyRubberBandTransform(overscrollRawRef.current, target.clientHeight, false);
       } else if (overscrollRawRef.current !== 0) {
         overscrollRawRef.current = 0;
-        applyRubberBandTransform(0, target.clientHeight);
+        applyRubberBandTransform(0, target.clientHeight, false);
       }
 
       syncThumbGeometry();
@@ -196,7 +205,7 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
       if (Math.abs(velocityRef.current) < 0.025 && Math.abs(overscrollRawRef.current) < 0.25) {
         velocityRef.current = 0;
         overscrollRawRef.current = 0;
-        applyRubberBandTransform(0, target.clientHeight);
+        applyRubberBandTransform(0, target.clientHeight, false);
         inertiaRafRef.current = null;
         return;
       }
@@ -231,11 +240,19 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
         lastFrameTsRef.current = performance.now();
       }
 
-      // Impulse scaled for silky Apple-like acceleration without feeling floaty
+      // Impulse scaled for silky Apple-like acceleration + clear boundary elastic gum feel
       const isFineTrackpad = e.deltaMode === 0 && Math.abs(deltaPx) < 42;
       const impulse = isFineTrackpad ? deltaPx * 0.0115 : deltaPx * 0.0082;
       const maxVel = 4.2;
       velocityRef.current = Math.max(-maxVel, Math.min(maxVel, velocityRef.current * 0.65 + impulse));
+
+      // Immediate boundary stretch impulse when wheeling directly into top/bottom wall
+      if ((deltaPx < 0 && el.scrollTop <= 0.5) || (deltaPx > 0 && el.scrollTop >= maxScroll - 0.5)) {
+        overscrollRawRef.current = Math.max(
+          -180,
+          Math.min(180, overscrollRawRef.current + deltaPx * 0.45)
+        );
+      }
 
       bumpScrollIndicator();
       if (inertiaRafRef.current === null) {
@@ -244,23 +261,98 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
     };
 
     const onPointerDown = () => {
-      // Yield immediately if user grabs content or begins dragging
       if (inertiaRafRef.current !== null) {
         stopInertiaLoop();
       }
     };
 
+    // Smooth touch top & bottom elastic rubber-band overscroll (Apple UIScrollView gum feel)
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchEdge: 'top' | 'bottom' | null = null;
+    let touchEngaged = false;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (disableInertiaRef.current || e.touches.length !== 1) return;
+      if (desktopOnly && window.innerWidth < 1024) return;
+      const maxScroll = el.scrollHeight - el.clientHeight;
+      if (maxScroll <= 1) return;
+      const atTop = el.scrollTop <= 1;
+      const atBottom = el.scrollTop >= maxScroll - 2;
+      if ((!atTop || disableTopBounce) && !atBottom) {
+        touchEdge = null;
+        return;
+      }
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+      touchEdge = atTop && !disableTopBounce ? 'top' : atBottom ? 'bottom' : null;
+      touchEngaged = false;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!touchEdge || disableInertiaRef.current || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dy = t.clientY - touchStartY;
+      const dx = Math.abs(t.clientX - touchStartX);
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const atTop = el.scrollTop <= 1;
+      const atBottom = el.scrollTop >= maxScroll - 2;
+
+      if (!touchEngaged) {
+        if (Math.abs(dy) < 5 || dx > Math.abs(dy)) return;
+        if (dy > 0 && atTop && !disableTopBounce) {
+          touchEdge = 'top';
+          touchEngaged = true;
+          touchStartY = t.clientY;
+        } else if (dy < 0 && atBottom) {
+          touchEdge = 'bottom';
+          touchEngaged = true;
+          touchStartY = t.clientY;
+        } else {
+          touchEdge = null;
+          return;
+        }
+      }
+
+      if ((touchEdge === 'top' && dy > 0 && atTop) || (touchEdge === 'bottom' && dy < 0 && atBottom)) {
+        if (e.cancelable) e.preventDefault();
+        // Negate dy so applyRubberBandTransform shifts down for top pull and up for bottom pull
+        applyRubberBandTransform(-dy * 1.15, el.clientHeight, false);
+      } else {
+        touchEngaged = false;
+        touchEdge = null;
+        applyRubberBandTransform(0, el.clientHeight, false);
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (touchEngaged) {
+        applyRubberBandTransform(0, el.clientHeight, true);
+      }
+      touchEngaged = false;
+      touchEdge = null;
+    };
+
     el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('pointerdown', onPointerDown, { passive: true });
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
     return () => {
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('pointerdown', onPointerDown);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
       stopInertiaLoop();
     };
   }, [
     viewportRef,
     desktopOnly,
     containOverscroll,
+    disableTopBounce,
     bumpScrollIndicator,
     applyRubberBandTransform,
     syncThumbGeometry,
@@ -304,17 +396,17 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
     setIsHovering(false);
   };
 
-  // Apply `no-scrollbar` unconditionally + hardware touch momentum on mobile
+  // Apply `no-scrollbar` + `overflow-x-hidden` unconditionally so zero native horizontal/vertical scrollbars ever appear
   const scrollClasses = desktopOnly
-    ? `w-full lg:h-full lg:overflow-y-auto no-scrollbar apple-inertial-scroll ${containOverscroll ? 'lg:overscroll-contain' : ''}`
-    : `w-full h-full overflow-y-auto no-scrollbar apple-inertial-scroll ${containOverscroll ? 'overscroll-contain' : ''}`;
+    ? `w-full overflow-x-hidden lg:h-full lg:overflow-y-auto no-scrollbar apple-inertial-scroll ${containOverscroll ? 'lg:overscroll-contain' : ''}`
+    : `w-full h-full overflow-x-hidden overflow-y-auto no-scrollbar apple-inertial-scroll ${containOverscroll ? 'overscroll-contain' : ''}`;
 
   const thumbOpacityClass = !hasOverflow
     ? 'opacity-0'
     : isScrolling
-      ? 'opacity-[0.58]'
+      ? 'opacity-[0.76]'
       : isHovering
-        ? 'opacity-[0.26]'
+        ? 'opacity-[0.36]'
         : 'opacity-0';
 
   return (
@@ -330,20 +422,20 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
       >
         <div
           ref={contentBounceRef}
-          className={`w-full will-change-transform ${viewportClassName}`}
+          className={`w-full min-w-0 will-change-transform ${viewportClassName}`}
         >
           {children}
         </div>
       </div>
 
-      {/* Zero-displacement external floating thumb outside the card column width */}
+      {/* Zero-displacement external floating vertical thumb outside the card column width */}
       <div
         aria-hidden="true"
-        className={`${desktopOnly ? 'hidden lg:block' : ''} pointer-events-none absolute top-1.5 bottom-1.5 ${thumbRightClass} w-[3.5px] z-30 transition-opacity duration-300 ease-out ${thumbOpacityClass}`}
+        className={`${desktopOnly ? 'hidden lg:block' : ''} pointer-events-none absolute top-1.5 bottom-1.5 ${thumbRightClass} w-[4px] z-30 transition-opacity duration-300 ease-out ${thumbOpacityClass}`}
       >
         <div
           ref={thumbRef}
-          className="w-full rounded-full bg-[var(--text-muted)] will-change-transform"
+          className="w-full rounded-full bg-[var(--text-secondary)] will-change-transform"
           style={{ height: 30, transform: 'translate3d(0, 0, 0)' }}
         />
       </div>

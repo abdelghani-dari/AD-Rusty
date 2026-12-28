@@ -136,6 +136,8 @@ const IPTV_ORG_SPORTS = 'https://iptv-org.github.io/iptv/categories/sports.m3u';
 const IPTV_ORG_SITE = 'https://iptv-org.github.io';
 const YOUTUBE_SITE = 'https://www.youtube.com';
 
+const SNRT_LIVE_SITE = 'https://snrtlive.ma';
+
 const BASE_CHANNELS: KooraChannel[] = [
   {
     id: '2m-maroc',
@@ -151,7 +153,7 @@ const BASE_CHANNELS: KooraChannel[] = [
       {
         id: '2m-s1',
         label: 'Server 1',
-        url: 'https://r.eu.cdn-redge.media/livehls/oeu/mt/live/2m_monde/live.livx/playlist.m3u8',
+        url: 'https://d2qh3gh0k5vp3v.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-n6pess5lwbghr/2M_ES.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
         sourceSiteUrl: IPTV_ORG_MA,
@@ -159,9 +161,25 @@ const BASE_CHANNELS: KooraChannel[] = [
       {
         id: '2m-s2',
         label: 'Server 2',
-        url: 'https://d2qh3gh0k5vp3v.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-n6pess5lwbghr/2M_ES.m3u8',
+        url: 'https://r.eu.cdn-redge.media/livehls/oeu/mt/live/2m_monde/live.livx/playlist.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_MA,
+      },
+      {
+        id: '2m-s3',
+        label: 'Server 3',
+        url: 'http://185.9.2.18/chid_218/index.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_MA,
+      },
+      {
+        id: '2m-s4',
+        label: 'Server 4',
+        url: 'https://cdn-globecast.akamaized.net/live/eds/2m_monde/hls_video_ts_tuhawxpiemz257adfc/2m_monde.m3u8|Referer=http://www.radio2m.ma/&User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:134.0) Gecko/20100101 Firefox/134.0',
+        kind: 'hls',
+        sourceSiteLabel: 'radio2m.ma',
         sourceSiteUrl: IPTV_ORG_MA,
       },
     ],
@@ -175,7 +193,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     region: 'Morocco',
     logoUrl: 'https://i.imgur.com/XjzK3gZ.png',
     accent: '#EA580C',
-    matchTokens: ['arryadia', 'arriadia'],
+    matchTokens: ['arryadia', 'arriadia', 'arryadia tnt'],
     servers: [
       {
         id: 'arr-s1',
@@ -184,6 +202,51 @@ const BASE_CHANNELS: KooraChannel[] = [
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
         sourceSiteUrl: IPTV_ORG_MA,
+      },
+      {
+        id: 'arr-s2',
+        label: 'SNRT Official HD',
+        url: 'https://snrt.player.easybroadcast.io/events/73_arryadia_k2tgcj0',
+        kind: 'iframe',
+        sourceSiteLabel: 'snrtlive.ma',
+        sourceSiteUrl: SNRT_LIVE_SITE,
+      },
+      {
+        id: 'arr-s3',
+        label: 'YouTube Official Live',
+        url: 'https://www.youtube.com/embed/live_stream?channel=UCRN5ho3UGhUi7ZCBe2G2f2w&autoplay=1',
+        kind: 'iframe',
+        sourceSiteLabel: 'youtube.com',
+        sourceSiteUrl: YOUTUBE_SITE,
+      },
+    ],
+  },
+  {
+    id: 'al-aoula',
+    name: 'Al Aoula HD',
+    shortCode: 'A1',
+    subtitle: 'SNRT Morocco First Channel',
+    category: 'morocco',
+    region: 'Morocco',
+    logoUrl: 'https://i.imgur.com/726H43R.png',
+    accent: '#2563EB',
+    matchTokens: ['al aoula', 'alaoula', 'al oula'],
+    servers: [
+      {
+        id: 'aoula-s1',
+        label: 'SNRT Official HD',
+        url: 'https://snrt.player.easybroadcast.io/events/73_aloula_w1dqfwm',
+        kind: 'iframe',
+        sourceSiteLabel: 'snrtlive.ma',
+        sourceSiteUrl: SNRT_LIVE_SITE,
+      },
+      {
+        id: 'aoula-s2',
+        label: 'SNRT News YouTube Live',
+        url: 'https://www.youtube.com/embed/live_stream?channel=UCuSyI3P8JZOD1nPa_pqjutg&autoplay=1',
+        kind: 'iframe',
+        sourceSiteLabel: 'youtube.com',
+        sourceSiteUrl: YOUTUBE_SITE,
       },
     ],
   },
@@ -246,6 +309,69 @@ const BASE_CHANNELS: KooraChannel[] = [
     ],
   },
   {
+    id: 'tamazight-tv',
+    name: 'Tamazight TV HD',
+    shortCode: 'TMZ',
+    subtitle: 'SNRT Tamazight Live',
+    category: 'morocco',
+    region: 'Morocco',
+    logoUrl: 'https://i.imgur.com/h2V9l9B.png',
+    accent: '#0EA5E9',
+    matchTokens: ['tamazight'],
+    servers: [
+      {
+        id: 'tmz-s1',
+        label: 'SNRT Official HD',
+        url: 'https://snrt.player.easybroadcast.io/events/73_tamazight_tccybxt',
+        kind: 'iframe',
+        sourceSiteLabel: 'snrtlive.ma',
+        sourceSiteUrl: SNRT_LIVE_SITE,
+      },
+    ],
+  },
+  {
+    id: 'assadissa',
+    name: 'Assadissa HD',
+    shortCode: 'A6',
+    subtitle: 'SNRT Channel 6 Live',
+    category: 'morocco',
+    region: 'Morocco',
+    logoUrl: 'https://i.imgur.com/J3P9dY5.png',
+    accent: '#10B981',
+    matchTokens: ['assadissa', 'asadissa'],
+    servers: [
+      {
+        id: 'a6-s1',
+        label: 'SNRT Official HD',
+        url: 'https://snrt.player.easybroadcast.io/events/73_assadissa_7b7u5n1',
+        kind: 'iframe',
+        sourceSiteLabel: 'snrtlive.ma',
+        sourceSiteUrl: SNRT_LIVE_SITE,
+      },
+    ],
+  },
+  {
+    id: 'laayoune-tv',
+    name: 'Laayoune TV HD',
+    shortCode: 'LYN',
+    subtitle: 'SNRT Regional Live',
+    category: 'morocco',
+    region: 'Morocco',
+    logoUrl: 'https://i.imgur.com/4Q8k1dL.png',
+    accent: '#F59E0B',
+    matchTokens: ['laayoune'],
+    servers: [
+      {
+        id: 'lyn-s1',
+        label: 'SNRT Official HD',
+        url: 'https://snrt.player.easybroadcast.io/events/73_laayoune_pgagr52',
+        kind: 'iframe',
+        sourceSiteLabel: 'snrtlive.ma',
+        sourceSiteUrl: SNRT_LIVE_SITE,
+      },
+    ],
+  },
+  {
     id: 'chada-tv',
     name: 'Chada TV HD',
     shortCode: 'CHD',
@@ -260,6 +386,14 @@ const BASE_CHANNELS: KooraChannel[] = [
         id: 'chd-s1',
         label: 'Server 1',
         url: 'https://edge13.vedge.infomaniak.com/livecast/ik:chadatv/manifest.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_MA,
+      },
+      {
+        id: 'chd-s2',
+        label: 'Server 2',
+        url: 'https://edge19.vedge.infomaniak.com/livecast/ik:chadatv/playlist.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
         sourceSiteUrl: IPTV_ORG_MA,
@@ -995,7 +1129,174 @@ function sortMatchesIntelligently(list: LiveMatchItem[]): LiveMatchItem[] {
   });
 }
 
-function parseEspnEventsToMatches(events: Array<Record<string, unknown>>): LiveMatchItem[] {
+const CLIENT_LEAGUE_NAME_BY_CODE: Record<string, string> = {
+  'eng.1': 'Premier League',
+  'eng.fa': 'FA Cup',
+  'eng.league_cup': 'Carabao Cup',
+  'eng.charity': 'Community Shield',
+  'esp.1': 'La Liga',
+  'esp.copa_del_rey': 'Copa del Rey',
+  'esp.super_cup': 'Supercopa de España',
+  'ger.1': 'Bundesliga',
+  'ger.dfb_pokal': 'DFB-Pokal',
+  'ger.super_cup': 'DFL-Supercup',
+  'ita.1': 'Serie A',
+  'ita.coppa_italia': 'Coppa Italia',
+  'ita.super_cup': 'Supercoppa Italiana',
+  'fra.1': 'Ligue 1',
+  'fra.coupe_de_france': 'Coupe de France',
+  'fra.super_cup': 'Trophée des Champions',
+  'uefa.champions': 'UEFA Champions League',
+  'uefa.europa': 'UEFA Europa League',
+  'uefa.europa.conf': 'UEFA Conference League',
+  'uefa.super_cup': 'UEFA Super Cup',
+  'uefa.euro': 'UEFA Euro',
+  'uefa.nations': 'UEFA Nations League',
+  'caf.champions': 'CAF Champions League',
+  'caf.confed': 'CAF Confederation Cup',
+  'caf.nations': 'Africa Cup of Nations',
+  'caf.super_cup': 'CAF Super Cup',
+  'afc.champions': 'AFC Champions League Elite',
+  'afc.cup': 'AFC Champions League Two',
+  'conmebol.libertadores': 'Copa Libertadores',
+  'conmebol.sudamericana': 'Copa Sudamericana',
+  'conmebol.america': 'Copa América',
+  'concacaf.champions': 'CONCACAF Champions Cup',
+  'concacaf.gold': 'CONCACAF Gold Cup',
+  'fifa.world': 'FIFA World Cup',
+  'fifa.cwc': 'FIFA Club World Cup',
+  'fifa.friendly': 'International Friendly',
+  'fifa.worldq.caf': 'World Cup Qualifiers CAF',
+  'fifa.worldq.uefa': 'World Cup Qualifiers UEFA',
+  'fifa.worldq.conmebol': 'World Cup Qualifiers CONMEBOL',
+  'fifa.worldq.afc': 'World Cup Qualifiers AFC',
+  'fifa.worldq.concacaf': 'World Cup Qualifiers CONCACAF',
+  'mar.1': 'Botola Pro Inwi',
+};
+
+const CLIENT_ALLOWED_LEAGUE_CODES = new Set<string>([
+  'eng.1', 'eng.fa', 'eng.league_cup', 'eng.charity',
+  'esp.1', 'esp.copa_del_rey', 'esp.super_cup',
+  'ger.1', 'ger.dfb_pokal', 'ger.super_cup',
+  'ita.1', 'ita.coppa_italia', 'ita.super_cup',
+  'fra.1', 'fra.coupe_de_france', 'fra.super_cup',
+  'uefa.champions', 'uefa.europa', 'uefa.europa.conf', 'uefa.super_cup',
+  'uefa.euro', 'uefa.nations', 'uefa.worldq',
+  'caf.champions', 'caf.confed', 'caf.nations', 'caf.super_cup',
+  'afc.champions', 'afc.cup', 'afc.asian',
+  'conmebol.libertadores', 'conmebol.sudamericana', 'conmebol.recopa', 'conmebol.america',
+  'concacaf.champions', 'concacaf.gold', 'concacaf.nations',
+  'fifa.world', 'fifa.cwc', 'fifa.intercontinental', 'fifa.olympics',
+  'fifa.worldq.caf', 'fifa.worldq.uefa', 'fifa.worldq.conmebol', 'fifa.worldq.afc', 'fifa.worldq.concacaf',
+  'mar.1',
+]);
+
+const CLIENT_MOROCCO_TOKENS = [
+  'morocco', 'maroc', 'botola', 'wydad', 'raja', 'far rabat', 'as far',
+  'berkane', 'rsb', 'fus rabat', 'hassania', 'agadir', 'maghreb fez',
+  'ittihad tanger', 'olympique safi', 'moghreb tetouan', 'difaa',
+  'touarga', 'kacm', 'chabab mohammedia', 'coupe du trone', 'throne cup',
+];
+
+const CLIENT_FIFA_TOP50 = [
+  'argentina', 'france', 'spain', 'england', 'brazil', 'portugal', 'netherlands',
+  'belgium', 'italy', 'germany', 'uruguay', 'colombia', 'croatia', 'morocco',
+  'japan', 'united states', 'usa', 'mexico', 'switzerland', 'senegal', 'iran',
+  'denmark', 'south korea', 'korea republic', 'australia', 'austria', 'ukraine',
+  'turkey', 'turkiye', 'ecuador', 'sweden', 'wales', 'poland', 'egypt', 'serbia',
+  'hungary', 'canada', 'nigeria', 'algeria', 'ivory coast', "cote d'ivoire",
+  'tunisia', 'cameroon', 'mali', 'south africa', 'peru', 'chile', 'venezuela',
+  'paraguay', 'scotland', 'czech', 'norway', 'greece', 'romania', 'slovakia',
+  'saudi arabia', 'qatar', 'iraq', 'uzbekistan', 'russia', 'panama', 'costa rica',
+];
+
+const CLIENT_AMERICAS_GIANTS = [
+  'boca juniors', 'river plate', 'flamengo', 'palmeiras', 'sao paulo', 'são paulo',
+  'corinthians', 'santos', 'botafogo', 'fluminense', 'atletico mineiro',
+  'gremio', 'internacional', 'penarol', 'peñarol', 'nacional', 'inter miami',
+  'club america', 'club américa',
+];
+
+function extractClientEspnLeagueCode(ev: Record<string, unknown>): string {
+  const links = Array.isArray(ev.links) ? (ev.links as Array<{ href?: string }>) : [];
+  for (const l of links) {
+    const href = String(l?.href || '');
+    const m = href.match(/\/soccer\/([^/]+)\//i);
+    if (m && m[1]) {
+      const code = m[1].toLowerCase();
+      if (code && code !== 'match' && code !== 'scoreboard' && code !== 'all') return code;
+    }
+  }
+  return '';
+}
+
+function isCuratedImportantMatch(
+  league: string,
+  home: string,
+  away: string,
+  code = ''
+): boolean {
+  const codeLow = code.toLowerCase();
+  const leagueLow = (league || '').toLowerCase();
+  const homeLow = (home || '').toLowerCase();
+  const awayLow = (away || '').toLowerCase();
+
+  if (
+    CLIENT_MOROCCO_TOKENS.some(
+      (t) => leagueLow.includes(t) || homeLow.includes(t) || awayLow.includes(t)
+    )
+  ) {
+    return true;
+  }
+
+  if (codeLow && CLIENT_ALLOWED_LEAGUE_CODES.has(codeLow)) return true;
+
+  const isTop50 = (n: string) =>
+    CLIENT_FIFA_TOP50.some((t) => n === t || n.startsWith(`${t} `));
+
+  if (codeLow.includes('friendly') || leagueLow.includes('international friendly')) {
+    if (leagueLow.includes('club friendly')) return false;
+    return isTop50(homeLow) || isTop50(awayLow);
+  }
+
+  if (leagueLow.includes('club friendly') || leagueLow === 'regular season') return false;
+
+  const isLowerDiv =
+    leagueLow.includes('2. bundesliga') ||
+    leagueLow.includes('serie b') ||
+    leagueLow.includes('ligue 2') ||
+    leagueLow.includes('segunda') ||
+    leagueLow.includes('national league') ||
+    leagueLow.includes('league one') ||
+    leagueLow.includes('league two') ||
+    leagueLow.includes('championship');
+
+  const allowedSubstrs = [
+    'premier league', 'la liga', 'laliga', 'bundesliga', 'serie a', 'ligue 1',
+    'fa cup', 'carabao cup', 'efl cup', 'community shield',
+    'copa del rey', 'supercopa', 'dfb-pokal', 'dfb pokal', 'coppa italia', 'coupe de france',
+    'champions league', 'europa league', 'conference league', 'uefa super cup',
+    'caf ', 'africa cup', 'afcon', 'afc champions', 'afc cup', 'asian cup',
+    'libertadores', 'sudamericana', 'concacaf champions', 'copa america', 'copa américa',
+    'world cup', 'nations league', 'uefa euro', 'olympic', 'arab cup', 'arab club',
+  ];
+  if (!isLowerDiv && allowedSubstrs.some((s) => leagueLow.includes(s))) return true;
+
+  if (
+    (leagueLow.includes('final') || leagueLow.includes('copa') || leagueLow.includes('cup')) &&
+    CLIENT_AMERICAS_GIANTS.some((g) => homeLow.includes(g) || awayLow.includes(g))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function parseEspnEventsToMatches(
+  events: Array<Record<string, unknown>>,
+  fallbackSlug = '',
+  fallbackLeagueLabel = ''
+): LiveMatchItem[] {
   const parsed = events
     .map((ev) => {
       const competitions = Array.isArray(ev.competitions)
@@ -1009,17 +1310,26 @@ function parseEspnEventsToMatches(events: Array<Record<string, unknown>>): LiveM
       const away = competitors.find((c) => c.homeAway === 'away') || competitors[1];
       const homeTeam = (home?.team || {}) as Record<string, unknown>;
       const awayTeam = (away?.team || {}) as Record<string, unknown>;
+      const homeName = String(homeTeam.shortDisplayName || homeTeam.displayName || 'Home');
+      const awayName = String(awayTeam.shortDisplayName || awayTeam.displayName || 'Away');
       const statusObj = (ev.status || {}) as Record<string, unknown>;
       const statusType = (statusObj.type || {}) as Record<string, unknown>;
       const seasonObj = (ev.season || {}) as Record<string, unknown>;
       const rawSlug = String(seasonObj.slug || '');
-      const leagueName = rawSlug
-        ? rawSlug
-            .replace(/^\d{4}-\d{2}-/, '')
-            .split('-')
-            .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
-            .join(' ')
-        : 'Football';
+      const extractedCode = extractClientEspnLeagueCode(ev) || (fallbackSlug !== 'all' ? fallbackSlug : '');
+      const formattedSlug =
+        rawSlug && rawSlug.toLowerCase() !== 'regular-season'
+          ? rawSlug
+              .replace(/^\d{4}-\d{2}-/, '')
+              .split('-')
+              .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+              .join(' ')
+          : '';
+      const leagueName =
+        CLIENT_LEAGUE_NAME_BY_CODE[extractedCode] ||
+        (fallbackSlug !== 'all' && fallbackLeagueLabel ? fallbackLeagueLabel : '') ||
+        formattedSlug ||
+        'Football';
       const broadcastsArr = Array.isArray(comp?.broadcasts)
         ? (comp.broadcasts as Array<{ names?: string[] }>)
         : [];
@@ -1032,28 +1342,36 @@ function parseEspnEventsToMatches(events: Array<Record<string, unknown>>): LiveM
         id: String(ev.id || ''),
         date: String(ev.date || ''),
         league: leagueName,
+        _code: extractedCode,
         state,
         statusDetail: String(statusType.shortDetail || ''),
         clock: String(statusObj.displayClock || ''),
         broadcast: broadcastNames[0] || '',
         home: {
-          name: String(homeTeam.shortDisplayName || homeTeam.displayName || 'Home'),
+          name: homeName,
           logo: String(homeTeam.logo || ''),
           score: String(home?.score ?? ''),
         },
         away: {
-          name: String(awayTeam.shortDisplayName || awayTeam.displayName || 'Away'),
+          name: awayName,
           logo: String(awayTeam.logo || ''),
           score: String(away?.score ?? ''),
         },
       };
     })
-    .filter((m) => m.id && m.home.name && m.away.name);
+    .filter(
+      (m) =>
+        m.id &&
+        m.home.name &&
+        m.away.name &&
+        isCuratedImportantMatch(m.league, m.home.name, m.away.name, m._code)
+    )
+    .map(({ _code: _ignored, ...rest }) => rest);
 
   return sortMatchesIntelligently(parsed);
 }
 
-const MATCHES_CACHE_KEY = 'ad_rusty_koora_matches_cache_v1';
+const MATCHES_CACHE_KEY = 'ad_rusty_koora_matches_cache_v2';
 
 function getLocalDateYmd(date: Date = new Date()): string {
   const y = date.getFullYear();
@@ -1068,7 +1386,9 @@ function readCachedMatchesForToday(): LiveMatchItem[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as { dateKey?: string; matches?: LiveMatchItem[] };
     if (parsed?.dateKey === getLocalDateYmd() && Array.isArray(parsed.matches)) {
-      return parsed.matches;
+      return parsed.matches.filter((m) =>
+        isCuratedImportantMatch(m.league, m.home.name, m.away.name)
+      );
     }
   } catch {
     // Ignore storage errors
@@ -1456,7 +1776,7 @@ const RadioOffIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3
   </svg>
 );
 
-/* Crisp pure-SVG playlist tab mini-logo (white top with purple beIN + purple bottom with white SPORTS; immune to Android WebView font inflation) */
+/* Crisp pure-SVG playlist tab mini-logo (white top with purple beIN + purple bottom with white SPORTS; clean margins, never touches sides) */
 const BeinTabMiniLogo: React.FC = () => (
   <svg
     viewBox="0 0 24 24"
@@ -1467,25 +1787,25 @@ const BeinTabMiniLogo: React.FC = () => (
     <rect x="0" y="12.5" width="24" height="11.5" fill="#5B21B6" />
     <text
       x="12"
-      y="9.3"
+      y="9.1"
       textAnchor="middle"
       fill="#5B21B6"
       fontFamily="system-ui, -apple-system, sans-serif"
-      fontSize="8.2"
-      letterSpacing="-0.35"
+      fontSize="7.0"
+      letterSpacing="-0.25"
     >
       <tspan fontWeight="500">be</tspan>
       <tspan fontWeight="900">IN</tspan>
     </text>
     <text
       x="12"
-      y="20.1"
+      y="19.8"
       textAnchor="middle"
       fill="#FFFFFF"
       fontFamily="system-ui, -apple-system, sans-serif"
-      fontSize="5.1"
+      fontSize="4.35"
       fontWeight="900"
-      letterSpacing="-0.15"
+      letterSpacing="-0.1"
     >
       SPORTS
     </text>
@@ -1500,10 +1820,10 @@ const MoroccoTabMiniFlag: React.FC = () => (
   >
     <rect width="24" height="24" fill="#C1272D" />
     <polygon
-      points="12,5.6 13.6,10.5 18.7,10.5 14.6,13.5 16.15,18.4 12,15.4 7.85,18.4 9.4,13.5 5.3,10.5 10.4,10.5"
+      points="12,7.1 13.25,10.95 17.3,10.95 14.0,13.3 15.25,17.15 12,14.8 8.75,17.15 10.0,13.3 6.7,10.95 10.75,10.95"
       fill="none"
-      stroke="#16A34A"
-      strokeWidth="1.55"
+      stroke="#22C55E"
+      strokeWidth="1.4"
       strokeLinejoin="miter"
     />
   </svg>
@@ -2211,7 +2531,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [playerState, setPlayerState] = useState<'loading' | 'playing' | 'paused' | 'error'>('loading');
   const [hasVideoFrame, setHasVideoFrame] = useState(false);
   const [hasFrozenFrame, setHasFrozenFrame] = useState(false);
-  const [isBufferingOverFrame, setIsBufferingOverFrame] = useState(false);
+  const [, setIsBufferingOverFrame] = useState(false);
   const [switchingServerLabel, setSwitchingServerLabel] = useState<string | null>(null);
   const [isAtLiveEdge, setIsAtLiveEdge] = useState(true);
   const [canRewind, setCanRewind] = useState(false);
@@ -2823,7 +3143,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       tabs.push({ id: 'morocco', label: 'Morocco', deletable: true, icon: 'morocco' });
     }
     if (!hiddenPlaylistSet.has('bein')) {
-      tabs.push({ id: 'bein', label: 'beIN', deletable: true, icon: 'bein' });
+      tabs.push({ id: 'bein', label: 'BeIN Sports', deletable: true, icon: 'bein' });
     }
     const seenImported = new Set<string>();
     let hasLooseCustom = false;
@@ -2994,7 +3314,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             if (res.ok) {
               const data = (await res.json()) as { matches?: LiveMatchItem[] };
               if (Array.isArray(data.matches)) {
-                nextMatches = data.matches;
+                nextMatches = data.matches.filter((m) =>
+                  isCuratedImportantMatch(m.league, m.home.name, m.away.name)
+                );
               }
             }
           } catch {
@@ -3003,15 +3325,49 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         }
 
         if (nextMatches.length === 0) {
-          const res = await fetch(
-            `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${todayKey}`
+          const directSlugs = [
+            'all',
+            'caf.champions',
+            'caf.confed',
+            'afc.champions',
+            'conmebol.libertadores',
+            'conmebol.sudamericana',
+            'concacaf.champions',
+            'fifa.friendly',
+          ];
+          const seen = new Set<string>();
+          const batches = await Promise.all(
+            directSlugs.map(async (slug) => {
+              try {
+                const res = await fetch(
+                  `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=${todayKey}`
+                );
+                if (!res.ok) return [] as LiveMatchItem[];
+                const data = (await res.json()) as {
+                  leagues?: Array<{ name?: string }>;
+                  events?: Array<Record<string, unknown>>;
+                };
+                if (!Array.isArray(data.events)) return [] as LiveMatchItem[];
+                return parseEspnEventsToMatches(
+                  data.events,
+                  slug,
+                  String(data?.leagues?.[0]?.name || '')
+                );
+              } catch {
+                return [] as LiveMatchItem[];
+              }
+            })
           );
-          if (res.ok) {
-            const data = (await res.json()) as { events?: Array<Record<string, unknown>> };
-            if (Array.isArray(data.events)) {
-              nextMatches = parseEspnEventsToMatches(data.events);
+          const merged: LiveMatchItem[] = [];
+          for (const list of batches) {
+            for (const item of list) {
+              if (!seen.has(item.id)) {
+                seen.add(item.id);
+                merged.push(item);
+              }
             }
           }
+          nextMatches = merged;
         }
 
         if (nextMatches.length > 0 || dayRolledOver) {
@@ -4141,8 +4497,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     captureFrozenFrame,
   ]);
 
-  // Smooth GPU-composited mobile top pull-to-refresh (matching Home page rubber-band feel)
+  // Smooth GPU-composited mobile top pull-to-refresh (guaranteed crisp spin after release)
   const handlePullRefresh = useCallback(async () => {
+    const startedAt = Date.now();
     setPullRefreshing(true);
     try {
       if (subTab === 'matches') {
@@ -4157,6 +4514,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         await Promise.allSettled(tasks);
       } else {
         await syncLivePlaylists();
+      }
+      const elapsed = Date.now() - startedAt;
+      const minSpinMs = 640;
+      if (elapsed < minSpinMs) {
+        await new Promise((resolve) => window.setTimeout(resolve, minSpinMs - elapsed));
       }
     } finally {
       setPullRefreshing(false);
@@ -4176,6 +4538,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     let startY = 0;
     let tracking = false;
     let engaged = false;
+    let edgeMode: 'top' | 'bottom' | null = null;
     let pullY = 0;
     let hapticFired = false;
     let snapTimer: number | null = null;
@@ -4185,20 +4548,21 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       const content = pullContentRef.current;
       const badge = pullBadgeRef.current;
       const spinner = pullSpinnerRef.current;
-      const ease = '240ms cubic-bezier(0.22, 1, 0.36, 1)';
+      const ease = '260ms cubic-bezier(0.22, 1, 0.36, 1)';
       if (content) {
         content.style.transition = animate ? `transform ${ease}` : 'none';
-        content.style.transform = px > 0.2 ? `translate3d(0, ${px}px, 0)` : '';
+        content.style.transform = Math.abs(px) > 0.2 ? `translate3d(0, ${px.toFixed(1)}px, 0)` : '';
       }
       if (badge) {
-        const progress = Math.min(1, px / THRESHOLD);
+        const positivePx = Math.max(0, px);
+        const progress = Math.min(1, positivePx / THRESHOLD);
         badge.style.transition = animate ? `transform ${ease}, opacity 180ms ease-out` : 'none';
-        badge.style.opacity = px > 2 ? String(Math.min(1, (px - 2) / 36)) : '0';
-        badge.style.transform = `translate3d(0, ${Math.max(0, px * 0.42)}px, 0) scale(${
+        badge.style.opacity = positivePx > 2 ? String(Math.min(1, (positivePx - 2) / 36)) : '0';
+        badge.style.transform = `translate3d(0, ${Math.max(0, positivePx * 0.42)}px, 0) scale(${
           0.72 + progress * 0.28
         })`;
       }
-      if (spinner && !animate) {
+      if (spinner && !animate && px > 0) {
         spinner.style.transform = `rotate(${Math.round(px * 4.2)}deg)`;
       }
     };
@@ -4208,7 +4572,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (channelReorderModeRef.current || activeDragChannelIdRef.current) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-no-pull="true"], input, textarea, [role="dialog"]')) return;
-      if (scrollEl.scrollTop > 1) return;
+      const atTop = scrollEl.scrollTop <= 1;
+      const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2;
+      if (!atTop && !atBottom) return;
       if (snapTimer !== null) {
         window.clearTimeout(snapTimer);
         snapTimer = null;
@@ -4218,6 +4584,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       startY = t.clientY;
       tracking = true;
       engaged = false;
+      edgeMode = null;
       pullY = 0;
       hapticFired = false;
     };
@@ -4227,6 +4594,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (channelReorderModeRef.current || activeDragChannelIdRef.current) {
         tracking = false;
         engaged = false;
+        edgeMode = null;
         pullY = 0;
         applyPullDom(0, true);
         return;
@@ -4234,57 +4602,78 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       const t = e.touches[0];
       const dx = t.clientX - startX;
       const dy = t.clientY - startY;
+      const atTop = scrollEl.scrollTop <= 1;
+      const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2;
 
       if (!engaged) {
-        if (scrollEl.scrollTop > 1 || dy < -4 || (Math.abs(dx) > 10 && Math.abs(dx) > dy)) {
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
           tracking = false;
           return;
         }
-        if (dy > 7 && dy > Math.abs(dx) * 1.2) {
+        if (dy > 7 && atTop && dy > Math.abs(dx) * 1.15) {
           engaged = true;
+          edgeMode = 'top';
+          startY = t.clientY;
+          if (e.cancelable) e.preventDefault();
+        } else if (dy < -7 && atBottom && Math.abs(dy) > Math.abs(dx) * 1.15) {
+          engaged = true;
+          edgeMode = 'bottom';
           startY = t.clientY;
           if (e.cancelable) e.preventDefault();
         }
         return;
       }
 
-      if (dy <= 0) {
-        pullY = 0;
-        applyPullDom(0, false);
-        return;
-      }
-
-      if (e.cancelable) e.preventDefault();
-      pullY = 84 * (1 - Math.exp(-dy / 165));
-      if (pullY >= THRESHOLD && !hapticFired) {
-        hapticFired = true;
-        try {
-          navigator.vibrate?.(8);
-        } catch {
-          // Ignore unsupported vibrate
+      if (edgeMode === 'top') {
+        if (dy <= 0) {
+          pullY = 0;
+          applyPullDom(0, false);
+          return;
         }
-      } else if (pullY < THRESHOLD - 6) {
-        hapticFired = false;
+        if (e.cancelable) e.preventDefault();
+        pullY = 84 * (1 - Math.exp(-dy / 165));
+        if (pullY >= THRESHOLD && !hapticFired) {
+          hapticFired = true;
+          try {
+            navigator.vibrate?.(8);
+          } catch {
+            // Ignore unsupported vibrate
+          }
+        } else if (pullY < THRESHOLD - 6) {
+          hapticFired = false;
+        }
+        applyPullDom(pullY, false);
+      } else if (edgeMode === 'bottom') {
+        if (dy >= 0) {
+          pullY = 0;
+          applyPullDom(0, false);
+          return;
+        }
+        if (e.cancelable) e.preventDefault();
+        // Smooth Apple-like bottom gum rubber-band overscroll (no spinner)
+        pullY = -66 * (1 - Math.exp(-Math.abs(dy) / 165));
+        applyPullDom(pullY, false);
       }
-      applyPullDom(pullY, false);
     };
 
     const onTouchEnd = () => {
       if (!tracking) return;
       const wasEngaged = engaged;
+      const finalEdge = edgeMode;
       const finalPull = pullY;
       tracking = false;
       engaged = false;
+      edgeMode = null;
       pullY = 0;
       if (!wasEngaged) return;
 
-      if (finalPull >= THRESHOLD) {
+      if (finalEdge === 'top' && finalPull >= THRESHOLD) {
         applyPullDom(48, true);
         void handlePullRefreshRef.current().finally(() => {
           snapTimer = window.setTimeout(() => {
             applyPullDom(0, true);
             snapTimer = null;
-          }, 180);
+          }, 120);
         });
       } else {
         applyPullDom(0, true);
@@ -5320,7 +5709,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     <div
       ref={rootRef}
       onContextMenu={handleDesktopContextMenu}
-      className="relative w-full max-w-6xl mx-auto pb-8 lg:pb-0 lg:pr-3 lg:flex-1 lg:min-h-0 lg:h-full lg:flex lg:flex-col lg:overflow-y-hidden lg:overflow-x-visible select-none"
+      className="relative w-full max-w-6xl mx-auto pb-8 lg:pb-0 lg:pr-3 lg:flex-1 lg:min-h-0 lg:h-full lg:flex lg:flex-col lg:overflow-y-clip lg:overflow-x-visible select-none"
     >
       {/* Adaptive Layout:
           - Desktop Browse (no selection yet): centered ~2x-width list, zero player stage
@@ -5330,9 +5719,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       <div
         className={
           isDesktopBrowseCentered
-            ? 'w-full flex-1 min-h-0 flex justify-center overflow-y-hidden overflow-x-visible'
+            ? 'w-full flex-1 min-h-0 flex justify-center overflow-y-clip overflow-x-visible'
             : isDesktopViewport
-              ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch flex-1 min-h-0 overflow-y-hidden overflow-x-visible'
+              ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch flex-1 min-h-0 overflow-y-clip overflow-x-visible'
               : 'w-full flex flex-col gap-3.5'
         }
       >
@@ -5364,17 +5753,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     } overflow-hidden bg-[#06070B] border border-[var(--border-hairline)] shadow-[0_18px_48px_rgba(0,0,0,0.45)] cursor-pointer`
               }
             >
-              {/* Ultra-low-opacity broadcast backdrop with interlocking transparent-knockout VS mark */}
+              {/* Subtle broadcast pattern + Stremio-style sweeping opacity wave on channel/match logos while loading (zero spinner) */}
               {showWatermarkBackdrop && (
-                <div
-                  className="pointer-events-none absolute inset-0 flex items-center justify-center"
-                  style={{
-                    background:
-                      'radial-gradient(circle at 50% 48%, rgba(234, 88, 12, 0.045) 0%, rgba(12, 13, 19, 0.96) 58%, #06070B 100%)',
-                  }}
-                >
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center koora-stage-pattern">
                   {isMatchMode && activeMatch ? (
-                    <div className="flex items-center justify-center gap-4 sm:gap-6 opacity-[0.12]">
+                    <div
+                      className={`flex items-center justify-center gap-4 sm:gap-6 ${
+                        !noMatchStreamAvailable && playerState !== 'error' && !hasVideoFrame && !hasFrozenFrame
+                          ? 'koora-logo-loading-wave'
+                          : 'opacity-[0.14]'
+                      }`}
+                    >
                       <div className="w-16 h-16 sm:w-20 sm:h-20 flex items-center justify-center">
                         {activeMatch.home.logo ? (
                           <img
@@ -5402,25 +5791,34 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <div className="w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center">
+                    <div
+                      className={`w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center ${
+                        !noMatchStreamAvailable && playerState !== 'error' && !hasVideoFrame && !hasFrozenFrame
+                          ? 'koora-logo-loading-wave'
+                          : 'opacity-[0.16]'
+                      }`}
+                    >
                       {activeChannel?.logoUrl && !watermarkImgError ? (
                         <img
                           src={activeChannel.logoUrl}
                           alt=""
                           referrerPolicy="no-referrer"
                           onError={() => setWatermarkImgError(true)}
-                          className="w-full h-full object-contain opacity-[0.14] grayscale-[30%]"
+                          className="w-full h-full object-contain"
                         />
                       ) : activeChannel && /\bbein\b/i.test(activeChannel.name) ? (
-                        <div className="opacity-[0.2]">
-                          <BeinVectorEmblem name={activeChannel.name} size="lg" />
-                        </div>
+                        <BeinVectorEmblem name={activeChannel.name} size="lg" />
                       ) : (
-                        <FlatChannelEmblem className="w-16 h-16 text-white/18" />
+                        <FlatChannelEmblem className="w-16 h-16 text-white/30" />
                       )}
                     </div>
                   )}
                 </div>
+              )}
+
+              {/* Intense realistic frozen ice overlay on broken / offline / not-started / finished streams (when Snow/Frost mode is ON) */}
+              {(noMatchStreamAvailable || playerState === 'error') && (
+                <div aria-hidden="true" className="koora-stream-frozen-ice" />
               )}
 
               {/* Backing frozen-frame canvas: keeps the last decoded video frame visible during stalls/reconnects (zero black screen) */}
@@ -5437,12 +5835,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   ref={videoRef}
                   playsInline
                   autoPlay
+                  poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
                   onPlay={() => {
                     setSwitchingServerLabel(null);
                     setPlayerState('playing');
                   }}
                   onPause={handleVideoPauseEvent}
-                  className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
+                  className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-150 ${
                     hasVideoFrame ? 'opacity-100 bg-black' : 'opacity-0'
                   }`}
                 />
@@ -5464,9 +5863,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               {noMatchStreamAvailable && activeMatch && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 px-6 text-center"
+                  className="relative z-10 absolute inset-0 flex flex-col items-center justify-center gap-2.5 px-6 text-center"
                 >
-                  <p className="text-[13px] font-medium text-white/65 tracking-tight">
+                  <p className="text-[13px] font-medium text-white/70 tracking-tight drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)]">
                     {activeMatch.state === 'post'
                       ? 'Match finished · No stream available'
                       : activeMatch.state === 'pre'
@@ -5489,36 +5888,22 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 </div>
               )}
 
-            {/* Calm Auto-Failover Indicator (zero Play/Pause or Reload flicker during server switching) */}
+            {/* Calm Auto-Failover Indicator (only when actively stepping across servers) */}
             {!noMatchStreamAvailable && activeServer?.kind === 'hls' && switchingServerLabel && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
                 <div className="px-3.5 py-2 rounded-full bg-black/55 backdrop-blur-md border border-white/10 flex items-center gap-2 text-white/90 text-[12px] font-medium tracking-tight shadow-lg">
-                  <ArcSpinner size={14} className="text-[#FF7A33] shrink-0" />
                   <span>{switchingServerLabel}</span>
                 </div>
               </div>
             )}
 
-            {/* Subtle matte corner pill over frozen/buffering video frame (never shiny, never blocks center) */}
-            {!noMatchStreamAvailable &&
-              activeServer?.kind === 'hls' &&
-              !switchingServerLabel &&
-              playerState !== 'error' &&
-              playerState !== 'paused' &&
-              (isBufferingOverFrame || (hasFrozenFrame && !hasVideoFrame)) && (
-                <div className="pointer-events-none absolute top-3 right-3 z-20 px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/10 flex items-center gap-1.5 text-white/80 text-[11px] font-medium tracking-tight">
-                  <ArcSpinner size={12} className="text-white/75 shrink-0" />
-                  <span>{hasFrozenFrame && !hasVideoFrame ? 'Reconnecting' : 'Buffering'}</span>
-                </div>
-              )}
-
-            {/* Center flat open-arc reset icon: spins in place when clicked/reloading (hidden when frozen frame is holding) */}
+            {/* Center flat open-arc retry icon ONLY when stream actually errored (zero loading spinner!) */}
             {!noMatchStreamAvailable &&
               activeServer?.kind === 'hls' &&
               !switchingServerLabel &&
               !hasFrozenFrame &&
-              (playerState === 'error' || (playerState === 'loading' && !hasVideoFrame)) && (
-                <div className="absolute inset-0 flex items-center justify-center">
+              playerState === 'error' && (
+                <div className="absolute inset-0 z-10 flex items-center justify-center">
                   <button
                     type="button"
                     onClick={handleReloadStream}
@@ -5994,9 +6379,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             ref={listPanelRef}
             className={
               isDesktopBrowseCentered
-                ? 'w-full max-w-[760px] mx-auto flex flex-col gap-3 h-full min-h-0 overflow-y-hidden overflow-x-visible'
+                ? 'w-full max-w-[760px] mx-auto flex flex-col gap-3 h-full min-h-0 overflow-y-clip overflow-x-visible'
                 : isDesktopViewport
-                  ? 'lg:col-span-4 flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-y-hidden lg:overflow-x-visible'
+                  ? 'lg:col-span-4 flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-y-clip lg:overflow-x-visible'
                   : 'w-full flex flex-col gap-3'
             }
           >

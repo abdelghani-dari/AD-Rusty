@@ -96,6 +96,109 @@ const KooraLiveView = React.lazy(() =>
   import('../views/KooraLiveView').then((m) => ({ default: m.KooraLiveView }))
 );
 
+const ElasticMobileMain: React.FC<{
+  className: string;
+  enabled?: boolean;
+  children: React.ReactNode;
+}> = ({ className, enabled = true, children }) => {
+  const scrollRef = useRef<HTMLElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const scroller = scrollRef.current;
+    const inner = innerRef.current;
+    if (!scroller || !inner) return;
+
+    let startX = 0;
+    let startY = 0;
+    let edge: 'top' | 'bottom' | null = null;
+    let engaged = false;
+
+    const applyY = (y: number, animate: boolean) => {
+      inner.style.transition = animate ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+      inner.style.transform = Math.abs(y) > 0.2 ? `translate3d(0, ${y.toFixed(1)}px, 0)` : '';
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-no-pull="true"], input, textarea, [role="dialog"]')) return;
+      const atTop = scroller.scrollTop <= 1;
+      const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+      if (!atTop && !atBottom) {
+        edge = null;
+        return;
+      }
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      edge = null;
+      engaged = false;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dy = t.clientY - startY;
+      const dx = Math.abs(t.clientX - startX);
+      const atTop = scroller.scrollTop <= 1;
+      const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+
+      if (!engaged) {
+        if (Math.abs(dy) < 6 || dx > Math.abs(dy)) return;
+        if (dy > 0 && atTop) {
+          edge = 'top';
+          engaged = true;
+          startY = t.clientY;
+        } else if (dy < 0 && atBottom) {
+          edge = 'bottom';
+          engaged = true;
+          startY = t.clientY;
+        } else {
+          return;
+        }
+      }
+
+      if (edge === 'top' && dy > 0 && atTop) {
+        if (e.cancelable) e.preventDefault();
+        applyY(66 * (1 - Math.exp(-dy / 165)), false);
+      } else if (edge === 'bottom' && dy < 0 && atBottom) {
+        if (e.cancelable) e.preventDefault();
+        applyY(-66 * (1 - Math.exp(-Math.abs(dy) / 165)), false);
+      } else {
+        engaged = false;
+        edge = null;
+        applyY(0, false);
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (engaged) applyY(0, true);
+      engaged = false;
+      edge = null;
+    };
+
+    scroller.addEventListener('touchstart', onTouchStart, { passive: true });
+    scroller.addEventListener('touchmove', onTouchMove, { passive: false });
+    scroller.addEventListener('touchend', onTouchEnd, { passive: true });
+    scroller.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      scroller.removeEventListener('touchstart', onTouchStart);
+      scroller.removeEventListener('touchmove', onTouchMove);
+      scroller.removeEventListener('touchend', onTouchEnd);
+      scroller.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [enabled]);
+
+  return (
+    <main ref={scrollRef} className={className}>
+      <div ref={innerRef} className="w-full min-h-full will-change-transform">
+        {children}
+      </div>
+    </main>
+  );
+};
+
 interface MobileKooraDetailHeader {
   active: boolean;
   title: string;
@@ -334,7 +437,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
           </div>
         </header>
 
-        <main className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
+        <ElasticMobileMain className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
           <SettingsView
             selfRole="mobile"
             pwa={pwa}
@@ -344,7 +447,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
               setScannerOpen(true);
             }}
           />
-        </main>
+        </ElasticMobileMain>
 
         {scannerOpen && (
           <MobileQrScanner
@@ -1008,7 +1111,8 @@ const PairedMobileWorkspaceInner: React.FC<
             </div>
           </header>
 
-          <main
+          <ElasticMobileMain
+            enabled={activeTool !== 'koora'}
             className={`flex-1 min-h-0 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar ${
               activeTool === 'koora' ? 'px-2.5 py-3' : 'px-4 py-4'
             }`}
@@ -1027,7 +1131,7 @@ const PairedMobileWorkspaceInner: React.FC<
               pwa={pwa}
               onReplayWalkthrough={onReplayWalkthrough}
             />
-          </main>
+          </ElasticMobileMain>
 
           {!usesBuiltInSheet && (
             <ActionSheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Options">

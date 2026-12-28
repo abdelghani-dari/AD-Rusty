@@ -4499,6 +4499,8 @@ async fn open_stream_hop_unified(
 
     if is_binary_media {
         req = req.header(reqwest::header::ACCEPT_ENCODING, "identity");
+    } else {
+        req = req.header(reqwest::header::ACCEPT_ENCODING, "gzip, deflate, br");
     }
 
     if let Some(raw_ref) = custom_referer {
@@ -4786,9 +4788,10 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
                 h.abort();
             }
             if let Ok(text) = std::str::from_utf8(&buf) {
-                if text.trim_start().starts_with("#EXTM3U") {
+                let cleaned = text.trim_start_matches('\u{feff}');
+                if cleaned.trim_start().starts_with("#EXTM3U") {
                     let rewritten = rewrite_hls_manifest(
-                        text,
+                        cleaned,
                         &current_url,
                         custom_ua.as_deref(),
                         custom_referer.as_deref(),
@@ -4797,6 +4800,7 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
                         .status(StatusCode::OK)
                         .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
                         .header(header::CACHE_CONTROL, "no-store")
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                         .header("X-Content-Type-Options", "nosniff")
                         .body(axum::body::Body::from(rewritten))
                         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
@@ -4813,6 +4817,7 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
                     },
                 )
                 .header(header::CACHE_CONTROL, "no-store")
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                 .header("X-Content-Type-Options", "nosniff")
                 .body(axum::body::Body::from(buf))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
@@ -5030,6 +5035,179 @@ struct MatchesQuery {
     date: Option<String>,
 }
 
+fn extract_espn_league_code(ev: &Value) -> String {
+    if let Some(links) = ev.get("links").and_then(|v| v.as_array()) {
+        for link in links {
+            if let Some(href) = link.get("href").and_then(|v| v.as_str()) {
+                if let Some(idx) = href.find("/soccer/") {
+                    let rest = &href[idx + 8..];
+                    if let Some(seg) = rest.split('/').next() {
+                        let code = seg.trim().to_ascii_lowercase();
+                        if !code.is_empty() && code != "match" && code != "scoreboard" && code != "all" {
+                            return code;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn friendly_league_name_from_code(code: &str) -> Option<&'static str> {
+    match code {
+        "eng.1" => Some("Premier League"),
+        "eng.fa" => Some("FA Cup"),
+        "eng.league_cup" => Some("Carabao Cup"),
+        "eng.charity" => Some("Community Shield"),
+        "esp.1" => Some("La Liga"),
+        "esp.copa_del_rey" => Some("Copa del Rey"),
+        "esp.super_cup" => Some("Supercopa de España"),
+        "ger.1" => Some("Bundesliga"),
+        "ger.dfb_pokal" => Some("DFB-Pokal"),
+        "ger.super_cup" => Some("DFL-Supercup"),
+        "ita.1" => Some("Serie A"),
+        "ita.coppa_italia" => Some("Coppa Italia"),
+        "ita.super_cup" => Some("Supercoppa Italiana"),
+        "fra.1" => Some("Ligue 1"),
+        "fra.coupe_de_france" => Some("Coupe de France"),
+        "fra.super_cup" => Some("Trophée des Champions"),
+        "uefa.champions" => Some("UEFA Champions League"),
+        "uefa.europa" => Some("UEFA Europa League"),
+        "uefa.europa.conf" => Some("UEFA Conference League"),
+        "uefa.super_cup" => Some("UEFA Super Cup"),
+        "uefa.euro" => Some("UEFA Euro"),
+        "uefa.nations" => Some("UEFA Nations League"),
+        "caf.champions" => Some("CAF Champions League"),
+        "caf.confed" => Some("CAF Confederation Cup"),
+        "caf.nations" => Some("Africa Cup of Nations"),
+        "caf.super_cup" => Some("CAF Super Cup"),
+        "afc.champions" => Some("AFC Champions League Elite"),
+        "afc.cup" => Some("AFC Champions League Two"),
+        "conmebol.libertadores" => Some("Copa Libertadores"),
+        "conmebol.sudamericana" => Some("Copa Sudamericana"),
+        "conmebol.america" => Some("Copa América"),
+        "concacaf.champions" => Some("CONCACAF Champions Cup"),
+        "concacaf.gold" => Some("CONCACAF Gold Cup"),
+        "fifa.world" => Some("FIFA World Cup"),
+        "fifa.cwc" => Some("FIFA Club World Cup"),
+        "fifa.friendly" => Some("International Friendly"),
+        "fifa.worldq.caf" => Some("World Cup Qualifiers CAF"),
+        "fifa.worldq.uefa" => Some("World Cup Qualifiers UEFA"),
+        "fifa.worldq.conmebol" => Some("World Cup Qualifiers CONMEBOL"),
+        "fifa.worldq.afc" => Some("World Cup Qualifiers AFC"),
+        "fifa.worldq.concacaf" => Some("World Cup Qualifiers CONCACAF"),
+        "mar.1" => Some("Botola Pro Inwi"),
+        _ => None,
+    }
+}
+
+fn is_morocco_match(league_low: &str, home_low: &str, away_low: &str) -> bool {
+    const TOKENS: &[&str] = &[
+        "morocco", "maroc", "botola", "wydad", "raja", "far rabat", "as far",
+        "berkane", "rsb", "fus rabat", "hassania", "agadir", "maghreb fez",
+        "ittihad tanger", "olympique safi", "moghreb tetouan", "difaa",
+        "touarga", "kacm", "chabab mohammedia", "coupe du trone", "throne cup",
+    ];
+    TOKENS.iter().any(|t| league_low.contains(t) || home_low.contains(t) || away_low.contains(t))
+}
+
+fn is_fifa_top50_team(name_low: &str) -> bool {
+    const TEAMS: &[&str] = &[
+        "argentina", "france", "spain", "england", "brazil", "portugal", "netherlands",
+        "belgium", "italy", "germany", "uruguay", "colombia", "croatia", "morocco",
+        "japan", "united states", "usa", "mexico", "switzerland", "senegal", "iran",
+        "denmark", "south korea", "korea republic", "australia", "austria", "ukraine",
+        "turkey", "turkiye", "ecuador", "sweden", "wales", "poland", "egypt", "serbia",
+        "hungary", "canada", "nigeria", "algeria", "ivory coast", "cote d'ivoire",
+        "tunisia", "cameroon", "mali", "south africa", "peru", "chile", "venezuela",
+        "paraguay", "scotland", "czech", "norway", "greece", "romania", "slovakia",
+        "saudi arabia", "qatar", "iraq", "uzbekistan", "russia", "panama", "costa rica",
+    ];
+    TEAMS.iter().any(|t| name_low == *t || name_low.starts_with(&format!("{t} ")))
+}
+
+fn is_americas_giant(name_low: &str) -> bool {
+    const GIANTS: &[&str] = &[
+        "boca juniors", "river plate", "flamengo", "palmeiras", "sao paulo", "são paulo",
+        "corinthians", "santos", "botafogo", "fluminense", "atletico mineiro",
+        "gremio", "internacional", "penarol", "peñarol", "nacional", "inter miami",
+        "club america", "club américa",
+    ];
+    GIANTS.iter().any(|g| name_low.contains(g))
+}
+
+fn is_curated_important_match(code: &str, league: &str, home: &str, away: &str) -> bool {
+    let code_low = code.to_ascii_lowercase();
+    let league_low = league.to_ascii_lowercase();
+    let home_low = home.to_ascii_lowercase();
+    let away_low = away.to_ascii_lowercase();
+
+    if is_morocco_match(&league_low, &home_low, &away_low) {
+        return true;
+    }
+
+    const ALLOWED_CODES: &[&str] = &[
+        "eng.1", "eng.fa", "eng.league_cup", "eng.charity",
+        "esp.1", "esp.copa_del_rey", "esp.super_cup",
+        "ger.1", "ger.dfb_pokal", "ger.super_cup",
+        "ita.1", "ita.coppa_italia", "ita.super_cup",
+        "fra.1", "fra.coupe_de_france", "fra.super_cup",
+        "uefa.champions", "uefa.europa", "uefa.europa.conf", "uefa.super_cup",
+        "uefa.euro", "uefa.nations", "uefa.worldq",
+        "caf.champions", "caf.confed", "caf.nations", "caf.super_cup",
+        "afc.champions", "afc.cup", "afc.asian",
+        "conmebol.libertadores", "conmebol.sudamericana", "conmebol.recopa", "conmebol.america",
+        "concacaf.champions", "concacaf.gold", "concacaf.nations",
+        "fifa.world", "fifa.cwc", "fifa.intercontinental", "fifa.olympics",
+        "fifa.worldq.caf", "fifa.worldq.uefa", "fifa.worldq.conmebol", "fifa.worldq.afc", "fifa.worldq.concacaf",
+        "mar.1",
+    ];
+    if ALLOWED_CODES.contains(&code_low.as_str()) {
+        return true;
+    }
+
+    if code_low.contains("friendly") || league_low.contains("international friendly") {
+        if league_low.contains("club friendly") {
+            return false;
+        }
+        return is_fifa_top50_team(&home_low) || is_fifa_top50_team(&away_low);
+    }
+
+    if league_low.contains("club friendly") {
+        return false;
+    }
+
+    const ALLOWED_LEAGUE_SUBSTRS: &[&str] = &[
+        "premier league", "la liga", "laliga", "bundesliga", "serie a", "ligue 1",
+        "fa cup", "carabao cup", "efl cup", "community shield",
+        "copa del rey", "supercopa", "dfb-pokal", "dfb pokal", "coppa italia", "coupe de france",
+        "champions league", "europa league", "conference league", "uefa super cup",
+        "caf ", "africa cup", "afcon", "afc champions", "afc cup", "asian cup",
+        "libertadores", "sudamericana", "concacaf champions", "copa america", "copa américa",
+        "world cup", "nations league", "uefa euro", "olympic", "arab cup", "arab club",
+    ];
+    let is_lower_div = league_low.contains("2. bundesliga")
+        || league_low.contains("serie b")
+        || league_low.contains("ligue 2")
+        || league_low.contains("segunda")
+        || league_low.contains("national league")
+        || league_low.contains("league one")
+        || league_low.contains("league two")
+        || league_low.contains("championship");
+    if !is_lower_div && ALLOWED_LEAGUE_SUBSTRS.iter().any(|s| league_low.contains(s)) {
+        return true;
+    }
+
+    if (league_low.contains("final") || league_low.contains("copa") || league_low.contains("cup"))
+        && (is_americas_giant(&home_low) || is_americas_giant(&away_low))
+    {
+        return true;
+    }
+
+    false
+}
+
 async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
     let valid_date = q
         .date
@@ -5037,122 +5215,206 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         .map(str::trim)
         .filter(|s| s.len() == 8 && s.chars().all(|c| c.is_ascii_digit()))
         .map(str::to_string);
-    let url = match valid_date {
-        Some(ref d) => format!(
-            "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates={}",
-            d
-        ),
-        None => "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard".to_string(),
-    };
-    let fetched = tokio::task::spawn_blocking(move || windows_host::https_get_string(&url))
-        .await
-        .ok()
-        .and_then(|r| r.ok());
 
+    let endpoints: Vec<(&'static str, String)> = [
+        "all",
+        "caf.champions",
+        "caf.confed",
+        "afc.champions",
+        "conmebol.libertadores",
+        "conmebol.sudamericana",
+        "concacaf.champions",
+        "fifa.friendly",
+    ]
+    .iter()
+    .map(|slug| {
+        let url = match valid_date {
+            Some(ref d) => format!(
+                "https://site.api.espn.com/apis/site/v2/sports/soccer/{}/scoreboard?dates={}",
+                slug, d
+            ),
+            None => format!(
+                "https://site.api.espn.com/apis/site/v2/sports/soccer/{}/scoreboard",
+                slug
+            ),
+        };
+        (*slug, url)
+    })
+    .collect();
+
+    let mut handles = Vec::new();
+    for (slug, url) in endpoints {
+        handles.push(tokio::spawn(async move {
+            let res = tokio::time::timeout(
+                std::time::Duration::from_secs(7),
+                koora_http_client()
+                    .get(&url)
+                    .header(reqwest::header::ACCEPT, "application/json")
+                    .header(reqwest::header::USER_AGENT, "AD-Rusty/1.2")
+                    .send(),
+            )
+            .await;
+            let body = match res {
+                Ok(Ok(r)) if r.status().is_success() => r.text().await.ok(),
+                _ => None,
+            };
+            (slug, body)
+        }));
+    }
+
+    let mut seen_ids = std::collections::HashSet::<String>::new();
     let mut matches: Vec<Value> = Vec::new();
-    if let Some(raw) = fetched {
-        if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
-            if let Some(events) = parsed.get("events").and_then(|v| v.as_array()) {
-                for ev in events {
-                    let id = ev.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                    if id.is_empty() {
-                        continue;
-                    }
-                    let date = ev.get("date").and_then(|v| v.as_str()).unwrap_or("");
-                    let comp = ev
-                        .get("competitions")
-                        .and_then(|v| v.as_array())
-                        .and_then(|a| a.first());
-                    let competitors = comp
-                        .and_then(|c| c.get("competitors"))
-                        .and_then(|v| v.as_array());
-                    let Some(comps) = competitors else {
-                        continue;
-                    };
-                    let home = comps
-                        .iter()
-                        .find(|c| c.get("homeAway").and_then(|v| v.as_str()) == Some("home"))
-                        .or_else(|| comps.first());
-                    let away = comps
-                        .iter()
-                        .find(|c| c.get("homeAway").and_then(|v| v.as_str()) == Some("away"))
-                        .or_else(|| comps.get(1));
-                    let (Some(home), Some(away)) = (home, away) else {
-                        continue;
-                    };
-                    let home_team = home.get("team");
-                    let away_team = away.get("team");
-                    let slug = ev
-                        .get("season")
-                        .and_then(|s| s.get("slug"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    let league = if slug.is_empty() {
-                        "Football".to_string()
-                    } else {
-                        slug.split('-')
-                            .skip_while(|part| part.chars().all(|c| c.is_ascii_digit()))
-                            .map(|w| {
-                                let mut ch = w.chars();
-                                match ch.next() {
-                                    None => String::new(),
-                                    Some(first) => {
-                                        first.to_uppercase().collect::<String>() + ch.as_str()
-                                    }
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    };
-                    let status_type = ev.get("status").and_then(|s| s.get("type"));
-                    let state_str = status_type
-                        .and_then(|t| t.get("state"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("pre");
-                    let state = match state_str {
-                        "in" | "post" => state_str,
-                        _ => "pre",
-                    };
-                    let status_detail = status_type
-                        .and_then(|t| t.get("shortDetail"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    let clock = ev
-                        .get("status")
-                        .and_then(|s| s.get("displayClock"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    let broadcast = comp
-                        .and_then(|c| c.get("broadcasts"))
-                        .and_then(|b| b.as_array())
-                        .and_then(|arr| arr.first())
-                        .and_then(|b| b.get("names"))
-                        .and_then(|n| n.as_array())
-                        .and_then(|n| n.first())
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
 
-                    matches.push(json!({
-                        "id": id,
-                        "date": date,
-                        "league": league,
-                        "state": state,
-                        "statusDetail": status_detail,
-                        "clock": clock,
-                        "broadcast": broadcast,
-                        "home": {
-                            "name": home_team.and_then(|t| t.get("shortDisplayName").or_else(|| t.get("displayName"))).and_then(|v| v.as_str()).unwrap_or("Home"),
-                            "logo": home_team.and_then(|t| t.get("logo")).and_then(|v| v.as_str()).unwrap_or(""),
-                            "score": home.get("score").and_then(|v| v.as_str()).unwrap_or(""),
-                        },
-                        "away": {
-                            "name": away_team.and_then(|t| t.get("shortDisplayName").or_else(|| t.get("displayName"))).and_then(|v| v.as_str()).unwrap_or("Away"),
-                            "logo": away_team.and_then(|t| t.get("logo")).and_then(|v| v.as_str()).unwrap_or(""),
-                            "score": away.get("score").and_then(|v| v.as_str()).unwrap_or(""),
-                        }
-                    }));
-                }
+    for h in handles {
+        let Ok((ep_slug, Some(raw))) = h.await else {
+            continue;
+        };
+        let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        let ep_league_name = parsed
+            .get("leagues")
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|l| l.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let Some(events) = parsed.get("events").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for ev in events {
+            let id = ev.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if id.is_empty() || !seen_ids.insert(id.to_string()) {
+                continue;
             }
+            let date = ev.get("date").and_then(|v| v.as_str()).unwrap_or("");
+            let comp = ev
+                .get("competitions")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first());
+            let competitors = comp
+                .and_then(|c| c.get("competitors"))
+                .and_then(|v| v.as_array());
+            let Some(comps) = competitors else {
+                continue;
+            };
+            let home = comps
+                .iter()
+                .find(|c| c.get("homeAway").and_then(|v| v.as_str()) == Some("home"))
+                .or_else(|| comps.first());
+            let away = comps
+                .iter()
+                .find(|c| c.get("homeAway").and_then(|v| v.as_str()) == Some("away"))
+                .or_else(|| comps.get(1));
+            let (Some(home), Some(away)) = (home, away) else {
+                continue;
+            };
+            let home_team = home.get("team");
+            let away_team = away.get("team");
+            let home_name = home_team
+                .and_then(|t| t.get("shortDisplayName").or_else(|| t.get("displayName")))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Home");
+            let away_name = away_team
+                .and_then(|t| t.get("shortDisplayName").or_else(|| t.get("displayName")))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Away");
+
+            let extracted_code = extract_espn_league_code(ev);
+            let effective_code = if !extracted_code.is_empty() {
+                extracted_code
+            } else if ep_slug != "all" {
+                ep_slug.to_string()
+            } else {
+                String::new()
+            };
+
+            let slug = ev
+                .get("season")
+                .and_then(|s| s.get("slug"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let formatted_slug = if slug.is_empty() || slug.eq_ignore_ascii_case("regular-season") {
+                String::new()
+            } else {
+                slug.split('-')
+                    .skip_while(|part| part.chars().all(|c| c.is_ascii_digit()))
+                    .map(|w| {
+                        let mut ch = w.chars();
+                        match ch.next() {
+                            None => String::new(),
+                            Some(first) => {
+                                first.to_uppercase().collect::<String>() + ch.as_str()
+                            }
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let league = friendly_league_name_from_code(&effective_code)
+                .map(str::to_string)
+                .or_else(|| {
+                    if !ep_league_name.is_empty() && ep_slug != "all" {
+                        Some(ep_league_name.to_string())
+                    } else if !formatted_slug.is_empty() {
+                        Some(formatted_slug)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(|| "Football".to_string());
+
+            if !is_curated_important_match(&effective_code, &league, home_name, away_name) {
+                continue;
+            }
+
+            let status_type = ev.get("status").and_then(|s| s.get("type"));
+            let state_str = status_type
+                .and_then(|t| t.get("state"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("pre");
+            let state = match state_str {
+                "in" | "post" => state_str,
+                _ => "pre",
+            };
+            let status_detail = status_type
+                .and_then(|t| t.get("shortDetail"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let clock = ev
+                .get("status")
+                .and_then(|s| s.get("displayClock"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let broadcast = comp
+                .and_then(|c| c.get("broadcasts"))
+                .and_then(|b| b.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|b| b.get("names"))
+                .and_then(|n| n.as_array())
+                .and_then(|n| n.first())
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+
+            matches.push(json!({
+                "id": id,
+                "date": date,
+                "league": league,
+                "state": state,
+                "statusDetail": status_detail,
+                "clock": clock,
+                "broadcast": broadcast,
+                "home": {
+                    "name": home_name,
+                    "logo": home_team.and_then(|t| t.get("logo")).and_then(|v| v.as_str()).unwrap_or(""),
+                    "score": home.get("score").and_then(|v| v.as_str()).unwrap_or(""),
+                },
+                "away": {
+                    "name": away_name,
+                    "logo": away_team.and_then(|t| t.get("logo")).and_then(|v| v.as_str()).unwrap_or(""),
+                    "score": away.get("score").and_then(|v| v.as_str()).unwrap_or(""),
+                }
+            }));
         }
     }
 
@@ -5234,7 +5496,8 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
     let koora_cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods([Method::GET, Method::HEAD, Method::OPTIONS])
-        .allow_headers([header::CONTENT_TYPE, header::ACCEPT, header::RANGE]);
+        .allow_headers(Any)
+        .expose_headers(Any);
 
     let koora_routes: Router<Arc<AppState>> = Router::new()
         .route("/api/koora/proxy", get(api_koora_proxy))

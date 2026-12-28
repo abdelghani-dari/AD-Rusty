@@ -1467,7 +1467,174 @@ async function startServer() {
     });
   });
 
-  // Live & today's football matches from ESPN public soccer scoreboard (60s per-date server cache)
+  const LEAGUE_NAME_BY_CODE: Record<string, string> = {
+    'eng.1': 'Premier League',
+    'eng.fa': 'FA Cup',
+    'eng.league_cup': 'Carabao Cup',
+    'eng.charity': 'Community Shield',
+    'esp.1': 'La Liga',
+    'esp.copa_del_rey': 'Copa del Rey',
+    'esp.super_cup': 'Supercopa de España',
+    'ger.1': 'Bundesliga',
+    'ger.dfb_pokal': 'DFB-Pokal',
+    'ger.super_cup': 'DFL-Supercup',
+    'ita.1': 'Serie A',
+    'ita.coppa_italia': 'Coppa Italia',
+    'ita.super_cup': 'Supercoppa Italiana',
+    'fra.1': 'Ligue 1',
+    'fra.coupe_de_france': 'Coupe de France',
+    'fra.super_cup': 'Trophée des Champions',
+    'uefa.champions': 'UEFA Champions League',
+    'uefa.europa': 'UEFA Europa League',
+    'uefa.europa.conf': 'UEFA Conference League',
+    'uefa.super_cup': 'UEFA Super Cup',
+    'uefa.euro': 'UEFA Euro',
+    'uefa.nations': 'UEFA Nations League',
+    'caf.champions': 'CAF Champions League',
+    'caf.confed': 'CAF Confederation Cup',
+    'caf.nations': 'Africa Cup of Nations',
+    'caf.super_cup': 'CAF Super Cup',
+    'afc.champions': 'AFC Champions League Elite',
+    'afc.cup': 'AFC Champions League Two',
+    'conmebol.libertadores': 'Copa Libertadores',
+    'conmebol.sudamericana': 'Copa Sudamericana',
+    'conmebol.america': 'Copa América',
+    'concacaf.champions': 'CONCACAF Champions Cup',
+    'concacaf.gold': 'CONCACAF Gold Cup',
+    'fifa.world': 'FIFA World Cup',
+    'fifa.cwc': 'FIFA Club World Cup',
+    'fifa.friendly': 'International Friendly',
+    'fifa.worldq.caf': 'World Cup Qualifiers CAF',
+    'fifa.worldq.uefa': 'World Cup Qualifiers UEFA',
+    'fifa.worldq.conmebol': 'World Cup Qualifiers CONMEBOL',
+    'fifa.worldq.afc': 'World Cup Qualifiers AFC',
+    'fifa.worldq.concacaf': 'World Cup Qualifiers CONCACAF',
+    'mar.1': 'Botola Pro Inwi',
+  };
+
+  const ALLOWED_LEAGUE_CODES = new Set<string>([
+    'eng.1', 'eng.fa', 'eng.league_cup', 'eng.charity',
+    'esp.1', 'esp.copa_del_rey', 'esp.super_cup',
+    'ger.1', 'ger.dfb_pokal', 'ger.super_cup',
+    'ita.1', 'ita.coppa_italia', 'ita.super_cup',
+    'fra.1', 'fra.coupe_de_france', 'fra.super_cup',
+    'uefa.champions', 'uefa.europa', 'uefa.europa.conf', 'uefa.super_cup',
+    'uefa.euro', 'uefa.nations', 'uefa.worldq',
+    'caf.champions', 'caf.confed', 'caf.nations', 'caf.super_cup',
+    'afc.champions', 'afc.cup', 'afc.asian',
+    'conmebol.libertadores', 'conmebol.sudamericana', 'conmebol.recopa', 'conmebol.america',
+    'concacaf.champions', 'concacaf.gold', 'concacaf.nations',
+    'fifa.world', 'fifa.cwc', 'fifa.intercontinental', 'fifa.olympics',
+    'fifa.worldq.caf', 'fifa.worldq.uefa', 'fifa.worldq.conmebol', 'fifa.worldq.afc', 'fifa.worldq.concacaf',
+    'mar.1',
+  ]);
+
+  const MOROCCO_TOKENS = [
+    'morocco', 'maroc', 'botola', 'wydad', 'raja', 'far rabat', 'as far',
+    'berkane', 'rsb', 'fus rabat', 'hassania', 'agadir', 'maghreb fez',
+    'ittihad tanger', 'olympique safi', 'moghreb tetouan', 'difaa',
+    'touarga', 'kacm', 'chabab mohammedia', 'coupe du trone', 'throne cup',
+  ];
+
+  const FIFA_TOP50_TEAMS = [
+    'argentina', 'france', 'spain', 'england', 'brazil', 'portugal', 'netherlands',
+    'belgium', 'italy', 'germany', 'uruguay', 'colombia', 'croatia', 'morocco',
+    'japan', 'united states', 'usa', 'mexico', 'switzerland', 'senegal', 'iran',
+    'denmark', 'south korea', 'korea republic', 'australia', 'austria', 'ukraine',
+    'turkey', 'turkiye', 'ecuador', 'sweden', 'wales', 'poland', 'egypt', 'serbia',
+    'hungary', 'canada', 'nigeria', 'algeria', 'ivory coast', "cote d'ivoire",
+    'tunisia', 'cameroon', 'mali', 'south africa', 'peru', 'chile', 'venezuela',
+    'paraguay', 'scotland', 'czech', 'norway', 'greece', 'romania', 'slovakia',
+    'saudi arabia', 'qatar', 'iraq', 'uzbekistan', 'russia', 'panama', 'costa rica',
+  ];
+
+  const AMERICAS_GIANTS = [
+    'boca juniors', 'river plate', 'flamengo', 'palmeiras', 'sao paulo', 'são paulo',
+    'corinthians', 'santos', 'botafogo', 'fluminense', 'atletico mineiro',
+    'gremio', 'internacional', 'penarol', 'peñarol', 'nacional', 'inter miami',
+    'club america', 'club américa',
+  ];
+
+  const extractEspnLeagueCode = (ev: Record<string, unknown>): string => {
+    const links = Array.isArray(ev.links) ? (ev.links as Array<{ href?: string }>) : [];
+    for (const l of links) {
+      const href = String(l?.href || '');
+      const m = href.match(/\/soccer\/([^/]+)\//i);
+      if (m && m[1]) {
+        const code = m[1].toLowerCase();
+        if (code && code !== 'match' && code !== 'scoreboard' && code !== 'all') {
+          return code;
+        }
+      }
+    }
+    return '';
+  };
+
+  const isCuratedImportantMatch = (
+    code: string,
+    league: string,
+    home: string,
+    away: string
+  ): boolean => {
+    const codeLow = code.toLowerCase();
+    const leagueLow = league.toLowerCase();
+    const homeLow = home.toLowerCase();
+    const awayLow = away.toLowerCase();
+
+    if (
+      MOROCCO_TOKENS.some(
+        (t) => leagueLow.includes(t) || homeLow.includes(t) || awayLow.includes(t)
+      )
+    ) {
+      return true;
+    }
+
+    if (ALLOWED_LEAGUE_CODES.has(codeLow)) return true;
+
+    const isFifaTop50 = (n: string) =>
+      FIFA_TOP50_TEAMS.some((t) => n === t || n.startsWith(`${t} `));
+
+    if (codeLow.includes('friendly') || leagueLow.includes('international friendly')) {
+      if (leagueLow.includes('club friendly')) return false;
+      return isFifaTop50(homeLow) || isFifaTop50(awayLow);
+    }
+
+    if (leagueLow.includes('club friendly')) return false;
+
+    const isLowerDiv =
+      leagueLow.includes('2. bundesliga') ||
+      leagueLow.includes('serie b') ||
+      leagueLow.includes('ligue 2') ||
+      leagueLow.includes('segunda') ||
+      leagueLow.includes('national league') ||
+      leagueLow.includes('league one') ||
+      leagueLow.includes('league two') ||
+      leagueLow.includes('championship');
+
+    const allowedSubstrs = [
+      'premier league', 'la liga', 'laliga', 'bundesliga', 'serie a', 'ligue 1',
+      'fa cup', 'carabao cup', 'efl cup', 'community shield',
+      'copa del rey', 'supercopa', 'dfb-pokal', 'dfb pokal', 'coppa italia', 'coupe de france',
+      'champions league', 'europa league', 'conference league', 'uefa super cup',
+      'caf ', 'africa cup', 'afcon', 'afc champions', 'afc cup', 'asian cup',
+      'libertadores', 'sudamericana', 'concacaf champions', 'copa america', 'copa américa',
+      'world cup', 'nations league', 'uefa euro', 'olympic', 'arab cup', 'arab club',
+    ];
+    if (!isLowerDiv && allowedSubstrs.some((s) => leagueLow.includes(s))) {
+      return true;
+    }
+
+    if (
+      (leagueLow.includes('final') || leagueLow.includes('copa') || leagueLow.includes('cup')) &&
+      AMERICAS_GIANTS.some((g) => homeLow.includes(g) || awayLow.includes(g))
+    ) {
+      return true;
+    }
+
+    return false;
+  };
+
+  // Live & today's curated important football matches from ESPN public soccer scoreboards (60s per-date server cache)
   const matchesCacheByDate = new Map<string, { fetchedAt: number; payload: unknown }>();
   app.get('/api/koora/matches', async (req, res) => {
     const now = Date.now();
@@ -1479,31 +1646,69 @@ async function startServer() {
       return;
     }
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9000);
-      let data: { events?: Array<Record<string, unknown>> } = {};
-      const espnUrl =
-        dateKey === 'default'
-          ? 'https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard'
-          : `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${dateKey}`;
-      try {
-        const upstream = await fetch(espnUrl, {
-          signal: controller.signal,
-          headers: {
-            Accept: 'application/json',
-            'User-Agent': 'AD-Rusty/1.2',
-          },
-        });
-        if (upstream.ok) {
-          data = (await upstream.json()) as { events?: Array<Record<string, unknown>> };
-        }
-      } finally {
-        clearTimeout(timer);
-      }
+      const slugs = [
+        'all',
+        'caf.champions',
+        'caf.confed',
+        'afc.champions',
+        'conmebol.libertadores',
+        'conmebol.sudamericana',
+        'concacaf.champions',
+        'fifa.friendly',
+      ];
+      const results = await Promise.all(
+        slugs.map(async (epSlug) => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 7500);
+          const espnUrl =
+            dateKey === 'default'
+              ? `https://site.api.espn.com/apis/site/v2/sports/soccer/${epSlug}/scoreboard`
+              : `https://site.api.espn.com/apis/site/v2/sports/soccer/${epSlug}/scoreboard?dates=${dateKey}`;
+          try {
+            const upstream = await fetch(espnUrl, {
+              signal: controller.signal,
+              headers: {
+                Accept: 'application/json',
+                'User-Agent': 'AD-Rusty/1.2',
+              },
+            });
+            if (!upstream.ok) return { epSlug, leagueLabel: '', events: [] as Array<Record<string, unknown>> };
+            const json = (await upstream.json()) as {
+              leagues?: Array<{ name?: string }>;
+              events?: Array<Record<string, unknown>>;
+            };
+            return {
+              epSlug,
+              leagueLabel: String(json?.leagues?.[0]?.name || ''),
+              events: Array.isArray(json?.events) ? json.events : [],
+            };
+          } catch {
+            return { epSlug, leagueLabel: '', events: [] as Array<Record<string, unknown>> };
+          } finally {
+            clearTimeout(timer);
+          }
+        })
+      );
 
-      const rawEvents = Array.isArray(data.events) ? data.events : [];
-      const matches = rawEvents
-        .map((ev) => {
+      const seenIds = new Set<string>();
+      const matches: Array<{
+        id: string;
+        date: string;
+        league: string;
+        state: 'in' | 'pre' | 'post';
+        statusDetail: string;
+        clock: string;
+        broadcast: string;
+        home: { name: string; logo: string; score: string };
+        away: { name: string; logo: string; score: string };
+      }> = [];
+
+      for (const batch of results) {
+        for (const ev of batch.events) {
+          const id = String(ev.id || '');
+          if (!id || seenIds.has(id)) continue;
+          seenIds.add(id);
+
           const competitions = Array.isArray(ev.competitions)
             ? (ev.competitions as Array<Record<string, unknown>>)
             : [];
@@ -1515,17 +1720,35 @@ async function startServer() {
           const away = competitors.find((c) => c.homeAway === 'away') || competitors[1];
           const homeTeam = (home?.team || {}) as Record<string, unknown>;
           const awayTeam = (away?.team || {}) as Record<string, unknown>;
-          const statusObj = (ev.status || {}) as Record<string, unknown>;
-          const statusType = (statusObj.type || {}) as Record<string, unknown>;
+          const homeName = String(homeTeam.shortDisplayName || homeTeam.displayName || 'Home');
+          const awayName = String(awayTeam.shortDisplayName || awayTeam.displayName || 'Away');
+          if (!homeName || !awayName) continue;
+
+          const extractedCode = extractEspnLeagueCode(ev);
+          const effectiveCode = extractedCode || (batch.epSlug !== 'all' ? batch.epSlug : '');
+
           const seasonObj = (ev.season || {}) as Record<string, unknown>;
           const rawSlug = String(seasonObj.slug || '');
-          const leagueName = rawSlug
-            ? rawSlug
-                .replace(/^\d{4}-\d{2}-/, '')
-                .split('-')
-                .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
-                .join(' ')
-            : 'Football';
+          const formattedSlug =
+            rawSlug && rawSlug.toLowerCase() !== 'regular-season'
+              ? rawSlug
+                  .replace(/^\d{4}-\d{2}-/, '')
+                  .split('-')
+                  .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+                  .join(' ')
+              : '';
+          const leagueName =
+            LEAGUE_NAME_BY_CODE[effectiveCode] ||
+            (batch.epSlug !== 'all' && batch.leagueLabel ? batch.leagueLabel : '') ||
+            formattedSlug ||
+            'Football';
+
+          if (!isCuratedImportantMatch(effectiveCode, leagueName, homeName, awayName)) {
+            continue;
+          }
+
+          const statusObj = (ev.status || {}) as Record<string, unknown>;
+          const statusType = (statusObj.type || {}) as Record<string, unknown>;
           const broadcastsArr = Array.isArray(comp?.broadcasts)
             ? (comp.broadcasts as Array<{ names?: string[] }>)
             : [];
@@ -1534,8 +1757,8 @@ async function startServer() {
           const state: 'in' | 'pre' | 'post' =
             stateRaw === 'in' || stateRaw === 'post' ? stateRaw : 'pre';
 
-          return {
-            id: String(ev.id || ''),
+          matches.push({
+            id,
             date: String(ev.date || ''),
             league: leagueName,
             state,
@@ -1543,18 +1766,18 @@ async function startServer() {
             clock: String(statusObj.displayClock || ''),
             broadcast: broadcastNames[0] || '',
             home: {
-              name: String(homeTeam.shortDisplayName || homeTeam.displayName || 'Home'),
+              name: homeName,
               logo: String(homeTeam.logo || ''),
               score: String(home?.score ?? ''),
             },
             away: {
-              name: String(awayTeam.shortDisplayName || awayTeam.displayName || 'Away'),
+              name: awayName,
               logo: String(awayTeam.logo || ''),
               score: String(away?.score ?? ''),
             },
-          };
-        })
-        .filter((m) => m.id && m.home.name && m.away.name);
+          });
+        }
+      }
 
       const rank = { in: 0, pre: 1, post: 2 } as const;
       matches.sort((a, b) => {
