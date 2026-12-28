@@ -18,6 +18,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.database.Cursor;
@@ -46,6 +47,10 @@ import android.service.notification.NotificationListenerService;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.DisplayMetrics;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
@@ -3014,6 +3019,53 @@ public class MainActivity extends BridgeActivity {
             }
             return "";
         }
+
+        @JavascriptInterface
+        public void setVideoFullscreenMode(final boolean enabled) {
+            runOnUiThread(() -> {
+                try {
+                    if (enabled) {
+                        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            WindowInsetsController ctrl = getWindow().getInsetsController();
+                            if (ctrl != null) {
+                                ctrl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                                ctrl.setSystemBarsBehavior(
+                                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                                );
+                            }
+                        } else {
+                            View decor = getWindow().getDecorView();
+                            if (decor != null) {
+                                decor.setSystemUiVisibility(
+                                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                );
+                            }
+                        }
+                    } else {
+                        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            WindowInsetsController ctrl = getWindow().getInsetsController();
+                            if (ctrl != null) {
+                                ctrl.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                            }
+                        } else {
+                            View decor = getWindow().getDecorView();
+                            if (decor != null) {
+                                decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            });
+        }
     }
 
     /**
@@ -3173,9 +3225,21 @@ public class MainActivity extends BridgeActivity {
             conn.setConnectTimeout(connectMs);
             conn.setReadTimeout(readMs);
             conn.setRequestMethod("GET");
-            String ua = !TextUtils.isEmpty(customUa) ? customUa : defaultUaForUrl(url.toString());
+            String urlStr = url.toString();
+            String urlLow = urlStr.toLowerCase(Locale.ROOT);
+            boolean isBinaryMedia = urlLow.contains("extension=ts")
+                    || urlLow.contains("output=ts")
+                    || urlLow.contains("/live/")
+                    || urlLow.endsWith(".ts")
+                    || urlLow.endsWith(".m4s")
+                    || urlLow.endsWith(".mp4")
+                    || urlLow.endsWith(".aac");
+            String ua = !TextUtils.isEmpty(customUa) ? customUa : defaultUaForUrl(urlStr);
             conn.setRequestProperty("User-Agent", ua);
             conn.setRequestProperty("Accept", "*/*");
+            if (isBinaryMedia) {
+                conn.setRequestProperty("Accept-Encoding", "identity");
+            }
             conn.setRequestProperty("Cache-Control", "no-cache, no-store");
             conn.setRequestProperty("Pragma", "no-cache");
             conn.setRequestProperty("Connection", "close");
@@ -3494,7 +3558,7 @@ public class MainActivity extends BridgeActivity {
             try {
                 int status = 502;
                 for (int hop = 0; hop < 5; hop++) {
-                    HttpURLConnection conn = openHop(current, ua, ref, 7000, 15000);
+                    HttpURLConnection conn = openHop(current, ua, ref, 7000, 30000);
                     status = conn.getResponseCode();
                     if (status >= 300 && status < 400) {
                         String loc = conn.getHeaderField("Location");
@@ -3571,6 +3635,7 @@ public class MainActivity extends BridgeActivity {
 
                 String respHeaders = "HTTP/1.1 200 OK\r\n"
                         + "Content-Type: " + finalCt + "\r\n"
+                        + "Transfer-Encoding: chunked\r\n"
                         + "Access-Control-Allow-Origin: *\r\n"
                         + "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n"
                         + "Access-Control-Allow-Headers: Content-Type, Accept, Range\r\n"
@@ -3580,12 +3645,18 @@ public class MainActivity extends BridgeActivity {
                 os.write(respHeaders.getBytes(StandardCharsets.US_ASCII));
                 os.flush();
 
-                byte[] buf = new byte[32768];
+                byte[] buf = new byte[16384];
+                byte[] crlf = new byte[]{'\r', '\n'};
                 int n;
                 while ((n = is.read(buf)) > 0) {
+                    String sizeHex = Integer.toHexString(n) + "\r\n";
+                    os.write(sizeHex.getBytes(StandardCharsets.US_ASCII));
                     os.write(buf, 0, n);
+                    os.write(crlf);
                     os.flush();
                 }
+                os.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                os.flush();
             } catch (Throwable ignored) {
             } finally {
                 if (activeConn != null) {

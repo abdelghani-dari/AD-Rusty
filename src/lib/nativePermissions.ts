@@ -77,6 +77,8 @@ export interface AndroidNativeBridge {
   ) => boolean;
   setAppBadgeCount?: (messageCount: number, hasActionDot: boolean) => void;
   showIncomingMessageNotification?: (sender: string, preview: string, unreadCount: number) => void;
+  getLocalStreamProxyOrigin?: () => string;
+  setVideoFullscreenMode?: (enabled: boolean) => void;
 }
 
 export const REQUIRED_NATIVE_BRIDGE_VERSION = 3;

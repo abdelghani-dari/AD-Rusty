@@ -102,6 +102,12 @@ function detectNativeDesktopApp(): boolean {
   }
 }
 
+function isDirectDashboardPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  const clean = window.location.pathname.replace(/\/+$/, '');
+  return clean === '/d' || clean.endsWith('/d');
+}
+
 function parseLaunchParams() {
   const params = new URLSearchParams(window.location.search);
   const roomId = (params.get('room') || '').toUpperCase();
@@ -109,7 +115,8 @@ function parseLaunchParams() {
   const explicitMobile = params.get('mode') === 'mobile' || Boolean(roomId && token);
   const rawTab = params.get('tab') as WorkspaceTabId | null;
   const tab: WorkspaceTabId | null = rawTab && VALID_TABS.includes(rawTab) ? rawTab : null;
-  return { explicitMobile, roomId, token, tab };
+  const directDashboard = isDirectDashboardPath();
+  return { explicitMobile, roomId, token, tab, directDashboard };
 }
 
 function readSavedDesktopTab(): WorkspaceTabId {
@@ -256,12 +263,26 @@ function AppRoot() {
   const [replayTutorial, setReplayTutorial] = useState(false);
   const [landingScannerOpen, setLandingScannerOpen] = useState(false);
   const [webDashboardUnlocked, setWebDashboardUnlocked] = useState<boolean>(() => {
+    if (launch.directDashboard) return true;
     try {
       return sessionStorage.getItem('ad_rusty_web_dashboard_unlocked_v1') === '1';
     } catch {
       return false;
     }
   });
+
+  // Keep /d and / navigation synchronized with browser Back/Forward
+  useEffect(() => {
+    const onPopState = () => {
+      if (isDirectDashboardPath()) {
+        setWebDashboardUnlocked(true);
+      } else {
+        setWebDashboardUnlocked(false);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const [mobilePair, setMobilePair] = useState<{
     roomId: string;
@@ -369,7 +390,11 @@ function AppRoot() {
   }, [shouldUseMobileFlow, showPublicLanding]);
 
   const initialDesktopTab: WorkspaceTabId =
-    launch.tab && DESKTOP_VALID_TABS.includes(launch.tab) ? launch.tab : readSavedDesktopTab();
+    launch.tab && DESKTOP_VALID_TABS.includes(launch.tab)
+      ? launch.tab
+      : launch.directDashboard || webDashboardUnlocked
+        ? 'koora'
+        : readSavedDesktopTab();
 
   const memoMobilePair = useMemo(
     () =>
@@ -386,8 +411,11 @@ function AppRoot() {
   const handleOpenWebDashboard = () => {
     try {
       sessionStorage.setItem('ad_rusty_web_dashboard_unlocked_v1', '1');
+      if (window.location.pathname === '/' || window.location.pathname === '') {
+        window.history.pushState(null, '', '/d');
+      }
     } catch {
-      // Ignore storage errors
+      // Ignore storage or history errors
     }
     setWebDashboardUnlocked(true);
   };
@@ -427,7 +455,9 @@ function AppRoot() {
         <AppUpdaterProvider selfRole="mobile">
           <MobileCompanionShell
             pair={memoMobilePair}
-            initialTool={mobilePair?.initialTool ?? null}
+            initialTool={
+              mobilePair?.initialTool ?? (launch.directDashboard || webDashboardUnlocked ? 'koora' : null)
+            }
             onPaired={handleMobilePaired}
             onClearPair={handleClearPair}
             onReplayWalkthrough={() => setReplayTutorial(true)}

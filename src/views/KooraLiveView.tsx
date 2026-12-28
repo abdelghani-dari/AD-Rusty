@@ -11,12 +11,14 @@ import type HlsType from 'hls.js';
 import type mpegtsType from 'mpegts.js';
 import {
   DndContext,
+  DragOverlay,
   PointerSensor,
   TouchSensor,
   closestCenter,
   useSensor,
   useSensors,
   type DragEndEvent,
+  type DragStartEvent,
 } from '@dnd-kit/core';
 import {
   SortableContext,
@@ -1837,6 +1839,17 @@ const StackedVsMark: React.FC<{ className?: string }> = ({ className = 'w-14 h-1
   );
 };
 
+const ModernMenuIcon: React.FC<{ className?: string }> = ({ className = 'w-[17px] h-[17px]' }) => (
+  <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
+    <path
+      d="M3.5 5.5H16.5M6 10H16.5M9 14.5H16.5"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
 interface SortableChannelRowProps {
   channel: KooraChannel;
   isSelected: boolean;
@@ -1848,64 +1861,18 @@ interface SortableChannelRowProps {
   onStageDelete: (ch: KooraChannel, e: React.MouseEvent) => void;
 }
 
-const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
-  channel,
-  isSelected,
-  showSelectedBadge,
-  isDesktopBrowseCentered,
-  deleteMode,
-  reorderMode,
-  onSelect,
-  onStageDelete,
-}) => {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: channel.id, disabled: !reorderMode });
-
-  const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    zIndex: isDragging ? 40 : undefined,
-    opacity: isDragging ? 0.92 : 1,
-  };
-
+const ChannelRowInner: React.FC<{
+  channel: KooraChannel;
+  showSelectedBadge: boolean;
+  deleteMode: boolean;
+  reorderMode: boolean;
+  onStageDelete?: (ch: KooraChannel, e: React.MouseEvent) => void;
+}> = ({ channel, showSelectedBadge, deleteMode, reorderMode, onStageDelete }) => {
   const primarySource = channel.servers[0]?.sourceSiteLabel || 'iptv-org.github.io';
   const serverCountLabel = `${channel.servers.length} ${channel.servers.length === 1 ? 'server' : 'servers'}`;
 
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      {...(reorderMode ? attributes : {})}
-      {...(reorderMode ? listeners : {})}
-      role="button"
-      tabIndex={0}
-      onClick={() => {
-        if (reorderMode) return;
-        onSelect(channel);
-      }}
-      onKeyDown={(e) => {
-        if (reorderMode) return;
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onSelect(channel);
-        }
-      }}
-      className={`group w-full rounded-[16px] surface-card ${
-        isDesktopBrowseCentered ? 'px-5 py-3.5' : 'px-3.5 py-3'
-      } flex items-center justify-between gap-3 ${
-        reorderMode
-          ? 'cursor-grab active:cursor-grabbing touch-none select-none'
-          : 'cursor-pointer hover:brightness-105 active:scale-[0.995]'
-      } transition-all focus-visible:outline-none ${
-        showSelectedBadge ? 'surface-card-selected' : ''
-      } ${isDragging ? 'shadow-[0_14px_34px_rgba(0,0,0,0.45)] ring-1 ring-[#EA580C]/45' : ''}`}
-    >
+    <>
       <div className="flex items-center gap-3 min-w-0 flex-1">
         <ChannelLogoBadge
           name={channel.name}
@@ -1942,7 +1909,7 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
               <Check className="w-2.5 h-2.5" strokeWidth={3.2} />
             </span>
           )}
-          {deleteMode && (
+          {deleteMode && onStageDelete && (
             <button
               type="button"
               onClick={(e) => onStageDelete(channel, e)}
@@ -1955,6 +1922,72 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
           )}
         </div>
       )}
+    </>
+  );
+};
+
+const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
+  channel,
+  showSelectedBadge,
+  isDesktopBrowseCentered,
+  deleteMode,
+  reorderMode,
+  onSelect,
+  onStageDelete,
+}) => {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: channel.id, disabled: !reorderMode });
+
+  const clampedTransform = transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null;
+  const style: React.CSSProperties = {
+    transform: CSS.Translate.toString(clampedTransform),
+    transition,
+    opacity: isDragging ? 0.32 : 1,
+    zIndex: isDragging ? 0 : undefined,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      {...(reorderMode ? attributes : {})}
+      {...(reorderMode ? listeners : {})}
+      role="button"
+      tabIndex={0}
+      onClick={() => {
+        if (reorderMode) return;
+        onSelect(channel);
+      }}
+      onKeyDown={(e) => {
+        if (reorderMode) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect(channel);
+        }
+      }}
+      className={`group w-full rounded-[16px] surface-card ${
+        isDesktopBrowseCentered ? 'px-5 py-3.5' : 'px-3.5 py-3'
+      } flex items-center justify-between gap-3 ${
+        reorderMode
+          ? 'cursor-grab active:cursor-grabbing touch-none select-none'
+          : 'cursor-pointer hover:brightness-105 active:scale-[0.995] transition-colors'
+      } focus-visible:outline-none ${
+        showSelectedBadge ? 'surface-card-selected' : ''
+      } ${isDragging ? 'border border-dashed border-[#EA580C]/45' : ''}`}
+    >
+      <ChannelRowInner
+        channel={channel}
+        showSelectedBadge={showSelectedBadge}
+        deleteMode={deleteMode}
+        reorderMode={reorderMode}
+        onStageDelete={onStageDelete}
+      />
     </div>
   );
 };
@@ -2021,11 +2054,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     draftDeletedChannelIds.length > 0 ||
     draftDeletedPlaylists.length > 0 ||
     draftChannelOrder !== null;
+  const [activeDragChannelId, setActiveDragChannelId] = useState<string | null>(null);
   const lastLiveAutoReconnectRef = useRef<number>(0);
 
   const dndSensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 160, tolerance: 8 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 140, tolerance: 8 } })
   );
 
   const [confirmAction, setConfirmAction] = useState<
@@ -2160,6 +2194,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const lastNonZeroVolumeRef = useRef(0.85);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
+  const effectiveFullscreen = isFullscreen || pseudoFullscreen;
   const [controlsVisible, setControlsVisible] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [reloadSpinning, setReloadSpinning] = useState(false);
@@ -2194,6 +2230,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const hideControlsTimerRef = useRef<number | null>(null);
   const stageClickTimerRef = useRef<number | null>(null);
   const lastStageTapAtRef = useRef<number>(0);
+  const lastStageTapZoneRef = useRef<'left' | 'center' | 'right' | null>(null);
   const isTouchDeviceRef = useRef<boolean>(selfRole === 'mobile');
   const [watermarkImgError, setWatermarkImgError] = useState(false);
 
@@ -2240,6 +2277,56 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     [clearHideTimer]
   );
 
+  const setMobileLandscapeFullscreen = useCallback(
+    (enabled: boolean) => {
+      if (isDesktopViewport && selfRole !== 'mobile') return;
+      try {
+        const bridge = (
+          window as unknown as {
+            AdRustyAndroid?: { setVideoFullscreenMode?: (flag: boolean) => void };
+          }
+        ).AdRustyAndroid;
+        bridge?.setVideoFullscreenMode?.(enabled);
+      } catch {
+        // Ignore bridge error outside Android APK
+      }
+      try {
+        const ori = window.screen?.orientation as
+          | (ScreenOrientation & { lock?: (orientation: string) => Promise<void>; unlock?: () => void })
+          | undefined;
+        if (enabled) {
+          void ori?.lock?.('landscape')?.catch(() => {});
+        } else {
+          ori?.unlock?.();
+        }
+      } catch {
+        // Ignore browser orientation lock restrictions
+      }
+    },
+    [isDesktopViewport, selfRole]
+  );
+
+  const exitFullscreenNow = useCallback(async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    setPseudoFullscreen(false);
+    setMobileLandscapeFullscreen(false);
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      }
+    } catch {
+      // Ignore fullscreen exit error
+    }
+    setIsFullscreen(false);
+  }, [setMobileLandscapeFullscreen]);
+
   useEffect(() => {
     const onFsChange = () => {
       const fs = Boolean(
@@ -2250,6 +2337,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (fs) {
         setControlsVisible(true);
         scheduleHideControls(2000);
+      } else {
+        setPseudoFullscreen(false);
+        setMobileLandscapeFullscreen(false);
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
@@ -2258,7 +2348,21 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       document.removeEventListener('fullscreenchange', onFsChange);
       document.removeEventListener('webkitfullscreenchange', onFsChange as EventListener);
     };
-  }, [scheduleHideControls]);
+  }, [scheduleHideControls, setMobileLandscapeFullscreen]);
+
+  // Restore orientation & system bars cleanly if component unmounts while fullscreen
+  useEffect(() => {
+    return () => {
+      setMobileLandscapeFullscreen(false);
+    };
+  }, [setMobileLandscapeFullscreen]);
+
+  // Guarantee center Pause button & overlays NEVER remain stuck during active live playback
+  useEffect(() => {
+    if (playerState === 'playing' && hasVideoFrame && controlsVisible && !volumeOpen && !seekFeedback) {
+      scheduleHideControls(2200);
+    }
+  }, [playerState, hasVideoFrame, controlsVisible, volumeOpen, seekFeedback, scheduleHideControls]);
 
   useEffect(() => {
     if (!volumeOpen) return;
@@ -2477,7 +2581,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       return { ...ch, servers: combined };
     });
 
-    const combined: KooraChannel[] = [...BUILTIN_BEIN_CHANNELS, ...mergedBase, ...customChannels];
+    const combined: KooraChannel[] = [...mergedBase, ...BUILTIN_BEIN_CHANNELS, ...customChannels];
     const visible = combined.filter((ch) => {
       if (hiddenChannelSet.has(ch.id)) return false;
       if (!ch.isCustom && ch.category === 'bein' && hiddenPlaylistSet.has('bein')) return false;
@@ -2573,6 +2677,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   // Native Android Back button & browser Back pops Watch Screen -> Browse List before leaving Koora Live
   useBackHandler(!isDesktopViewport && mobileDetailOpen, closeMobileDetail);
+  // Higher-priority LIFO Back handler: pressing Back while in Fullscreen ALWAYS exits fullscreen first
+  useBackHandler(effectiveFullscreen, () => {
+    void exitFullscreenNow();
+  });
 
   // Sync Mobile Shell top-left header Back arrow & title with active Watch Screen
   useEffect(() => {
@@ -2673,11 +2781,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     const tabs: Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' }> = [
       { id: 'all', label: 'All', deletable: false },
     ];
-    if (!hiddenPlaylistSet.has('bein')) {
-      tabs.push({ id: 'bein', label: 'beIN', deletable: true, icon: 'bein' });
-    }
     if (!hiddenPlaylistSet.has('morocco')) {
       tabs.push({ id: 'morocco', label: 'Morocco', deletable: true, icon: 'morocco' });
+    }
+    if (!hiddenPlaylistSet.has('bein')) {
+      tabs.push({ id: 'bein', label: 'beIN', deletable: true, icon: 'bein' });
     }
     const seenImported = new Set<string>();
     let hasLooseCustom = false;
@@ -3476,29 +3584,49 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         end = video.buffered.end(video.buffered.length - 1);
         valid = Number.isFinite(start) && Number.isFinite(end) && end > start;
       }
-      if (!valid) return;
-      const lag = Math.max(0, end - video.currentTime);
+      if (!valid) {
+        if (!userPausedRef.current && !manualBehindLiveRef.current) {
+          setIsAtLiveEdge(true);
+        }
+        return;
+      }
+      const hlsSyncPos =
+        hlsRef.current &&
+        typeof hlsRef.current.liveSyncPosition === 'number' &&
+        Number.isFinite(hlsRef.current.liveSyncPosition)
+          ? hlsRef.current.liveSyncPosition
+          : null;
+      const liveTarget = hlsSyncPos !== null ? Math.min(end, hlsSyncPos) : end;
+      const lag = Math.max(0, liveTarget - video.currentTime);
       setCanRewind(video.currentTime - start >= 1.2);
+      if (userPausedRef.current) {
+        setIsAtLiveEdge(false);
+        return;
+      }
       if (manualBehindLiveRef.current) {
-        if (lag <= 1.8) {
+        if (lag <= 4.0) {
           manualBehindLiveRef.current = false;
           setIsAtLiveEdge(true);
         } else {
           setIsAtLiveEdge(false);
         }
       } else {
-        setIsAtLiveEdge(lag <= 3.5);
+        setIsAtLiveEdge(lag <= 4.0);
       }
     };
 
     const onFrameReady = () => {
       if (cancelled) return;
       if (video.videoWidth > 0 && video.videoHeight > 0) {
+        const wasConfirmed = frameConfirmed;
         frameConfirmed = true;
         clearTimers();
         markActiveUrlHealth('online');
         setSwitchingServerLabel(null);
         setHasVideoFrame(true);
+        if (!wasConfirmed && !userPausedRef.current && !volumeOpen) {
+          setControlsVisible(false);
+        }
         syncLiveBufferIndicators();
       }
     };
@@ -3736,6 +3864,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         const mpegts = await loadMpegTs();
         if (cancelled || !mpegts.isSupported()) return false;
         destroyEngines();
+        const isAndroidNative = Boolean(getNativeAndroidStreamProxyOrigin());
+        const effectiveWorker = isAndroidNative ? false : useWorker;
         const player = mpegts.createPlayer(
           {
             type: 'mpegts',
@@ -3744,9 +3874,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             url: targetUrl,
           },
           {
-            enableWorker: useWorker,
+            enableWorker: effectiveWorker,
             enableStashBuffer: true,
-            stashInitialSize: 1024 * 1024,
+            stashInitialSize: 128 * 1024,
             lazyLoad: false,
             autoCleanupSourceBuffer: true,
             autoCleanupMaxBackwardDuration: 90,
@@ -3771,7 +3901,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         });
         player.load();
         const waitMs =
-          !triedTranscode && localBackendReady && !hevcMseSupported && !getNativeAndroidStreamProxyOrigin()
+          !triedTranscode && localBackendReady && !hevcMseSupported && !isAndroidNative
             ? 6500
             : 12000;
         tryAutoPlay(waitMs);
@@ -3825,8 +3955,19 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         baseStreamUrlLow.includes('master'));
 
     const bootPlayback = async () => {
+      const isAndroidNative = Boolean(getNativeAndroidStreamProxyOrigin());
       if (isTsStream) {
-        const started = await startMpegTsEngine(playableUrl, true);
+        if (
+          !hevcMseSupported &&
+          isAndroidNative &&
+          !manualServerLockRef.current &&
+          /hevc/i.test(activeServer.label) &&
+          activeServersRef.current.some((s) => s.id !== activeServer.id && !/hevc/i.test(s.label))
+        ) {
+          failOrAutoAdvance();
+          return;
+        }
+        const started = await startMpegTsEngine(playableUrl, !isAndroidNative);
         if (started || cancelled) return;
         runTsFallbackChain('worker_boot_failed');
         return;
@@ -4234,24 +4375,32 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       webkitExitFullscreen?: () => Promise<void> | void;
     };
     if (!target) return;
+    if (effectiveFullscreen || doc.fullscreenElement || doc.webkitFullscreenElement) {
+      await exitFullscreenNow();
+      return;
+    }
+
+    const isMobileLike = !isDesktopViewport || selfRole === 'mobile';
+    if (isMobileLike) {
+      setMobileLandscapeFullscreen(true);
+    }
+
     try {
-      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
-        if (doc.exitFullscreen) {
-          await doc.exitFullscreen();
-        } else if (doc.webkitExitFullscreen) {
-          await doc.webkitExitFullscreen();
-        }
-      } else if (target.requestFullscreen) {
+      if (target.requestFullscreen) {
         await target.requestFullscreen();
       } else if (target.webkitRequestFullscreen) {
         await target.webkitRequestFullscreen();
+      } else if (isMobileLike) {
+        setPseudoFullscreen(true);
       } else if (video?.webkitEnterFullscreen) {
         video.webkitEnterFullscreen();
       }
     } catch {
-      // Ignore fullscreen denial
+      if (isMobileLike) {
+        setPseudoFullscreen(true);
+      }
     }
-  }, []);
+  }, [effectiveFullscreen, exitFullscreenNow, isDesktopViewport, selfRole, setMobileLandscapeFullscreen]);
 
   const getVideoLiveBounds = useCallback((video: HTMLVideoElement): { start: number; end: number } | null => {
     if (video.seekable && video.seekable.length > 0) {
@@ -4335,13 +4484,23 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       const bounds = getVideoLiveBounds(video);
       if (!bounds) return;
 
-      if (dir === 1 && !manualBehindLiveRef.current && bounds.end - video.currentTime <= 2.2) {
+      const hlsSyncPos =
+        hlsRef.current &&
+        typeof hlsRef.current.liveSyncPosition === 'number' &&
+        Number.isFinite(hlsRef.current.liveSyncPosition)
+          ? hlsRef.current.liveSyncPosition
+          : null;
+      const liveEdge =
+        hlsSyncPos !== null
+          ? Math.max(bounds.start, Math.min(bounds.end - 0.5, hlsSyncPos))
+          : Math.max(bounds.start, bounds.end - 0.5);
+
+      if (dir === 1 && !manualBehindLiveRef.current && liveEdge - video.currentTime <= 4.0) {
         stopSeekHold();
         setIsAtLiveEdge(true);
         return;
       }
 
-      const liveEdge = Math.max(bounds.start, bounds.end - 0.5);
       let nextTime = video.currentTime + dir * 5;
       if (dir === -1) {
         nextTime = Math.max(bounds.start, nextTime);
@@ -4350,9 +4509,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           return;
         }
         manualBehindLiveRef.current = true;
-        setIsAtLiveEdge(false);
+        setIsAtLiveEdge(liveEdge - nextTime <= 4.0);
       } else {
-        if (nextTime >= liveEdge - 1.2) {
+        if (nextTime >= liveEdge - 4.0) {
           nextTime = liveEdge;
           manualBehindLiveRef.current = false;
           setIsAtLiveEdge(true);
@@ -4427,7 +4586,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     [scheduleHideControls]
   );
 
-  const handleStageClick = () => {
+  const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (activeServer?.kind !== 'hls') return;
     if (playerState === 'error' || playerState === 'loading') return;
 
@@ -4436,19 +4595,40 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       return;
     }
 
+    const rect = playerWrapRef.current?.getBoundingClientRect();
+    let zone: 'left' | 'center' | 'right' = 'center';
+    if (rect && rect.width > 0) {
+      const ratio = (e.clientX - rect.left) / rect.width;
+      if (ratio < 0.32) zone = 'left';
+      else if (ratio > 0.68) zone = 'right';
+      else zone = 'center';
+    }
+
     const now = Date.now();
-    // Instant double-click / double-tap fullscreen with zero pause/play conflict
-    if (now - lastStageTapAtRef.current < 260) {
+    // 3-zone double-click / double-tap: Left -> -5s, Center -> Fullscreen, Right -> +5s
+    if (now - lastStageTapAtRef.current < 280 && lastStageTapZoneRef.current === zone) {
       if (stageClickTimerRef.current !== null) {
         window.clearTimeout(stageClickTimerRef.current);
         stageClickTimerRef.current = null;
       }
-      lastStageTapAtRef.current = 0;
-      void toggleFullscreenNow();
+      if (zone === 'left') {
+        lastStageTapAtRef.current = now;
+        applySeekStep(-1);
+      } else if (zone === 'right') {
+        lastStageTapAtRef.current = now;
+        if (!isAtLiveEdge) {
+          applySeekStep(1);
+        }
+      } else {
+        lastStageTapAtRef.current = 0;
+        lastStageTapZoneRef.current = null;
+        void toggleFullscreenNow();
+      }
       return;
     }
 
     lastStageTapAtRef.current = now;
+    lastStageTapZoneRef.current = zone;
     if (stageClickTimerRef.current !== null) {
       window.clearTimeout(stageClickTimerRef.current);
     }
@@ -4738,18 +4918,35 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   const stageDeleteChannel = (channel: KooraChannel, e: React.MouseEvent) => {
     e.stopPropagation();
-    setDraftDeletedChannelIds((prev) => (prev.includes(channel.id) ? prev : [...prev, channel.id]));
+    setConfirmAction({ kind: 'delete-channel', channel });
   };
 
   const stageDeletePlaylist = (playlistId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setDraftDeletedPlaylists((prev) => (prev.includes(playlistId) ? prev : [...prev, playlistId]));
-    if (category === playlistId) {
-      setCategory('all');
-    }
+    const tab = playlistTabs.find((t) => t.id === playlistId);
+    const count = allChannels.filter((ch) => {
+      if (playlistId === 'my-streams') return Boolean(ch.isCustom && !ch.playlistId);
+      if (playlistId.startsWith('pl:')) return ch.playlistId === playlistId || ch.category === playlistId;
+      return ch.category === playlistId;
+    }).length;
+    setConfirmAction({
+      kind: 'delete-playlist',
+      playlistId,
+      label: tab?.label || playlistId,
+      count,
+    });
+  };
+
+  const handleChannelDragStart = (event: DragStartEvent) => {
+    setActiveDragChannelId(String(event.active.id));
+  };
+
+  const handleChannelDragCancel = () => {
+    setActiveDragChannelId(null);
   };
 
   const handleChannelDragEnd = (event: DragEndEvent) => {
+    setActiveDragChannelId(null);
     const { active, over } = event;
     if (!over || active.id === over.id) return;
     const activeId = String(active.id);
@@ -4857,7 +5054,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   const executeConfirmAction = () => {
     if (!confirmAction) return;
-    if (confirmAction.kind === 'reset-all') {
+    if (confirmAction.kind === 'delete-channel') {
+      const targetId = confirmAction.channel.id;
+      setDraftDeletedChannelIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+    } else if (confirmAction.kind === 'delete-playlist') {
+      const pid = confirmAction.playlistId;
+      setDraftDeletedPlaylists((prev) => (prev.includes(pid) ? prev : [...prev, pid]));
+      if (category === pid) {
+        setCategory('all');
+      }
+    } else if (confirmAction.kind === 'reset-all') {
       setHiddenChannelIds([]);
       setHiddenPlaylists([]);
       setCustomChannels([]);
@@ -4989,9 +5195,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               onClick={handleStageClick}
               onPointerMove={handleStagePointerMove}
               onMouseLeave={handleStageMouseLeave}
-              className={`relative w-full aspect-video shrink-0 ${
-                isFullscreen ? 'rounded-none' : 'rounded-[18px] sm:rounded-[20px]'
-              } overflow-hidden bg-[#06070B] border border-[var(--border-hairline)] shadow-[0_18px_48px_rgba(0,0,0,0.45)] cursor-pointer`}
+              className={
+                pseudoFullscreen
+                  ? 'fixed inset-0 z-[120] w-screen h-dvh rounded-none overflow-hidden bg-black cursor-pointer'
+                  : `relative w-full aspect-video shrink-0 ${
+                      effectiveFullscreen ? 'rounded-none' : 'rounded-[18px] sm:rounded-[20px]'
+                    } overflow-hidden bg-[#06070B] border border-[var(--border-hairline)] shadow-[0_18px_48px_rgba(0,0,0,0.45)] cursor-pointer`
+              }
             >
               {/* Ultra-low-opacity broadcast backdrop with interlocking transparent-knockout VS mark */}
               {showWatermarkBackdrop && (
@@ -5345,11 +5555,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   <button
                     type="button"
                     onClick={(e) => void handleToggleFullscreen(e)}
-                    aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                    title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                    aria-label={effectiveFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                    title={effectiveFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
                     className="w-9 h-9 text-white/85 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                   >
-                    {isFullscreen ? (
+                    {effectiveFullscreen ? (
                       <Minimize2 className="w-[18px] h-[18px]" strokeWidth={2.1} />
                     ) : (
                       <Maximize2 className="w-[18px] h-[18px]" strokeWidth={2.1} />
@@ -5612,29 +5822,38 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   />
                 </div>
                 {hasPendingChannelEdits && (
-                  <button
+                  <RustButton
                     type="button"
+                    variant="primary"
+                    size="sm"
                     onClick={handleSaveChannelEdits}
-                    className="h-9 px-3.5 rounded-full bg-[#EA580C] hover:bg-[#F97316] active:scale-95 text-white text-xs font-semibold shrink-0 transition-all cursor-pointer shadow-[0_2px_10px_rgba(234,88,12,0.3)]"
+                    className="h-9 px-3.5 shrink-0"
                   >
                     Save
-                  </button>
+                  </RustButton>
                 )}
                 <button
                   ref={channelMenuTriggerRef}
                   type="button"
                   onClick={handleOpenChannelMenu}
-                  data-snow-surface="circle"
+                  data-snow-surface={isDesktopViewport ? 'circle' : undefined}
+                  data-snow-frost={!isDesktopViewport ? 'button' : undefined}
                   aria-label="Channel and playlist options"
                   aria-haspopup="menu"
                   aria-expanded={channelMenuOpen || channelMenuSheetOpen}
                   title="Channel & playlist options"
-                  className="w-9 h-9 rounded-full bg-[var(--bg-subtle)]/50 hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-all cursor-pointer"
+                  className={
+                    isDesktopViewport
+                      ? 'w-9 h-9 rounded-full bg-[var(--bg-subtle)]/40 hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-all cursor-pointer'
+                      : 'w-9 h-9 rounded-xl bg-[var(--bg-subtle)]/75 hover:bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-all active:scale-95 cursor-pointer'
+                  }
                 >
                   {syncingSources ? (
                     <ArcSpinner size={15} className="text-[#FF7A33]" />
-                  ) : (
+                  ) : isDesktopViewport ? (
                     <MoreVertical className="w-4 h-4" />
+                  ) : (
+                    <ModernMenuIcon className="w-[17px] h-[17px]" />
                   )}
                 </button>
               </div>
@@ -5756,6 +5975,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 <DndContext
                   sensors={dndSensors}
                   collisionDetection={closestCenter}
+                  onDragStart={handleChannelDragStart}
+                  onDragCancel={handleChannelDragCancel}
                   onDragEnd={handleChannelDragEnd}
                 >
                   <SortableContext
@@ -5779,6 +6000,36 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       );
                     })}
                   </SortableContext>
+                  {typeof document !== 'undefined' &&
+                    createPortal(
+                      <DragOverlay
+                        adjustScale={false}
+                        dropAnimation={{ duration: 180, easing: 'ease-out' }}
+                      >
+                        {(() => {
+                          const activeCh = activeDragChannelId
+                            ? filteredChannels.find((c) => c.id === activeDragChannelId)
+                            : null;
+                          if (!activeCh) return null;
+                          const isSelected = activeCh.id === activeChannel?.id;
+                          return (
+                            <div
+                              className={`w-full rounded-[16px] surface-card ${
+                                isDesktopBrowseCentered ? 'px-5 py-3.5' : 'px-3.5 py-3'
+                              } flex items-center justify-between gap-3 cursor-grabbing select-none shadow-[0_18px_40px_rgba(0,0,0,0.52)] ring-1 ring-[#EA580C]/55`}
+                            >
+                              <ChannelRowInner
+                                channel={activeCh}
+                                showSelectedBadge={showStage && stageKind === 'channel' && isSelected}
+                                deleteMode={false}
+                                reorderMode
+                              />
+                            </div>
+                          );
+                        })()}
+                      </DragOverlay>,
+                      document.body
+                    )}
                 </DndContext>
               )}
             </OverlayScrollArea>
@@ -6626,52 +6877,108 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* Delete Channel / Delete Playlist / Reset Confirmation Modal (Desktop) & Bottom Sheet (Mobile) */}
-      <ActionSheet
-        open={Boolean(confirmAction)}
-        onClose={() => setConfirmAction(null)}
-        title={
-          confirmAction?.kind === 'delete-channel'
-            ? 'Delete Channel?'
-            : confirmAction?.kind === 'delete-playlist'
-              ? 'Delete Playlist?'
-              : 'Reset Playlists & Channels?'
-        }
-        showHeader
-      >
-        <div className="space-y-4">
-          <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
-            {confirmAction?.kind === 'delete-channel' && (
-              <>
-                Remove <span className="font-semibold text-[var(--text-primary)]">{confirmAction.channel.name}</span> from your channels list? You can restore built-in channels anytime from Reset.
-              </>
-            )}
-            {confirmAction?.kind === 'delete-playlist' && (
-              <>
-                Remove the <span className="font-semibold text-[var(--text-primary)]">{confirmAction.label}</span> playlist
-                {confirmAction.count > 0 ? ` (${confirmAction.count} ${confirmAction.count === 1 ? 'channel' : 'channels'})` : ''}?
-              </>
-            )}
-            {confirmAction?.kind === 'reset-all' && (
-              <>
-                Restore all default beIN &amp; Morocco playlists and channels, and clear imported playlists and hidden items?
-              </>
-            )}
-          </p>
-          <div className="flex items-center justify-end gap-2">
-            <RustButton type="button" variant="secondary" size="sm" onClick={() => setConfirmAction(null)}>
-              Cancel
-            </RustButton>
-            <button
-              type="button"
-              onClick={executeConfirmAction}
-              className="h-9 px-4 rounded-xl bg-red-600 hover:bg-red-500 active:scale-[0.98] text-xs font-semibold text-white transition-all cursor-pointer"
+      {/* Delete Channel / Delete Playlist / Reset Confirmation: Centered Modal on Desktop, Bottom Sheet on Mobile */}
+      {confirmAction && isDesktopViewport && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              onClick={() => setConfirmAction(null)}
+              className="fixed inset-0 z-[150] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop"
             >
-              {confirmAction?.kind === 'reset-all' ? 'Reset' : 'Delete'}
-            </button>
-          </div>
-        </div>
-      </ActionSheet>
+              <div
+                onClick={(e) => e.stopPropagation()}
+                data-snow-frost="card"
+                role="dialog"
+                aria-modal="true"
+                className="w-full max-w-[400px] surface-card rounded-[20px] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)] border border-[var(--border-hairline)] space-y-4"
+              >
+                <h3 className="font-display text-[15.5px] font-semibold tracking-tight text-[var(--text-primary)]">
+                  {confirmAction.kind === 'delete-channel'
+                    ? 'Delete Channel?'
+                    : confirmAction.kind === 'delete-playlist'
+                      ? 'Delete Playlist?'
+                      : 'Reset Playlists & Channels?'}
+                </h3>
+                <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                  {confirmAction.kind === 'delete-channel' && (
+                    <>
+                      Remove <span className="font-semibold text-[var(--text-primary)]">{confirmAction.channel.name}</span> from your channels list? Click Save afterward to apply permanently.
+                    </>
+                  )}
+                  {confirmAction.kind === 'delete-playlist' && (
+                    <>
+                      Remove the <span className="font-semibold text-[var(--text-primary)]">{confirmAction.label}</span> playlist
+                      {confirmAction.count > 0 ? ` (${confirmAction.count} ${confirmAction.count === 1 ? 'channel' : 'channels'})` : ''}? Click Save afterward to apply permanently.
+                    </>
+                  )}
+                  {confirmAction.kind === 'reset-all' && (
+                    <>
+                      Restore all default Morocco &amp; beIN playlists and channels, and clear imported playlists and hidden items?
+                    </>
+                  )}
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <RustButton type="button" variant="secondary" size="sm" onClick={() => setConfirmAction(null)}>
+                    Cancel
+                  </RustButton>
+                  <button
+                    type="button"
+                    onClick={executeConfirmAction}
+                    className="h-9 px-4 rounded-xl bg-red-600 hover:bg-red-500 active:scale-[0.98] text-xs font-semibold text-white transition-all cursor-pointer"
+                  >
+                    {confirmAction.kind === 'reset-all' ? 'Reset' : 'Delete'}
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )
+        : (
+          <ActionSheet
+            open={Boolean(confirmAction)}
+            onClose={() => setConfirmAction(null)}
+            title={
+              confirmAction?.kind === 'delete-channel'
+                ? 'Delete Channel?'
+                : confirmAction?.kind === 'delete-playlist'
+                  ? 'Delete Playlist?'
+                  : 'Reset Playlists & Channels?'
+            }
+            showHeader
+          >
+            <div className="space-y-4">
+              <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                {confirmAction?.kind === 'delete-channel' && (
+                  <>
+                    Remove <span className="font-semibold text-[var(--text-primary)]">{confirmAction.channel.name}</span> from your channels list? Tap Save afterward to apply permanently.
+                  </>
+                )}
+                {confirmAction?.kind === 'delete-playlist' && (
+                  <>
+                    Remove the <span className="font-semibold text-[var(--text-primary)]">{confirmAction.label}</span> playlist
+                    {confirmAction.count > 0 ? ` (${confirmAction.count} ${confirmAction.count === 1 ? 'channel' : 'channels'})` : ''}? Tap Save afterward to apply permanently.
+                  </>
+                )}
+                {confirmAction?.kind === 'reset-all' && (
+                  <>
+                    Restore all default Morocco &amp; beIN playlists and channels, and clear imported playlists and hidden items?
+                  </>
+                )}
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <RustButton type="button" variant="secondary" size="sm" onClick={() => setConfirmAction(null)}>
+                  Cancel
+                </RustButton>
+                <button
+                  type="button"
+                  onClick={executeConfirmAction}
+                  className="h-9 px-4 rounded-xl bg-red-600 hover:bg-red-500 active:scale-[0.98] text-xs font-semibold text-white transition-all cursor-pointer"
+                >
+                  {confirmAction?.kind === 'reset-all' ? 'Reset' : 'Delete'}
+                </button>
+              </div>
+            </div>
+          </ActionSheet>
+        )}
     </div>
   );
 };

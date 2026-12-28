@@ -222,7 +222,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [pendingTool, setPendingTool] = useState<MobileToolId | null>(null);
   const [unpairedSettingsOpen, setUnpairedSettingsOpen] = useState(false);
-  const [unpairedKooraOpen, setUnpairedKooraOpen] = useState(false);
+  const [unpairedKooraOpen, setUnpairedKooraOpen] = useState(() => initialTool === 'koora');
   const [unpairedKooraSubTab, setUnpairedKooraSubTabState] = useState<'channels' | 'matches'>(
     () => readKooraSession().subTab
   );

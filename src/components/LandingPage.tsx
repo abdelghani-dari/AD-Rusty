@@ -67,7 +67,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const primaryAction = isMobileViewport ? onScanQr : scrollToDownloads;
 
   return (
-    <div className="min-h-dvh w-full bg-[#08080C] text-[#F4F4F6] overflow-x-hidden selection:bg-[#EA580C]/30 selection:text-white">
+    <div
+      id="top"
+      className="h-full w-full overflow-y-auto overflow-x-hidden scroll-smooth bg-[#08080C] text-[#F4F4F6] selection:bg-[#EA580C]/30 selection:text-white [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.22)_transparent]"
+    >
       {/* Subtle architectural dark atmospheric depth */}
       <div
         aria-hidden="true"

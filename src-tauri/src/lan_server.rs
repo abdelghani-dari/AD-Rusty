@@ -4481,12 +4481,25 @@ async fn open_stream_hop_unified(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_koora_ua_for_url(target.as_str()).to_string());
 
+    let target_low = target.as_str().to_ascii_lowercase();
+    let is_binary_media = target_low.contains("extension=ts")
+        || target_low.contains("output=ts")
+        || target_low.contains("/live/")
+        || target_low.ends_with(".ts")
+        || target_low.ends_with(".m4s")
+        || target_low.ends_with(".mp4")
+        || target_low.ends_with(".aac");
+
     let mut req = koora_http_client()
         .get(target.as_str())
         .header(reqwest::header::USER_AGENT, ua)
         .header(reqwest::header::ACCEPT, "*/*")
         .header(reqwest::header::CACHE_CONTROL, "no-cache, no-store")
         .header(reqwest::header::PRAGMA, "no-cache");
+
+    if is_binary_media {
+        req = req.header(reqwest::header::ACCEPT_ENCODING, "identity");
+    }
 
     if let Some(raw_ref) = custom_referer {
         let ref_clean = raw_ref
@@ -4601,7 +4614,18 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
     let slot_key = mac_slot_key(&current_url);
     release_mac_slot_before_open(slot_key.as_deref()).await;
 
-    if want_transcode && windows_host::has_local_transcoder() {
+    if want_transcode {
+        if !windows_host::has_local_transcoder() {
+            return (
+                StatusCode::NOT_IMPLEMENTED,
+                Json(json!({
+                    "ok": false,
+                    "error": "No local FFmpeg or VLC transcoder available on PC",
+                    "localTranscoderAvailable": false
+                })),
+            )
+                .into_response();
+        }
         let target_str = current_url.as_str().to_string();
         let ua_arg = custom_ua.clone();
         let ref_arg = custom_referer.clone();
@@ -4647,11 +4671,21 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, "video/mp2t")
                 .header(header::CACHE_CONTROL, "no-store")
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .header(
+                    header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                    "X-Koora-Local-Transcoder, X-Koora-Transcoded",
+                )
                 .header("X-Content-Type-Options", "nosniff")
                 .header("X-Koora-Transcoded", "h264")
                 .body(axum::body::Body::from_stream(byte_stream))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": "Failed to spawn local H.264 transcoder" })),
+        )
+            .into_response();
     }
 
     let mut final_head: Option<windows_host::HttpStreamHead> = None;
@@ -4836,6 +4870,11 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, final_ct)
         .header(header::CACHE_CONTROL, "no-store")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            "X-Koora-Local-Transcoder, X-Koora-Transcoded",
+        )
         .header("X-Content-Type-Options", "nosniff")
         .header(
             "X-Koora-Local-Transcoder",
