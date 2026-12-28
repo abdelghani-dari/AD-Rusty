@@ -1217,7 +1217,9 @@ async function startServer() {
           pathname.endsWith('.m3u8') ||
           pathname.endsWith('.m3u'));
 
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
 
       if (looksLikePlaylist) {
@@ -1277,9 +1279,26 @@ async function startServer() {
       req.on('close', teardown);
       res.flushHeaders?.();
 
+      const READ_STALL_TIMEOUT_MS = 12_000;
       try {
         while (!clientClosed) {
-          const { done, value } = await reader.read();
+          let stallTimer: ReturnType<typeof setTimeout> | null = null;
+          const readResult = await Promise.race([
+            reader.read(),
+            new Promise<{ done: true; value: undefined; timedOut: true }>((resolve) => {
+              stallTimer = setTimeout(
+                () => resolve({ done: true, value: undefined, timedOut: true }),
+                READ_STALL_TIMEOUT_MS
+              );
+            }),
+          ]);
+          if (stallTimer) clearTimeout(stallTimer);
+          if ('timedOut' in readResult && readResult.timedOut) {
+            // Upstream froze without sending FIN/RST — close promptly so player recovers live edge cleanly
+            teardown();
+            break;
+          }
+          const { done, value } = readResult;
           if (done || clientClosed) break;
           if (!value || value.byteLength === 0) continue;
           const ok = res.write(Buffer.from(value));
@@ -1341,6 +1360,23 @@ async function startServer() {
     let currentUrl = await validatePublicStreamUrl(rawTarget);
     if (!currentUrl) {
       res.status(400).json({ ok: false, busy: false, status: 400 });
+      return;
+    }
+
+    // CRITICAL: Never probe a single-connection MAC slot while that exact MAC is actively streaming!
+    // Opening a parallel probe on the same MAC kicks the active IPTV live stream and causes freezes/replays.
+    const probeSlotKey = getMacSlotKey(currentUrl);
+    if (probeSlotKey && activeMacStreamAborts.has(probeSlotKey)) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        busy: true,
+        skippedActiveMac: true,
+        status: 200,
+        videoCodec: 'ts',
+        audioCodec: 'aac',
+        localTranscoderAvailable: false,
+      });
       return;
     }
 
@@ -1466,6 +1502,171 @@ async function startServer() {
       localTranscoderAvailable: false,
     });
   });
+
+  // Discover ALL simultaneous active YouTube live streams on an official broadcaster channel
+  // Returns direct embed URLs so multi-stream channels show YouTube Live 1, YouTube Live 2, YouTube Live 3...
+  interface DiscoveredYoutubeLive {
+    id: string;
+    title: string;
+    embedUrl: string;
+  }
+  const youtubeLivesCache = new Map<string, { ts: number; lives: DiscoveredYoutubeLive[] }>();
+  const discoverYoutubeChannelLives = async (target: string): Promise<DiscoveredYoutubeLive[]> => {
+    const clean = target.trim();
+    if (!/^(@[A-Za-z0-9._-]{2,64}|UC[A-Za-z0-9_-]{22})$/.test(clean)) return [];
+    const now = Date.now();
+    const cached = youtubeLivesCache.get(clean);
+    if (cached && now - cached.ts < 180_000) return cached.lives;
+
+    const pageUrl = clean.startsWith('@')
+      ? `https://www.youtube.com/${clean}/streams`
+      : `https://www.youtube.com/channel/${clean}/streams`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7500);
+    const lives: DiscoveredYoutubeLive[] = [];
+    try {
+      const resp = await fetch(pageUrl, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+          Cookie: 'SOCS=CAESHAgBEhJnd3NfMjAyNDA4MDEtMF9SQzIaAmVuIAEaBgiA5rS1Bg',
+        },
+      });
+      if (resp.ok) {
+        const html = await resp.text();
+        const match = html.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/);
+        if (match) {
+          const data = JSON.parse(match[1]) as Record<string, unknown>;
+          const seen = new Set<string>();
+          const walk = (node: unknown) => {
+            if (!node || typeof node !== 'object' || lives.length >= 6) return;
+            const obj = node as Record<string, unknown>;
+            if (obj.lockupViewModel && typeof obj.lockupViewModel === 'object') {
+              const lv = obj.lockupViewModel as Record<string, unknown>;
+              const contentId = typeof lv.contentId === 'string' ? lv.contentId : '';
+              if (/^[A-Za-z0-9_-]{11}$/.test(contentId) && !seen.has(contentId)) {
+                const rawStr = JSON.stringify(lv);
+                if (/"LIVE"|LIVE_NOW|watching|البث الحي|مباشر/i.test(rawStr) && !/"UPCOMING"/i.test(rawStr)) {
+                  seen.add(contentId);
+                  const meta = lv.metadata as { lockupMetadataViewModel?: { title?: { content?: string } } } | undefined;
+                  const title = (meta?.lockupMetadataViewModel?.title?.content || 'Live Stream').trim();
+                  lives.push({
+                    id: contentId,
+                    title: title.slice(0, 96),
+                    embedUrl: `https://www.youtube.com/embed/${contentId}?autoplay=1`,
+                  });
+                }
+              }
+            }
+            if (obj.videoRenderer && typeof obj.videoRenderer === 'object') {
+              const vr = obj.videoRenderer as Record<string, unknown>;
+              const videoId = typeof vr.videoId === 'string' ? vr.videoId : '';
+              if (/^[A-Za-z0-9_-]{11}$/.test(videoId) && !seen.has(videoId)) {
+                const rawStr = JSON.stringify(vr);
+                if (/"style":"LIVE"|BADGE_STYLE_TYPE_LIVE_NOW|watching|"iconType":"LIVE"/i.test(rawStr) && !/"UPCOMING"/i.test(rawStr)) {
+                  seen.add(videoId);
+                  const titleObj = vr.title as { runs?: Array<{ text?: string }>; simpleText?: string } | undefined;
+                  const title = (titleObj?.runs?.[0]?.text || titleObj?.simpleText || 'Live Stream').trim();
+                  lives.push({
+                    id: videoId,
+                    title: title.slice(0, 96),
+                    embedUrl: `https://www.youtube.com/embed/${videoId}?autoplay=1`,
+                  });
+                }
+              }
+            }
+            for (const key of Object.keys(obj)) {
+              walk(obj[key]);
+            }
+          };
+          walk(data);
+        }
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (youtubeLivesCache.size > 80) {
+      const oldest = youtubeLivesCache.keys().next().value;
+      if (oldest) youtubeLivesCache.delete(oldest);
+    }
+    youtubeLivesCache.set(clean, { ts: now, lives });
+    return lives;
+  };
+
+  app.get('/api/koora/youtube-lives', async (req, res) => {
+    const rawTarget = String(req.query.target || '').trim();
+    if (!/^(@[A-Za-z0-9._-]{2,64}|UC[A-Za-z0-9_-]{22})$/.test(rawTarget)) {
+      res.status(400).json({ ok: false, lives: [], error: 'Invalid YouTube channel handle or ID' });
+      return;
+    }
+    const lives = await discoverYoutubeChannelLives(rawTarget);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, target: rawTarget, lives });
+  });
+
+  // Truthful on-air Replay detector: inspects live official sports channel streams & program titles
+  // ONLY returns verified replays genuinely airing right now (never fakes replays from random finished scores!)
+  interface VerifiedReplayProgram {
+    id: string;
+    title: string;
+    channelId: string;
+    channelName: string;
+    embedUrl?: string;
+    sourceLabel: string;
+  }
+  const replayScheduleCache: { ts: number; items: VerifiedReplayProgram[] } = { ts: 0, items: [] };
+  const REPLAY_TITLE_RE =
+    /\b(replay|re-run|rerun|encore|rediffusion|full match|match complet|highlights|classic match|rebroadcast)\b|إعادة|ملخص المباراة|مباراة كاملة/i;
+
+  app.get('/api/koora/replays', async (_req, res) => {
+    const now = Date.now();
+    if (now - replayScheduleCache.ts < 180_000) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, replays: replayScheduleCache.items, checkedAt: replayScheduleCache.ts });
+      return;
+    }
+
+    const officialFeeds: Array<{ target: string; channelId: string; channelName: string }> = [
+      { target: 'UCRN5ho3UGhUi7ZCBe2G2f2w', channelId: 'arryadia', channelName: 'Arryadia HD' },
+      { target: '@adsportstv', channelId: 'ad-sports-1', channelName: 'AD Sports 1 HD' },
+      { target: '@AlkassTVSports', channelId: 'alkass-1', channelName: 'Al Kass 1 HD' },
+    ];
+
+    const verified: VerifiedReplayProgram[] = [];
+    const results = await Promise.allSettled(
+      officialFeeds.map(async (feed) => {
+        const lives = await discoverYoutubeChannelLives(feed.target);
+        return lives
+          .filter((lv) => REPLAY_TITLE_RE.test(lv.title))
+          .map((lv) => ({
+            id: `yt-replay-${lv.id}`,
+            title: lv.title,
+            channelId: feed.channelId,
+            channelName: feed.channelName,
+            embedUrl: lv.embedUrl,
+            sourceLabel: 'YouTube Live Schedule',
+          }));
+      })
+    );
+
+    for (const r of results) {
+      if (r.status === 'fulfilled') {
+        verified.push(...r.value);
+      }
+    }
+
+    replayScheduleCache.ts = now;
+    replayScheduleCache.items = verified;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, replays: verified, checkedAt: now });
+  });
+
 
   const LEAGUE_NAME_BY_CODE: Record<string, string> = {
     'eng.1': 'Premier League',

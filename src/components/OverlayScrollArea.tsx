@@ -213,6 +213,16 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
       inertiaRafRef.current = window.requestAnimationFrame(stepPhysics);
     };
 
+    let wallNudgeLatched: 'top' | 'bottom' | null = null;
+    let wallLatchTimer: number | null = null;
+    const armWallLatchReset = () => {
+      if (wallLatchTimer !== null) window.clearTimeout(wallLatchTimer);
+      wallLatchTimer = window.setTimeout(() => {
+        wallNudgeLatched = null;
+        wallLatchTimer = null;
+      }, 340);
+    };
+
     const onWheel = (e: WheelEvent) => {
       if (disableInertiaRef.current || e.ctrlKey || e.metaKey) return;
       if (desktopOnly && window.innerWidth < 1024) return;
@@ -226,33 +236,60 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
       if (e.deltaMode === 1) deltaPx *= 28;
       else if (e.deltaMode === 2) deltaPx *= el.clientHeight * 0.85;
 
+      const atTop = el.scrollTop <= 0.5;
+      const atBottom = el.scrollTop >= maxScroll - 0.5;
+      const pushingTopWall = atTop && deltaPx < 0;
+      const pushingBottomWall = atBottom && deltaPx > 0;
+
       // Allow parent scrolling only when containOverscroll is false and already at edge
-      if (!containOverscroll) {
-        if ((deltaPx < 0 && el.scrollTop <= 0) || (deltaPx > 0 && el.scrollTop >= maxScroll)) {
-          return;
-        }
+      if (!containOverscroll && (pushingTopWall || pushingBottomWall)) {
+        return;
       }
 
       e.preventDefault();
+
+      if (pushingTopWall || pushingBottomWall) {
+        const edge: 'top' | 'bottom' = pushingTopWall ? 'top' : 'bottom';
+        // Single subtle tactile boundary nudge per gesture — zero repeated wheel spam!
+        if (wallNudgeLatched === edge) {
+          armWallLatchReset();
+          velocityRef.current = 0;
+          return;
+        }
+        wallNudgeLatched = edge;
+        armWallLatchReset();
+        if (inertiaRafRef.current === null) {
+          exactScrollRef.current = el.scrollTop;
+          lastFrameTsRef.current = performance.now();
+        }
+        velocityRef.current = 0;
+        overscrollRawRef.current = edge === 'top' ? -44 : 44;
+        bumpScrollIndicator();
+        if (inertiaRafRef.current === null) {
+          inertiaRafRef.current = window.requestAnimationFrame(stepPhysics);
+        }
+        return;
+      }
+
+      // Moving away from wall clears the boundary latch immediately
+      if (wallNudgeLatched !== null) {
+        wallNudgeLatched = null;
+        if (wallLatchTimer !== null) {
+          window.clearTimeout(wallLatchTimer);
+          wallLatchTimer = null;
+        }
+      }
 
       if (inertiaRafRef.current === null) {
         exactScrollRef.current = el.scrollTop;
         lastFrameTsRef.current = performance.now();
       }
 
-      // Impulse scaled for silky Apple-like acceleration + clear boundary elastic gum feel
+      // Impulse scaled for silky Apple-like acceleration
       const isFineTrackpad = e.deltaMode === 0 && Math.abs(deltaPx) < 42;
       const impulse = isFineTrackpad ? deltaPx * 0.0115 : deltaPx * 0.0082;
       const maxVel = 4.2;
       velocityRef.current = Math.max(-maxVel, Math.min(maxVel, velocityRef.current * 0.65 + impulse));
-
-      // Immediate boundary stretch impulse when wheeling directly into top/bottom wall
-      if ((deltaPx < 0 && el.scrollTop <= 0.5) || (deltaPx > 0 && el.scrollTop >= maxScroll - 0.5)) {
-        overscrollRawRef.current = Math.max(
-          -180,
-          Math.min(180, overscrollRawRef.current + deltaPx * 0.45)
-        );
-      }
 
       bumpScrollIndicator();
       if (inertiaRafRef.current === null) {
@@ -346,6 +383,10 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchEnd);
+      if (wallLatchTimer !== null) {
+        window.clearTimeout(wallLatchTimer);
+        wallLatchTimer = null;
+      }
       stopInertiaLoop();
     };
   }, [

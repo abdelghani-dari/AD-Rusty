@@ -17,7 +17,14 @@ export type MoroccoChannelKey =
   | 'ad-sports-1'
   | 'ad-sports-2'
   | 'alkass-1'
-  | 'alkass-2';
+  | 'alkass-2'
+  | 'alkass-3'
+  | 'alkass-4'
+  | 'eurosport-1'
+  | 'eurosport-2'
+  | 'lequipe'
+  | 'dubai-sports-1'
+  | 'esport3';
 
 export function resolveMoroccoChannelKey(
   id?: string | null,
@@ -58,12 +65,23 @@ export function resolveMoroccoChannelKey(
   if (s.includes('ad-sports-1') || s.includes('ad sports 1') || s.includes('abu dhabi sports 1') || s.includes('ad sports')) {
     return 'ad-sports-1';
   }
-  if (s.includes('alkass-2') || s.includes('alkass 2') || s.includes('al kass 2')) {
+  if (s.includes('alkass-4') || s.includes('alkass 4') || s.includes('al kass 4') || s.includes('alkass four')) {
+    return 'alkass-4';
+  }
+  if (s.includes('alkass-3') || s.includes('alkass 3') || s.includes('al kass 3') || s.includes('alkass three')) {
+    return 'alkass-3';
+  }
+  if (s.includes('alkass-2') || s.includes('alkass 2') || s.includes('al kass 2') || s.includes('alkass two')) {
     return 'alkass-2';
   }
-  if (s.includes('alkass-1') || s.includes('alkass 1') || s.includes('al kass 1') || s.includes('alkass')) {
+  if (s.includes('alkass-1') || s.includes('alkass 1') || s.includes('al kass 1') || s.includes('alkass one') || s.includes('alkass')) {
     return 'alkass-1';
   }
+  if (s.includes('eurosport-2') || s.includes('eurosport 2')) return 'eurosport-2';
+  if (s.includes('eurosport-1') || s.includes('eurosport 1') || s.includes('eurosport')) return 'eurosport-1';
+  if (s.includes('lequipe') || s.includes("l'equipe") || s.includes("l'équipe")) return 'lequipe';
+  if (s.includes('dubai-sports') || s.includes('dubai sports')) return 'dubai-sports-1';
+  if (s.includes('esport3') || s.includes('esport 3')) return 'esport3';
   return null;
 }
 
@@ -75,8 +93,7 @@ const SnrtStarSvg: React.FC<{
   colorDark: string;
   num: string;
   arabic: string;
-  darkTile?: boolean;
-}> = ({ color, colorDark, num, arabic, darkTile = false }) => {
+}> = ({ color, colorDark, num, arabic }) => {
   const gradId = React.useId();
   return (
     <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
@@ -86,7 +103,7 @@ const SnrtStarSvg: React.FC<{
           <stop offset="100%" stopColor={colorDark} />
         </linearGradient>
       </defs>
-      <rect width="64" height="64" fill={darkTile ? '#181A20' : '#FFFFFF'} />
+      <rect width="64" height="64" fill="#FFFFFF" />
       {/* 5 identical arms rotated every 72° around (32, 27.5) so the top triangle matches the exact size & thickness of all 4 others */}
       <g fill={`url(#${gradId})`}>
         {SNRT_ANGLES.map((deg) => (
@@ -98,7 +115,7 @@ const SnrtStarSvg: React.FC<{
         ))}
       </g>
       {/* Crisp subtle white interlocking separators between the 5 arms */}
-      <g stroke={darkTile ? '#181A20' : '#FFFFFF'} strokeWidth="0.9" strokeLinecap="round">
+      <g stroke="#FFFFFF" strokeWidth="0.9" strokeLinecap="round">
         {SNRT_ANGLES.map((deg) => (
           <line
             key={deg}
@@ -115,7 +132,7 @@ const SnrtStarSvg: React.FC<{
         x="32"
         y="32.2"
         textAnchor="middle"
-        fill={darkTile ? '#F59E0B' : colorDark}
+        fill={colorDark}
         fontFamily="system-ui, -apple-system, sans-serif"
         fontSize="14.2"
         fontWeight="900"
@@ -127,7 +144,7 @@ const SnrtStarSvg: React.FC<{
         x="32"
         y="58.4"
         textAnchor="middle"
-        fill={darkTile ? '#F59E0B' : colorDark}
+        fill={colorDark}
         fontFamily="system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif"
         fontSize="10.2"
         fontWeight="800"
@@ -149,106 +166,180 @@ const TWO_M_BLADES: Array<{ deg: number; color: string }> = [
   { deg: 315, color: '#EAB308' },
 ];
 
+/* Abu Dhabi Sports brand emblem: full-bleed royal blue + golden sheen, big brilliant numeral | vertical bar | Ad over golden sports */
 const AdSportsSvg: React.FC<{ num: '1' | '2' }> = ({ num }) => {
-  const gradId = React.useId();
+  const bgId = React.useId();
+  const goldId = React.useId();
+  const numId = React.useId();
+  const glowId = React.useId();
   return (
     <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
       <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#0C2D6B" />
-          <stop offset="100%" stopColor="#1D4ED8" />
+        <linearGradient id={bgId} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#071947" />
+          <stop offset="52%" stopColor="#0F3585" />
+          <stop offset="100%" stopColor="#1B2A52" />
+        </linearGradient>
+        <radialGradient id={glowId} cx="78%" cy="76%" r="62%">
+          <stop offset="0%" stopColor="#FACC15" stopOpacity="0.34" />
+          <stop offset="60%" stopColor="#F59E0B" stopOpacity="0.08" />
+          <stop offset="100%" stopColor="#071947" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={numId} x1="0" y1="12" x2="0" y2="50" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FFFFFF" />
+          <stop offset="55%" stopColor="#FEF08A" />
+          <stop offset="100%" stopColor="#F59E0B" />
+        </linearGradient>
+        <linearGradient id={goldId} x1="0" y1="36" x2="0" y2="49" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FEF9C3" />
+          <stop offset="48%" stopColor="#FACC15" />
+          <stop offset="100%" stopColor="#EA580C" />
         </linearGradient>
       </defs>
-      <rect width="64" height="64" fill={`url(#${gradId})`} />
-      {/* Subtle diagonal broadcast ribbon */}
-      <polygon points="38,0 64,0 64,64 26,64" fill="#FFFFFF" fillOpacity="0.07" />
+      <rect width="64" height="64" fill={`url(#${bgId})`} />
+      <rect width="64" height="64" fill={`url(#${glowId})`} />
+      {/* Subtle diagonal premium glass facet */}
+      <polygon points="0,0 32,0 18,64 0,64" fill="#FFFFFF" fillOpacity="0.05" />
+      {/* Big brilliant golden-silver channel number on the left */}
       <text
-        x="24"
-        y="34"
+        x="14.5"
+        y="43.5"
         textAnchor="middle"
-        fill="#FFFFFF"
+        fill={`url(#${numId})`}
         fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize="21"
+        fontSize="31"
         fontWeight="900"
         letterSpacing="-1"
       >
-        AD
-      </text>
-      <rect x="40" y="15" width="16" height="21" rx="4" fill="#38BDF8" />
-      <text
-        x="48"
-        y="31.5"
-        textAnchor="middle"
-        fill="#082F49"
-        fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize="16"
-        fontWeight="900"
-      >
         {num}
       </text>
+      {/* Crisp vertical golden-white separator bar */}
+      <rect x="25.5" y="16" width="1.9" height="32" rx="0.95" fill="#FDE047" fillOpacity="0.88" />
+      {/* Compact 'Ad' (uppercase A, lowercase d) over brilliant golden 'sports' */}
       <text
-        x="32"
-        y="51.5"
+        x="45.5"
+        y="31.5"
         textAnchor="middle"
-        fill="#BAE6FD"
+        fill="#F8FAFC"
         fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize="9.5"
-        fontWeight="800"
-        letterSpacing="1.1"
+        fontSize="17"
+        fontWeight="900"
+        letterSpacing="-0.5"
       >
-        SPORTS
+        Ad
+      </text>
+      <text
+        x="45.5"
+        y="44.2"
+        textAnchor="middle"
+        fill={`url(#${goldId})`}
+        fontFamily="system-ui, -apple-system, sans-serif"
+        fontSize="9.8"
+        fontWeight="900"
+        letterSpacing="0.2"
+      >
+        sports
       </text>
     </svg>
   );
 };
 
-const AlKassSvg: React.FC<{ num: '1' | '2' }> = ({ num }) => {
+/* Al Kass official minimalist emblem: deep burgundy gradient, iconic crisp white 7-hook + clean white pill with one/two/three/four */
+const ALKASS_WORDS: Record<'1' | '2' | '3' | '4', string> = {
+  '1': 'one',
+  '2': 'two',
+  '3': 'three',
+  '4': 'four',
+};
+
+const AlKassSvg: React.FC<{ num: '1' | '2' | '3' | '4' }> = ({ num }) => {
   const gradId = React.useId();
+  const word = ALKASS_WORDS[num];
   return (
     <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#6D102A" />
-          <stop offset="100%" stopColor="#9F1239" />
+          <stop offset="0%" stopColor="#831032" />
+          <stop offset="55%" stopColor="#650B25" />
+          <stop offset="100%" stopColor="#3F0616" />
         </linearGradient>
       </defs>
       <rect width="64" height="64" fill={`url(#${gradId})`} />
-      <rect x="0" y="42" width="64" height="22" fill="#18080E" fillOpacity="0.45" />
+      {/* Subtle diagonal broadcast depth */}
+      <polygon points="34,0 64,0 64,64 20,64" fill="#FFFFFF" fillOpacity="0.045" />
+      {/* Authentic white Al Kass 7-shaped curved L-hook mark on the left */}
+      <path
+        d="M9.5 18.5H24.5C26.4 18.5 27.8 19.9 27.8 21.8V45.5C27.8 46.9 26.7 48 25.3 48H22.2V24.2H9.5C8.1 24.2 7 23.1 7 21.7V21C7 19.6 8.1 18.5 9.5 18.5Z"
+        fill="#FFFFFF"
+      />
+      {/* Crisp white rounded-outline badge holding one / two / three / four */}
+      <rect
+        x="31.5"
+        y="25.5"
+        width="25.5"
+        height="17"
+        rx="4.2"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="1.9"
+      />
       <text
-        x="26"
-        y="33"
+        x="44.25"
+        y="37.2"
         textAnchor="middle"
         fill="#FFFFFF"
         fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize="14.5"
-        fontWeight="900"
-        letterSpacing="-0.3"
+        fontSize={word.length >= 5 ? '7.8' : word.length === 4 ? '8.6' : '9.6'}
+        fontWeight="700"
+        letterSpacing="-0.15"
       >
-        KASS
+        {word}
       </text>
-      <rect x="46" y="16" width="12.5" height="20" rx="3.5" fill="#F59E0B" />
+    </svg>
+  );
+};
+
+const EurosportSvg: React.FC<{ num: '1' | '2' }> = ({ num }) => {
+  const bgId = React.useId();
+  return (
+    <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
+      <defs>
+        <linearGradient id={bgId} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#071236" />
+          <stop offset="100%" stopColor="#12276B" />
+        </linearGradient>
+      </defs>
+      <rect width="64" height="64" fill={`url(#${bgId})`} />
+      {/* Signature Eurosport red corner accent */}
+      <rect x="0" y="55" width="64" height="9" fill="#E11D48" />
+      {/* Crisp white star + E1 / E2 */}
+      <polygon
+        points="16,15 17.9,20.2 23.4,20.2 18.9,23.4 20.6,28.6 16,25.5 11.4,28.6 13.1,23.4 8.6,20.2 14.1,20.2"
+        fill="#FFFFFF"
+      />
       <text
-        x="52.25"
-        y="31"
+        x="41"
+        y="37.5"
         textAnchor="middle"
-        fill="#2A0A12"
+        fill="#FFFFFF"
         fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize="14.5"
+        fontSize="24"
         fontWeight="900"
+        letterSpacing="-1"
       >
-        {num}
+        E{num}
       </text>
       <text
         x="32"
-        y="55.5"
+        y="50.5"
         textAnchor="middle"
-        fill="#FDE68A"
+        fill="#93C5FD"
         fontFamily="system-ui, -apple-system, sans-serif"
-        fontSize="8.6"
+        fontSize="7.4"
         fontWeight="800"
-        letterSpacing="1"
+        letterSpacing="1.1"
       >
-        AL KASS HD
+        EUROSPORT
       </text>
     </svg>
   );
@@ -375,10 +466,9 @@ export const MoroccoChannelEmblem: React.FC<{
         return (
           <SnrtStarSvg
             color="#F59E0B"
-            colorDark="#D97706"
+            colorDark="#C27803"
             num="1"
             arabic="العيون"
-            darkTile
           />
         );
 
@@ -431,33 +521,34 @@ export const MoroccoChannelEmblem: React.FC<{
       case 'chada-tv':
         return (
           <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
-            <rect width="64" height="64" fill="#FFFFFF" />
-            <rect x="5" y="5" width="54" height="54" rx="10" fill="#DC1F2A" />
-            <path d="M5 42.5h54V49a10 10 0 0 1-10 10H15A10 10 0 0 1 5 49v-6.5Z" fill="#111114" />
-            {/* Centered Arabic شدى with generous side margins — never overflows left or collides with TV */}
+            {/* Full-bleed edge-to-edge Chada brand tile (no outer white frame): red top, thin white rule, pure black bottom */}
+            <rect x="0" y="0" width="64" height="44" fill="#E10613" />
+            <rect x="0" y="44" width="64" height="1.2" fill="#FFFFFF" />
+            <rect x="0" y="45.2" width="64" height="18.8" fill="#09090B" />
+            {/* Centered bold Arabic شدى */}
             <text
               x="32"
-              y="29.5"
+              y="28.5"
               textAnchor="middle"
               fill="#FFFFFF"
               fontFamily="system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif"
-              fontSize="16"
+              fontSize="19"
               fontWeight="800"
             >
               شدى
             </text>
-            {/* Clean non-overlapping CHADA TV wordmark in the dark base strip */}
+            {/* Clean centered CHADA wordmark ONLY (no TV suffix) */}
             <text
               x="32"
-              y="53.6"
+              y="58.2"
               textAnchor="middle"
               fill="#FFFFFF"
               fontFamily="system-ui, -apple-system, sans-serif"
-              fontSize="8.4"
-              fontWeight="800"
-              letterSpacing="0.7"
+              fontSize="10.8"
+              fontWeight="600"
+              letterSpacing="1.35"
             >
-              CHADA <tspan fill="#F87171">TV</tspan>
+              CHADA
             </text>
           </svg>
         );
@@ -504,6 +595,102 @@ export const MoroccoChannelEmblem: React.FC<{
 
       case 'alkass-2':
         return <AlKassSvg num="2" />;
+
+      case 'alkass-3':
+        return <AlKassSvg num="3" />;
+
+      case 'alkass-4':
+        return <AlKassSvg num="4" />;
+
+      case 'eurosport-1':
+        return <EurosportSvg num="1" />;
+
+      case 'eurosport-2':
+        return <EurosportSvg num="2" />;
+
+      case 'lequipe':
+        return (
+          <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
+            <rect width="64" height="64" fill="#D91920" />
+            <text
+              x="32"
+              y="36.5"
+              textAnchor="middle"
+              fill="#FFFFFF"
+              fontFamily="system-ui, -apple-system, sans-serif"
+              fontSize="11.5"
+              fontWeight="900"
+              letterSpacing="0.3"
+            >
+              L&apos;ÉQUIPE
+            </text>
+            <rect x="14" y="42.5" width="36" height="2.2" rx="1.1" fill="#FFFFFF" fillOpacity="0.85" />
+          </svg>
+        );
+
+      case 'dubai-sports-1':
+        return (
+          <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
+            <rect width="64" height="64" fill="#0B2466" />
+            <polygon points="36,0 64,0 64,64 24,64" fill="#1D4ED8" fillOpacity="0.45" />
+            <text
+              x="32"
+              y="34"
+              textAnchor="middle"
+              fill="#FFFFFF"
+              fontFamily="system-ui, -apple-system, sans-serif"
+              fontSize="20"
+              fontWeight="900"
+              letterSpacing="-0.5"
+            >
+              DS<tspan fill="#38BDF8">1</tspan>
+            </text>
+            <text
+              x="32"
+              y="50"
+              textAnchor="middle"
+              fill="#CBD5E1"
+              fontFamily="system-ui, -apple-system, sans-serif"
+              fontSize="7.4"
+              fontWeight="800"
+              letterSpacing="1.1"
+            >
+              DUBAI SPORTS
+            </text>
+          </svg>
+        );
+
+      case 'esport3':
+        return (
+          <svg viewBox="0 0 64 64" className="w-full h-full select-none" aria-hidden="true">
+            <rect width="64" height="64" fill="#065F46" />
+            <polygon points="0,44 64,34 64,64 0,64" fill="#047857" />
+            <text
+              x="32"
+              y="39"
+              textAnchor="middle"
+              fill="#FFFFFF"
+              fontFamily="system-ui, -apple-system, sans-serif"
+              fontSize="24"
+              fontWeight="900"
+              letterSpacing="-0.8"
+            >
+              E<tspan fill="#6EE7B7">3</tspan>
+            </text>
+            <text
+              x="32"
+              y="53"
+              textAnchor="middle"
+              fill="#D1FAE5"
+              fontFamily="system-ui, -apple-system, sans-serif"
+              fontSize="7.5"
+              fontWeight="800"
+              letterSpacing="1"
+            >
+              ESPORT3
+            </text>
+          </svg>
+        );
     }
   };
 

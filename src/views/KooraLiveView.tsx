@@ -123,6 +123,16 @@ export interface KooraChannel {
   playlistName?: string;
   matchTokens?: string[];
   languageCode?: string;
+  youtubeTarget?: string;
+}
+
+interface VerifiedReplayProgram {
+  id: string;
+  title: string;
+  channelId: string;
+  channelName: string;
+  embedUrl?: string;
+  sourceLabel: string;
 }
 
 export interface LiveMatchTeam {
@@ -187,7 +197,10 @@ const YOUTUBE_SITE = 'https://www.youtube.com';
 
 const SNRT_LIVE_SITE = 'https://snrtlive.ma';
 
+const FREE_TV_SITE = 'https://github.com/Free-TV/IPTV';
+
 const BASE_CHANNELS: KooraChannel[] = [
+  // Exact Morocco Order (1–9): 2M, Arryadia, Al Aoula, Laayoune, Tamazight, Assadissa, MBC 5, Medi1TV, Chada TV
   {
     id: '2m-maroc',
     name: '2M Maroc HD',
@@ -202,7 +215,7 @@ const BASE_CHANNELS: KooraChannel[] = [
       {
         id: '2m-s1',
         label: 'Server 1',
-        url: 'https://d2qh3gh0k5vp3v.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-n6pess5lwbghr/2M_ES.m3u8',
+        url: 'https://r.eu.cdn-redge.media/livehls/oeu/mt/live/2m_monde/live.livx/playlist.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
         sourceSiteUrl: IPTV_ORG_MA,
@@ -210,9 +223,9 @@ const BASE_CHANNELS: KooraChannel[] = [
       {
         id: '2m-s2',
         label: 'Server 2',
-        url: 'https://r.eu.cdn-redge.media/livehls/oeu/mt/live/2m_monde/live.livx/playlist.m3u8',
+        url: 'https://cdn-globecast.akamaized.net/live/eds/2m_monde/hls_video_ts_tuhawxpiemz257adfc/2m_monde.m3u8|Referer=http://www.radio2m.ma/&User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:134.0) Gecko/20100101 Firefox/134.0',
         kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteLabel: 'radio2m.ma',
         sourceSiteUrl: IPTV_ORG_MA,
       },
       {
@@ -221,14 +234,6 @@ const BASE_CHANNELS: KooraChannel[] = [
         url: 'http://185.9.2.18/chid_218/index.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_MA,
-      },
-      {
-        id: '2m-s4',
-        label: 'Server 4',
-        url: 'https://cdn-globecast.akamaized.net/live/eds/2m_monde/hls_video_ts_tuhawxpiemz257adfc/2m_monde.m3u8|Referer=http://www.radio2m.ma/&User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:134.0) Gecko/20100101 Firefox/134.0',
-        kind: 'hls',
-        sourceSiteLabel: 'radio2m.ma',
         sourceSiteUrl: IPTV_ORG_MA,
       },
     ],
@@ -243,6 +248,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     logoUrl: '',
     accent: '#EA580C',
     matchTokens: ['arryadia', 'arriadia', 'arryadia tnt'],
+    youtubeTarget: 'UCRN5ho3UGhUi7ZCBe2G2f2w',
     servers: [
       {
         id: 'arr-s1',
@@ -262,7 +268,7 @@ const BASE_CHANNELS: KooraChannel[] = [
       },
       {
         id: 'arr-s3',
-        label: 'YouTube Official Live',
+        label: 'YouTube Live',
         url: 'https://www.youtube.com/embed/live_stream?channel=UCRN5ho3UGhUi7ZCBe2G2f2w&autoplay=1',
         kind: 'iframe',
         sourceSiteLabel: 'youtube.com',
@@ -280,6 +286,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     logoUrl: '',
     accent: '#2563EB',
     matchTokens: ['al aoula', 'alaoula', 'al oula'],
+    youtubeTarget: 'UCuSyI3P8JZOD1nPa_pqjutg',
     servers: [
       {
         id: 'aoula-s1',
@@ -291,11 +298,74 @@ const BASE_CHANNELS: KooraChannel[] = [
       },
       {
         id: 'aoula-s2',
-        label: 'SNRT News YouTube Live',
+        label: 'YouTube Live',
         url: 'https://www.youtube.com/embed/live_stream?channel=UCuSyI3P8JZOD1nPa_pqjutg&autoplay=1',
         kind: 'iframe',
         sourceSiteLabel: 'youtube.com',
         sourceSiteUrl: YOUTUBE_SITE,
+      },
+    ],
+  },
+  {
+    id: 'laayoune-tv',
+    name: 'Laayoune TV HD',
+    shortCode: 'LYN',
+    subtitle: 'SNRT Regional Live',
+    category: 'morocco',
+    region: 'Morocco',
+    logoUrl: '',
+    accent: '#F59E0B',
+    matchTokens: ['laayoune'],
+    servers: [
+      {
+        id: 'lyn-s1',
+        label: 'SNRT Official HD',
+        url: 'https://snrt.player.easybroadcast.io/events/73_laayoune_pgagr52',
+        kind: 'iframe',
+        sourceSiteLabel: 'snrtlive.ma',
+        sourceSiteUrl: SNRT_LIVE_SITE,
+      },
+    ],
+  },
+  {
+    id: 'tamazight-tv',
+    name: 'Tamazight TV HD',
+    shortCode: 'TMZ',
+    subtitle: 'SNRT Tamazight Live',
+    category: 'morocco',
+    region: 'Morocco',
+    logoUrl: '',
+    accent: '#0EA5E9',
+    matchTokens: ['tamazight'],
+    servers: [
+      {
+        id: 'tmz-s1',
+        label: 'SNRT Official HD',
+        url: 'https://snrt.player.easybroadcast.io/events/73_tamazight_tccybxt',
+        kind: 'iframe',
+        sourceSiteLabel: 'snrtlive.ma',
+        sourceSiteUrl: SNRT_LIVE_SITE,
+      },
+    ],
+  },
+  {
+    id: 'assadissa',
+    name: 'Assadissa HD',
+    shortCode: 'A6',
+    subtitle: 'SNRT Channel 6 Live',
+    category: 'morocco',
+    region: 'Morocco',
+    logoUrl: '',
+    accent: '#10B981',
+    matchTokens: ['assadissa', 'asadissa'],
+    servers: [
+      {
+        id: 'a6-s1',
+        label: 'SNRT Official HD',
+        url: 'https://snrt.player.easybroadcast.io/events/73_assadissa_7b7u5n1',
+        kind: 'iframe',
+        sourceSiteLabel: 'snrtlive.ma',
+        sourceSiteUrl: SNRT_LIVE_SITE,
       },
     ],
   },
@@ -358,69 +428,6 @@ const BASE_CHANNELS: KooraChannel[] = [
     ],
   },
   {
-    id: 'tamazight-tv',
-    name: 'Tamazight TV HD',
-    shortCode: 'TMZ',
-    subtitle: 'SNRT Tamazight Live',
-    category: 'morocco',
-    region: 'Morocco',
-    logoUrl: '',
-    accent: '#0EA5E9',
-    matchTokens: ['tamazight'],
-    servers: [
-      {
-        id: 'tmz-s1',
-        label: 'SNRT Official HD',
-        url: 'https://snrt.player.easybroadcast.io/events/73_tamazight_tccybxt',
-        kind: 'iframe',
-        sourceSiteLabel: 'snrtlive.ma',
-        sourceSiteUrl: SNRT_LIVE_SITE,
-      },
-    ],
-  },
-  {
-    id: 'assadissa',
-    name: 'Assadissa HD',
-    shortCode: 'A6',
-    subtitle: 'SNRT Channel 6 Live',
-    category: 'morocco',
-    region: 'Morocco',
-    logoUrl: '',
-    accent: '#10B981',
-    matchTokens: ['assadissa', 'asadissa'],
-    servers: [
-      {
-        id: 'a6-s1',
-        label: 'SNRT Official HD',
-        url: 'https://snrt.player.easybroadcast.io/events/73_assadissa_7b7u5n1',
-        kind: 'iframe',
-        sourceSiteLabel: 'snrtlive.ma',
-        sourceSiteUrl: SNRT_LIVE_SITE,
-      },
-    ],
-  },
-  {
-    id: 'laayoune-tv',
-    name: 'Laayoune TV HD',
-    shortCode: 'LYN',
-    subtitle: 'SNRT Regional Live',
-    category: 'morocco',
-    region: 'Morocco',
-    logoUrl: '',
-    accent: '#F59E0B',
-    matchTokens: ['laayoune'],
-    servers: [
-      {
-        id: 'lyn-s1',
-        label: 'SNRT Official HD',
-        url: 'https://snrt.player.easybroadcast.io/events/73_laayoune_pgagr52',
-        kind: 'iframe',
-        sourceSiteLabel: 'snrtlive.ma',
-        sourceSiteUrl: SNRT_LIVE_SITE,
-      },
-    ],
-  },
-  {
     id: 'chada-tv',
     name: 'Chada TV HD',
     shortCode: 'CHD',
@@ -449,6 +456,7 @@ const BASE_CHANNELS: KooraChannel[] = [
       },
     ],
   },
+  // Verified Arab & European Major Football FTA Channels
   {
     id: 'ad-sports-1',
     name: 'AD Sports 1 HD',
@@ -460,10 +468,38 @@ const BASE_CHANNELS: KooraChannel[] = [
     accent: '#1D4ED8',
     languageCode: 'AR',
     matchTokens: ['ad sports 1', 'abu dhabi sports 1', 'ad sports', 'abu dhabi sports'],
+    youtubeTarget: '@adsportstv',
     servers: [
       {
         id: 'ads1-s1',
-        label: 'Server 1',
+        label: 'Server 1 (Orange CDN)',
+        url: 'https://vo-live.cdb.cdn.orange.com/Content/Channel/AbuDhabiSportsChannel1/HLS/index.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'Free-TV/IPTV',
+        sourceSiteUrl: FREE_TV_SITE,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ads1-s2',
+        label: 'Server 2 (Orange Media)',
+        url: 'https://vo-live-media.cdb.cdn.orange.com/Content/Channel/AbuDhabiSportsChannel1/HLS/index.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ads1-s3',
+        label: 'Server 3 (ADMN HD)',
+        url: 'https://admn-live-cdn-lb.starzplayarabia.com/out/v1/admn_tv_enc/abudhabi_sports_1/abudhabi_sports_1_hls_nd/index.m3u8|Referer=https://adtv.ae/',
+        kind: 'hls',
+        sourceSiteLabel: 'adtv.ae',
+        sourceSiteUrl: 'https://adtv.ae',
+        languageCode: 'AR',
+      },
+      {
+        id: 'ads1-s4',
+        label: 'Server 4 (Mangomolo)',
         url: 'https://admdn1.cdn.mangomolo.com/adsports1/smil:adsports1.stream.smil/playlist.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
@@ -471,12 +507,12 @@ const BASE_CHANNELS: KooraChannel[] = [
         languageCode: 'AR',
       },
       {
-        id: 'ads1-s2',
-        label: 'Server 2',
-        url: 'https://vo-live.cdb.cdn.orange.com/Content/Channel/AbuDhabiSportsChannel1/HLS/index.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
+        id: 'ads1-yt',
+        label: 'YouTube Live',
+        url: 'https://www.youtube.com/embed/live_stream?channel=UCF8Fpc7bPHC8Jrflci-mUiQ&autoplay=1',
+        kind: 'iframe',
+        sourceSiteLabel: 'youtube.com',
+        sourceSiteUrl: YOUTUBE_SITE,
         languageCode: 'AR',
       },
     ],
@@ -492,14 +528,51 @@ const BASE_CHANNELS: KooraChannel[] = [
     accent: '#1D4ED8',
     languageCode: 'AR',
     matchTokens: ['ad sports 2', 'abu dhabi sports 2'],
+    youtubeTarget: '@ADSportsTV2',
     servers: [
       {
         id: 'ads2-s1',
-        label: 'Server 1',
+        label: 'Server 1 (Orange CDN)',
+        url: 'https://vo-live.cdb.cdn.orange.com/Content/Channel/AbuDhabiSportsChannel2/HLS/index.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'Free-TV/IPTV',
+        sourceSiteUrl: FREE_TV_SITE,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ads2-s2',
+        label: 'Server 2 (Orange Media)',
+        url: 'https://vo-live-media.cdb.cdn.orange.com/Content/Channel/AbuDhabiSportsChannel2/HLS/index.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ads2-s3',
+        label: 'Server 3 (ADMN HD)',
+        url: 'https://admn-live-cdn-lb.starzplayarabia.com/out/v1/admn_tv_enc/abudhabi_sports_2/abudhabi_sports_2_hls_nd/index.m3u8|Referer=https://adtv.ae/',
+        kind: 'hls',
+        sourceSiteLabel: 'adtv.ae',
+        sourceSiteUrl: 'https://adtv.ae',
+        languageCode: 'AR',
+      },
+      {
+        id: 'ads2-s4',
+        label: 'Server 4 (Mangomolo)',
         url: 'https://admdn5.cdn.mangomolo.com/adsports2/smil:adsports2.stream.smil/playlist.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
         sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ads2-yt',
+        label: 'YouTube Live',
+        url: 'https://www.youtube.com/embed/live_stream?channel=UCF8Fpc7bPHC8Jrflci-mUiQ&autoplay=1',
+        kind: 'iframe',
+        sourceSiteLabel: 'youtube.com',
+        sourceSiteUrl: YOUTUBE_SITE,
         languageCode: 'AR',
       },
     ],
@@ -515,10 +588,29 @@ const BASE_CHANNELS: KooraChannel[] = [
     accent: '#9F1239',
     languageCode: 'AR',
     matchTokens: ['alkass 1', 'al kass 1', 'alkass one', 'alkass'],
+    youtubeTarget: '@AlkassTVSports',
     servers: [
       {
         id: 'ak1-s1',
-        label: 'Server 1',
+        label: 'Server 1 (Alkass GCP)',
+        url: 'https://liveeu-gcp.alkassdigital.net/alkass1-p/main.m3u8|Referer=https://www.alkass.net/',
+        kind: 'hls',
+        sourceSiteLabel: 'Free-TV/IPTV',
+        sourceSiteUrl: FREE_TV_SITE,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ak1-s2',
+        label: 'Server 2 (Google CDN)',
+        url: 'https://googlecdn1.alkassdigital.net/livestream/qbc1/main.m3u8|Referer=https://www.alkass.net/',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ak1-s3',
+        label: 'Server 3 (Akamai)',
         url: 'https://alkasmsl4.akamaized.net/hls/live/2003123/alkass1laoGlw/master.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
@@ -526,12 +618,12 @@ const BASE_CHANNELS: KooraChannel[] = [
         languageCode: 'AR',
       },
       {
-        id: 'ak1-s2',
-        label: 'Server 2',
-        url: 'https://liveakgr.alkassdigital.net/hls/live/2097037/Alkass1muytrdc/master.m3u8',
-        kind: 'hls',
-        sourceSiteLabel: 'iptv-org.github.io',
-        sourceSiteUrl: IPTV_ORG_SPORTS,
+        id: 'ak1-yt',
+        label: 'YouTube Live',
+        url: 'https://www.youtube.com/embed/live_stream?channel=UCS_yHXNb5w5S74KQL_TK8Yw&autoplay=1',
+        kind: 'iframe',
+        sourceSiteLabel: 'youtube.com',
+        sourceSiteUrl: YOUTUBE_SITE,
         languageCode: 'AR',
       },
     ],
@@ -547,15 +639,267 @@ const BASE_CHANNELS: KooraChannel[] = [
     accent: '#9F1239',
     languageCode: 'AR',
     matchTokens: ['alkass 2', 'al kass 2', 'alkass two'],
+    youtubeTarget: '@AlkassTVSports',
     servers: [
       {
         id: 'ak2-s1',
-        label: 'Server 1',
+        label: 'Server 1 (Alkass GCP)',
+        url: 'https://liveeu-gcp.alkassdigital.net/alkass2-p/main.m3u8|Referer=https://www.alkass.net/',
+        kind: 'hls',
+        sourceSiteLabel: 'Free-TV/IPTV',
+        sourceSiteUrl: FREE_TV_SITE,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ak2-s2',
+        label: 'Server 2 (Google CDN)',
+        url: 'https://googlecdn1.alkassdigital.net/livestream/qbc2/main.m3u8|Referer=https://www.alkass.net/',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ak2-s3',
+        label: 'Server 3 (Akamai)',
         url: 'https://alkasmsl4.akamaized.net/hls/live/2003123/alkass2baIzzy/master.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
         sourceSiteUrl: IPTV_ORG_SPORTS,
         languageCode: 'AR',
+      },
+      {
+        id: 'ak2-yt',
+        label: 'YouTube Live',
+        url: 'https://www.youtube.com/embed/live_stream?channel=UCS_yHXNb5w5S74KQL_TK8Yw&autoplay=1',
+        kind: 'iframe',
+        sourceSiteLabel: 'youtube.com',
+        sourceSiteUrl: YOUTUBE_SITE,
+        languageCode: 'AR',
+      },
+    ],
+  },
+  {
+    id: 'alkass-3',
+    name: 'Al Kass 3 HD',
+    shortCode: 'AK3',
+    subtitle: 'QSL & Asian Football FTA',
+    category: 'sports',
+    region: 'Qatar',
+    logoUrl: '',
+    accent: '#9F1239',
+    languageCode: 'AR',
+    matchTokens: ['alkass 3', 'al kass 3', 'alkass three'],
+    servers: [
+      {
+        id: 'ak3-s1',
+        label: 'Server 1 (Alkass GCP)',
+        url: 'https://liveeu-gcp.alkassdigital.net/alkass3-p/main.m3u8|Referer=https://www.alkass.net/',
+        kind: 'hls',
+        sourceSiteLabel: 'Free-TV/IPTV',
+        sourceSiteUrl: FREE_TV_SITE,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ak3-s2',
+        label: 'Server 2 (Google CDN)',
+        url: 'https://googlecdn1.alkassdigital.net/livestream/qbc3/main.m3u8|Referer=https://www.alkass.net/',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
+      },
+    ],
+  },
+  {
+    id: 'alkass-4',
+    name: 'Al Kass 4 HD',
+    shortCode: 'AK4',
+    subtitle: 'Qatar & Arab Football FTA',
+    category: 'sports',
+    region: 'Qatar',
+    logoUrl: '',
+    accent: '#9F1239',
+    languageCode: 'AR',
+    matchTokens: ['alkass 4', 'al kass 4', 'alkass four'],
+    servers: [
+      {
+        id: 'ak4-s1',
+        label: 'Server 1 (Google CDN)',
+        url: 'https://googlecdn1.alkassdigital.net/livestream/qbc4/main.m3u8|Referer=https://www.alkass.net/',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ak4-s2',
+        label: 'Server 2 (Alkass GCP)',
+        url: 'https://liveeu-gcp.alkassdigital.net/alkass4-p/main.m3u8|Referer=https://www.alkass.net/',
+        kind: 'hls',
+        sourceSiteLabel: 'Free-TV/IPTV',
+        sourceSiteUrl: FREE_TV_SITE,
+        languageCode: 'AR',
+      },
+    ],
+  },
+  {
+    id: 'eurosport-1',
+    name: 'Eurosport 1 HD',
+    shortCode: 'ES1',
+    subtitle: 'European Live Sports & Football',
+    category: 'sports',
+    region: 'Europe',
+    logoUrl: '',
+    accent: '#1E3A8A',
+    languageCode: 'EN',
+    matchTokens: ['eurosport 1', 'eurosport'],
+    servers: [
+      {
+        id: 'es1-s1',
+        label: 'Server 1 (EN)',
+        url: 'https://r.eu.cdn-redge.media/livehls/oeu/mt/live/eurosport_1_en/live.livx/playlist.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'EN',
+      },
+      {
+        id: 'es1-s2',
+        label: 'Server 2 (FR 1080p)',
+        url: 'https://r.eu.cdn-redge.media/livehls/oeu/mt/live/eurosport_1/live.livx/playlist.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'FR',
+      },
+      {
+        id: 'es1-s3',
+        label: 'Server 3 (IT)',
+        url: 'https://r.eu.cdn-redge.media/livehls/oeu/mt/live/eurosport_1_it/live.livx/playlist.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'IT',
+      },
+    ],
+  },
+  {
+    id: 'eurosport-2',
+    name: 'Eurosport 2 HD',
+    shortCode: 'ES2',
+    subtitle: 'European Live Sports & Cups',
+    category: 'sports',
+    region: 'Europe',
+    logoUrl: '',
+    accent: '#1E3A8A',
+    languageCode: 'EN',
+    matchTokens: ['eurosport 2'],
+    servers: [
+      {
+        id: 'es2-s1',
+        label: 'Server 1 (EN)',
+        url: 'https://r.eu.cdn-redge.media/livehls/oeu/mt/live/eurosport_2_en/live.livx/playlist.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'EN',
+      },
+      {
+        id: 'es2-s2',
+        label: 'Server 2 (FR 1080p)',
+        url: 'https://r.eu.cdn-redge.media/livehls/oeu/mt/live/eurosport_2/live.livx/playlist.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'FR',
+      },
+      {
+        id: 'es2-s3',
+        label: 'Server 3 (IT)',
+        url: 'https://r.eu.cdn-redge.media/livehls/oeu/mt/live/eurosport_2_it/live.livx/playlist.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'IT',
+      },
+    ],
+  },
+  {
+    id: 'lequipe-fr',
+    name: "L'Équipe HD",
+    shortCode: 'LEQ',
+    subtitle: 'France Football & Cups 1080p',
+    category: 'sports',
+    region: 'France',
+    logoUrl: '',
+    accent: '#D91920',
+    languageCode: 'FR',
+    matchTokens: ["l'equipe", "l'équipe", 'lequipe'],
+    servers: [
+      {
+        id: 'leq-s1',
+        label: 'Server 1 (1080p FR)',
+        url: 'https://dq37unyetkpcz.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-m04j89j7k5gtp/LEquipe_FR.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'FR',
+      },
+    ],
+  },
+  {
+    id: 'dubai-sports-1',
+    name: 'Dubai Sports 1 HD',
+    shortCode: 'DS1',
+    subtitle: 'UAE & European Football FTA',
+    category: 'sports',
+    region: 'UAE',
+    logoUrl: '',
+    accent: '#1D4ED8',
+    languageCode: 'AR',
+    matchTokens: ['dubai sports 1', 'dubai sports'],
+    servers: [
+      {
+        id: 'ds1-s1',
+        label: 'Server 1',
+        url: 'https://dmitnthfr.cdn.mgmlcdn.com/dubaisports/smil:dubaisports.stream.smil/chunklist.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'Free-TV/IPTV',
+        sourceSiteUrl: FREE_TV_SITE,
+        languageCode: 'AR',
+      },
+      {
+        id: 'ds1-s2',
+        label: 'Server 2',
+        url: 'https://dmitwlvvll.cdn.mangomolo.com/dubaisportshd/smil:dubaisportshd.smil/index.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'Free-TV/IPTV',
+        sourceSiteUrl: FREE_TV_SITE,
+        languageCode: 'AR',
+      },
+    ],
+  },
+  {
+    id: 'esport3',
+    name: 'Esport3 HD',
+    shortCode: 'E3',
+    subtitle: 'Catalonia & Spain Football FTA',
+    category: 'sports',
+    region: 'Spain',
+    logoUrl: '',
+    accent: '#047857',
+    languageCode: 'ES',
+    matchTokens: ['esport3', 'esport 3'],
+    servers: [
+      {
+        id: 'e3-s1',
+        label: 'Server 1 (ES)',
+        url: 'https://directes-tv-int.3catdirectes.cat/live-content/esport3-hls/master.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_SPORTS,
+        languageCode: 'ES',
       },
     ],
   },
@@ -566,7 +910,7 @@ const PUBLIC_M3U_PLAYLISTS: Array<{ url: string; siteLabel: string; siteUrl: str
   { url: IPTV_ORG_SPORTS, siteLabel: 'iptv-org.github.io', siteUrl: IPTV_ORG_SPORTS },
 ];
 
-const SKIPPED_SYNC_HOSTS = ['185.9.2.18', 'edge02.cdn.omxx.net', 'cdn-globecast.akamaized.net'];
+const SKIPPED_SYNC_HOSTS = ['edge02.cdn.omxx.net', '2M_ES.m3u8'];
 
 interface ParsedStreamUrl {
   url: string;
@@ -790,7 +1134,7 @@ function browserSupportsHevcMse(): boolean {
 function resolvePlayableHlsUrl(
   rawUrl: string,
   apiBase: string,
-  opts?: { transcodeH264?: boolean }
+  opts?: { transcodeH264?: boolean; cacheBust?: number }
 ): string {
   const { url, referer, userAgent } = splitStreamUrlWithHeaders(rawUrl);
   const params = new URLSearchParams();
@@ -798,6 +1142,7 @@ function resolvePlayableHlsUrl(
   if (referer) params.set('referer', referer);
   if (userAgent) params.set('ua', userAgent);
   if (opts?.transcodeH264) params.set('transcode', 'h264');
+  if (opts?.cacheBust) params.set('_cb', String(opts.cacheBust));
 
   const proxyBase = resolveStreamProxyBase(apiBase);
   if (proxyBase) {
@@ -2548,6 +2893,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   >(null);
 
   const [dynamicServers, setDynamicServers] = useState<Record<string, StreamServer[]>>({});
+  const [youtubeLiveServers, setYoutubeLiveServers] = useState<Record<string, StreamServer[]>>({});
+  const [verifiedReplays, setVerifiedReplays] = useState<VerifiedReplayProgram[]>([]);
+  const [replaysLoading, setReplaysLoading] = useState(false);
   const [syncingSources, setSyncingSources] = useState(false);
 
   const [category, setCategory] = useState<KooraCategory>('all');
@@ -2569,8 +2917,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     ready: boolean;
   }>({ left: 12, placement: 'bottom', ready: false });
 
-  // Horizontal playlist tabs slider state
+  // Horizontal playlist tabs slider + desktop mouse click-and-drag scrolling
   const playlistTabsScrollRef = useRef<HTMLDivElement | null>(null);
+  const playlistDragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startScrollLeft: number;
+    dragged: boolean;
+  }>({ active: false, startX: 0, startScrollLeft: 0, dragged: false });
   const [canScrollTabsLeft, setCanScrollTabsLeft] = useState(false);
   const [canScrollTabsRight, setCanScrollTabsRight] = useState(false);
 
@@ -2597,7 +2951,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   // Live Matches state (booted immediately from today's local cache for 0ms open)
   const [matches, setMatches] = useState<LiveMatchItem[]>(() => readCachedMatchesForToday());
-  const [replayArchiveMatches, setReplayArchiveMatches] = useState<LiveMatchItem[]>([]);
+  const [replayArchiveMatches] = useState<LiveMatchItem[]>([]);
   const [matchesLoading, setMatchesLoading] = useState<boolean>(() => readCachedMatchesForToday().length === 0);
   const lastMatchesDateKeyRef = useRef<string>(getLocalDateYmd());
   const [matchFilter, setMatchFilter] = useState<'all' | 'in' | 'post' | 'replays'>('all');
@@ -3083,22 +3437,35 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const effectiveChannelOrder = draftChannelOrder ?? channelOrder;
 
   const allChannels = useMemo<KooraChannel[]>(() => {
-    const mergedBase = BASE_CHANNELS.map((ch) => {
+    const mergeChannelServers = (ch: KooraChannel): KooraChannel => {
+      const ytLives = youtubeLiveServers[ch.id] || [];
       const extras = dynamicServers[ch.id] || [];
-      if (extras.length === 0) return ch;
+      if (ytLives.length === 0 && extras.length === 0) return ch;
 
-      const seen = new Set(ch.servers.map((s) => s.url));
+      // Replace generic YouTube fallback with numbered active simultaneous YouTube Live 1, 2, 3 when discovered
+      const baseServers =
+        ytLives.length > 0
+          ? ch.servers.filter((s) => !s.url.includes('youtube.com/embed/live_stream'))
+          : ch.servers;
+      const seen = new Set(baseServers.map((s) => s.url));
+      const uniqueYt = ytLives.filter((s) => !seen.has(s.url));
+      uniqueYt.forEach((s) => seen.add(s.url));
       const uniqueExtras = extras.filter((s) => !seen.has(s.url));
-      if (uniqueExtras.length === 0) return ch;
 
-      const combined = [...ch.servers, ...uniqueExtras].slice(0, 5).map((s, idx) => ({
-        ...s,
-        label: `Server ${idx + 1}`,
-      }));
+      const combined = [...baseServers, ...uniqueYt, ...uniqueExtras].slice(0, 8);
       return { ...ch, servers: combined };
-    });
+    };
 
-    const combined: KooraChannel[] = [...mergedBase, ...BUILTIN_BEIN_CHANNELS, ...customChannels];
+    const mergedMorocco = BASE_CHANNELS.filter((c) => c.category === 'morocco').map(mergeChannelServers);
+    const mergedSports = BASE_CHANNELS.filter((c) => c.category !== 'morocco').map(mergeChannelServers);
+
+    // Exact default All-tab ordering: Morocco (1-9) -> BeIN Sports -> Sports FTA -> Custom
+    const combined: KooraChannel[] = [
+      ...mergedMorocco,
+      ...BUILTIN_BEIN_CHANNELS,
+      ...mergedSports,
+      ...customChannels,
+    ];
     const visible = combined.filter((ch) => {
       if (hiddenChannelSet.has(ch.id)) return false;
       if (!ch.isCustom && ch.category === 'bein' && hiddenPlaylistSet.has('bein')) return false;
@@ -3120,7 +3487,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (rb !== undefined) return 1;
       return 0;
     });
-  }, [dynamicServers, customChannels, hiddenChannelSet, hiddenPlaylistSet, effectiveChannelOrder]);
+  }, [
+    dynamicServers,
+    youtubeLiveServers,
+    customChannels,
+    hiddenChannelSet,
+    hiddenPlaylistSet,
+    effectiveChannelOrder,
+  ]);
 
   const activeMatch = useMemo(
     () =>
@@ -3364,6 +3738,44 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     el.scrollBy({ left: deltaX, behavior: 'smooth' });
   };
 
+  const handlePlaylistTabsPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const el = playlistTabsScrollRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+    playlistDragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startScrollLeft: el.scrollLeft,
+      dragged: false,
+    };
+  };
+
+  const handlePlaylistTabsPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = playlistDragRef.current;
+    if (!st.active) return;
+    const el = playlistTabsScrollRef.current;
+    if (!el) return;
+    const dx = e.clientX - st.startX;
+    if (!st.dragged && Math.abs(dx) > 5) {
+      st.dragged = true;
+    }
+    if (st.dragged) {
+      el.scrollLeft = st.startScrollLeft - dx;
+      syncPlaylistTabsOverflow();
+    }
+  };
+
+  const handlePlaylistTabsPointerUp = () => {
+    const st = playlistDragRef.current;
+    if (!st.active) return;
+    st.active = false;
+    if (st.dragged) {
+      window.setTimeout(() => {
+        playlistDragRef.current.dragged = false;
+      }, 60);
+    }
+  };
+
   const filteredChannels = useMemo(() => {
     const q = query.trim().toLowerCase();
     return allChannels.filter((ch) => {
@@ -3558,44 +3970,74 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           writeCachedMatchesForToday(todayKey, nextMatches);
         }
         lastMatchesRefreshRef.current = Date.now();
-
-        // Quietly load yesterday's finished marquee matches for the Replays tab (only when not actively streaming)
-        if (!isActivelyStreamingRef.current && replayArchiveMatches.length === 0) {
-          const yDate = new Date();
-          yDate.setDate(yDate.getDate() - 1);
-          const yKey = getLocalDateYmd(yDate);
-          void (async () => {
-            try {
-              const yRes = await fetch(
-                `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${yKey}`
-              );
-              if (!yRes.ok) return;
-              const yData = (await yRes.json()) as {
-                leagues?: Array<{ name?: string }>;
-                events?: Array<Record<string, unknown>>;
-              };
-              if (!Array.isArray(yData.events)) return;
-              const parsed = parseEspnEventsToMatches(
-                yData.events,
-                'all',
-                String(yData?.leagues?.[0]?.name || '')
-              ).filter((m) => m.state === 'post');
-              if (parsed.length > 0) {
-                setReplayArchiveMatches(sortMatchesIntelligently(parsed).slice(0, 24));
-              }
-            } catch {
-              // Non-fatal
-            }
-          })();
-        }
       } catch {
         // Non-fatal
       } finally {
         setMatchesLoading(false);
       }
     },
-    [apiBase, replayArchiveMatches.length]
+    [apiBase]
   );
+
+  // Discover simultaneous YouTube Live streams (YouTube Live 1, YouTube Live 2, YouTube Live 3...) for the active channel
+  useEffect(() => {
+    const targetCh = BASE_CHANNELS.find((c) => c.id === selectedId);
+    if (!targetCh?.youtubeTarget || !hasLocalBackend(apiBase)) return;
+    if (youtubeLiveServers[targetCh.id]) return;
+
+    let aborted = false;
+    const cleanBase = resolveStreamProxyBase(apiBase);
+    const endpoint = cleanBase
+      ? `${cleanBase}/api/koora/youtube-lives?target=${encodeURIComponent(targetCh.youtubeTarget)}`
+      : `/api/koora/youtube-lives?target=${encodeURIComponent(targetCh.youtubeTarget)}`;
+
+    void fetch(endpoint)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { lives?: Array<{ id: string; title: string; embedUrl: string }> } | null) => {
+        if (aborted || !data || !Array.isArray(data.lives) || data.lives.length === 0) return;
+        const mapped: StreamServer[] = data.lives.map((lv, idx) => ({
+          id: `yt-live-${targetCh.id}-${lv.id}`,
+          label: data.lives!.length > 1 ? `YouTube Live ${idx + 1}` : 'YouTube Live',
+          url: lv.embedUrl,
+          kind: 'iframe',
+          sourceSiteLabel: lv.title || 'youtube.com',
+          sourceSiteUrl: YOUTUBE_SITE,
+          languageCode: targetCh.languageCode,
+        }));
+        setYoutubeLiveServers((prev) => ({ ...prev, [targetCh.id]: mapped }));
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+
+    return () => {
+      aborted = true;
+    };
+  }, [selectedId, apiBase, youtubeLiveServers]);
+
+  // Truthful on-air Replays fetch when user opens the Replays filter tab
+  useEffect(() => {
+    if (matchFilter !== 'replays' || !hasLocalBackend(apiBase)) return;
+    let aborted = false;
+    setReplaysLoading(true);
+    const cleanBase = resolveStreamProxyBase(apiBase);
+    const endpoint = cleanBase ? `${cleanBase}/api/koora/replays` : '/api/koora/replays';
+    void fetch(endpoint)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { replays?: VerifiedReplayProgram[] } | null) => {
+        if (aborted) return;
+        setVerifiedReplays(Array.isArray(data?.replays) ? data!.replays : []);
+      })
+      .catch(() => {
+        if (!aborted) setVerifiedReplays([]);
+      })
+      .finally(() => {
+        if (!aborted) setReplaysLoading(false);
+      });
+    return () => {
+      aborted = true;
+    };
+  }, [matchFilter, apiBase]);
 
   useEffect(() => {
     void syncLivePlaylists();
@@ -4271,6 +4713,55 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
+    // Continuous monotonic anti-repeat / live-edge guard:
+    // - Keeps our safe ~2.4s buffer cushion behind live edge so brief Wi-Fi dips NEVER stall playback
+    // - If an IPTV server bursts 20–60s of old ring-buffer footage on reconnect (or network lag pushes playback behind),
+    //   immediately jumps forward to bEnd - 2.4s so ALREADY-WATCHED scenes NEVER replay!
+    let lastLiveEdgeCheckAt = 0;
+    const enforceLiveEdgeNoRepeat = (force = false) => {
+      if (cancelled || !frameConfirmed || userPausedRef.current || manualBehindLiveRef.current) return;
+      if (video.paused || video.ended || !video.buffered || video.buffered.length === 0) return;
+      const now = Date.now();
+      if (!force && now - lastLiveEdgeCheckAt < 1200) return;
+      lastLiveEdgeCheckAt = now;
+
+      const cur = video.currentTime;
+      const bCount = video.buffered.length;
+      const bStart = video.buffered.start(0);
+      const bEnd = video.buffered.end(bCount - 1);
+      if (!Number.isFinite(bEnd) || !Number.isFinite(bStart) || bEnd <= bStart) return;
+
+      // 1. Bridge any buffer hole immediately instead of freezing
+      if (bCount > 1) {
+        for (let i = 0; i < bCount - 1; i += 1) {
+          const rangeEnd = video.buffered.end(i);
+          const nextStart = video.buffered.start(i + 1);
+          if (cur >= rangeEnd - 0.35 && nextStart > rangeEnd + 0.05) {
+            try {
+              video.currentTime = Math.min(bEnd - 1.5, nextStart + 0.1);
+              return;
+            } catch {
+              // Ignore seek restriction
+            }
+          }
+        }
+      }
+
+      // 2. Catch up automatically if IPTV ring-buffer burst or lag spike dropped playback > 6.5s behind live edge
+      const lag = bEnd - cur;
+      if (lag > 6.5) {
+        const target = Math.max(cur + 0.5, Math.max(bStart, bEnd - 2.4));
+        if (target > cur + 0.4) {
+          try {
+            video.currentTime = target;
+            jumpedToLiveOnReconnect = true;
+          } catch {
+            // Ignore seek restriction
+          }
+        }
+      }
+    };
+
     const onFrameReady = () => {
       if (cancelled) return;
       if (video.videoWidth > 0 && video.videoHeight > 0) {
@@ -4282,25 +4773,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         setHasVideoFrame(true);
         setHasFrozenFrame(false);
         setIsBufferingOverFrame(false);
-        // If reconnecting an IPTV stream that delivered a deep buffered ring, advance to ~2.2s behind live edge so old footage never replays
-        if (
-          reloadNonce > 0 &&
-          !jumpedToLiveOnReconnect &&
-          !manualBehindLiveRef.current &&
-          video.buffered &&
-          video.buffered.length > 0
-        ) {
-          const bEnd = video.buffered.end(video.buffered.length - 1);
-          const bStart = video.buffered.start(0);
-          if (Number.isFinite(bEnd) && Number.isFinite(bStart) && bEnd - video.currentTime > 10) {
-            jumpedToLiveOnReconnect = true;
-            try {
-              video.currentTime = Math.max(bStart, bEnd - 2.2);
-            } catch {
-              // Ignore seek restriction
-            }
-          }
-        }
+        enforceLiveEdgeNoRepeat(true);
         if (!wasConfirmed && !userPausedRef.current && !volumeOpen) {
           setControlsVisible(false);
         }
@@ -4319,6 +4792,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         setHasFrozenFrame(false);
       }
       setIsBufferingOverFrame(false);
+      enforceLiveEdgeNoRepeat(false);
       syncLiveBufferIndicators();
     };
 
@@ -4361,22 +4835,22 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           const hls = new Hls({
             enableWorker: true,
             lowLatencyMode: false,
-            liveSyncDuration: 5,
-            liveMaxLatencyDurationCount: 12,
-            maxLiveSyncPlaybackRate: 1.03,
+            liveSyncDuration: 3.5,
+            liveMaxLatencyDurationCount: 6,
+            maxLiveSyncPlaybackRate: 1.05,
             liveDurationInfinity: true,
-            backBufferLength: 60,
-            maxBufferLength: 45,
-            maxMaxBufferLength: 90,
-            maxBufferHole: 0.8,
+            backBufferLength: 45,
+            maxBufferLength: 30,
+            maxMaxBufferLength: 60,
+            maxBufferHole: 0.6,
             nudgeMaxRetry: 8,
             fragLoadingMaxRetry: 6,
             fragLoadingRetryDelay: 700,
             levelLoadingMaxRetry: 6,
             manifestLoadingMaxRetry: 4,
-            fragLoadingTimeOut: 18000,
-            manifestLoadingTimeOut: 15000,
-            levelLoadingTimeOut: 15000,
+            fragLoadingTimeOut: 15000,
+            manifestLoadingTimeOut: 12000,
+            levelLoadingTimeOut: 12000,
           });
           hlsRef.current = hls;
           armPatientHealthCheck(13500);
@@ -4385,6 +4859,26 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
             tryAutoPlay(12500);
+          });
+
+          // Detect frozen/looping HLS playlists (CDN serving exact same media sequence repeatedly)
+          let lastSeqKey = '';
+          let staleSeqCount = 0;
+          hls.on(Hls.Events.LEVEL_UPDATED, (_ev, data) => {
+            if (cancelled || userPausedRef.current || manualBehindLiveRef.current) return;
+            const details = data?.details;
+            if (!details || !details.live) return;
+            const seqKey = `${details.startSN}:${details.endSN}`;
+            if (seqKey === lastSeqKey) {
+              staleSeqCount += 1;
+              if (staleSeqCount >= 5) {
+                staleSeqCount = 0;
+                triggerSilentLiveReconnect();
+              }
+            } else {
+              lastSeqKey = seqKey;
+              staleSeqCount = 0;
+            }
           });
 
           let mediaRetries = 0;
@@ -4397,11 +4891,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               hls.recoverMediaError();
               return;
             }
-            // Recover transient HLS network drops IN-PLACE first without destroying the player or restarting ring buffer!
+            // Recover transient HLS network drops straight at LIVE EDGE (-1) so old segments NEVER replay!
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR && frameConfirmed && networkRetries < 3) {
               networkRetries += 1;
               try {
-                hls.startLoad();
+                hls.startLoad(-1);
               } catch {
                 // Fall through
               }
@@ -4563,14 +5057,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           {
             enableWorker: effectiveWorker,
             enableStashBuffer: true,
-            stashInitialSize: 512 * 1024,
+            stashInitialSize: 384 * 1024,
             lazyLoad: false,
             autoCleanupSourceBuffer: true,
-            autoCleanupMaxBackwardDuration: 60,
-            autoCleanupMinBackwardDuration: 30,
+            autoCleanupMaxBackwardDuration: 45,
+            autoCleanupMinBackwardDuration: 20,
             fixAudioTimestampGap: true,
             isLive: true,
-            liveBufferLatencyChasing: false,
+            // Smart live-edge latency chasing with safe ~2.2s delay cushion (never replays 30-60s IPTV bursts!)
+            liveBufferLatencyChasing: true,
+            liveBufferLatencyMaxLatency: 5.5,
+            liveBufferLatencyMinRemain: 2.2,
+            liveBufferLatencyChasingOnPaused: false,
           }
         );
         mpegtsRef.current = player;
@@ -4613,9 +5111,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     };
 
     // Gentle non-looping live stall watchdog:
-    // - Never destroys/restarts healthy streams on brief hiccups!
-    // - At 9s frozen: attempts gentle in-place recovery (buffer-gap nudge / hls.startLoad / video.play)
-    // - Only at 18s genuinely dead stall: freezes last frame & performs clean live-edge reconnect
+    // - Keeps playback right behind live edge (~2.4s safety delay) and never replays old bursts
+    // - At 9s frozen: attempts gentle in-place recovery (buffer-gap jump / hls.startLoad(-1) / video.play)
+    // - Only at 15s genuinely dead stall: freezes last frame & performs cache-busted live-edge reconnect
     let lastCheckedPlayTime = -1;
     let frozenTickCount = 0;
     liveWatchdogTimer = window.setInterval(() => {
@@ -4627,31 +5125,28 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         frozenTickCount = 0;
         return;
       }
+      enforceLiveEdgeNoRepeat(false);
       const cur = video.currentTime;
       if (lastCheckedPlayTime >= 0 && Math.abs(cur - lastCheckedPlayTime) < 0.04) {
         frozenTickCount += 1;
         if (frozenTickCount === 3) {
-          // Gentle in-place recovery: bridge any buffered gap or poke HLS loader without tearing down stream
+          // Gentle in-place recovery straight to live edge without replaying old footage
           try {
             if (video.buffered && video.buffered.length > 0) {
-              for (let i = 0; i < video.buffered.length; i += 1) {
-                const bStart = video.buffered.start(i);
-                const bEnd = video.buffered.end(i);
-                if (bStart > cur + 0.05 && bStart - cur < 8.0 && bEnd > bStart + 0.5) {
-                  video.currentTime = bStart + 0.15;
-                  break;
-                }
+              const bEnd = video.buffered.end(video.buffered.length - 1);
+              if (Number.isFinite(bEnd) && bEnd > cur + 0.35) {
+                video.currentTime = Math.max(cur + 0.15, bEnd - 2.2);
               }
             }
             if (hlsRef.current) {
-              hlsRef.current.startLoad();
+              hlsRef.current.startLoad(-1);
             }
             void video.play().catch(() => {});
           } catch {
             // Ignore gentle nudge error
           }
         }
-        if (frozenTickCount >= 6) {
+        if (frozenTickCount >= 5) {
           frozenTickCount = 0;
           triggerSilentLiveReconnect();
         }
@@ -4669,7 +5164,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     video.addEventListener('stalled', onVideoWaiting);
     video.addEventListener('seeked', syncLiveBufferIndicators);
 
-    const playableUrl = resolvePlayableHlsUrl(activeServer.url, apiBase);
+    const playableUrl = resolvePlayableHlsUrl(activeServer.url, apiBase, {
+      cacheBust: reloadNonce > 0 ? Date.now() : undefined,
+    });
     const baseStreamUrlLow = splitStreamUrlWithHeaders(activeServer.url).url.toLowerCase();
     const isTsStream = isLikelyMpegTsStream(activeServer.url);
     const isHlsUrl =
@@ -6966,18 +7463,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 </button>
               </div>
 
-              {/* Snow-Frosted Horizontal Playlist Slider (All, beIN, Morocco, + Imported M3U Playlists) */}
+              {/* Snow-Frosted Horizontal Playlist Slider with smooth mouse click-and-drag + floating glass overlay arrows */}
               <div className="flex items-center gap-1.5">
                 <div
                   data-snow-frost="card"
-                  className="relative flex-1 min-w-0 flex items-center gap-1 p-1 rounded-[12px] frost-tab-track"
+                  className="relative flex-1 min-w-0 p-1 rounded-[12px] frost-tab-track overflow-hidden"
                 >
                   {canScrollTabsLeft && (
                     <button
                       type="button"
-                      onClick={() => scrollPlaylistTabsBy(-120)}
+                      onClick={() => scrollPlaylistTabsBy(-135)}
                       aria-label="Scroll playlists left"
-                      className="w-6 h-6 rounded-full bg-[var(--bg-card)]/90 hover:bg-[var(--bg-active-row)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                      className="absolute left-1 top-1/2 -translate-y-1/2 z-20 w-6 h-6 rounded-full bg-[var(--bg-card)]/65 backdrop-blur-md border border-[var(--border-hairline)] hover:bg-[var(--bg-card)]/90 text-[var(--text-primary)]/90 flex items-center justify-center shadow-sm transition-all cursor-pointer"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
@@ -6986,7 +7483,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   <div
                     ref={playlistTabsScrollRef}
                     onScroll={syncPlaylistTabsOverflow}
-                    className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar scroll-smooth"
+                    onPointerDown={handlePlaylistTabsPointerDown}
+                    onPointerMove={handlePlaylistTabsPointerMove}
+                    onPointerUp={handlePlaylistTabsPointerUp}
+                    onPointerCancel={handlePlaylistTabsPointerUp}
+                    onPointerLeave={handlePlaylistTabsPointerUp}
+                    className="w-full flex items-center gap-1 overflow-x-auto no-scrollbar select-none cursor-grab active:cursor-grabbing"
                   >
                     {playlistTabs.map((tab) => {
                       const active = category === tab.id;
@@ -6995,14 +7497,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           key={tab.id}
                           className={`relative shrink-0 flex items-center rounded-[8px] transition-colors duration-150 ${
                             active
-                              ? 'frost-tab-active !font-medium'
+                              ? 'frost-tab-active'
                               : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
                           }`}
                           data-snow-frost={active ? 'tab' : undefined}
                         >
                           <button
                             type="button"
-                            onClick={() => setCategory(tab.id)}
+                            onClick={() => {
+                              if (playlistDragRef.current.dragged) return;
+                              setCategory(tab.id);
+                            }}
                             className={`h-7 ${
                               playlistDeleteMode && tab.deletable ? 'pl-2.5 pr-1' : 'px-2.5'
                             } rounded-[8px] text-[11.5px] font-medium whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer`}
@@ -7031,9 +7536,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   {canScrollTabsRight && (
                     <button
                       type="button"
-                      onClick={() => scrollPlaylistTabsBy(120)}
+                      onClick={() => scrollPlaylistTabsBy(135)}
                       aria-label="Scroll playlists right"
-                      className="w-6 h-6 rounded-full bg-[var(--bg-card)]/90 hover:bg-[var(--bg-active-row)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 z-20 w-6 h-6 rounded-full bg-[var(--bg-card)]/65 backdrop-blur-md border border-[var(--border-hairline)] hover:bg-[var(--bg-card)]/90 text-[var(--text-primary)]/90 flex items-center justify-center shadow-sm transition-all cursor-pointer"
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
@@ -7251,7 +7756,62 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               viewportClassName="space-y-2 pb-2"
               containOverscroll
             >
-              {matchesLoading && matches.length === 0 ? (
+              {matchFilter === 'replays' ? (
+                replaysLoading ? (
+                  <div className="surface-card rounded-[16px] py-10 px-5 text-center">
+                    <p className="text-xs text-[var(--text-muted)]">Checking live TV replay schedules...</p>
+                  </div>
+                ) : verifiedReplays.length === 0 ? (
+                  <div className="surface-card rounded-[16px] py-10 px-5 text-center space-y-1.5">
+                    <p className="text-xs font-medium text-[var(--text-secondary)]">
+                      No match replays currently airing on TV schedules.
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Only verified on-air match replays appear here.
+                    </p>
+                  </div>
+                ) : (
+                  verifiedReplays.map((rp) => {
+                    const targetCh = allChannels.find((c) => c.id === rp.channelId);
+                    return (
+                      <button
+                        key={rp.id}
+                        type="button"
+                        onClick={() => {
+                          if (targetCh) {
+                            handleSelectChannel(targetCh);
+                          }
+                        }}
+                        className="w-full text-left rounded-[16px] surface-card px-3.5 py-3 flex items-center gap-3 hover:brightness-105 active:scale-[0.995] transition-all cursor-pointer"
+                      >
+                        {targetCh && (
+                          <ChannelLogoBadge
+                            channelId={targetCh.id}
+                            name={targetCh.name}
+                            shortCode={targetCh.shortCode}
+                            logoUrl={targetCh.logoUrl}
+                            accent={targetCh.accent}
+                            size="sm"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="px-1.5 py-[2px] rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] text-[8.5px] font-bold tracking-wider leading-none shrink-0">
+                              REPLAY
+                            </span>
+                            <span className="text-[11px] text-[var(--text-muted)] truncate">
+                              {rp.channelName}
+                            </span>
+                          </div>
+                          <p className="text-xs font-medium text-[var(--text-primary)] truncate mt-1">
+                            {rp.title}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })
+                )
+              ) : matchesLoading && matches.length === 0 ? (
                 <div className="surface-card rounded-[16px] py-10 px-5 text-center">
                   <p className="text-xs text-[var(--text-muted)]">Checking matches...</p>
                 </div>
@@ -7260,16 +7820,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   <p className="text-xs text-[var(--text-muted)]">
                     {matchFilter === 'in'
                       ? 'No live matches right now.'
-                      : matchFilter === 'replays'
-                        ? 'No match replays available yet.'
-                        : 'No matches found.'}
+                      : 'No matches found.'}
                   </p>
                 </div>
               ) : (
                 filteredMatches.map((m) => {
                   const isSelected = m.id === activeMatch?.id;
                   const isLive = m.state === 'in';
-                  const isReplayView = matchFilter === 'replays';
+                  const isReplayView = false;
                   return (
                     <div
                       key={m.id}
