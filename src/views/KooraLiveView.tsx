@@ -56,6 +56,10 @@ import { OverlayScrollArea } from '../components/OverlayScrollArea';
 import { useBackHandler } from '../hooks/useBackStack';
 import { BUILTIN_BEIN_CHANNELS } from '../data/beinCatalog';
 import { patchKooraSession, readKooraSession } from '../lib/kooraSession';
+import {
+  MoroccoChannelEmblem,
+  resolveMoroccoChannelKey,
+} from '../components/MoroccoChannelEmblem';
 
 let hlsLightPromise: Promise<typeof HlsType> | null = null;
 function loadHlsLight(): Promise<typeof HlsType> {
@@ -130,6 +134,34 @@ const GOALS_EXPANDED_KEY = 'ad_rusty_koora_goals_expanded_v1';
 const HIDDEN_CHANNELS_KEY = 'ad_rusty_koora_hidden_channels_v1';
 const HIDDEN_PLAYLISTS_KEY = 'ad_rusty_koora_hidden_playlists_v1';
 const CHANNEL_ORDER_KEY = 'ad_rusty_koora_channel_order_v1';
+const AUDIO_PREFS_KEY = 'ad_rusty_koora_audio_prefs_v1';
+
+function readLocalAudioPrefs(): { volume: number; muted: boolean } {
+  try {
+    const raw = localStorage.getItem(AUDIO_PREFS_KEY);
+    if (!raw) return { volume: 0.85, muted: false };
+    const parsed = JSON.parse(raw) as { volume?: unknown; muted?: unknown };
+    const vol =
+      typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
+        ? Math.max(0, Math.min(1, parsed.volume))
+        : 0.85;
+    const muted = typeof parsed.muted === 'boolean' ? parsed.muted : false;
+    return { volume: vol, muted };
+  } catch {
+    return { volume: 0.85, muted: false };
+  }
+}
+
+function writeLocalAudioPrefs(volume: number, muted: boolean): void {
+  try {
+    localStorage.setItem(
+      AUDIO_PREFS_KEY,
+      JSON.stringify({ volume: Math.max(0, Math.min(1, volume)), muted: Boolean(muted) })
+    );
+  } catch {
+    // Ignore storage error
+  }
+}
 
 const IPTV_ORG_MA = 'https://iptv-org.github.io/iptv/countries/ma.m3u';
 const IPTV_ORG_SPORTS = 'https://iptv-org.github.io/iptv/categories/sports.m3u';
@@ -146,7 +178,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     subtitle: 'Morocco National & Monde',
     category: 'morocco',
     region: 'Morocco',
-    logoUrl: 'https://i.imgur.com/MvpntzA.png',
+    logoUrl: '',
     accent: '#DC2626',
     matchTokens: ['2m', '2m monde', '2m maroc'],
     servers: [
@@ -191,7 +223,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     subtitle: 'SNRT Moroccan Sports',
     category: 'morocco',
     region: 'Morocco',
-    logoUrl: 'https://i.imgur.com/XjzK3gZ.png',
+    logoUrl: '',
     accent: '#EA580C',
     matchTokens: ['arryadia', 'arriadia', 'arryadia tnt'],
     servers: [
@@ -228,7 +260,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     subtitle: 'SNRT Morocco First Channel',
     category: 'morocco',
     region: 'Morocco',
-    logoUrl: 'https://i.imgur.com/726H43R.png',
+    logoUrl: '',
     accent: '#2563EB',
     matchTokens: ['al aoula', 'alaoula', 'al oula'],
     servers: [
@@ -257,7 +289,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     subtitle: 'Maghreb & Morocco HD',
     category: 'morocco',
     region: 'Morocco',
-    logoUrl: 'https://i.imgur.com/fRWaDyF.png',
+    logoUrl: '',
     accent: '#EA580C',
     matchTokens: ['mbc 5', 'mbc5'],
     servers: [
@@ -278,7 +310,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     subtitle: 'Maghreb, Arabic & Afrique',
     category: 'morocco',
     region: 'Morocco',
-    logoUrl: 'https://i.imgur.com/F5OFQsp.jpeg',
+    logoUrl: '',
     accent: '#0284C7',
     matchTokens: ['medi1tv', 'medi 1'],
     servers: [
@@ -315,7 +347,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     subtitle: 'SNRT Tamazight Live',
     category: 'morocco',
     region: 'Morocco',
-    logoUrl: 'https://i.imgur.com/h2V9l9B.png',
+    logoUrl: '',
     accent: '#0EA5E9',
     matchTokens: ['tamazight'],
     servers: [
@@ -336,7 +368,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     subtitle: 'SNRT Channel 6 Live',
     category: 'morocco',
     region: 'Morocco',
-    logoUrl: 'https://i.imgur.com/J3P9dY5.png',
+    logoUrl: '',
     accent: '#10B981',
     matchTokens: ['assadissa', 'asadissa'],
     servers: [
@@ -357,7 +389,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     subtitle: 'SNRT Regional Live',
     category: 'morocco',
     region: 'Morocco',
-    logoUrl: 'https://i.imgur.com/4Q8k1dL.png',
+    logoUrl: '',
     accent: '#F59E0B',
     matchTokens: ['laayoune'],
     servers: [
@@ -378,7 +410,7 @@ const BASE_CHANNELS: KooraChannel[] = [
     subtitle: 'Morocco Live TV',
     category: 'morocco',
     region: 'Morocco',
-    logoUrl: 'https://freebox.cdn.scw.iliad.fr/medium_Logo_chada_tv_2ee1412d38.png',
+    logoUrl: '',
     accent: '#D97706',
     matchTokens: ['chada tv'],
     servers: [
@@ -1984,12 +2016,13 @@ const FlatTeamEmblem: React.FC<{ className?: string; label?: string }> = ({
 );
 
 const ChannelLogoBadge: React.FC<{
+  channelId?: string;
   name: string;
   shortCode: string;
   logoUrl?: string;
   accent: string;
   size?: 'sm' | 'md';
-}> = ({ name, logoUrl, size = 'md' }) => {
+}> = ({ channelId, name, logoUrl, size = 'md' }) => {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -2000,6 +2033,11 @@ const ChannelLogoBadge: React.FC<{
 
   if (/\bbein\b/i.test(name)) {
     return <BeinVectorEmblem name={name} size={size} />;
+  }
+
+  const moroccoKey = resolveMoroccoChannelKey(channelId, name);
+  if (moroccoKey) {
+    return <MoroccoChannelEmblem channelKey={moroccoKey} size={size} />;
   }
 
   if (logoUrl && !failed) {
@@ -2215,6 +2253,7 @@ const ChannelRowInner: React.FC<{
     <>
       <div className="flex items-center gap-3 min-w-0 flex-1">
         <ChannelLogoBadge
+          channelId={channel.id}
           name={channel.name}
           shortCode={channel.shortCode}
           logoUrl={channel.logoUrl}
@@ -2463,9 +2502,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   // Live Matches state (booted immediately from today's local cache for 0ms open)
   const [matches, setMatches] = useState<LiveMatchItem[]>(() => readCachedMatchesForToday());
+  const [replayArchiveMatches, setReplayArchiveMatches] = useState<LiveMatchItem[]>([]);
   const [matchesLoading, setMatchesLoading] = useState<boolean>(() => readCachedMatchesForToday().length === 0);
   const lastMatchesDateKeyRef = useRef<string>(getLocalDateYmd());
-  const [matchFilter, setMatchFilter] = useState<'all' | 'in' | 'pre' | 'post'>('all');
+  const [matchFilter, setMatchFilter] = useState<'all' | 'in' | 'post' | 'replays'>('all');
   const [matchQuery, setMatchQuery] = useState('');
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(
     () => initialSession.selectedMatchId
@@ -2536,9 +2576,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [isAtLiveEdge, setIsAtLiveEdge] = useState(true);
   const [canRewind, setCanRewind] = useState(false);
   const [seekFeedback, setSeekFeedback] = useState<{ dir: -1 | 1; totalSec: number } | null>(null);
-  const [muted, setMuted] = useState(false);
-  const [volume, setVolume] = useState(0.85);
-  const lastNonZeroVolumeRef = useRef(0.85);
+  const initialAudioPrefs = useMemo(() => readLocalAudioPrefs(), []);
+  const [muted, setMuted] = useState<boolean>(() => initialAudioPrefs.muted);
+  const [volume, setVolume] = useState<number>(() => initialAudioPrefs.volume);
+  const volumeRef = useRef<number>(initialAudioPrefs.volume);
+  const mutedRef = useRef<boolean>(initialAudioPrefs.muted);
+  const lastNonZeroVolumeRef = useRef<number>(
+    initialAudioPrefs.volume > 0.05 ? initialAudioPrefs.volume : 0.85
+  );
   const [volumeOpen, setVolumeOpen] = useState(false);
   const soundDragStateRef = useRef<{
     pointerId: number;
@@ -2571,6 +2616,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const m3uFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoHostRef = useRef<HTMLDivElement | null>(null);
+  const docPipWindowRef = useRef<Window | null>(null);
   const frozenFrameCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastStreamEntityKeyRef = useRef<string | null>(null);
   const playerWrapRef = useRef<HTMLDivElement | null>(null);
@@ -2581,6 +2628,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const manualServerLockRef = useRef<boolean>(false);
   const userPausedRef = useRef<boolean>(false);
   const engineActiveRef = useRef<boolean>(false);
+  const isActivelyStreamingRef = useRef<boolean>(false);
   const manualBehindLiveRef = useRef<boolean>(false);
   const autoResumeTimerRef = useRef<number | null>(null);
   const seekFeedbackTimerRef = useRef<number | null>(null);
@@ -2589,6 +2637,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const stageClickTimerRef = useRef<number | null>(null);
   const lastStageTapAtRef = useRef<number>(0);
   const lastStageTapZoneRef = useRef<'left' | 'center' | 'right' | null>(null);
+  const lastClickPlayRevertRef = useRef<{ toggled: boolean; wasPaused: boolean } | null>(null);
   const isTouchDeviceRef = useRef<boolean>(selfRole === 'mobile');
   const [watermarkImgError, setWatermarkImgError] = useState(false);
 
@@ -2712,8 +2761,23 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   useEffect(() => {
     return () => {
       setMobileLandscapeFullscreen(false);
+      document.documentElement.removeAttribute('data-koora-fullscreen');
+      try {
+        docPipWindowRef.current?.close();
+      } catch {
+        // Ignore
+      }
     };
   }, [setMobileLandscapeFullscreen]);
+
+  // Suppress falling snow, frost corners, and frozen ice cleanly while in fullscreen
+  useEffect(() => {
+    if (effectiveFullscreen) {
+      document.documentElement.dataset.kooraFullscreen = 'true';
+    } else {
+      document.documentElement.removeAttribute('data-koora-fullscreen');
+    }
+  }, [effectiveFullscreen]);
 
   // Guarantee center Pause button & overlays NEVER remain stuck during active live playback
   useEffect(() => {
@@ -2963,8 +3027,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   }, [dynamicServers, customChannels, hiddenChannelSet, hiddenPlaylistSet, effectiveChannelOrder]);
 
   const activeMatch = useMemo(
-    () => (selectedMatchId ? matches.find((m) => m.id === selectedMatchId) ?? null : null),
-    [matches, selectedMatchId]
+    () =>
+      selectedMatchId
+        ? matches.find((m) => m.id === selectedMatchId) ??
+          replayArchiveMatches.find((m) => m.id === selectedMatchId) ??
+          null
+        : null,
+    [matches, replayArchiveMatches, selectedMatchId]
   );
 
   const activeMatchResolution = useMemo(() => {
@@ -3217,10 +3286,24 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     });
   }, [allChannels, category, query]);
 
+  const replayMatches = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: LiveMatchItem[] = [];
+    for (const m of [...matches, ...replayArchiveMatches]) {
+      if (m.state !== 'post') continue;
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      combined.push(m);
+    }
+    return combined;
+  }, [matches, replayArchiveMatches]);
+
   const filteredMatches = useMemo(() => {
     const q = matchQuery.trim().toLowerCase();
-    return matches.filter((m) => {
-      if (matchFilter !== 'all' && m.state !== matchFilter) return false;
+    const sourceList = matchFilter === 'replays' ? replayMatches : matches;
+    return sourceList.filter((m) => {
+      if (matchFilter === 'in' && m.state !== 'in') return false;
+      if (matchFilter === 'post' && m.state !== 'post') return false;
       if (!q) return true;
       return (
         m.home.name.toLowerCase().includes(q) ||
@@ -3228,7 +3311,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         m.league.toLowerCase().includes(q)
       );
     });
-  }, [matches, matchFilter, matchQuery]);
+  }, [matches, replayMatches, matchFilter, matchQuery]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -3376,13 +3459,43 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           writeCachedMatchesForToday(todayKey, nextMatches);
         }
         lastMatchesRefreshRef.current = Date.now();
+
+        // Quietly load yesterday's finished marquee matches for the Replays tab (only when not actively streaming)
+        if (!isActivelyStreamingRef.current && replayArchiveMatches.length === 0) {
+          const yDate = new Date();
+          yDate.setDate(yDate.getDate() - 1);
+          const yKey = getLocalDateYmd(yDate);
+          void (async () => {
+            try {
+              const yRes = await fetch(
+                `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${yKey}`
+              );
+              if (!yRes.ok) return;
+              const yData = (await yRes.json()) as {
+                leagues?: Array<{ name?: string }>;
+                events?: Array<Record<string, unknown>>;
+              };
+              if (!Array.isArray(yData.events)) return;
+              const parsed = parseEspnEventsToMatches(
+                yData.events,
+                'all',
+                String(yData?.leagues?.[0]?.name || '')
+              ).filter((m) => m.state === 'post');
+              if (parsed.length > 0) {
+                setReplayArchiveMatches(sortMatchesIntelligently(parsed).slice(0, 24));
+              }
+            } catch {
+              // Non-fatal
+            }
+          })();
+        }
       } catch {
         // Non-fatal
       } finally {
         setMatchesLoading(false);
       }
     },
-    [apiBase]
+    [apiBase, replayArchiveMatches.length]
   );
 
   useEffect(() => {
@@ -3390,22 +3503,25 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   }, [syncLivePlaylists]);
 
   // Smart visibility-aware live match refresh + automatic 00:00 local midnight rollover
+  // Pauses background polling while a video stream is actively playing so 100% of Wi-Fi stays focused on the stream!
   useEffect(() => {
     void fetchLiveMatches({ silent: matchesRef.current.length > 0 });
     const interval = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (isActivelyStreamingRef.current) return;
       const dayChanged = lastMatchesDateKeyRef.current !== getLocalDateYmd();
       const hasLive = matchesRef.current.some((m) => m.state === 'in');
       const elapsed = Date.now() - lastMatchesRefreshRef.current;
-      if (dayChanged || (hasLive ? elapsed >= 23_000 : elapsed >= 88_000)) {
+      if (dayChanged || (hasLive ? elapsed >= 28_000 : elapsed >= 95_000)) {
         void fetchLiveMatches({ silent: !dayChanged });
       }
-    }, 25_000);
+    }, 30_000);
 
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
+      if (isActivelyStreamingRef.current) return;
       const dayChanged = lastMatchesDateKeyRef.current !== getLocalDateYmd();
-      if (dayChanged || Date.now() - lastMatchesRefreshRef.current >= 15_000) {
+      if (dayChanged || Date.now() - lastMatchesRefreshRef.current >= 20_000) {
         void fetchLiveMatches({ silent: !dayChanged });
       }
     };
@@ -3662,14 +3778,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     [fetchMatchDetailById]
   );
 
-  // Quietly prefetch top priority matches so clicking them renders scorers, stats & standings instantly
+  // Quietly prefetch top priority matches ONLY when not actively streaming video (keeps 100% Wi-Fi on active stream)
   useEffect(() => {
-    if (matches.length === 0) return;
+    if (matches.length === 0 || isActivelyStreamingRef.current) return;
     let cancelled = false;
-    const queue = matches.slice(0, 8);
+    const queue = matches.slice(0, 6);
     const run = async () => {
       for (let i = 0; i < queue.length; i += 2) {
-        if (cancelled) return;
+        if (cancelled || isActivelyStreamingRef.current) return;
         const batch = queue.slice(i, i + 2);
         await Promise.allSettled(
           batch.map((m) => {
@@ -3684,7 +3800,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         );
       }
     };
-    const timer = window.setTimeout(() => void run(), 250);
+    const timer = window.setTimeout(() => void run(), 450);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -3743,11 +3859,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   );
 
   // Honest byte-level server reachability probe:
-  // - Never spams on dropdown open/close (keyed only by entity/server list)
-  // - Never background-probes single-connection MAC IPTV hosts (prevents HTTP 461 slot lockouts; active playback verifies real frames instead)
-  // - Checks real codec compatibility so incompatible HEVC streams are never marked green falsely
+  // - Only runs when the user actually opens the Server picker menu (so 100% of Wi-Fi stays focused on the live stream!)
+  // - Never background-probes single-connection MAC IPTV hosts (prevents HTTP 461 slot lockouts)
   useEffect(() => {
     if (!showStage || activeServersList.length === 0) return;
+    if (!serverMenuOpen && !serverSheetOpen) return;
     let cancelled = false;
     const now = Date.now();
     const toProbe: StreamServer[] = [];
@@ -3763,7 +3879,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         immediateUpdates[srv.url] = cached.status;
         continue;
       }
-      // Single-connection MAC hosts cannot be probed in parallel while streaming — let real decoded playback verify them
       if (isSingleConnectionMacUrl(srv.url)) {
         continue;
       }
@@ -3800,7 +3915,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   : { ok: false };
 
                 if (data.busy) {
-                  // Upstream temporarily busy — do not falsely mark offline or online
                   return;
                 }
                 const codecPlayable =
@@ -3831,7 +3945,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [showStage, activeEntityKey, activeServerUrlsKey, apiBase]);
+  }, [showStage, activeEntityKey, activeServerUrlsKey, apiBase, serverMenuOpen, serverSheetOpen]);
 
   // Capture last rendered video frame into a backing canvas so stalls/reconnects NEVER flash a black screen
   const captureFrozenFrame = useCallback(() => {
@@ -3916,19 +4030,21 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     userPausedRef.current = false;
     manualBehindLiveRef.current = false;
     engineActiveRef.current = true;
+    isActivelyStreamingRef.current = true;
     setIsAtLiveEdge(true);
     setCanRewind(false);
     setSeekFeedback(null);
     setHasVideoFrame(false);
     setPlayerState('loading');
-    video.muted = muted;
-    video.volume = volume;
+    video.muted = mutedRef.current;
+    video.volume = volumeRef.current;
 
     let cancelled = false;
     let frameCheckTimer: number | null = null;
     let fallbackDelayTimer: number | null = null;
     let liveWatchdogTimer: number | null = null;
     let frameConfirmed = false;
+    let jumpedToLiveOnReconnect = false;
     let nativeCleanup: (() => void) | null = null;
     let triedNoWorker = false;
     let triedTranscode = false;
@@ -3956,10 +4072,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
+    // Only reconnect on genuine fatal/dead stalls (with generous 25s cooldown so streams NEVER loop or ping-pong!)
     const triggerSilentLiveReconnect = () => {
       if (cancelled || userPausedRef.current || manualBehindLiveRef.current) return;
       const now = Date.now();
-      if (now - lastLiveAutoReconnectRef.current < 9000) return;
+      if (now - lastLiveAutoReconnectRef.current < 25_000) return;
       lastLiveAutoReconnectRef.current = now;
       captureFrozenFrame();
       setReloadNonce((n) => n + 1);
@@ -3981,6 +4098,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (cancelled) return;
       clearTimers();
       engineActiveRef.current = false;
+      isActivelyStreamingRef.current = false;
       destroyEngines();
       markActiveUrlHealth('offline');
       if (!manualServerLockRef.current) {
@@ -4008,6 +4126,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       setPlayerState('error');
     };
 
+    // Keep the Live dot BRIGHT RED on entry and throughout our 2–5s safety delay cushion (grays out ONLY when paused or >12s behind live!)
     const syncLiveBufferIndicators = () => {
       if (cancelled || !video) return;
       let start = 0;
@@ -4042,14 +4161,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         return;
       }
       if (manualBehindLiveRef.current) {
-        if (lag <= 4.0) {
+        if (lag <= 12.0) {
           manualBehindLiveRef.current = false;
           setIsAtLiveEdge(true);
         } else {
           setIsAtLiveEdge(false);
         }
       } else {
-        setIsAtLiveEdge(lag <= 4.0);
+        setIsAtLiveEdge(lag <= 14.0);
       }
     };
 
@@ -4064,6 +4183,25 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         setHasVideoFrame(true);
         setHasFrozenFrame(false);
         setIsBufferingOverFrame(false);
+        // If reconnecting an IPTV stream that delivered a deep buffered ring, advance to ~2.2s behind live edge so old footage never replays
+        if (
+          reloadNonce > 0 &&
+          !jumpedToLiveOnReconnect &&
+          !manualBehindLiveRef.current &&
+          video.buffered &&
+          video.buffered.length > 0
+        ) {
+          const bEnd = video.buffered.end(video.buffered.length - 1);
+          const bStart = video.buffered.start(0);
+          if (Number.isFinite(bEnd) && Number.isFinite(bStart) && bEnd - video.currentTime > 10) {
+            jumpedToLiveOnReconnect = true;
+            try {
+              video.currentTime = Math.max(bStart, bEnd - 2.2);
+            } catch {
+              // Ignore seek restriction
+            }
+          }
+        }
         if (!wasConfirmed && !userPausedRef.current && !volumeOpen) {
           setControlsVisible(false);
         }
@@ -4124,52 +4262,50 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           const hls = new Hls({
             enableWorker: true,
             lowLatencyMode: false,
-            liveSyncDurationCount: 3,
-            liveMaxLatencyDurationCount: 10,
-            maxLiveSyncPlaybackRate: 1.05,
+            liveSyncDuration: 5,
+            liveMaxLatencyDurationCount: 12,
+            maxLiveSyncPlaybackRate: 1.03,
             liveDurationInfinity: true,
-            backBufferLength: 90,
-            maxBufferLength: 30,
-            fragLoadingTimeOut: 14000,
-            manifestLoadingTimeOut: 12000,
-            levelLoadingTimeOut: 12000,
+            backBufferLength: 60,
+            maxBufferLength: 45,
+            maxMaxBufferLength: 90,
+            maxBufferHole: 0.8,
+            nudgeMaxRetry: 8,
+            fragLoadingMaxRetry: 6,
+            fragLoadingRetryDelay: 700,
+            levelLoadingMaxRetry: 6,
+            manifestLoadingMaxRetry: 4,
+            fragLoadingTimeOut: 18000,
+            manifestLoadingTimeOut: 15000,
+            levelLoadingTimeOut: 15000,
           });
           hlsRef.current = hls;
-          armPatientHealthCheck(12500);
+          armPatientHealthCheck(13500);
           hls.loadSource(hlsTargetUrl);
           hls.attachMedia(video);
 
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
-            tryAutoPlay(12000);
-          });
-
-          // Anti-loop detector: if the exact same live HLS segment repeats consecutively, silently refresh live edge
-          let lastFragSn: number | null = null;
-          let repeatedFragCount = 0;
-          hls.on(Hls.Events.FRAG_CHANGED, (_ev, data) => {
-            if (cancelled || !frameConfirmed) return;
-            const sn = data?.frag?.sn;
-            if (typeof sn === 'number') {
-              if (lastFragSn === sn) {
-                repeatedFragCount += 1;
-                if (repeatedFragCount >= 2) {
-                  repeatedFragCount = 0;
-                  triggerSilentLiveReconnect();
-                }
-              } else {
-                lastFragSn = sn;
-                repeatedFragCount = 0;
-              }
-            }
+            tryAutoPlay(12500);
           });
 
           let mediaRetries = 0;
+          let networkRetries = 0;
           let triedTsFromHls = false;
           hls.on(Hls.Events.ERROR, (_ev, data) => {
             if (!data.fatal || cancelled) return;
-            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 2) {
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 3) {
               mediaRetries += 1;
               hls.recoverMediaError();
+              return;
+            }
+            // Recover transient HLS network drops IN-PLACE first without destroying the player or restarting ring buffer!
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && frameConfirmed && networkRetries < 3) {
+              networkRetries += 1;
+              try {
+                hls.startLoad();
+              } catch {
+                // Fall through
+              }
               return;
             }
             if (
@@ -4323,11 +4459,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           {
             enableWorker: effectiveWorker,
             enableStashBuffer: true,
-            stashInitialSize: 256 * 1024,
+            stashInitialSize: 512 * 1024,
             lazyLoad: false,
             autoCleanupSourceBuffer: true,
-            autoCleanupMaxBackwardDuration: 90,
-            autoCleanupMinBackwardDuration: 45,
+            autoCleanupMaxBackwardDuration: 60,
+            autoCleanupMinBackwardDuration: 30,
+            fixAudioTimestampGap: true,
             isLive: true,
             liveBufferLatencyChasing: false,
           }
@@ -4358,7 +4495,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
-    // Lightweight live stall watchdog: if currentTime freezes for >10s while actively playing, freeze last frame & silently reconnect
+    // Gentle non-looping live stall watchdog:
+    // - Never destroys/restarts healthy streams on brief hiccups!
+    // - At 9s frozen: attempts gentle in-place recovery (buffer-gap nudge / hls.startLoad / video.play)
+    // - Only at 18s genuinely dead stall: freezes last frame & performs clean live-edge reconnect
     let lastCheckedPlayTime = -1;
     let frozenTickCount = 0;
     liveWatchdogTimer = window.setInterval(() => {
@@ -4373,10 +4513,28 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       const cur = video.currentTime;
       if (lastCheckedPlayTime >= 0 && Math.abs(cur - lastCheckedPlayTime) < 0.04) {
         frozenTickCount += 1;
-        if (frozenTickCount >= 2) {
-          setIsBufferingOverFrame(true);
+        if (frozenTickCount === 3) {
+          // Gentle in-place recovery: bridge any buffered gap or poke HLS loader without tearing down stream
+          try {
+            if (video.buffered && video.buffered.length > 0) {
+              for (let i = 0; i < video.buffered.length; i += 1) {
+                const bStart = video.buffered.start(i);
+                const bEnd = video.buffered.end(i);
+                if (bStart > cur + 0.05 && bStart - cur < 8.0 && bEnd > bStart + 0.5) {
+                  video.currentTime = bStart + 0.15;
+                  break;
+                }
+              }
+            }
+            if (hlsRef.current) {
+              hlsRef.current.startLoad();
+            }
+            void video.play().catch(() => {});
+          } catch {
+            // Ignore gentle nudge error
+          }
         }
-        if (frozenTickCount >= 4) {
+        if (frozenTickCount >= 6) {
           frozenTickCount = 0;
           triggerSilentLiveReconnect();
         }
@@ -4384,7 +4542,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         lastCheckedPlayTime = cur;
         frozenTickCount = 0;
       }
-    }, 2500);
+    }, 3000);
 
     video.addEventListener('loadeddata', onFrameReady);
     video.addEventListener('resize', onFrameReady);
@@ -4470,6 +4628,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     return () => {
       cancelled = true;
       engineActiveRef.current = false;
+      isActivelyStreamingRef.current = false;
       clearTimers();
       clearWatchdog();
       video.removeEventListener('loadeddata', onFrameReady);
@@ -4708,11 +4867,33 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   };
 
   useEffect(() => {
+    volumeRef.current = volume;
+    mutedRef.current = muted;
+    writeLocalAudioPrefs(volume, muted);
     const video = videoRef.current;
     if (!video) return;
     video.muted = muted;
     video.volume = volume;
   }, [muted, volume]);
+
+  // Keep OS Media Session & native PiP branded cleanly as "AD Rusty" (never raw localhost IP)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    if (!showStage) return;
+    const title =
+      isMatchMode && activeMatch
+        ? `${activeMatch.home.name} vs ${activeMatch.away.name}`
+        : activeChannel?.name || 'AD Rusty Live';
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title,
+        artist: 'AD Rusty',
+        album: 'Koora Live',
+      });
+    } catch {
+      // Ignore unsupported MediaMetadata
+    }
+  }, [showStage, isMatchMode, activeMatch, activeChannel?.name]);
 
   // Restore saved server index when switching between Channels and Matches tabs
   useEffect(() => {
@@ -4991,7 +5172,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           ? Math.max(bounds.start, Math.min(bounds.end - 0.5, hlsSyncPos))
           : Math.max(bounds.start, bounds.end - 0.5);
 
-      if (dir === 1 && !manualBehindLiveRef.current && liveEdge - video.currentTime <= 4.0) {
+      if (dir === 1 && !manualBehindLiveRef.current && liveEdge - video.currentTime <= 12.0) {
         stopSeekHold();
         setIsAtLiveEdge(true);
         return;
@@ -5005,9 +5186,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           return;
         }
         manualBehindLiveRef.current = true;
-        setIsAtLiveEdge(liveEdge - nextTime <= 4.0);
+        setIsAtLiveEdge(liveEdge - nextTime <= 12.0);
       } else {
-        if (nextTime >= liveEdge - 4.0) {
+        if (nextTime >= liveEdge - 6.0) {
           nextTime = liveEdge;
           manualBehindLiveRef.current = false;
           setIsAtLiveEdge(true);
@@ -5103,10 +5284,26 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     const now = Date.now();
     // 3-zone double-click / double-tap: Left -> -5s, Center -> Fullscreen, Right -> +5s
-    if (now - lastStageTapAtRef.current < 280 && lastStageTapZoneRef.current === zone) {
+    if (now - lastStageTapAtRef.current < 260 && lastStageTapZoneRef.current === zone) {
       if (stageClickTimerRef.current !== null) {
         window.clearTimeout(stageClickTimerRef.current);
         stageClickTimerRef.current = null;
+      }
+      // Revert instant single-click Play/Pause if click #1 had toggled it on desktop
+      const revert = lastClickPlayRevertRef.current;
+      lastClickPlayRevertRef.current = null;
+      if (revert?.toggled) {
+        const video = videoRef.current;
+        if (video) {
+          if (revert.wasPaused) {
+            userPausedRef.current = true;
+            video.pause();
+            setPlayerState('paused');
+          } else {
+            userPausedRef.current = false;
+            void video.play().then(() => setPlayerState('playing')).catch(() => {});
+          }
+        }
       }
       if (zone === 'left') {
         lastStageTapAtRef.current = now;
@@ -5128,24 +5325,31 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     lastStageTapZoneRef.current = zone;
     if (stageClickTimerRef.current !== null) {
       window.clearTimeout(stageClickTimerRef.current);
+      stageClickTimerRef.current = null;
     }
 
+    // 0ms instant response on single click / tap (zero artificial delay!)
+    if (isTouchDeviceRef.current || selfRole === 'mobile') {
+      lastClickPlayRevertRef.current = null;
+      if (controlsVisible) {
+        clearHideTimer();
+        setControlsVisible(false);
+      } else {
+        setControlsVisible(true);
+        if (playerState === 'playing') {
+          scheduleHideControls(2500);
+        }
+      }
+      return;
+    }
+
+    const wasPaused = Boolean(videoRef.current?.paused);
+    lastClickPlayRevertRef.current = { toggled: true, wasPaused };
+    handleTogglePlay();
     stageClickTimerRef.current = window.setTimeout(() => {
       stageClickTimerRef.current = null;
-      if (isTouchDeviceRef.current || selfRole === 'mobile') {
-        if (controlsVisible) {
-          clearHideTimer();
-          setControlsVisible(false);
-        } else {
-          setControlsVisible(true);
-          if (playerState === 'playing') {
-            scheduleHideControls(2500);
-          }
-        }
-        return;
-      }
-      handleTogglePlay();
-    }, 220);
+      lastClickPlayRevertRef.current = null;
+    }, 280);
   };
 
   const handleStagePointerMove = (e: React.PointerEvent) => {
@@ -5218,9 +5422,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const handleSoundPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const st = soundDragStateRef.current;
     if (!st || st.pointerId !== e.pointerId) return;
-    const dx = e.clientX - st.startX;
     const dy = e.clientY - st.startY;
-    if (!st.dragging && Math.hypot(dx, dy) >= 6) {
+    // Vertical drag ONLY (up = louder, down = quieter)
+    if (!st.dragging && Math.abs(dy) >= 6) {
       st.dragging = true;
       suppressNextSoundClickRef.current = true;
       if (st.holdTimer !== null) {
@@ -5233,11 +5437,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     }
     if (!st.dragging) return;
     e.stopPropagation();
-    // Vertical drag (up = +, down = -) OR Horizontal drag (right = +, left = -)
-    const primaryDelta = Math.abs(dy) >= Math.abs(dx) ? -dy : dx;
-    const nextVol = Math.max(0, Math.min(1, st.startVol + primaryDelta / 130));
+    const nextVol = Math.max(0, Math.min(1, st.startVol + -dy / 130));
+    const nextMuted = nextVol <= 0.005;
+    if (videoRef.current) {
+      videoRef.current.volume = nextVol;
+      videoRef.current.muted = nextMuted;
+    }
     setVolume(nextVol);
-    if (nextVol <= 0.005) {
+    if (nextMuted) {
       setMuted(true);
     } else {
       lastNonZeroVolumeRef.current = nextVol;
@@ -5263,8 +5470,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   const handleVerticalVolumeChange = (pct: number) => {
     const nextVol = Math.max(0, Math.min(1, pct / 100));
+    const nextMuted = nextVol <= 0.005;
+    // Apply immediately to the <video> element for 0ms audio response without rebuffering
+    if (videoRef.current) {
+      videoRef.current.volume = nextVol;
+      videoRef.current.muted = nextMuted;
+    }
     setVolume(nextVol);
-    if (nextVol <= 0.005) {
+    if (nextMuted) {
       setMuted(true);
     } else {
       lastNonZeroVolumeRef.current = nextVol;
@@ -5276,6 +5489,150 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     e.stopPropagation();
     const video = videoRef.current;
     if (!video) return;
+
+    // 1. Close active AD Rusty branded Document PiP window if open
+    if (docPipWindowRef.current && !docPipWindowRef.current.closed) {
+      try {
+        docPipWindowRef.current.close();
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+
+    // 2. Prefer Document Picture-in-Picture (Edge WebView2 / Chrome 116+) for AD Rusty obsidian + orange branding with ZERO localhost IP bar!
+    const docPipApi = (
+      window as unknown as {
+        documentPictureInPicture?: {
+          requestWindow: (opts: { width: number; height: number }) => Promise<Window>;
+        };
+      }
+    ).documentPictureInPicture;
+
+    if (docPipApi?.requestWindow && videoHostRef.current) {
+      try {
+        const pipWin = await docPipApi.requestWindow({ width: 420, height: 236 });
+        docPipWindowRef.current = pipWin;
+        const pipDoc = pipWin.document;
+        const streamLabel =
+          isMatchMode && activeMatch
+            ? `${activeMatch.home.name} vs ${activeMatch.away.name}`
+            : activeChannel?.name || 'Koora Live';
+        pipDoc.title = `AD Rusty · ${streamLabel}`;
+
+        const style = pipDoc.createElement('style');
+        style.textContent = `
+          * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+          html, body { width: 100%; height: 100%; overflow: hidden; background: #06070B; font-family: system-ui, -apple-system, sans-serif; color: #fff; }
+          .pip-wrap { position: relative; width: 100%; height: 100%; background: #000; display: flex; align-items: center; justify-content: center; }
+          .pip-wrap video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+          .pip-top { position: absolute; top: 0; left: 0; right: 0; padding: 8px 10px; background: linear-gradient(to bottom, rgba(6,7,11,0.88), transparent); display: flex; align-items: center; justify-content: space-between; gap: 8px; opacity: 0; transition: opacity 160ms ease; z-index: 5; }
+          .pip-bot { position: absolute; bottom: 0; left: 0; right: 0; padding: 8px 10px; background: linear-gradient(to top, rgba(6,7,11,0.92), transparent); display: flex; align-items: center; justify-content: space-between; gap: 8px; opacity: 0; transition: opacity 160ms ease; z-index: 5; }
+          .pip-wrap:hover .pip-top, .pip-wrap:hover .pip-bot { opacity: 1; }
+          .pip-brand { display: flex; align-items: center; gap: 6px; min-width: 0; }
+          .pip-dot { width: 8px; height: 8px; border-radius: 999px; background: #EA580C; flex-shrink: 0; }
+          .pip-title { font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255,255,255,0.94); }
+          .pip-btn { border: 0; background: rgba(255,255,255,0.12); color: #fff; border-radius: 999px; height: 28px; padding: 0 10px; font-size: 11px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: background 140ms ease; }
+          .pip-btn:hover { background: #EA580C; }
+          .pip-live { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: rgba(255,255,255,0.9); }
+          .pip-live-dot { width: 7px; height: 7px; border-radius: 999px; background: #EF4444; box-shadow: 0 0 6px rgba(239,68,68,0.8); }
+        `;
+        pipDoc.head.appendChild(style);
+
+        const wrap = pipDoc.createElement('div');
+        wrap.className = 'pip-wrap';
+
+        const topBar = pipDoc.createElement('div');
+        topBar.className = 'pip-top';
+        const brand = pipDoc.createElement('div');
+        brand.className = 'pip-brand';
+        const brandDot = pipDoc.createElement('span');
+        brandDot.className = 'pip-dot';
+        const titleEl = pipDoc.createElement('span');
+        titleEl.className = 'pip-title';
+        titleEl.textContent = `AD Rusty · ${streamLabel}`;
+        brand.appendChild(brandDot);
+        brand.appendChild(titleEl);
+        const returnBtn = pipDoc.createElement('button');
+        returnBtn.className = 'pip-btn';
+        returnBtn.textContent = 'Return';
+        returnBtn.onclick = () => pipWin.close();
+        topBar.appendChild(brand);
+        topBar.appendChild(returnBtn);
+
+        const botBar = pipDoc.createElement('div');
+        botBar.className = 'pip-bot';
+        const leftGrp = pipDoc.createElement('div');
+        leftGrp.style.display = 'flex';
+        leftGrp.style.alignItems = 'center';
+        leftGrp.style.gap = '6px';
+
+        const playBtn = pipDoc.createElement('button');
+        playBtn.className = 'pip-btn';
+        const syncPlayBtn = () => {
+          playBtn.textContent = video.paused ? 'Play' : 'Pause';
+        };
+        syncPlayBtn();
+        playBtn.onclick = () => {
+          handleTogglePlay();
+          window.setTimeout(syncPlayBtn, 40);
+        };
+
+        const muteBtn = pipDoc.createElement('button');
+        muteBtn.className = 'pip-btn';
+        const syncMuteBtn = () => {
+          muteBtn.textContent = video.muted || video.volume <= 0.005 ? 'Unmute' : 'Mute';
+        };
+        syncMuteBtn();
+        muteBtn.onclick = () => {
+          const nextMuted = !(video.muted || video.volume <= 0.005);
+          video.muted = nextMuted;
+          setMuted(nextMuted);
+          if (!nextMuted && video.volume <= 0.05) {
+            const restored = lastNonZeroVolumeRef.current > 0.05 ? lastNonZeroVolumeRef.current : 0.8;
+            video.volume = restored;
+            setVolume(restored);
+          }
+          syncMuteBtn();
+        };
+
+        leftGrp.appendChild(playBtn);
+        leftGrp.appendChild(muteBtn);
+
+        const liveBadge = pipDoc.createElement('span');
+        liveBadge.className = 'pip-live';
+        const liveDot = pipDoc.createElement('span');
+        liveDot.className = 'pip-live-dot';
+        const liveTxt = pipDoc.createElement('span');
+        liveTxt.textContent = 'Live';
+        liveBadge.appendChild(liveDot);
+        liveBadge.appendChild(liveTxt);
+
+        botBar.appendChild(leftGrp);
+        botBar.appendChild(liveBadge);
+
+        wrap.appendChild(video);
+        wrap.appendChild(topBar);
+        wrap.appendChild(botBar);
+        pipDoc.body.appendChild(wrap);
+
+        const restoreVideoBack = () => {
+          docPipWindowRef.current = null;
+          if (videoHostRef.current && video.parentElement !== videoHostRef.current) {
+            videoHostRef.current.appendChild(video);
+            if (!userPausedRef.current && video.paused) {
+              void video.play().catch(() => {});
+            }
+          }
+        };
+        pipWin.addEventListener('pagehide', restoreVideoBack, { once: true });
+        return;
+      } catch {
+        // Fallback to native video PiP below
+      }
+    }
+
+    // 3. Fallback: Native browser Picture-in-Picture
     try {
       if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
@@ -5663,11 +6020,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     }
   };
 
-  const matchFilterTabs: { id: 'all' | 'in' | 'pre' | 'post'; label: string }[] = [
+  const matchFilterTabs: { id: 'all' | 'in' | 'post' | 'replays'; label: string }[] = [
     { id: 'all', label: 'All' },
     { id: 'in', label: 'Live' },
-    { id: 'pre', label: 'Soon' },
     { id: 'post', label: 'FT' },
+    { id: 'replays', label: 'Replays' },
   ];
 
   const showBottomTape =
@@ -5739,9 +6096,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           >
             <div
               ref={playerWrapRef}
+              data-koora-stage="true"
               data-no-pull="true"
-              data-snow-frost="card"
-              data-snow-size="lg"
+              data-snow-frost={effectiveFullscreen ? undefined : 'card'}
+              data-snow-size={effectiveFullscreen ? undefined : 'lg'}
               onClick={handleStageClick}
               onPointerMove={handleStagePointerMove}
               onMouseLeave={handleStageMouseLeave}
@@ -5798,26 +6156,36 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           : 'opacity-[0.16]'
                       }`}
                     >
-                      {activeChannel?.logoUrl && !watermarkImgError ? (
-                        <img
-                          src={activeChannel.logoUrl}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          onError={() => setWatermarkImgError(true)}
-                          className="w-full h-full object-contain"
-                        />
-                      ) : activeChannel && /\bbein\b/i.test(activeChannel.name) ? (
-                        <BeinVectorEmblem name={activeChannel.name} size="lg" />
-                      ) : (
-                        <FlatChannelEmblem className="w-16 h-16 text-white/30" />
-                      )}
+                      {(() => {
+                        const maKey = activeChannel
+                          ? resolveMoroccoChannelKey(activeChannel.id, activeChannel.name)
+                          : null;
+                        if (activeChannel && /\bbein\b/i.test(activeChannel.name)) {
+                          return <BeinVectorEmblem name={activeChannel.name} size="lg" />;
+                        }
+                        if (maKey) {
+                          return <MoroccoChannelEmblem channelKey={maKey} size="lg" />;
+                        }
+                        if (activeChannel?.logoUrl && !watermarkImgError) {
+                          return (
+                            <img
+                              src={activeChannel.logoUrl}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              onError={() => setWatermarkImgError(true)}
+                              className="w-full h-full object-contain"
+                            />
+                          );
+                        }
+                        return <FlatChannelEmblem className="w-16 h-16 text-white/30" />;
+                      })()}
                     </div>
                   )}
                 </div>
               )}
 
-              {/* Intense realistic frozen ice overlay on broken / offline / not-started / finished streams (when Snow/Frost mode is ON) */}
-              {(noMatchStreamAvailable || playerState === 'error') && (
+              {/* Intense realistic frozen ice overlay on broken / offline / not-started / finished streams (strictly hidden in fullscreen) */}
+              {!effectiveFullscreen && (noMatchStreamAvailable || playerState === 'error') && (
                 <div aria-hidden="true" className="koora-stream-frozen-ice" />
               )}
 
@@ -5831,20 +6199,22 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               />
 
               {activeServer?.kind === 'hls' && (
-                <video
-                  ref={videoRef}
-                  playsInline
-                  autoPlay
-                  poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
-                  onPlay={() => {
-                    setSwitchingServerLabel(null);
-                    setPlayerState('playing');
-                  }}
-                  onPause={handleVideoPauseEvent}
-                  className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-150 ${
-                    hasVideoFrame ? 'opacity-100 bg-black' : 'opacity-0'
-                  }`}
-                />
+                <div ref={videoHostRef} className="absolute inset-0 w-full h-full">
+                  <video
+                    ref={videoRef}
+                    playsInline
+                    autoPlay
+                    poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+                    onPlay={() => {
+                      setSwitchingServerLabel(null);
+                      setPlayerState('playing');
+                    }}
+                    onPause={handleVideoPauseEvent}
+                    className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-150 ${
+                      hasVideoFrame ? 'opacity-100 bg-black' : 'opacity-0'
+                    }`}
+                  />
+                </div>
               )}
 
               {activeServer?.kind === 'iframe' && (
@@ -5854,7 +6224,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   title={isMatchMode && activeMatch ? `${activeMatch.home.name} vs ${activeMatch.away.name}` : activeChannel?.name || 'Live Stream'}
                   allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
                   allowFullScreen
-                  referrerPolicy="no-referrer"
+                  referrerPolicy="strict-origin-when-cross-origin"
                   className="absolute inset-0 w-full h-full border-0 bg-black"
                 />
               )}
@@ -6051,9 +6421,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           onIconClick={() => {
                             if (muted || volume <= 0.005) {
                               const restored = lastNonZeroVolumeRef.current > 0.05 ? lastNonZeroVolumeRef.current : 0.8;
+                              if (videoRef.current) {
+                                videoRef.current.volume = restored;
+                                videoRef.current.muted = false;
+                              }
                               setVolume(restored);
                               setMuted(false);
                             } else {
+                              if (videoRef.current) {
+                                videoRef.current.muted = true;
+                              }
                               setMuted(true);
                             }
                           }}
@@ -6073,7 +6450,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       onPointerUp={handleSoundPointerEnd}
                       onPointerCancel={handleSoundPointerEnd}
                       aria-label={volumeOpen ? 'Hide volume slider' : 'Show volume slider'}
-                      title="Click to toggle volume · Hold and drag up/down or left/right"
+                      title="Click to toggle volume · Hold and drag up or down"
                       className="w-9 h-9 text-white/90 hover:text-white flex items-center justify-center transition-colors cursor-pointer touch-none"
                     >
                       <FilledVolumeIcon muted={muted} level={volume} className="w-5 h-5" />
@@ -6264,6 +6641,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               {displayBroadcasterChannel && (
                 <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                   <ChannelLogoBadge
+                    channelId={displayBroadcasterChannel.id}
                     name={displayBroadcasterChannel.name}
                     shortCode={displayBroadcasterChannel.shortCode}
                     logoUrl={displayBroadcasterChannel.logoUrl}
@@ -6722,43 +7100,24 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               containOverscroll
             >
               {matchesLoading && matches.length === 0 ? (
-                <div className="space-y-2" aria-label="Loading matches">
-                  {Array.from({ length: 6 }).map((_, idx) => (
-                    <div
-                      key={idx}
-                      className={`relative overflow-hidden w-full rounded-[16px] surface-card ${
-                        isDesktopBrowseCentered ? 'px-6 py-3.5' : 'px-3 py-2.5'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 rounded-[16px] koora-match-pattern opacity-60"
-                      />
-                      <div className="relative z-10 grid grid-cols-3 items-center gap-2 animate-pulse">
-                        <div className="flex flex-col items-center gap-1.5">
-                          <FlatTeamEmblem className="w-8 h-8 opacity-35" />
-                          <div className="h-2.5 w-14 rounded bg-[var(--bg-subtle)]" />
-                        </div>
-                        <div className="flex flex-col items-center gap-1.5">
-                          <div className="h-4 w-12 rounded bg-[var(--bg-subtle)]" />
-                          <div className="h-2.5 w-16 rounded bg-[var(--bg-subtle)]/75" />
-                        </div>
-                        <div className="flex flex-col items-center gap-1.5">
-                          <FlatTeamEmblem className="w-8 h-8 opacity-35" />
-                          <div className="h-2.5 w-14 rounded bg-[var(--bg-subtle)]" />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                <div className="surface-card rounded-[16px] py-10 px-5 text-center">
+                  <p className="text-xs text-[var(--text-muted)]">Checking matches...</p>
                 </div>
               ) : filteredMatches.length === 0 ? (
                 <div className="surface-card rounded-[16px] py-10 px-5 text-center">
-                  <p className="text-xs text-[var(--text-muted)]">No matches found.</p>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    {matchFilter === 'in'
+                      ? 'No live matches right now.'
+                      : matchFilter === 'replays'
+                        ? 'No match replays available yet.'
+                        : 'No matches found.'}
+                  </p>
                 </div>
               ) : (
                 filteredMatches.map((m) => {
                   const isSelected = m.id === activeMatch?.id;
                   const isLive = m.state === 'in';
+                  const isReplayView = matchFilter === 'replays';
                   return (
                     <div
                       key={m.id}
@@ -6792,13 +7151,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           </span>
                         </div>
 
-                        {/* Center: Small Red LIVE Badge + Bigger Score + Clearer FT/HT/Minute/Local Kickoff */}
+                        {/* Center: Small Red LIVE Badge or Matte REPLAY Badge + Bigger Score + Clearer FT/HT/Minute/Local Kickoff */}
                         <div className="flex flex-col items-center justify-center gap-0.5 min-w-0">
-                          {isLive && (
+                          {isLive ? (
                             <span className="mb-0.5 px-1.5 py-[2px] rounded-[4px] bg-red-600 text-white text-[8.5px] font-bold tracking-wider leading-none">
                               LIVE
                             </span>
-                          )}
+                          ) : isReplayView ? (
+                            <span className="mb-0.5 px-1.5 py-[2px] rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] text-[8.5px] font-bold tracking-wider leading-none">
+                              REPLAY
+                            </span>
+                          ) : null}
                           <span className="text-[19px] font-bold tracking-tight tabular-nums text-[var(--text-primary)] leading-tight">
                             {m.state === 'pre'
                               ? formatMatchKickoff(m.date) || 'VS'

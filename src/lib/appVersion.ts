@@ -11,9 +11,11 @@ export const DEFAULT_GITHUB_REPO = 'abdelghani-dari/AD-Rusty';
 
 export interface UpdateCheckInfo {
   currentVersion: string;
+  nativeBinaryVersion?: string;
   latestVersion: string;
   updateAvailable: boolean;
   needsNativeApk?: boolean;
+  requiresFullInstall?: boolean;
   releaseNotes: string;
   publishedAt?: string;
   releaseUrl?: string;
@@ -78,6 +80,8 @@ export interface AppUpdaterApi {
   installUpdateNow: () => Promise<void>;
   isDirectCapable: boolean;
   needsNativeApk: boolean;
+  requiresFullInstall: boolean;
+  downloadFullInstaller: () => void;
 }
 
 export function useAppUpdater(
@@ -174,6 +178,7 @@ export function useAppUpdater(
           const data = (await res.json()) as {
             ok?: boolean;
             currentVersion?: string;
+            nativeBinaryVersion?: string;
             latestVersion?: string;
             releaseNotes?: string;
             publishedAt?: string;
@@ -185,16 +190,23 @@ export function useAppUpdater(
           };
           if (data.ok) {
             const serverVer = (data.currentVersion || currentVersion).replace(/^v/i, '');
+            const nativeBinVer = (data.nativeBinaryVersion || '').replace(/^v/i, '');
             const effectiveCurrent =
               compareSemver(serverVer, currentVersion) > 0 ? serverVer : currentVersion;
             if (effectiveCurrent !== currentVersion) {
               setCurrentVersion(effectiveCurrent);
             }
             const latest = (data.latestVersion || effectiveCurrent).replace(/^v/i, '');
+            const nativeBehind =
+              nativeBinVer.length > 0
+                ? compareSemver(latest, nativeBinVer) > 0
+                : compareSemver(latest, effectiveCurrent) > 0;
             const result: UpdateCheckInfo = {
               currentVersion: effectiveCurrent,
+              nativeBinaryVersion: nativeBinVer || undefined,
               latestVersion: latest,
-              updateAvailable: compareSemver(latest, effectiveCurrent) > 0,
+              updateAvailable: compareSemver(latest, effectiveCurrent) > 0 || nativeBehind,
+              requiresFullInstall: nativeBehind,
               releaseNotes: data.releaseNotes || '',
               publishedAt: data.publishedAt,
               releaseUrl: data.releaseUrl,
@@ -249,11 +261,13 @@ export function useAppUpdater(
         }
       }
       const needsApk = isAndroidNative && needsNativeApkUpgrade();
+      const versionAhead = compareSemver(latest, currentVersion) > 0;
       const result: UpdateCheckInfo = {
         currentVersion,
         latestVersion: latest,
-        updateAvailable: compareSemver(latest, currentVersion) > 0 || needsApk,
+        updateAvailable: versionAhead || needsApk,
         needsNativeApk: needsApk,
+        requiresFullInstall: versionAhead || needsApk,
         releaseNotes: String(data.body || '').slice(0, 1600),
         publishedAt: data.published_at,
         releaseUrl: data.html_url,
@@ -302,15 +316,11 @@ export function useAppUpdater(
 
     const androidBridge = getAndroidBridge();
     if (selfRole === 'mobile' && androidBridge) {
-      const mustInstallNativeApk =
-        needsNativeApkUpgrade() ||
-        Boolean(targetInfo.needsNativeApk) ||
-        !targetInfo.webZipUrl ||
-        !androidBridge.downloadAndApplyLiveUpdate;
-      if (mustInstallNativeApk && androidBridge.downloadAndInstallUpdate) {
+      // Always prefer full in-place native APK install so Kotlin stream proxy, WebView, and UI update together!
+      if (androidBridge.downloadAndInstallUpdate && targetInfo.androidApkUrl) {
         setPhase('downloading');
         setPercent(2);
-        setStatusMessage('Downloading native Android APK...');
+        setStatusMessage('Downloading full Android update...');
         setErrorMessage(null);
         androidBridge.downloadAndInstallUpdate(targetInfo.androidApkUrl);
         return;
@@ -323,22 +333,12 @@ export function useAppUpdater(
         androidBridge.downloadAndApplyLiveUpdate(targetInfo.webZipUrl, targetInfo.latestVersion);
         return;
       }
-      if (androidBridge.downloadAndInstallUpdate) {
-        setPhase('downloading');
-        setPercent(2);
-        setStatusMessage('Downloading Android update...');
-        setErrorMessage(null);
-        androidBridge.downloadAndInstallUpdate(targetInfo.androidApkUrl);
-        return;
-      }
     }
 
     if (selfRole === 'pc' && targetInfo.supportsDirectInstall) {
       setPhase('downloading');
       setPercent(2);
-      setStatusMessage(
-        targetInfo.webZipUrl ? 'Downloading live update...' : 'Downloading update...'
-      );
+      setStatusMessage('Downloading full desktop update...');
       setErrorMessage(null);
       try {
         const res = await fetch('/api/updates/install', {
@@ -346,8 +346,8 @@ export function useAppUpdater(
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             url: targetInfo.windowsExeUrl,
-            webZipUrl: targetInfo.webZipUrl,
             latestVersion: targetInfo.latestVersion,
+            mode: 'native',
           }),
         });
         if (!res.ok) {
@@ -439,6 +439,24 @@ export function useAppUpdater(
     document.body.removeChild(a);
   }, [info, checkForUpdates, selfRole]);
 
+  const downloadFullInstaller = useCallback(() => {
+    const fallbackUrl =
+      selfRole === 'mobile'
+        ? `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest/download/AD-Rusty.apk`
+        : `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest/download/AD-Rusty-Setup.exe`;
+    const url =
+      selfRole === 'mobile'
+        ? info?.androidApkUrl || fallbackUrl
+        : info?.windowsExeUrl || fallbackUrl;
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }, [info?.androidApkUrl, info?.windowsExeUrl, selfRole]);
+
   const bannerDismissed = Boolean(info?.latestVersion && dismissedVersion === info.latestVersion);
 
   return {
@@ -461,6 +479,10 @@ export function useAppUpdater(
       Boolean(getAndroidBridge()?.downloadAndInstallUpdate) ||
       Boolean(info?.supportsDirectInstall),
     needsNativeApk: selfRole === 'mobile' && needsNativeApkUpgrade(),
+    requiresFullInstall: Boolean(
+      info?.requiresFullInstall || (selfRole === 'mobile' && needsNativeApkUpgrade())
+    ),
+    downloadFullInstaller,
   };
 }
 

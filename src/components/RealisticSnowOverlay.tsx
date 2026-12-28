@@ -1340,6 +1340,7 @@ export const RealisticSnowOverlay: React.FC<RealisticSnowOverlayProps> = ({ enab
   return (
     <canvas
       ref={canvasRef}
+      data-snow-overlay="true"
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-[25]"
     />

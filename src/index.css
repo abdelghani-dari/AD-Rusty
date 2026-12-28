@@ -1580,6 +1580,19 @@ html[data-snow-frost-mode="on"] .koora-stream-frozen-ice::after {
   );
 }
 
+/* Fullscreen video cleanliness: hide all falling snow, corner frost, snow caps, and frozen-ice overlays while fullscreen */
+html[data-koora-fullscreen="true"] [data-snow-overlay="true"],
+html[data-koora-fullscreen="true"] .koora-stream-frozen-ice,
+html[data-koora-fullscreen="true"] [data-koora-stage="true"]::before,
+html[data-koora-fullscreen="true"] [data-koora-stage="true"]::after,
+[data-koora-stage="true"]:fullscreen::before,
+[data-koora-stage="true"]:fullscreen::after,
+[data-koora-stage="true"]:-webkit-full-screen::before,
+[data-koora-stage="true"]:-webkit-full-screen::after {
+  display: none !important;
+  opacity: 0 !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

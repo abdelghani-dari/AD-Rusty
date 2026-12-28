@@ -1250,18 +1250,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </span>
             </div>
             <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
-              {updater.needsNativeApk
-                ? 'Native Android APK update required'
-                : updater.info?.updateAvailable
-                  ? `Update v${updater.info.latestVersion} available`
-                  : updater.lastCheckedAt
-                    ? 'Up to date'
-                    : 'Direct LAN companion'}
+              {isUpdating
+                ? updater.statusMessage || `Installing v${updater.info?.latestVersion || 'latest'}...`
+                : updater.needsNativeApk
+                  ? 'Full Android package update required'
+                  : updater.info?.updateAvailable
+                    ? updater.requiresFullInstall
+                      ? `Full update v${updater.info.latestVersion} ready`
+                      : `Update v${updater.info.latestVersion} available`
+                    : updater.lastCheckedAt
+                      ? 'Up to date'
+                      : 'Direct LAN companion'}
             </p>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {onReplayWalkthrough && (
+            {onReplayWalkthrough && !isUpdating && (
               <button
                 type="button"
                 onClick={onReplayWalkthrough}
@@ -1272,57 +1276,85 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Compass className="w-4 h-4" />
               </button>
             )}
-            <RustButton
-              variant="secondary"
-              size="sm"
-              disabled={updater.phase === 'checking' || isUpdating}
-              onClick={() => void updater.checkForUpdates()}
-            >
-              <LoadingButtonLabel loading={updater.phase === 'checking'} spinnerSize={14}>
-                Check
-              </LoadingButtonLabel>
-            </RustButton>
+            {isUpdating ? (
+              <div className="flex items-center gap-2.5 pl-2">
+                <div className="text-right min-w-0">
+                  <p className="text-[11px] font-semibold text-[var(--text-primary)] leading-tight">
+                    {updater.phase === 'installing'
+                      ? 'Installing...'
+                      : updater.phase === 'applied'
+                        ? 'Restarting...'
+                        : 'Updating...'}
+                  </p>
+                  <p className="text-[10px] text-[var(--text-muted)] tabular-nums leading-tight">
+                    v{updater.info?.latestVersion || 'latest'}
+                  </p>
+                </div>
+                <div className="relative w-10 h-10 shrink-0 flex items-center justify-center">
+                  <svg viewBox="0 0 40 40" className="w-10 h-10 -rotate-90">
+                    <circle
+                      cx="20"
+                      cy="20"
+                      r="16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeOpacity="0.12"
+                      strokeWidth="3.8"
+                    />
+                    <circle
+                      cx="20"
+                      cy="20"
+                      r="16"
+                      fill="none"
+                      stroke="#EA580C"
+                      strokeWidth="3.8"
+                      strokeLinecap="round"
+                      strokeDasharray={100.53}
+                      strokeDashoffset={100.53 * (1 - Math.max(4, updater.percent) / 100)}
+                      style={{ transition: 'stroke-dashoffset 180ms ease-out' }}
+                    />
+                  </svg>
+                  <span className="absolute font-mono text-[9.5px] font-bold tabular-nums text-[#FF9442]">
+                    {updater.percent}%
+                  </span>
+                </div>
+              </div>
+            ) : updater.info?.updateAvailable ? (
+              <RustButton
+                variant="primary"
+                size="sm"
+                onClick={() => void updater.installUpdateNow()}
+              >
+                <Download className="w-3.5 h-3.5" />
+                Update v{updater.info.latestVersion}
+              </RustButton>
+            ) : (
+              <RustButton
+                variant="secondary"
+                size="sm"
+                disabled={updater.phase === 'checking'}
+                onClick={() => void updater.checkForUpdates()}
+              >
+                <LoadingButtonLabel loading={updater.phase === 'checking'} spinnerSize={14}>
+                  Check
+                </LoadingButtonLabel>
+              </RustButton>
+            )}
           </div>
         </div>
 
-        {isUpdating && (
-          <div className="flex items-center gap-3.5 py-1">
-            <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
-              <svg viewBox="0 0 48 48" className="w-12 h-12 -rotate-90">
-                <circle
-                  cx="24"
-                  cy="24"
-                  r="19"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeOpacity="0.12"
-                  strokeWidth="4.5"
-                />
-                <circle
-                  cx="24"
-                  cy="24"
-                  r="19"
-                  fill="none"
-                  stroke="#EA580C"
-                  strokeWidth="4.5"
-                  strokeLinecap="round"
-                  strokeDasharray={119.38}
-                  strokeDashoffset={119.38 * (1 - Math.max(4, updater.percent) / 100)}
-                  style={{ transition: 'stroke-dashoffset 180ms ease-out' }}
-                />
-              </svg>
-              <span className="absolute font-mono text-[10.5px] font-bold tabular-nums text-[#FF9442]">
-                {updater.percent}%
-              </span>
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-[var(--text-primary)] truncate">
-                {updater.statusMessage || 'Downloading update...'}
-              </p>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Installing directly to v{updater.info?.latestVersion || 'latest'}
-              </p>
-            </div>
+        {updater.info?.updateAvailable && updater.requiresFullInstall && !isUpdating && (
+          <div className="rounded-xl bg-[var(--bg-subtle)]/80 px-3 py-2 flex items-center justify-between gap-2.5">
+            <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
+              Includes native stream &amp; engine updates — installs the full package in place. If an older version blocks updating, download the full installer.
+            </p>
+            <button
+              type="button"
+              onClick={updater.downloadFullInstaller}
+              className="text-[11px] font-semibold text-[#FF9442] hover:text-[#FFAA64] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Installer
+            </button>
           </div>
         )}
 
@@ -1333,19 +1365,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {updater.errorMessage && (
-          <p className="text-[11px] text-red-400">{updater.errorMessage}</p>
-        )}
-
-        {updater.info?.updateAvailable && !isUpdating && (
-          <div className="flex justify-end">
-            <RustButton
-              variant="primary"
-              size="sm"
-              onClick={() => void updater.installUpdateNow()}
-            >
-              <Download className="w-3.5 h-3.5" />
-              Update to v{updater.info.latestVersion}
-            </RustButton>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] text-red-400">{updater.errorMessage}</p>
+            {updater.info?.updateAvailable && (
+              <button
+                type="button"
+                onClick={updater.downloadFullInstaller}
+                className="text-[11px] font-semibold text-[#FF9442] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Download installer
+              </button>
+            )}
           </div>
         )}
 

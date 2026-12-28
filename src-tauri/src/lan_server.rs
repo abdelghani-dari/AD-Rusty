@@ -1169,6 +1169,7 @@ async fn api_updates_check() -> Response {
             return Json(json!({
                 "ok": true,
                 "currentVersion": current_ver,
+                "nativeBinaryVersion": env!("CARGO_PKG_VERSION"),
                 "latestVersion": tag,
                 "releaseNotes": notes,
                 "publishedAt": published_at,
@@ -1185,6 +1186,7 @@ async fn api_updates_check() -> Response {
     Json(json!({
         "ok": false,
         "currentVersion": current_ver,
+        "nativeBinaryVersion": env!("CARGO_PKG_VERSION"),
         "latestVersion": current_ver,
         "releaseNotes": "",
         "windowsExeUrl": fallback_exe,
@@ -1230,7 +1232,8 @@ async fn api_updates_install(
             .into_response();
     }
 
-    let prefer_live_ota = body.mode.as_deref() != Some("native");
+    // Default to full native installer so Rust stream proxy, LAN host, and web assets all upgrade together cleanly
+    let prefer_live_ota = body.mode.as_deref() == Some("live");
     let valid_web_zip = body
         .web_zip_url
         .as_deref()
