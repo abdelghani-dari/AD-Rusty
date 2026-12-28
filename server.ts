@@ -1146,7 +1146,7 @@ async function startServer() {
       } catch {
         // Ignore teardown error
       }
-      await new Promise((r) => setTimeout(r, 180));
+      await new Promise((r) => setTimeout(r, 280));
     }
   };
   const defaultStreamUaForUrl = (u: string): string => {
@@ -1253,7 +1253,7 @@ async function startServer() {
       let upstream: globalThis.Response | null = null;
       for (let hop = 0; hop < 5; hop++) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 12_000);
+        const timer = setTimeout(() => controller.abort(), 15_000);
         try {
           upstream = await fetch(currentUrl.toString(), {
             method: 'GET',
@@ -1369,7 +1369,7 @@ async function startServer() {
       req.on('close', teardown);
       res.flushHeaders?.();
 
-      const READ_STALL_TIMEOUT_MS = 12_000;
+      const READ_STALL_TIMEOUT_MS = 20_000;
       try {
         while (!clientClosed) {
           let stallTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1419,6 +1419,11 @@ async function startServer() {
         res.end();
       }
     }
+  });
+
+  app.get('/api/koora/native-players', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, engine: 'web', players: [] });
   });
 
   // Honest byte-level stream reachability & codec probe (60s TTL cache, SSRF-safe)

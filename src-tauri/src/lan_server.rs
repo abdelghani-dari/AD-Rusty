@@ -3075,6 +3075,59 @@ async fn static_embed_handler(uri: Uri) -> Response {
     (StatusCode::NOT_FOUND, "Not Found").into_response()
 }
 
+#[derive(Deserialize)]
+struct OpenVlcPayload {
+    url: String,
+    #[serde(default)]
+    preferred: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    ua: Option<String>,
+    #[serde(default)]
+    referer: Option<String>,
+}
+
+async fn api_koora_native_players() -> Response {
+    let players = crate::stream_engine::detect_native_players();
+    Json(json!({
+        "ok": true,
+        "engine": "rust-core",
+        "players": players,
+    }))
+    .into_response()
+}
+
+async fn api_koora_open_vlc(Json(payload): Json<OpenVlcPayload>) -> Response {
+    let Some(validated) = validate_public_stream_url(payload.url.trim()).await else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "Invalid or blocked stream URL" })),
+        )
+            .into_response();
+    };
+    let headers = crate::stream_engine::StreamHeaders {
+        user_agent: payload.ua,
+        referer: payload.referer,
+        cookie: None,
+    };
+    let res = crate::stream_engine::launch_external_player(
+        validated.as_str(),
+        payload.preferred.as_deref(),
+        payload.title.as_deref(),
+        &headers,
+        crate::stream_engine::StreamProfile::LiveSportsLowLatency,
+    );
+    match res {
+        Ok(engine) => Json(json!({ "ok": true, "launched": engine })).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
+    }
+}
+
 pub async fn run_lan_server(
     port_tx: std::sync::mpsc::Sender<u16>,
     win_tx: std::sync::mpsc::Sender<String>,
@@ -4445,7 +4498,7 @@ async fn release_mac_slot_before_open(slot_key: Option<&str>) {
     if let Some(mut handle) = prev {
         handle.abort();
         drop(handle);
-        tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(280)).await;
     }
 }
 
@@ -5611,7 +5664,7 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
 
     let koora_cors = CorsLayer::new()
         .allow_origin(Any)
-        .allow_methods([Method::GET, Method::HEAD, Method::OPTIONS])
+        .allow_methods([Method::GET, Method::POST, Method::HEAD, Method::OPTIONS])
         .allow_headers(Any)
         .expose_headers(Any);
 
@@ -5619,6 +5672,8 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         .route("/api/koora/proxy", get(api_koora_proxy))
         .route("/api/koora/probe", get(api_koora_probe))
         .route("/api/koora/matches", get(api_koora_matches))
+        .route("/api/koora/native-players", get(api_koora_native_players))
+        .route("/api/koora/open-vlc", post(api_koora_open_vlc))
         .layer(koora_cors);
 
     let app = app.merge(koora_routes).with_state(state);

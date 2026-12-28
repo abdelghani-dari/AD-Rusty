@@ -2367,6 +2367,32 @@ Write-Output "$gpu|$net|$ssh"
         find_local_transcoder().is_some()
     }
 
+    fn detect_best_h264_encoder(ffmpeg_bin: &PathBuf) -> &'static str {
+        static CACHED_ENC: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+        *CACHED_ENC.get_or_init(|| {
+            let output = Command::new(ffmpeg_bin)
+                .creation_flags(CREATE_NO_WINDOW)
+                .args(["-hide_banner", "-encoders"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .output();
+            if let Ok(out) = output {
+                let text = String::from_utf8_lossy(&out.stdout);
+                for (enc, marker) in [
+                    ("h264_nvenc", "h264_nvenc"),
+                    ("h264_qsv", "h264_qsv"),
+                    ("h264_amf", "h264_amf"),
+                ] {
+                    if text.contains(marker) {
+                        return enc;
+                    }
+                }
+            }
+            "libx264"
+        })
+    }
+
     pub fn spawn_h264_transcode_stream(
         url: &str,
         custom_ua: Option<&str>,
@@ -2384,6 +2410,14 @@ Write-Output "$gpu|$net|$ssh"
             .map(|s| s.chars().take(240).collect::<String>())
             .unwrap_or_else(|| default_ua.to_string());
 
+        let clean_referer = custom_referer
+            .map(|s| s.replace(['\r', '\n'], "").trim().to_string())
+            .filter(|s| {
+                let ref_lower = s.to_ascii_lowercase();
+                !s.is_empty()
+                    && (ref_lower.starts_with("http://") || ref_lower.starts_with("https://"))
+            });
+
         let mut cmd = Command::new(&bin_path);
         cmd.creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
@@ -2391,45 +2425,85 @@ Write-Output "$gpu|$net|$ssh"
             .stderr(Stdio::null());
 
         if engine == "ffmpeg" {
+            let encoder = detect_best_h264_encoder(&bin_path);
+            // IMPORTANT: Do NOT pass FFmpeg -reconnect on live IPTV .ts streams —
+            // silently reconnecting inside the same demuxer causes IPTV panels to
+            // splice their ~30s startup ring buffer straight back into the live video.
+            // AD Rusty's Smart Background Refresh performs a clean fresh-socket reopen instead.
             cmd.args([
                 "-hide_banner",
                 "-loglevel",
                 "error",
+                "-rw_timeout",
+                "18000000",
                 "-user_agent",
                 &ua_clean,
-                "-reconnect",
-                "1",
-                "-reconnect_streamed",
-                "1",
-                "-reconnect_delay_max",
-                "2",
                 "-fflags",
-                "+nobuffer+discardcorrupt",
+                "+nobuffer+discardcorrupt+genpts",
                 "-flags",
                 "low_delay",
             ]);
-            if let Some(raw_ref) = custom_referer {
-                let ref_clean = raw_ref.replace(['\r', '\n'], "").trim().to_string();
-                let ref_lower = ref_clean.to_ascii_lowercase();
-                if !ref_clean.is_empty()
-                    && (ref_lower.starts_with("http://") || ref_lower.starts_with("https://"))
-                {
-                    cmd.args(["-headers", &format!("Referer: {}\r\n", ref_clean)]);
+            if let Some(ref ref_clean) = clean_referer {
+                cmd.args(["-headers", &format!("Referer: {}\r\n", ref_clean)]);
+            }
+            cmd.args(["-i", url]);
+            match encoder {
+                "h264_nvenc" => {
+                    cmd.args([
+                        "-c:v",
+                        "h264_nvenc",
+                        "-preset",
+                        "p2",
+                        "-tune",
+                        "ll",
+                        "-zerolatency",
+                        "1",
+                        "-b:v",
+                        "4500k",
+                        "-maxrate",
+                        "6000k",
+                        "-bufsize",
+                        "9000k",
+                    ]);
+                }
+                "h264_qsv" => {
+                    cmd.args([
+                        "-c:v",
+                        "h264_qsv",
+                        "-preset",
+                        "veryfast",
+                        "-b:v",
+                        "4500k",
+                        "-maxrate",
+                        "6000k",
+                    ]);
+                }
+                "h264_amf" => {
+                    cmd.args([
+                        "-c:v",
+                        "h264_amf",
+                        "-usage",
+                        "ultralowlatency",
+                        "-b:v",
+                        "4500k",
+                    ]);
+                }
+                _ => {
+                    cmd.args([
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "ultrafast",
+                        "-tune",
+                        "zerolatency",
+                        "-profile:v",
+                        "main",
+                    ]);
                 }
             }
             cmd.args([
-                "-i",
-                url,
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-tune",
-                "zerolatency",
                 "-pix_fmt",
                 "yuv420p",
-                "-profile:v",
-                "main",
                 "-vf",
                 "scale='min(1920,iw)':-2",
                 "-g",
@@ -2451,17 +2525,27 @@ Write-Output "$gpu|$net|$ssh"
                 "pipe:1",
             ]);
         } else {
-            cmd.args([
-                "-I",
-                "dummy",
-                "--dummy-quiet",
-                "--no-video-title-show",
-                "--network-caching=1000",
-                &format!("--http-user-agent={ua_clean}"),
-                url,
-                "--sout=#transcode{vcodec=h264,vb=4500,venc=x264{preset=ultrafast,tune=zerolatency,keyint=50},acodec=mp4a,ab=128,channels=2,samplerate=48000}:standard{access=file,mux=ts,dst=-}",
-                "vlc://quit",
+            let mut vlc_args = vec![
+                "-I".to_string(),
+                "dummy".to_string(),
+                "--dummy-quiet".to_string(),
+                "--no-video-title-show".to_string(),
+                "--no-playlist-autostart".to_string(),
+                "--network-caching=1500".to_string(),
+                "--live-caching=1500".to_string(),
+                "--drop-late-frames".to_string(),
+                "--skip-frames".to_string(),
+                format!("--http-user-agent={ua_clean}"),
+            ];
+            if let Some(ref ref_clean) = clean_referer {
+                vlc_args.push(format!("--http-referrer={ref_clean}"));
+            }
+            vlc_args.extend([
+                url.to_string(),
+                "--sout=#transcode{vcodec=h264,vb=4500,venc=x264{preset=ultrafast,tune=zerolatency,keyint=50},acodec=mp4a,ab=128,channels=2,samplerate=48000}:standard{access=file,mux=ts,dst=-}".to_string(),
+                "vlc://quit".to_string(),
             ]);
+            cmd.args(vlc_args);
         }
 
         let mut child = cmd

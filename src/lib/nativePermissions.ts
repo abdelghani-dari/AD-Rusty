@@ -79,6 +79,7 @@ export interface AndroidNativeBridge {
   showIncomingMessageNotification?: (sender: string, preview: string, unreadCount: number) => void;
   getLocalStreamProxyOrigin?: () => string;
   setVideoFullscreenMode?: (enabled: boolean) => void;
+  openInExternalPlayer?: (url: string, title?: string) => boolean;
 }
 
 export const REQUIRED_NATIVE_BRIDGE_VERSION = 3;

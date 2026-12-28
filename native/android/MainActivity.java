@@ -2666,6 +2666,34 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public boolean openInExternalPlayer(String url, String title) {
+            if (url == null) return false;
+            final String clean = url.trim();
+            if (!clean.startsWith("http://") && !clean.startsWith("https://")) return false;
+            final String safeTitle = title == null ? "AD Rusty Live" : title.trim();
+            runOnUiThread(() -> {
+                try {
+                    Intent vlcIntent = new Intent(Intent.ACTION_VIEW);
+                    vlcIntent.setDataAndTypeAndNormalize(Uri.parse(clean), "video/*");
+                    vlcIntent.setPackage("org.videolan.vlc");
+                    vlcIntent.putExtra("title", safeTitle);
+                    vlcIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(vlcIntent);
+                } catch (Exception noVlc) {
+                    try {
+                        Intent chooser = new Intent(Intent.ACTION_VIEW);
+                        chooser.setDataAndType(Uri.parse(clean), "video/*");
+                        chooser.putExtra(Intent.EXTRA_TITLE, safeTitle);
+                        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(Intent.createChooser(chooser, "Open live stream with"));
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
         public boolean isBluetoothEnabled() {
             try {
                 BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);

@@ -33,6 +33,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   GripVertical,
   Maximize2,
   Minimize2,
@@ -47,6 +48,12 @@ import {
   Tv,
   Upload,
 } from 'lucide-react';
+import {
+  FrameLoopDetector,
+  SmartRefreshController,
+  getHlsProfileConfig,
+  getMpegTsProfileConfig,
+} from '../lib/streamEngine';
 import { ActionSheet } from '../components/ActionSheet';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner, OrangeCheckCircle } from '../components/CustomIcons';
@@ -2292,12 +2299,37 @@ const MoroccoTabMiniFlag: React.FC = () => (
 const SportsFtaTabMiniIcon: React.FC = () => (
   <svg
     viewBox="0 0 24 24"
-    className="w-[18px] h-[18px] rounded-[4px] shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.25)]"
+    className="w-[18px] h-[18px] rounded-[4px] shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.3)]"
     aria-hidden="true"
   >
-    <rect width="24" height="24" fill="#1E3A8A" />
-    <circle cx="12" cy="12" r="7.2" fill="none" stroke="#FFFFFF" strokeWidth="1.45" />
-    <polygon points="12,8.5 14.9,10.6 13.8,14.1 10.2,14.1 9.1,10.6" fill="#38BDF8" />
+    <defs>
+      <linearGradient id="sfta-bg" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#0F2957" />
+        <stop offset="100%" stopColor="#1D4ED8" />
+      </linearGradient>
+      <linearGradient id="sfta-arc" x1="3" y1="20" x2="21" y2="4" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#EA580C" />
+        <stop offset="100%" stopColor="#FB923C" />
+      </linearGradient>
+    </defs>
+    <rect width="24" height="24" fill="url(#sfta-bg)" />
+    <path
+      d="M2.5 18.8C6.5 14.5 11.2 10.6 21.5 5.2"
+      fill="none"
+      stroke="url(#sfta-arc)"
+      strokeWidth="2.8"
+      strokeLinecap="round"
+      opacity="0.92"
+    />
+    <circle cx="12" cy="12" r="6.4" fill="#FFFFFF" />
+    <polygon points="12,8.4 14.8,10.5 13.7,13.8 10.3,13.8 9.2,10.5" fill="#F97316" />
+    <g stroke="#1E3A8A" strokeWidth="1.05" strokeLinecap="round" fill="none" opacity="0.72">
+      <line x1="12" y1="8.4" x2="12" y2="5.9" />
+      <line x1="14.8" y1="10.5" x2="17.8" y2="9.4" />
+      <line x1="13.7" y1="13.8" x2="15.8" y2="16.8" />
+      <line x1="10.3" y1="13.8" x2="8.2" y2="16.8" />
+      <line x1="9.2" y1="10.5" x2="6.2" y2="9.4" />
+    </g>
   </svg>
 );
 
@@ -3074,6 +3106,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const hlsRef = useRef<HlsType | null>(null);
   const mpegtsRef = useRef<mpegtsType.Player | null>(null);
   const autoTriedRef = useRef<Set<string>>(new Set());
+  const loopDetectorRef = useRef<FrameLoopDetector | null>(null);
+  const smartRefreshRef = useRef<SmartRefreshController | null>(null);
+  if (!loopDetectorRef.current) loopDetectorRef.current = new FrameLoopDetector();
+  if (!smartRefreshRef.current) smartRefreshRef.current = new SmartRefreshController();
+  const [nativePlayers, setNativePlayers] = useState<Array<{ id: string; name: string }>>([]);
   const manualServerLockRef = useRef<boolean>(false);
   const userPausedRef = useRef<boolean>(false);
   const engineActiveRef = useRef<boolean>(false);
@@ -4621,14 +4658,41 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
-    // Only reconnect on genuine fatal/dead stalls (with generous 25s cooldown so streams NEVER loop or ping-pong!)
-    const triggerSilentLiveReconnect = () => {
+    const loopDetector = loopDetectorRef.current!;
+    const smartRefresh = smartRefreshRef.current!;
+    loopDetector.reset();
+    if (switchedChannel) {
+      smartRefresh.reset();
+    }
+
+    // Smart Background Refresh:
+    // - Never touches healthy streams.
+    // - Only fires on genuine stalls, EOF drops, fatal errors, or detected ~30s IPTV ring-buffer loops.
+    // - Uses bounded backoff + fresh session nonce + frozen last frame so recovery is seamless.
+    const triggerSmartRefresh = (
+      reason: 'dead_stall' | 'loop_detected' | 'stream_ended' | 'fatal_error'
+    ) => {
       if (cancelled || userPausedRef.current || manualBehindLiveRef.current) return;
-      const now = Date.now();
-      if (now - lastLiveAutoReconnectRef.current < 25_000) return;
-      lastLiveAutoReconnectRef.current = now;
+      const hasBackups = activeServersRef.current.length > 1;
+      const decision = smartRefresh.decide(reason, hasBackups);
+      if (decision.action === 'none') return;
+      if (decision.action === 'failover') {
+        captureFrozenFrame();
+        failOrAutoAdvance();
+        return;
+      }
+      lastLiveAutoReconnectRef.current = Date.now();
       captureFrozenFrame();
-      setReloadNonce((n) => n + 1);
+      if (decision.backoffMs > 0) {
+        if (fallbackDelayTimer !== null) window.clearTimeout(fallbackDelayTimer);
+        fallbackDelayTimer = window.setTimeout(() => {
+          if (!cancelled && !userPausedRef.current) {
+            setReloadNonce((n) => n + 1);
+          }
+        }, decision.backoffMs);
+      } else {
+        setReloadNonce((n) => n + 1);
+      }
     };
 
     const markActiveUrlHealth = (status: 'online' | 'offline') => {
@@ -4812,26 +4876,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         if (cancelled) return false;
         if (Hls.isSupported()) {
           destroyEngines();
-          const hls = new Hls({
-            enableWorker: true,
-            lowLatencyMode: false,
-            liveSyncDurationCount: 3,
-            liveMaxLatencyDurationCount: 10,
-            maxLiveSyncPlaybackRate: 1.0,
-            liveDurationInfinity: true,
-            backBufferLength: 60,
-            maxBufferLength: 30,
-            maxMaxBufferLength: 60,
-            maxBufferHole: 0.8,
-            nudgeMaxRetry: 8,
-            fragLoadingMaxRetry: 6,
-            fragLoadingRetryDelay: 700,
-            levelLoadingMaxRetry: 6,
-            manifestLoadingMaxRetry: 4,
-            fragLoadingTimeOut: 15000,
-            manifestLoadingTimeOut: 12000,
-            levelLoadingTimeOut: 12000,
-          });
+          const hls = new Hls(getHlsProfileConfig('live-sports'));
           hlsRef.current = hls;
           armPatientHealthCheck(13500);
           hls.loadSource(hlsTargetUrl);
@@ -4876,13 +4921,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             }
             if (!frameConfirmed && !triedTsFromHls && data.details === 'manifestParsingError') {
               triedTsFromHls = true;
-              void startMpegTsEngine(resolvePlayableHlsUrl(activeServer.url, apiBase), true).then(
-                (ok) => {
-                  if (!ok && !cancelled) {
-                    failOrAutoAdvance();
-                  }
+              void startMpegTsEngine(
+                resolvePlayableHlsUrl(activeServer.url, apiBase, {
+                  cacheBust: smartRefresh.nextSessionNonce(),
+                }),
+                true
+              ).then((ok) => {
+                if (!ok && !cancelled) {
+                  failOrAutoAdvance();
                 }
-              );
+              });
               return;
             }
             if (!frameConfirmed && !triedNativeHls && video.canPlayType('application/vnd.apple.mpegurl')) {
@@ -4895,7 +4943,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               return;
             }
             if (frameConfirmed && !userPausedRef.current && !manualBehindLiveRef.current) {
-              triggerSilentLiveReconnect();
+              triggerSmartRefresh('fatal_error');
               return;
             }
             failOrAutoAdvance();
@@ -4929,13 +4977,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         triedTranscode = true;
         const transcodeUrl = resolvePlayableHlsUrl(activeServer.url, apiBase, {
           transcodeH264: true,
+          cacheBust: smartRefresh.nextSessionNonce(),
         });
         fallbackDelayTimer = window.setTimeout(() => {
           if (cancelled || frameConfirmed) return;
           void startMpegTsEngine(transcodeUrl, false).then((ok) => {
             if (!ok && !cancelled) runTsFallbackChain('transcode_init_failed');
           });
-        }, isMacStream ? 260 : 80);
+        }, isMacStream ? 300 : 80);
         return;
       }
 
@@ -4944,19 +4993,24 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         triedNoWorker = true;
         fallbackDelayTimer = window.setTimeout(() => {
           if (cancelled || frameConfirmed) return;
-          void startMpegTsEngine(resolvePlayableHlsUrl(activeServer.url, apiBase), false).then(
-            (ok) => {
-              if (!ok && !cancelled) runTsFallbackChain('inline_worker_failed');
-            }
-          );
-        }, isMacStream ? 240 : 60);
+          void startMpegTsEngine(
+            resolvePlayableHlsUrl(activeServer.url, apiBase, {
+              cacheBust: smartRefresh.nextSessionNonce(),
+            }),
+            false
+          ).then((ok) => {
+            if (!ok && !cancelled) runTsFallbackChain('inline_worker_failed');
+          });
+        }, isMacStream ? 300 : 80);
         return;
       }
 
       // 3. If raw TS still stalled and provider supports extension=m3u8 HLS segments, try HLS fallback
       if (!triedM3u8 && m3u8Variant) {
         triedM3u8 = true;
-        const hlsUrl = resolvePlayableHlsUrl(m3u8Variant, apiBase);
+        const hlsUrl = resolvePlayableHlsUrl(m3u8Variant, apiBase, {
+          cacheBust: smartRefresh.nextSessionNonce(),
+        });
         fallbackDelayTimer = window.setTimeout(() => {
           if (cancelled || frameConfirmed) return;
           void startHlsEngine(hlsUrl).then((ok) => {
@@ -5017,17 +5071,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           },
           {
             enableWorker: effectiveWorker,
-            enableStashBuffer: true,
-            // Generous VLC-style continuous buffer so HD/4K IPTV bursts play smoothly without stuttering
-            stashInitialSize: isAndroidNative ? 512 * 1024 : 1024 * 1024,
-            lazyLoad: false,
-            autoCleanupSourceBuffer: true,
-            autoCleanupMaxBackwardDuration: 60,
-            autoCleanupMinBackwardDuration: 30,
-            fixAudioTimestampGap: true,
-            isLive: true,
-            // NEVER force mid-playback seeks (eliminates decoder flush freezes & 13–18s clock jumps!)
-            liveBufferLatencyChasing: false,
+            ...getMpegTsProfileConfig('live-sports', isAndroidNative),
           }
         );
         mpegtsRef.current = player;
@@ -5041,7 +5085,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           window.setTimeout(() => {
             if (cancelled || mpegtsRef.current !== player) return;
             if (frameConfirmed && !userPausedRef.current) {
-              triggerSilentLiveReconnect();
+              triggerSmartRefresh('fatal_error');
               return;
             }
             runTsFallbackChain(reason);
@@ -5054,7 +5098,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           handledInstanceError = true;
           window.setTimeout(() => {
             if (cancelled || mpegtsRef.current !== player) return;
-            triggerSilentLiveReconnect();
+            triggerSmartRefresh('stream_ended');
           }, 0);
         });
         player.load();
@@ -5069,43 +5113,36 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
-    // Quiet VLC-style dead-stall watchdog:
-    // - Completely hands-off while video is advancing smoothly (ZERO mid-playback seeks!)
-    // - Only at 12s genuinely frozen: bridges a broken buffer gap (if any) or resumes playback
-    // - Only at 20s genuinely dead stall: freezes last frame & performs one clean reconnect
-    let lastCheckedPlayTime = -1;
-    let frozenTickCount = 0;
+    // Quiet Smart Background Refresh monitor (runs every 4s, zero overhead while healthy):
+    // - Completely hands-off while video advances normally & frames stay distinct (ZERO seeks!)
+    // - Catches 12s frozen dead frames (bridges buffer hole / gentle resume first)
+    // - Catches dead stalls AND repeated ~30s IPTV ring-buffer loops via low-cost 16x9 luma hashes
+    // - Triggers clean fresh-socket Smart Background Refresh automatically without manual clicking!
     liveWatchdogTimer = window.setInterval(() => {
       if (cancelled || !frameConfirmed || userPausedRef.current || manualBehindLiveRef.current) {
-        frozenTickCount = 0;
         return;
       }
       if (video.paused || video.ended) {
-        frozenTickCount = 0;
         return;
       }
-      const cur = video.currentTime;
-      if (lastCheckedPlayTime >= 0 && Math.abs(cur - lastCheckedPlayTime) < 0.04) {
-        frozenTickCount += 1;
-        if (frozenTickCount === 3) {
-          try {
-            bridgeBrokenBufferHole();
-            if (hlsRef.current) {
-              hlsRef.current.startLoad(-1);
-            }
-            void video.play().catch(() => {});
-          } catch {
-            // Ignore gentle resume error
-          }
-        }
-        if (frozenTickCount >= 5) {
-          frozenTickCount = 0;
-          triggerSilentLiveReconnect();
-        }
-      } else {
-        lastCheckedPlayTime = cur;
-        frozenTickCount = 0;
+      const status = loopDetector.sample(video);
+      if (status === 'healthy') {
+        smartRefresh.noteHealthy();
+        return;
       }
+      if (status === 'frozen_12s') {
+        try {
+          bridgeBrokenBufferHole();
+          if (hlsRef.current) {
+            hlsRef.current.startLoad(-1);
+          }
+          void video.play().catch(() => {});
+        } catch {
+          // Ignore gentle resume error
+        }
+        return;
+      }
+      triggerSmartRefresh(status);
     }, 4000);
 
     video.addEventListener('loadeddata', onFrameReady);
@@ -5117,7 +5154,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     video.addEventListener('seeked', syncLiveBufferIndicators);
 
     const playableUrl = resolvePlayableHlsUrl(activeServer.url, apiBase, {
-      cacheBust: reloadNonce > 0 ? Date.now() : undefined,
+      cacheBust: reloadNonce > 0 ? smartRefresh.nextSessionNonce() : undefined,
     });
     const baseStreamUrlLow = splitStreamUrlWithHeaders(activeServer.url).url.toLowerCase();
     const isTsStream = isLikelyMpegTsStream(activeServer.url);
@@ -6231,6 +6268,159 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     setReloadNonce((n) => n + 1);
   };
 
+  // Detect installed hardware native players (VLC / mpv) on Desktop
+  useEffect(() => {
+    if (!hasLocalBackend(apiBase)) return;
+    let alive = true;
+    void fetch(apiBase ? `${apiBase.replace(/\/+$/, '')}/api/koora/native-players` : '/api/koora/native-players')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { players?: Array<{ id: string; name: string }> } | null) => {
+        if (alive && Array.isArray(data?.players)) {
+          setNativePlayers(data.players);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [apiBase]);
+
+  const canOpenNativeVlc =
+    nativePlayers.length > 0 ||
+    (typeof window !== 'undefined' &&
+      Boolean(
+        (
+          window as unknown as {
+            AdRustyAndroid?: { openInExternalPlayer?: (url: string, title?: string) => boolean };
+          }
+        ).AdRustyAndroid?.openInExternalPlayer
+      ));
+
+  const handleOpenInNativePlayer = useCallback(
+    async (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (!activeServer?.url) return;
+      const parsed = splitStreamUrlWithHeaders(activeServer.url);
+      const title =
+        isMatchMode && activeMatch
+          ? `${activeMatch.home.name} vs ${activeMatch.away.name}`
+          : activeChannel?.name || 'AD Rusty Live';
+
+      const androidBridge =
+        typeof window !== 'undefined'
+          ? (
+              window as unknown as {
+                AdRustyAndroid?: { openInExternalPlayer?: (url: string, title?: string) => boolean };
+              }
+            ).AdRustyAndroid
+          : undefined;
+      if (androidBridge?.openInExternalPlayer) {
+        androidBridge.openInExternalPlayer(parsed.url, title);
+        return;
+      }
+
+      if (nativePlayers.length > 0) {
+        try {
+          const endpoint = apiBase
+            ? `${apiBase.replace(/\/+$/, '')}/api/koora/open-vlc`
+            : '/api/koora/open-vlc';
+          await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              url: parsed.url,
+              title,
+              ua: parsed.userAgent,
+              referer: parsed.referer,
+            }),
+          });
+        } catch {
+          // Ignore network error
+        }
+      }
+    },
+    [activeServer, isMatchMode, activeMatch, activeChannel, nativePlayers.length, apiBase]
+  );
+
+  // Full Android TV D-Pad / Desktop keyboard remote navigation
+  useEffect(() => {
+    if (!showStage) return;
+    const onRemoteKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase() || '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      const key = e.key;
+      if (key === 'MediaPlayPause' || (key === ' ' && tag !== 'button' && tag !== 'a')) {
+        e.preventDefault();
+        handleTogglePlay();
+        return;
+      }
+      if (key === 'm' || key === 'M' || key === 'AudioVolumeMute') {
+        e.preventDefault();
+        if (muted || volume <= 0.005) {
+          const restored = lastNonZeroVolumeRef.current > 0.05 ? lastNonZeroVolumeRef.current : 0.8;
+          if (videoRef.current) {
+            videoRef.current.volume = restored;
+            videoRef.current.muted = false;
+          }
+          setVolume(restored);
+          setMuted(false);
+        } else {
+          if (videoRef.current) videoRef.current.muted = true;
+          setMuted(true);
+        }
+        return;
+      }
+      if (key === 'f' || key === 'F') {
+        e.preventDefault();
+        void toggleFullscreenNow();
+        return;
+      }
+      if (key === 'r' || key === 'R') {
+        e.preventDefault();
+        captureFrozenFrame();
+        autoTriedRef.current.clear();
+        setReloadNonce((n) => n + 1);
+        return;
+      }
+      if (key === 'Escape' && effectiveFullscreen) {
+        e.preventDefault();
+        void toggleFullscreenNow();
+        return;
+      }
+      if (
+        (key === 'ChannelUp' || key === 'PageUp' || key === 'ChannelDown' || key === 'PageDown') &&
+        filteredChannels.length > 1
+      ) {
+        e.preventDefault();
+        const delta = key === 'ChannelUp' || key === 'PageUp' ? -1 : 1;
+        const curIdx = activeChannel
+          ? filteredChannels.findIndex((c) => c.id === activeChannel.id)
+          : -1;
+        const nextIdx =
+          curIdx >= 0
+            ? (curIdx + delta + filteredChannels.length) % filteredChannels.length
+            : 0;
+        const nextCh = filteredChannels[nextIdx];
+        if (nextCh) handleSelectChannel(nextCh);
+      }
+    };
+    window.addEventListener('keydown', onRemoteKey);
+    return () => window.removeEventListener('keydown', onRemoteKey);
+  }, [
+    showStage,
+    handleTogglePlay,
+    toggleFullscreenNow,
+    effectiveFullscreen,
+    captureFrozenFrame,
+    muted,
+    volume,
+    filteredChannels,
+    activeChannel,
+  ]);
+
   const handleSaveCustomChannel = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = newName.trim();
@@ -7088,6 +7278,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       }`}
                     />
                   </button>
+                  {canOpenNativeVlc && activeServer?.kind === 'hls' && (
+                    <button
+                      type="button"
+                      onClick={(e) => void handleOpenInNativePlayer(e)}
+                      aria-label="Open in VLC"
+                      title="Open in VLC (Hardware Decode)"
+                      className="w-9 h-9 text-white/85 hover:text-[#FF7A33] flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <ExternalLink className="w-[17px] h-[17px]" strokeWidth={2.1} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => void handleTogglePip(e)}

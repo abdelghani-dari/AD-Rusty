@@ -5,6 +5,7 @@ mod audio_bridge;
 mod lan_server;
 mod network;
 mod protocol;
+mod stream_engine;
 mod windows_host;
 
 use std::sync::atomic::{AtomicBool, Ordering};
