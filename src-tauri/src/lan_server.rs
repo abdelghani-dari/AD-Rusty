@@ -20,9 +20,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
-use tokio::net::TcpListener;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
-use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
 use crate::audio_bridge;
 use crate::windows_host::{self, EngineInstallStatus, UpdateInstallStatus};
@@ -4440,6 +4441,262 @@ fn inspect_mpegts_codecs(buf: &[u8]) -> (bool, &'static str, &'static str) {
     (true, video_codec, audio_codec)
 }
 
+fn default_koora_ua_for_url(url_str: &str) -> &'static str {
+    let lower = url_str.to_ascii_lowercase();
+    if lower.contains("extension=ts")
+        || lower.contains("output=ts")
+        || lower.contains("play/live.php")
+        || lower.ends_with(".ts")
+    {
+        "VLC/3.0.20 LibVLC/3.0.20"
+    } else {
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+    }
+}
+
+/// Pure async HTTP/1.1 streaming hop for `http://` IPTV/HLS endpoints.
+/// Bypasses legacy WinINet (which enforces IE's 2-connection-per-host cap and stalls on infinite MPEG-TS streams),
+/// giving exact parity with Node's undici/fetch relay in web preview.
+async fn open_http_stream_hop_async(
+    target: &url::Url,
+    custom_ua: Option<&str>,
+    custom_referer: Option<&str>,
+) -> Result<windows_host::HttpStreamHead, String> {
+    let host = target
+        .host_str()
+        .ok_or_else(|| "Missing stream host".to_string())?
+        .to_string();
+    let port = target.port_or_known_default().unwrap_or(80);
+    let addr = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+
+    let mut stream = tokio::time::timeout(
+        std::time::Duration::from_secs(7),
+        TcpStream::connect(&addr),
+    )
+    .await
+    .map_err(|_| "Upstream stream connect timeout".to_string())?
+    .map_err(|e| format!("Upstream stream connect failed: {e}"))?;
+    let _ = stream.set_nodelay(true);
+
+    let mut path_and_query = target.path().to_string();
+    if path_and_query.is_empty() {
+        path_and_query.push('/');
+    }
+    if let Some(q) = target.query() {
+        path_and_query.push('?');
+        path_and_query.push_str(q);
+    }
+
+    let host_header = match target.port() {
+        Some(p) if p != 80 => format!("{host}:{p}"),
+        _ => host.clone(),
+    };
+
+    let ua = custom_ua
+        .map(|s| s.replace(['\r', '\n'], "").trim().chars().take(240).collect::<String>())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default_koora_ua_for_url(target.as_str()).to_string());
+
+    let mut req = format!(
+        "GET {path_and_query} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: {ua}\r\nAccept: */*\r\nConnection: close\r\n"
+    );
+    if let Some(raw_ref) = custom_referer {
+        let ref_clean = raw_ref
+            .replace(['\r', '\n'], "")
+            .trim()
+            .chars()
+            .take(512)
+            .collect::<String>();
+        let ref_lower = ref_clean.to_ascii_lowercase();
+        if !ref_clean.is_empty()
+            && (ref_lower.starts_with("http://") || ref_lower.starts_with("https://"))
+        {
+            req.push_str(&format!("Referer: {ref_clean}\r\n"));
+        }
+    }
+    req.push_str("\r\n");
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        stream.write_all(req.as_bytes()),
+    )
+    .await
+    .map_err(|_| "Upstream request write timeout".to_string())?
+    .map_err(|e| format!("Upstream request write failed: {e}"))?;
+
+    // Read response header block up to \r\n\r\n
+    let mut header_buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut tmp = [0u8; 4096];
+    let header_end_pos = loop {
+        if let Some(pos) = header_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos;
+        }
+        if header_buf.len() > 32768 {
+            return Err("Upstream response headers too large".to_string());
+        }
+        let n = tokio::time::timeout(std::time::Duration::from_secs(8), stream.read(&mut tmp))
+            .await
+            .map_err(|_| "Upstream response header timeout".to_string())?
+            .map_err(|e| format!("Upstream response read failed: {e}"))?;
+        if n == 0 {
+            return Err("Upstream closed before headers".to_string());
+        }
+        header_buf.extend_from_slice(&tmp[..n]);
+    };
+
+    let header_bytes = &header_buf[..header_end_pos];
+    let leftover = header_buf[header_end_pos + 4..].to_vec();
+    let header_text = String::from_utf8_lossy(header_bytes);
+    let mut lines = header_text.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    let status_code: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(502);
+
+    let mut content_type = String::new();
+    let mut location: Option<String> = None;
+    let mut is_chunked = false;
+
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if key == "content-type" {
+                content_type = val.to_string();
+            } else if key == "location" {
+                if !val.is_empty() {
+                    location = Some(val.to_string());
+                }
+            } else if key == "transfer-encoding" && val.to_ascii_lowercase().contains("chunked") {
+                is_chunked = true;
+            }
+        }
+    }
+
+    if !(200..300).contains(&status_code) {
+        return Ok(windows_host::HttpStreamHead {
+            status: status_code,
+            content_type,
+            location,
+            rx: None,
+            abort: None,
+        });
+    }
+
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(48);
+    let task = tokio::spawn(async move {
+        if is_chunked {
+            let mut pending = leftover;
+            let mut read_buf = [0u8; 32768];
+            'chunk_loop: loop {
+                // Read chunk-size header line
+                let line_end = loop {
+                    if let Some(pos) = pending.windows(2).position(|w| w == b"\r\n") {
+                        break pos;
+                    }
+                    if pending.len() > 256 {
+                        break 'chunk_loop;
+                    }
+                    match stream.read(&mut read_buf).await {
+                        Ok(0) | Err(_) => break 'chunk_loop,
+                        Ok(n) => pending.extend_from_slice(&read_buf[..n]),
+                    }
+                };
+                let size_line = String::from_utf8_lossy(&pending[..line_end]).to_string();
+                pending.drain(..line_end + 2);
+                let hex_part = size_line.split(';').next().unwrap_or("").trim();
+                let Ok(mut remaining) = usize::from_str_radix(hex_part, 16) else {
+                    break 'chunk_loop;
+                };
+                if remaining == 0 {
+                    break 'chunk_loop;
+                }
+                while remaining > 0 {
+                    if pending.is_empty() {
+                        match stream.read(&mut read_buf).await {
+                            Ok(0) | Err(_) => break 'chunk_loop,
+                            Ok(n) => pending.extend_from_slice(&read_buf[..n]),
+                        }
+                    }
+                    let take = pending.len().min(remaining);
+                    let chunk: Vec<u8> = pending.drain(..take).collect();
+                    remaining -= take;
+                    if tx.send(chunk).await.is_err() {
+                        break 'chunk_loop;
+                    }
+                }
+                // Consume trailing \r\n after chunk data
+                while pending.len() < 2 {
+                    match stream.read(&mut read_buf).await {
+                        Ok(0) | Err(_) => break 'chunk_loop,
+                        Ok(n) => pending.extend_from_slice(&read_buf[..n]),
+                    }
+                }
+                if pending.len() >= 2 && &pending[..2] == b"\r\n" {
+                    pending.drain(..2);
+                }
+            }
+        } else {
+            if !leftover.is_empty() && tx.send(leftover).await.is_err() {
+                return;
+            }
+            loop {
+                let mut buf = vec![0u8; 32768];
+                match stream.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        buf.truncate(n);
+                        if tx.send(buf).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    let abort_handle = windows_host::StreamAbortHandle::new(move || {
+        task.abort();
+    });
+
+    Ok(windows_host::HttpStreamHead {
+        status: status_code,
+        content_type,
+        location,
+        rx: Some(rx),
+        abort: Some(abort_handle),
+    })
+}
+
+async fn open_stream_hop_unified(
+    target: &url::Url,
+    custom_ua: Option<&str>,
+    custom_referer: Option<&str>,
+) -> Result<windows_host::HttpStreamHead, String> {
+    if target.scheme().eq_ignore_ascii_case("http") {
+        open_http_stream_hop_async(target, custom_ua, custom_referer).await
+    } else {
+        let target_str = target.as_str().to_string();
+        let ua_arg = custom_ua.map(|s| s.to_string());
+        let ref_arg = custom_referer.map(|s| s.to_string());
+        tokio::task::spawn_blocking(move || {
+            windows_host::http_open_stream_hop(
+                &target_str,
+                ua_arg.as_deref(),
+                ref_arg.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| "Stream worker task failed".to_string())?
+    }
+}
+
 async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Response {
     let raw_target = params.get("url").map(|s| s.trim()).unwrap_or("");
     let Some(mut current_url) = validate_public_stream_url(raw_target).await else {
@@ -4524,18 +4781,13 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
 
     let mut final_head: Option<windows_host::HttpStreamHead> = None;
     for _ in 0..5 {
-        let target_str = current_url.as_str().to_string();
-        let ua_arg = custom_ua.clone();
-        let ref_arg = custom_referer.clone();
-        let hop_res = tokio::task::spawn_blocking(move || {
-            windows_host::http_open_stream_hop(
-                &target_str,
-                ua_arg.as_deref(),
-                ref_arg.as_deref(),
-            )
-        })
+        let hop_res = open_stream_hop_unified(
+            &current_url,
+            custom_ua.as_deref(),
+            custom_referer.as_deref(),
+        )
         .await;
-        let Ok(Ok(head)) = hop_res else {
+        let Ok(head) = hop_res else {
             return (
                 StatusCode::BAD_GATEWAY,
                 Json(json!({ "ok": false, "error": "Upstream stream unavailable" })),
@@ -4747,22 +4999,17 @@ async fn api_koora_probe(Query(params): Query<HashMap<String, String>>) -> Respo
     let mut audio_codec: &'static str = "unknown";
 
     for _ in 0..4 {
-        let target_str = current_url.as_str().to_string();
-        let ua_arg = custom_ua.clone();
-        let ref_arg = custom_referer.clone();
         let hop_res = tokio::time::timeout(
             std::time::Duration::from_millis(4500),
-            tokio::task::spawn_blocking(move || {
-                windows_host::http_open_stream_hop(
-                    &target_str,
-                    ua_arg.as_deref(),
-                    ref_arg.as_deref(),
-                )
-            }),
+            open_stream_hop_unified(
+                &current_url,
+                custom_ua.as_deref(),
+                custom_referer.as_deref(),
+            ),
         )
         .await;
 
-        let Ok(Ok(Ok(mut head))) = hop_res else {
+        let Ok(Ok(mut head)) = hop_res else {
             break;
         };
 
@@ -5049,13 +5296,22 @@ async fn api_koora_matches() -> Response {
         .route("/api/updates/install", post(api_updates_install))
         .route("/api/updates/status", get(api_updates_status))
         .route("/api/app/uninstall", post(api_app_uninstall))
+        .route("/ws", get(ws_upgrade_handler))
+        .fallback(static_embed_handler)
+        .layer(cors);
+
+    let koora_cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods([Method::GET, Method::HEAD, Method::OPTIONS])
+        .allow_headers([header::CONTENT_TYPE, header::ACCEPT, header::RANGE]);
+
+    let koora_routes: Router<Arc<AppState>> = Router::new()
         .route("/api/koora/proxy", get(api_koora_proxy))
         .route("/api/koora/probe", get(api_koora_probe))
         .route("/api/koora/matches", get(api_koora_matches))
-        .route("/ws", get(ws_upgrade_handler))
-        .fallback(static_embed_handler)
-        .layer(cors)
-        .with_state(state);
+        .layer(koora_cors);
+
+    let app = app.merge(koora_routes).with_state(state);
 
     axum::serve(
         listener,

@@ -12,12 +12,15 @@ interface OverlayScrollAreaProps {
   scrollRef?: React.RefObject<HTMLDivElement | null>;
   /** Hide delay after scrolling stops (ms) */
   idleHideMs?: number;
+  /** Horizontal offset class for the floating thumb track (defaults to clean right gutter) */
+  thumbRightClass?: string;
 }
 
 /**
- * Zero-width auto-hiding overlay scroll container.
- * Hides native scrollbars completely (0px layout width so cards never shrink or jitter)
- * and renders a thin translucent floating thumb that fades in only while scrolling.
+ * Single auto-hiding overlay scroll container.
+ * Completely suppresses native scrollbars on Desktop Web and Desktop WebView2/Tauri
+ * so content width never shifts, and renders one floating translucent thumb in a
+ * clean right-side gutter only while scrolling (fading out after 1s of inactivity).
  */
 export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
   children,
@@ -26,7 +29,8 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
   containOverscroll = true,
   desktopOnly = false,
   scrollRef: externalRef,
-  idleHideMs = 720,
+  idleHideMs = 1000,
+  thumbRightClass = 'right-[1px]',
 }) => {
   const internalRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = externalRef ?? internalRef;
@@ -50,10 +54,11 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
 
     const trackPadding = 8;
     const trackHeight = Math.max(24, clientHeight - trackPadding * 2);
-    const thumbHeight = Math.max(28, Math.round((clientHeight / scrollHeight) * trackHeight));
+    const thumbHeight = Math.max(30, Math.round((clientHeight / scrollHeight) * trackHeight));
     const maxTravel = Math.max(0, trackHeight - thumbHeight);
     const offsetY = Math.round((scrollTop / maxScroll) * maxTravel);
 
+    thumb.style.opacity = '1';
     thumb.style.height = `${thumbHeight}px`;
     thumb.style.transform = `translate3d(0, ${offsetY}px, 0)`;
     return true;
@@ -104,8 +109,9 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
     };
   }, []);
 
+  // Apply `no-scrollbar` unconditionally (Tailwind v4 does not generate responsive variants for plain CSS classes)
   const scrollClasses = desktopOnly
-    ? `w-full lg:h-full lg:overflow-y-auto lg:no-scrollbar ${containOverscroll ? 'lg:overscroll-contain' : ''}`
+    ? `w-full lg:h-full lg:overflow-y-auto no-scrollbar ${containOverscroll ? 'lg:overscroll-contain' : ''}`
     : `w-full h-full overflow-y-auto no-scrollbar ${containOverscroll ? 'overscroll-contain' : ''}`;
 
   return (
@@ -118,16 +124,16 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
         {children}
       </div>
 
-      {/* Zero-width floating overlay scrollbar thumb (visible only while actively scrolling) */}
+      {/* Single floating overlay scrollbar thumb positioned in a clean right gutter (visible only while scrolling, fades after 1s) */}
       <div
         aria-hidden="true"
-        className={`${desktopOnly ? 'hidden lg:block' : ''} pointer-events-none absolute top-2 bottom-2 right-[3px] w-[3px] z-30 transition-opacity duration-200 ${
+        className={`${desktopOnly ? 'hidden lg:block' : ''} pointer-events-none absolute top-2 bottom-2 ${thumbRightClass} w-[4px] z-30 transition-opacity duration-300 ease-out ${
           thumbVisible ? 'opacity-100' : 'opacity-0'
         }`}
       >
         <div
           ref={thumbRef}
-          className="w-full rounded-full bg-[var(--text-muted)]/45 will-change-transform"
+          className="w-full rounded-full bg-[var(--text-muted)]/50 will-change-transform"
           style={{ height: 32, transform: 'translate3d(0, 0, 0)' }}
         />
       </div>

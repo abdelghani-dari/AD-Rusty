@@ -103,7 +103,8 @@ fn main() {
                 .min_inner_size(960.0, 640.0)
                 .decorations(false)
                 .center()
-                .background_color(Color(8, 8, 12, 255));
+                .background_color(Color(8, 8, 12, 255))
+                .additional_browser_args("--enable-features=PlatformHEVCDecoderSupport --autoplay-policy=no-user-gesture-required");
             if start_in_tray {
                 builder = builder.visible(false).skip_taskbar(true);
             } else {

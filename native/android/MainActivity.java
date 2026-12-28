@@ -63,15 +63,30 @@ import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URL;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -131,6 +146,7 @@ public class MainActivity extends BridgeActivity {
     private boolean pendingUdpAudioUseMic = false;
     private static final String KEY_APP_LOCK_ENABLED = "biometric_app_lock_enabled";
     private static final String KEY_APP_LOCK_MODE = "biometric_app_lock_mode";
+    private LocalKooraProxyServer localKooraProxyServer = null;
 
     public static class ScreenCastService extends Service {
         public interface ErrorCallback {
@@ -268,6 +284,12 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         activeInstance = this;
         try {
+            localKooraProxyServer = new LocalKooraProxyServer();
+            localKooraProxyServer.start();
+        } catch (Throwable ignored) {
+            localKooraProxyServer = null;
+        }
+        try {
             getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         } catch (Throwable ignored) {}
 
@@ -322,6 +344,10 @@ public class MainActivity extends BridgeActivity {
         }
         stopSystemAudioProjection(false);
         stopMediaProjectionCapture(true);
+        if (localKooraProxyServer != null) {
+            try { localKooraProxyServer.stop(); } catch (Throwable ignored) {}
+            localKooraProxyServer = null;
+        }
         // Safety guarantee: when the mobile app is fully closed, ask paired PC to restore any cut Wi-Fi devices
         notifyPcRestoreNetworkOnClose();
         super.onDestroy();
@@ -2978,6 +3004,576 @@ public class MainActivity extends BridgeActivity {
                 return true;
             }
             return AdRustyAccessibilityService.dispatchRemoteInput(action, text, keyName, deleteCount, timestamp);
+        }
+
+        @JavascriptInterface
+        public String getLocalStreamProxyOrigin() {
+            if (localKooraProxyServer != null) {
+                return localKooraProxyServer.getOrigin();
+            }
+            return "";
+        }
+    }
+
+    /**
+     * Lightweight loopback-only HTTP relay for Koora Live IPTV & HLS streams on Android.
+     * Provides exact /api/koora/proxy and /api/koora/probe parity with desktop and web preview
+     * (custom VLC User-Agent, CORS *, HLS manifest rewriting, SSRF protection, and MAC-slot teardown).
+     */
+    private static final class LocalKooraProxyServer {
+        private volatile boolean running = false;
+        private ServerSocket serverSocket = null;
+        private int boundPort = 0;
+        private Thread acceptThread = null;
+        private final ExecutorService workers = Executors.newCachedThreadPool();
+        private final ConcurrentHashMap<String, HttpURLConnection> activeMacSlots = new ConcurrentHashMap<>();
+
+        void start() throws Exception {
+            if (running) return;
+            serverSocket = new ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"));
+            boundPort = serverSocket.getLocalPort();
+            running = true;
+            acceptThread = new Thread(() -> {
+                while (running && serverSocket != null && !serverSocket.isClosed()) {
+                    try {
+                        final Socket client = serverSocket.accept();
+                        workers.execute(() -> handleClient(client));
+                    } catch (Throwable ignored) {
+                        if (!running) break;
+                    }
+                }
+            }, "AdRustyKooraProxyAccept");
+            acceptThread.setDaemon(true);
+            acceptThread.start();
+        }
+
+        void stop() {
+            running = false;
+            try {
+                for (HttpURLConnection conn : activeMacSlots.values()) {
+                    try { conn.disconnect(); } catch (Throwable ignored) {}
+                }
+                activeMacSlots.clear();
+            } catch (Throwable ignored) {}
+            if (serverSocket != null) {
+                try { serverSocket.close(); } catch (Throwable ignored) {}
+                serverSocket = null;
+            }
+            workers.shutdownNow();
+        }
+
+        String getOrigin() {
+            return (running && boundPort > 0) ? ("http://127.0.0.1:" + boundPort) : "";
+        }
+
+        private static String defaultUaForUrl(String urlStr) {
+            String lower = urlStr.toLowerCase(Locale.ROOT);
+            if (lower.contains("extension=ts")
+                    || lower.contains("output=ts")
+                    || lower.contains("play/live.php")
+                    || lower.endsWith(".ts")) {
+                return "VLC/3.0.20 LibVLC/3.0.20";
+            }
+            return "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
+        }
+
+        private static boolean isPublicIp(InetAddress addr) {
+            if (addr == null
+                    || addr.isAnyLocalAddress()
+                    || addr.isLoopbackAddress()
+                    || addr.isLinkLocalAddress()
+                    || addr.isSiteLocalAddress()
+                    || addr.isMulticastAddress()) {
+                return false;
+            }
+            byte[] b = addr.getAddress();
+            if (b.length == 4) {
+                int b0 = b[0] & 0xff;
+                int b1 = b[1] & 0xff;
+                if (b0 == 0 || b0 == 10 || b0 == 127) return false;
+                if (b0 == 100 && b1 >= 64 && b1 <= 127) return false;
+                if (b0 == 169 && b1 == 254) return false;
+                if (b0 == 172 && b1 >= 16 && b1 <= 31) return false;
+                if (b0 == 192 && b1 == 168) return false;
+                if (b0 >= 224) return false;
+                return true;
+            }
+            if (b.length == 16) {
+                int b0 = b[0] & 0xff;
+                if ((b0 & 0xfe) == 0xfc) return false; // fc00::/7 ULA
+                if (b0 == 0xfe && ((b[1] & 0xc0) == 0x80)) return false; // fe80::/10
+                return true;
+            }
+            return false;
+        }
+
+        private static URL validatePublicUrl(String raw) {
+            if (raw == null) return null;
+            String trimmed = raw.trim();
+            if (trimmed.isEmpty() || trimmed.length() > 4096) return null;
+            try {
+                URL parsed = new URL(trimmed);
+                String proto = parsed.getProtocol() != null ? parsed.getProtocol().toLowerCase(Locale.ROOT) : "";
+                if (!"http".equals(proto) && !"https".equals(proto)) return null;
+                String host = parsed.getHost();
+                if (host == null || host.isEmpty()) return null;
+                String lowerHost = host.toLowerCase(Locale.ROOT);
+                if ("localhost".equals(lowerHost) || lowerHost.endsWith(".local") || lowerHost.endsWith(".internal")) {
+                    return null;
+                }
+                InetAddress[] resolved = InetAddress.getAllByName(host);
+                if (resolved == null || resolved.length == 0) return null;
+                for (InetAddress addr : resolved) {
+                    if (!isPublicIp(addr)) return null;
+                }
+                return parsed;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        private static Map<String, String> parseQuery(String query) {
+            Map<String, String> out = new HashMap<>();
+            if (query == null || query.isEmpty()) return out;
+            String[] pairs = query.split("&");
+            for (String pair : pairs) {
+                int eq = pair.indexOf('=');
+                if (eq <= 0) continue;
+                try {
+                    String k = URLDecoder.decode(pair.substring(0, eq), "UTF-8");
+                    String v = URLDecoder.decode(pair.substring(eq + 1), "UTF-8");
+                    out.put(k, v);
+                } catch (Throwable ignored) {}
+            }
+            return out;
+        }
+
+        private static String cleanHeaderVal(String val, int maxLen) {
+            if (val == null) return "";
+            String cleaned = val.replace("\r", "").replace("\n", "").trim();
+            if (cleaned.length() > maxLen) cleaned = cleaned.substring(0, maxLen);
+            return cleaned;
+        }
+
+        private static String macSlotKey(URL url) {
+            if (url == null) return null;
+            String query = url.getQuery();
+            if (query == null || query.isEmpty()) return null;
+            Map<String, String> q = parseQuery(query);
+            String mac = q.get("mac");
+            if (mac == null || mac.trim().isEmpty()) return null;
+            String host = url.getHost() != null ? url.getHost().toLowerCase(Locale.ROOT) : "";
+            return host + "|" + mac.trim().toLowerCase(Locale.ROOT);
+        }
+
+        private static HttpURLConnection openHop(URL url, String customUa, String customReferer, int connectMs, int readMs) throws Exception {
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(connectMs);
+            conn.setReadTimeout(readMs);
+            conn.setRequestMethod("GET");
+            String ua = !TextUtils.isEmpty(customUa) ? customUa : defaultUaForUrl(url.toString());
+            conn.setRequestProperty("User-Agent", ua);
+            conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Connection", "close");
+            if (!TextUtils.isEmpty(customReferer)) {
+                String lowerRef = customReferer.toLowerCase(Locale.ROOT);
+                if (lowerRef.startsWith("http://") || lowerRef.startsWith("https://")) {
+                    conn.setRequestProperty("Referer", customReferer);
+                }
+            }
+            conn.connect();
+            return conn;
+        }
+
+        private static void writeSimpleResponse(OutputStream os, int status, String reason, String contentType, byte[] body) {
+            try {
+                String headers = "HTTP/1.1 " + status + " " + reason + "\r\n"
+                        + "Content-Type: " + contentType + "\r\n"
+                        + "Content-Length: " + body.length + "\r\n"
+                        + "Access-Control-Allow-Origin: *\r\n"
+                        + "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n"
+                        + "Access-Control-Allow-Headers: Content-Type, Accept, Range\r\n"
+                        + "Cache-Control: no-store\r\n"
+                        + "Connection: close\r\n\r\n";
+                os.write(headers.getBytes(StandardCharsets.US_ASCII));
+                if (body.length > 0) os.write(body);
+                os.flush();
+            } catch (Throwable ignored) {}
+        }
+
+        private static String rewriteHlsManifest(String manifest, URL baseUrl, String ua, String referer) {
+            StringBuilder out = new StringBuilder(manifest.length() + 512);
+            String extra = "";
+            try {
+                if (!TextUtils.isEmpty(ua)) extra += "&ua=" + URLEncoder.encode(ua, "UTF-8");
+                if (!TextUtils.isEmpty(referer)) extra += "&referer=" + URLEncoder.encode(referer, "UTF-8");
+            } catch (Throwable ignored) {}
+
+            String[] lines = manifest.split("\\r?\\n");
+            for (int idx = 0; idx < lines.length; idx++) {
+                String line = lines[idx];
+                String trimmed = line.trim();
+                if (trimmed.isEmpty()) {
+                    out.append(line).append("\n");
+                    continue;
+                }
+                if (trimmed.startsWith("#")) {
+                    // Rewrite URI="..." attributes inside EXT-X-KEY / EXT-X-MAP / EXT-X-MEDIA
+                    int uriPos = line.indexOf("URI=\"");
+                    if (uriPos >= 0) {
+                        int valStart = uriPos + 5;
+                        int valEnd = line.indexOf('"', valStart);
+                        if (valEnd > valStart) {
+                            String rawUri = line.substring(valStart, valEnd);
+                            try {
+                                URL resolved = new URL(baseUrl, rawUri);
+                                String proxied = "/api/koora/proxy?url=" + URLEncoder.encode(resolved.toString(), "UTF-8") + extra;
+                                line = line.substring(0, valStart) + proxied + line.substring(valEnd);
+                            } catch (Throwable ignored) {}
+                        }
+                    }
+                    out.append(line).append("\n");
+                    continue;
+                }
+                try {
+                    URL resolved = new URL(baseUrl, trimmed);
+                    out.append("/api/koora/proxy?url=")
+                            .append(URLEncoder.encode(resolved.toString(), "UTF-8"))
+                            .append(extra)
+                            .append("\n");
+                } catch (Throwable ignored) {
+                    out.append(line).append("\n");
+                }
+            }
+            return out.toString();
+        }
+
+        private static String[] inspectMpegTsCodecs(byte[] buf, int len) {
+            int sync = -1;
+            int limit = Math.min(len - 377, 4096);
+            for (int i = 0; i <= limit; i++) {
+                if ((buf[i] & 0xff) == 0x47
+                        && (buf[i + 188] & 0xff) == 0x47
+                        && (buf[i + 376] & 0xff) == 0x47) {
+                    sync = i;
+                    break;
+                }
+            }
+            if (sync < 0) return new String[]{"0", "unknown", "unknown"};
+
+            int pmtPid = -1;
+            String videoCodec = "unknown";
+            String audioCodec = "unknown";
+
+            for (int i = sync; i + 188 <= len; i += 188) {
+                if ((buf[i] & 0xff) != 0x47) continue;
+                boolean pusi = ((buf[i + 1] & 0x40) != 0);
+                int pid = ((buf[i + 1] & 0x1f) << 8) | (buf[i + 2] & 0xff);
+                int afc = (buf[i + 3] >> 4) & 0x03;
+                if ((afc & 0x01) == 0 || !pusi) continue;
+                int off = i + 4;
+                if ((afc & 0x02) != 0) {
+                    if (off >= i + 188) continue;
+                    off += 1 + (buf[off] & 0xff);
+                }
+                if (off >= i + 188) continue;
+                int pointer = buf[off] & 0xff;
+                off += 1 + pointer;
+                if (off + 8 >= i + 188) continue;
+
+                int tableId = buf[off] & 0xff;
+                int secLen = ((buf[off + 1] & 0x0f) << 8) | (buf[off + 2] & 0xff);
+                if (pid == 0 && tableId == 0x00 && pmtPid < 0) {
+                    int p = off + 8;
+                    int end = Math.min(off + 3 + secLen - 4, i + 188);
+                    while (p + 4 <= end) {
+                        int progNum = ((buf[p] & 0xff) << 8) | (buf[p + 1] & 0xff);
+                        int candidate = ((buf[p + 2] & 0x1f) << 8) | (buf[p + 3] & 0xff);
+                        if (progNum != 0) {
+                            pmtPid = candidate;
+                            break;
+                        }
+                        p += 4;
+                    }
+                } else if (pmtPid >= 0 && pid == pmtPid && tableId == 0x02) {
+                    if (off + 12 >= i + 188) continue;
+                    int progInfoLen = ((buf[off + 10] & 0x0f) << 8) | (buf[off + 11] & 0xff);
+                    int p = off + 12 + progInfoLen;
+                    int end = Math.min(off + 3 + secLen - 4, i + 188);
+                    while (p + 5 <= end) {
+                        int st = buf[p] & 0xff;
+                        int esLen = ((buf[p + 3] & 0x0f) << 8) | (buf[p + 4] & 0xff);
+                        if (st == 0x1b) videoCodec = "h264";
+                        else if (st == 0x24) videoCodec = "hevc";
+                        else if ((st == 0x01 || st == 0x02) && "unknown".equals(videoCodec)) videoCodec = "mpeg2";
+                        else if (st == 0x0f || st == 0x11) audioCodec = "aac";
+                        else if ((st == 0x03 || st == 0x04) && "unknown".equals(audioCodec)) audioCodec = "mp2";
+                        else if ((st == 0x81 || st == 0x87 || st == 0x06) && "unknown".equals(audioCodec)) audioCodec = "ac3";
+                        p += 5 + esLen;
+                    }
+                    if (!"unknown".equals(videoCodec)) break;
+                }
+            }
+            return new String[]{"1", videoCodec, audioCodec};
+        }
+
+        private void handleClient(Socket client) {
+            try (Socket sock = client) {
+                sock.setSoTimeout(15000);
+                sock.setTcpNoDelay(true);
+                BufferedReader reader = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.US_ASCII));
+                OutputStream os = sock.getOutputStream();
+
+                String reqLine = reader.readLine();
+                if (reqLine == null || reqLine.isEmpty()) return;
+                String line;
+                while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                    // Drain request headers
+                }
+
+                String[] parts = reqLine.split(" ");
+                if (parts.length < 2) {
+                    writeSimpleResponse(os, 400, "Bad Request", "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
+                    return;
+                }
+                String method = parts[0].toUpperCase(Locale.ROOT);
+                String target = parts[1];
+
+                if ("OPTIONS".equals(method)) {
+                    writeSimpleResponse(os, 204, "No Content", "text/plain", new byte[0]);
+                    return;
+                }
+
+                String path = target;
+                String query = "";
+                int qIdx = target.indexOf('?');
+                if (qIdx >= 0) {
+                    path = target.substring(0, qIdx);
+                    query = target.substring(qIdx + 1);
+                }
+
+                Map<String, String> params = parseQuery(query);
+                if ("/api/koora/probe".equals(path)) {
+                    handleProbe(params, os);
+                } else if ("/api/koora/proxy".equals(path)) {
+                    handleProxy(params, os);
+                } else {
+                    writeSimpleResponse(os, 404, "Not Found", "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        private void handleProbe(Map<String, String> params, OutputStream os) {
+            URL current = validatePublicUrl(params.get("url"));
+            if (current == null) {
+                writeSimpleResponse(os, 400, "Bad Request", "application/json", "{\"ok\":false,\"status\":400}".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            String ua = cleanHeaderVal(params.get("ua"), 240);
+            String ref = cleanHeaderVal(params.get("referer"), 512);
+            boolean ok = false;
+            boolean busy = false;
+            int status = 0;
+            String videoCodec = "unknown";
+            String audioCodec = "unknown";
+
+            for (int hop = 0; hop < 4; hop++) {
+                HttpURLConnection conn = null;
+                try {
+                    conn = openHop(current, ua, ref, 3800, 3500);
+                    status = conn.getResponseCode();
+                    if (status >= 300 && status < 400) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (TextUtils.isEmpty(loc)) break;
+                        URL next = validatePublicUrl(new URL(current, loc).toString());
+                        if (next == null) break;
+                        current = next;
+                        continue;
+                    }
+                    if (status == 461 || status == 429) {
+                        busy = true;
+                        break;
+                    }
+                    String ct = conn.getContentType() != null ? conn.getContentType().toLowerCase(Locale.ROOT) : "";
+                    String pathLower = current.getPath() != null ? current.getPath().toLowerCase(Locale.ROOT) : "";
+                    boolean isHtml = ct.contains("text/html") && !pathLower.endsWith(".html");
+                    if (status >= 200 && status < 300 && !isHtml) {
+                        InputStream is = conn.getInputStream();
+                        byte[] sample = new byte[32768];
+                        int total = 0;
+                        long deadline = System.currentTimeMillis() + 3000L;
+                        while (total < sample.length && System.currentTimeMillis() < deadline) {
+                            int r = is.read(sample, total, sample.length - total);
+                            if (r <= 0) break;
+                            total += r;
+                            if (total >= 16384) break;
+                        }
+                        if (total > 0) {
+                            String asText = new String(sample, 0, Math.min(total, 4096), StandardCharsets.UTF_8).trim();
+                            if (asText.startsWith("#EXTM3U")) {
+                                for (String l : asText.split("\\r?\\n")) {
+                                    String t = l.trim();
+                                    if (!t.isEmpty() && !t.startsWith("#")) {
+                                        ok = true;
+                                        break;
+                                    }
+                                }
+                                videoCodec = "hls";
+                            } else {
+                                String[] ts = inspectMpegTsCodecs(sample, total);
+                                if ("1".equals(ts[0])) {
+                                    ok = true;
+                                    videoCodec = ts[1];
+                                    audioCodec = ts[2];
+                                } else if (ct.contains("video/") || ct.contains("audio/")) {
+                                    ok = total >= 512;
+                                }
+                            }
+                        }
+                    }
+                    break;
+                } catch (Throwable ignored) {
+                    break;
+                } finally {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Throwable ignored) {}
+                    }
+                }
+            }
+
+            String json = "{\"ok\":" + ok
+                    + ",\"busy\":" + busy
+                    + ",\"status\":" + status
+                    + ",\"videoCodec\":\"" + videoCodec + "\""
+                    + ",\"audioCodec\":\"" + audioCodec + "\""
+                    + ",\"localTranscoderAvailable\":false}";
+            writeSimpleResponse(os, 200, "OK", "application/json", json.getBytes(StandardCharsets.UTF_8));
+        }
+
+        private void handleProxy(Map<String, String> params, OutputStream os) {
+            URL current = validatePublicUrl(params.get("url"));
+            if (current == null) {
+                writeSimpleResponse(os, 400, "Bad Request", "application/json", "{\"ok\":false,\"error\":\"Invalid URL\"}".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            String ua = cleanHeaderVal(params.get("ua"), 240);
+            String ref = cleanHeaderVal(params.get("referer"), 512);
+            String slotKey = macSlotKey(current);
+            if (slotKey != null) {
+                HttpURLConnection prev = activeMacSlots.remove(slotKey);
+                if (prev != null) {
+                    try { prev.disconnect(); } catch (Throwable ignored) {}
+                    try { Thread.sleep(180L); } catch (InterruptedException ignored) {}
+                }
+            }
+
+            HttpURLConnection activeConn = null;
+            try {
+                int status = 502;
+                for (int hop = 0; hop < 5; hop++) {
+                    HttpURLConnection conn = openHop(current, ua, ref, 7000, 12000);
+                    status = conn.getResponseCode();
+                    if (status >= 300 && status < 400) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (TextUtils.isEmpty(loc)) {
+                            writeSimpleResponse(os, 502, "Bad Gateway", "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
+                            return;
+                        }
+                        URL next = validatePublicUrl(new URL(current, loc).toString());
+                        if (next == null) {
+                            writeSimpleResponse(os, 403, "Forbidden", "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
+                            return;
+                        }
+                        current = next;
+                        continue;
+                    }
+                    activeConn = conn;
+                    break;
+                }
+
+                if (activeConn == null || status < 200 || status >= 300) {
+                    writeSimpleResponse(os, status >= 400 ? status : 502, "Upstream Error", "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
+                    return;
+                }
+
+                if (slotKey != null) {
+                    activeMacSlots.put(slotKey, activeConn);
+                }
+
+                String ct = activeConn.getContentType() != null ? activeConn.getContentType() : "";
+                String ctLower = ct.toLowerCase(Locale.ROOT);
+                String pathLower = current.getPath() != null ? current.getPath().toLowerCase(Locale.ROOT) : "";
+                String queryLower = current.getQuery() != null ? current.getQuery().toLowerCase(Locale.ROOT) : "";
+                boolean explicitlyTs = pathLower.endsWith(".ts")
+                        || queryLower.contains("extension=ts")
+                        || queryLower.contains("output=ts");
+                boolean looksLikePlaylist = !explicitlyTs
+                        && (ctLower.contains("mpegurl")
+                        || pathLower.endsWith(".m3u8")
+                        || pathLower.endsWith(".m3u"));
+
+                InputStream is = activeConn.getInputStream();
+                if (looksLikePlaylist) {
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[16384];
+                    int n;
+                    boolean exceeded = false;
+                    while ((n = is.read(buf)) > 0) {
+                        if (baos.size() + n > 2 * 1024 * 1024) {
+                            exceeded = true;
+                            break;
+                        }
+                        baos.write(buf, 0, n);
+                    }
+                    if (!exceeded) {
+                        byte[] rawBytes = baos.toByteArray();
+                        String text = new String(rawBytes, StandardCharsets.UTF_8);
+                        if (text.trim().startsWith("#EXTM3U")) {
+                            String rewritten = rewriteHlsManifest(text, current, ua, ref);
+                            writeSimpleResponse(os, 200, "OK", "application/vnd.apple.mpegurl; charset=utf-8", rewritten.getBytes(StandardCharsets.UTF_8));
+                        } else {
+                            writeSimpleResponse(os, 200, "OK", ct.isEmpty() ? "application/octet-stream" : ct, rawBytes);
+                        }
+                        return;
+                    }
+                }
+
+                String finalCt = ct;
+                if (finalCt.isEmpty() || (explicitlyTs && ctLower.contains("octet-stream"))) {
+                    if (pathLower.endsWith(".m4s") || pathLower.endsWith(".mp4")) finalCt = "video/mp4";
+                    else if (pathLower.endsWith(".aac")) finalCt = "audio/aac";
+                    else finalCt = "video/mp2t";
+                }
+
+                String respHeaders = "HTTP/1.1 200 OK\r\n"
+                        + "Content-Type: " + finalCt + "\r\n"
+                        + "Access-Control-Allow-Origin: *\r\n"
+                        + "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n"
+                        + "Access-Control-Allow-Headers: Content-Type, Accept, Range\r\n"
+                        + "Cache-Control: no-store\r\n"
+                        + "X-Content-Type-Options: nosniff\r\n"
+                        + "Connection: close\r\n\r\n";
+                os.write(respHeaders.getBytes(StandardCharsets.US_ASCII));
+                os.flush();
+
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = is.read(buf)) > 0) {
+                    os.write(buf, 0, n);
+                    os.flush();
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (activeConn != null) {
+                    if (slotKey != null) {
+                        activeMacSlots.remove(slotKey, activeConn);
+                    }
+                    try { activeConn.disconnect(); } catch (Throwable ignored) {}
+                }
+            }
         }
     }
 }
