@@ -154,6 +154,21 @@ export function saveDownloadedDataUrl(
   mimeType: string,
   preferLocalPc = false
 ): boolean {
+  if (
+    dataUrl.startsWith('/api/media/') ||
+    dataUrl.startsWith('http://') ||
+    dataUrl.startsWith('https://') ||
+    dataUrl.startsWith('blob:')
+  ) {
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = fileName;
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return true;
+  }
   const bridge = getAndroidNativeBridge();
   if (bridge?.saveDownloadedFile) {
     const commaIdx = dataUrl.indexOf(',');

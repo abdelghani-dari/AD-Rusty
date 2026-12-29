@@ -719,12 +719,14 @@ const DesktopWorkspaceInner: React.FC<{
       }).catch(() => {});
     };
 
+    const notifImgSrc = latest.attachment?.url || latest.attachment?.dataUrl || '';
     if (
       showMessagePreviewInNotification &&
       latest.attachment?.isImage &&
-      latest.attachment.dataUrl
+      notifImgSrc
     ) {
       const img = new Image();
+      img.crossOrigin = 'anonymous';
       img.onload = () => {
         try {
           const canvas = document.createElement('canvas');
@@ -739,7 +741,7 @@ const DesktopWorkspaceInner: React.FC<{
         }
       };
       img.onerror = () => sendPopup('');
-      img.src = latest.attachment.dataUrl;
+      img.src = notifImgSrc;
     } else {
       sendPopup('');
     }

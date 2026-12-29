@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { toPlayableMediaUrl } from '../lib/mediaUrl';
 
 interface ZoomableMediaStageProps {
   src: string;
@@ -257,6 +258,19 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
     setOffset((prev) => clampOffset(prev.x, prev.y, next));
   };
 
+  const playableSrc = useMemo(
+    () => (isVideo ? toPlayableMediaUrl(src) : src),
+    [isVideo, src]
+  );
+  const playablePrevSrc = useMemo(
+    () => (prevSrc && prevIsVideo ? toPlayableMediaUrl(prevSrc) : prevSrc),
+    [prevIsVideo, prevSrc]
+  );
+  const playableNextSrc = useMemo(
+    () => (nextSrc && nextIsVideo ? toPlayableMediaUrl(nextSrc) : nextSrc),
+    [nextIsVideo, nextSrc]
+  );
+
   return (
     <div
       ref={stageRef}
@@ -272,16 +286,16 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
         className="relative w-full h-full flex items-center justify-center will-change-transform"
       >
         {/* Left adjacent tape slide */}
-        {swipeActive && canSwipePrev && prevSrc && (
+        {swipeActive && canSwipePrev && playablePrevSrc && (
           <div
             style={{ transform: `translate3d(calc(-100% - ${SLIDE_GAP_PX}px), 0, 0)` }}
             className="absolute inset-0 flex items-center justify-center pointer-events-none"
           >
             {prevIsVideo ? (
-              <video src={prevSrc} muted playsInline className={className} />
+              <video src={playablePrevSrc} muted playsInline className={className} />
             ) : (
               <img
-                src={prevSrc}
+                src={playablePrevSrc}
                 alt=""
                 draggable={false}
                 referrerPolicy="no-referrer"
@@ -294,14 +308,15 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
         {/* Center active slide */}
         {isVideo ? (
           <video
-            key={src}
+            key={playableSrc}
             ref={(el) => {
               mediaRef.current = el;
             }}
-            src={src}
+            src={playableSrc}
             controls
             autoPlay
             playsInline
+            preload="auto"
             style={{
               transform: scale > 1.02 ? `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})` : undefined,
               willChange: 'transform',
@@ -310,11 +325,11 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
           />
         ) : (
           <img
-            key={src}
+            key={playableSrc}
             ref={(el) => {
               mediaRef.current = el;
             }}
-            src={src}
+            src={playableSrc}
             alt={alt}
             draggable={false}
             referrerPolicy="no-referrer"
@@ -327,16 +342,16 @@ export const ZoomableMediaStage: React.FC<ZoomableMediaStageProps> = ({
         )}
 
         {/* Right adjacent tape slide */}
-        {swipeActive && canSwipeNext && nextSrc && (
+        {swipeActive && canSwipeNext && playableNextSrc && (
           <div
             style={{ transform: `translate3d(calc(100% + ${SLIDE_GAP_PX}px), 0, 0)` }}
             className="absolute inset-0 flex items-center justify-center pointer-events-none"
           >
             {nextIsVideo ? (
-              <video src={nextSrc} muted playsInline className={className} />
+              <video src={playableNextSrc} muted playsInline className={className} />
             ) : (
               <img
-                src={nextSrc}
+                src={playableNextSrc}
                 alt=""
                 draggable={false}
                 referrerPolicy="no-referrer"

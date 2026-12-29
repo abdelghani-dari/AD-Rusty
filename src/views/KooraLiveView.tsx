@@ -2707,8 +2707,13 @@ interface SortableChannelRowProps {
   isDesktopBrowseCentered: boolean;
   deleteMode: boolean;
   reorderMode: boolean;
+  touchDraggingThis?: boolean;
+  touchDragOffsetY?: number;
   onSelect: (ch: KooraChannel) => void;
   onStageDelete: (ch: KooraChannel, e: React.MouseEvent) => void;
+  onTouchLongPressStart?: (ch: KooraChannel, startY: number, el: HTMLDivElement) => void;
+  onTouchLongPressMove?: (clientY: number) => void;
+  onTouchLongPressEnd?: () => void;
 }
 
 const ChannelRowInner: React.FC<{
@@ -2783,8 +2788,13 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
   isDesktopBrowseCentered,
   deleteMode,
   reorderMode,
+  touchDraggingThis = false,
+  touchDragOffsetY = 0,
   onSelect,
   onStageDelete,
+  onTouchLongPressStart,
+  onTouchLongPressMove,
+  onTouchLongPressEnd,
 }) => {
   const {
     attributes,
@@ -2795,24 +2805,95 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
     isDragging,
   } = useSortable({ id: channel.id, disabled: !reorderMode });
 
-  const clampedTransform = transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null;
-  const style: React.CSSProperties = {
-    transform: CSS.Translate.toString(clampedTransform),
-    transition,
-    opacity: isDragging ? 0.32 : 1,
-    zIndex: isDragging ? 0 : undefined,
+  const rowElRef = useRef<HTMLDivElement | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
   };
+
+  useEffect(() => clearLongPress, []);
+
+  const clampedTransform = transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null;
+  const style: React.CSSProperties = touchDraggingThis
+    ? {
+        transform: `translate3d(0, ${touchDragOffsetY}px, 0) scale(1.015)`,
+        transition: 'none',
+        zIndex: 40,
+        position: 'relative',
+      }
+    : {
+        transform: CSS.Translate.toString(clampedTransform),
+        transition,
+        opacity: isDragging ? 0.32 : 1,
+        zIndex: isDragging ? 0 : undefined,
+      };
 
   return (
     <div
-      ref={setNodeRef}
+      ref={(node) => {
+        rowElRef.current = node;
+        setNodeRef(node);
+      }}
+      data-channel-row-id={channel.id}
       style={style}
       {...(reorderMode ? attributes : {})}
       {...(reorderMode ? listeners : {})}
       role="button"
       tabIndex={0}
+      onTouchStart={(e) => {
+        if (reorderMode || !onTouchLongPressStart) return;
+        const target = e.target as HTMLElement | null;
+        if (target && target.closest('button')) return;
+        const t = e.touches[0];
+        if (!t) return;
+        longPressTriggeredRef.current = false;
+        touchStartPosRef.current = { x: t.clientX, y: t.clientY };
+        clearLongPress();
+        const startY = t.clientY;
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
+          if (!rowElRef.current) return;
+          longPressTriggeredRef.current = true;
+          onTouchLongPressStart(channel, startY, rowElRef.current);
+        }, 320);
+      }}
+      onTouchMove={(e) => {
+        const t = e.touches[0];
+        if (!t) return;
+        if (longPressTriggeredRef.current) {
+          if (e.cancelable) e.preventDefault();
+          onTouchLongPressMove?.(t.clientY);
+          return;
+        }
+        const s = touchStartPosRef.current;
+        if (s && (Math.abs(t.clientX - s.x) > 8 || Math.abs(t.clientY - s.y) > 8)) {
+          clearLongPress();
+        }
+      }}
+      onTouchEnd={() => {
+        clearLongPress();
+        touchStartPosRef.current = null;
+        if (longPressTriggeredRef.current) {
+          longPressTriggeredRef.current = false;
+          onTouchLongPressEnd?.();
+        }
+      }}
+      onTouchCancel={() => {
+        clearLongPress();
+        touchStartPosRef.current = null;
+        if (longPressTriggeredRef.current) {
+          longPressTriggeredRef.current = false;
+          onTouchLongPressEnd?.();
+        }
+      }}
       onClick={() => {
-        if (reorderMode) return;
+        if (reorderMode || longPressTriggeredRef.current) return;
         onSelect(channel);
       }}
       onKeyDown={(e) => {
@@ -2827,10 +2908,12 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
       } flex items-center justify-between gap-3 ${
         reorderMode
           ? 'cursor-grab active:cursor-grabbing touch-none select-none'
-          : 'cursor-pointer hover:brightness-105 active:scale-[0.995] transition-colors'
+          : 'cursor-pointer hover:brightness-105 active:scale-[0.995] transition-colors no-mobile-select'
       } focus-visible:outline-none ${
         showSelectedBadge ? 'surface-card-selected' : ''
-      } ${isDragging ? 'border border-dashed border-[#EA580C]/45' : ''}`}
+      } ${isDragging ? 'border border-dashed border-[#EA580C]/45' : ''} ${
+        touchDraggingThis ? 'shadow-[0_18px_40px_rgba(0,0,0,0.52)] ring-1 ring-[#EA580C]/60 touch-none select-none' : ''
+      }`}
     >
       <ChannelRowInner
         channel={channel}
@@ -2906,10 +2989,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     draftDeletedPlaylists.length > 0 ||
     draftChannelOrder !== null;
   const [activeDragChannelId, setActiveDragChannelId] = useState<string | null>(null);
+  const [touchDragChannelId, setTouchDragChannelId] = useState<string | null>(null);
+  const [touchDragOffsetY, setTouchDragOffsetY] = useState<number>(0);
+  const touchDragStateRef = useRef<{
+    channelId: string;
+    startY: number;
+    lastY: number;
+  } | null>(null);
   const channelReorderModeRef = useRef<boolean>(false);
   channelReorderModeRef.current = channelReorderMode;
   const activeDragChannelIdRef = useRef<string | null>(null);
-  activeDragChannelIdRef.current = activeDragChannelId;
+  activeDragChannelIdRef.current = activeDragChannelId || touchDragChannelId;
   const lastLiveAutoReconnectRef = useRef<number>(0);
 
   const dndSensors = useSensors(
@@ -3052,7 +3142,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [playerState, setPlayerState] = useState<'loading' | 'playing' | 'paused' | 'error'>('loading');
   const [hasVideoFrame, setHasVideoFrame] = useState(false);
   const [hasFrozenFrame, setHasFrozenFrame] = useState(false);
-  const [, setIsBufferingOverFrame] = useState(false);
+  const [isBufferingOverFrame, setIsBufferingOverFrame] = useState(false);
   const [switchingServerLabel, setSwitchingServerLabel] = useState<string | null>(null);
   const [isAtLiveEdge, setIsAtLiveEdge] = useState(true);
   const [canRewind, setCanRewind] = useState(false);
@@ -4530,14 +4620,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     };
   }, [showStage, activeEntityKey, activeServerUrlsKey, apiBase, serverMenuOpen, serverSheetOpen]);
 
-  // Capture last rendered video frame into a backing canvas so stalls/reconnects NEVER flash a black screen
+  // Capture exact last rendered video frame into a backing canvas right when stalling/stopping/reconnecting
   const captureFrozenFrame = useCallback(() => {
     const video = videoRef.current;
     const canvas = frozenFrameCanvasRef.current;
-    if (!video || !canvas || video.videoWidth <= 0 || video.videoHeight <= 0) return false;
+    if (!video || !canvas || video.videoWidth <= 0 || video.videoHeight <= 0 || video.readyState < 2) {
+      return false;
+    }
     try {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+      if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
       const ctx = canvas.getContext('2d');
       if (!ctx) return false;
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -4842,6 +4934,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     const onVideoWaiting = () => {
       if (cancelled || !frameConfirmed || userPausedRef.current) return;
+      captureFrozenFrame();
       setIsBufferingOverFrame(true);
     };
 
@@ -5159,9 +5252,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
       if (status === 'frozen_12s') {
         try {
+          captureFrozenFrame();
           bridgeBrokenBufferHole();
           if (hlsRef.current) {
-            hlsRef.current.startLoad(-1);
+            // Resume from the exact next unloaded segment first so NO seconds are skipped!
+            hlsRef.current.startLoad();
           }
           void video.play().catch(() => {});
         } catch {
@@ -6667,6 +6762,58 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     setDraftChannelOrder(reordered);
   };
 
+  // Mobile single-gesture long-press: enters edit mode (shows grips + delete icons) AND immediately drags the held card
+  const handleTouchLongPressStart = useCallback(
+    (ch: KooraChannel, startY: number) => {
+      if (navigator.vibrate) navigator.vibrate(18);
+      setChannelReorderMode(true);
+      setChannelDeleteMode(true);
+      setTouchDragChannelId(ch.id);
+      setTouchDragOffsetY(0);
+      touchDragStateRef.current = { channelId: ch.id, startY, lastY: startY };
+    },
+    []
+  );
+
+  const handleTouchLongPressMove = useCallback(
+    (clientY: number) => {
+      const drag = touchDragStateRef.current;
+      if (!drag) return;
+      drag.lastY = clientY;
+      setTouchDragOffsetY(clientY - drag.startY);
+
+      const els = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-channel-row-id]')
+      );
+      if (els.length === 0) return;
+      const targetEl = els.find((el) => {
+        if (el.dataset.channelRowId === drag.channelId) return false;
+        const r = el.getBoundingClientRect();
+        return clientY >= r.top + r.height * 0.15 && clientY <= r.bottom - r.height * 0.15;
+      });
+      const overId = targetEl?.dataset.channelRowId;
+      if (!overId) return;
+
+      const currentVisibleIds = allChannels.map((c) => c.id);
+      const oldIdx = currentVisibleIds.indexOf(drag.channelId);
+      const newIdx = currentVisibleIds.indexOf(overId);
+      if (oldIdx >= 0 && newIdx >= 0 && oldIdx !== newIdx) {
+        const rect = targetEl.getBoundingClientRect();
+        drag.startY = rect.top + rect.height / 2;
+        setTouchDragOffsetY(clientY - drag.startY);
+        const reordered = arrayMove(currentVisibleIds, oldIdx, newIdx);
+        setDraftChannelOrder(reordered);
+      }
+    },
+    [allChannels]
+  );
+
+  const handleTouchLongPressEnd = useCallback(() => {
+    touchDragStateRef.current = null;
+    setTouchDragChannelId(null);
+    setTouchDragOffsetY(0);
+  }, []);
+
   const handleSaveChannelEdits = () => {
     let nextCustom = customChannels;
     let customChanged = false;
@@ -6972,11 +7119,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 <div aria-hidden="true" className="koora-stream-frozen-ice" />
               )}
 
-              {/* Backing frozen-frame canvas: keeps the last decoded video frame visible during stalls/reconnects (zero black screen) */}
+              {/* Backing frozen-frame canvas: keeps the exact last decoded frame painted during stalls/reconnects (zero black flash) */}
               <canvas
                 ref={frozenFrameCanvasRef}
                 aria-hidden="true"
-                className={`pointer-events-none absolute inset-0 w-full h-full object-contain bg-black transition-opacity duration-200 ${
+                className={`pointer-events-none absolute inset-0 w-full h-full object-contain bg-black transition-opacity duration-150 ${
                   hasFrozenFrame && !hasVideoFrame ? 'opacity-100' : 'opacity-0'
                 }`}
               />
@@ -6999,6 +7146,67 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   />
                 </div>
               )}
+
+              {/* Subtle channel logo pulsing loading badge floating over the EXACT held stopped frame (zero stale backdrop swap) */}
+              {!noMatchStreamAvailable &&
+                activeServer?.kind === 'hls' &&
+                !switchingServerLabel &&
+                !userPausedRef.current &&
+                (hasFrozenFrame || hasVideoFrame) &&
+                (isBufferingOverFrame || (hasFrozenFrame && !hasVideoFrame)) && (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-black/45 backdrop-blur-md border border-white/12 flex items-center justify-center p-2.5 shadow-xl koora-logo-loading-wave">
+                      {(() => {
+                        if (isMatchMode && activeMatch) {
+                          return (
+                            <div className="flex items-center justify-center gap-1.5">
+                              {activeMatch.home.logo ? (
+                                <img
+                                  src={activeMatch.home.logo}
+                                  alt=""
+                                  referrerPolicy="no-referrer"
+                                  className="w-6 h-6 object-contain"
+                                />
+                              ) : (
+                                <FlatTeamEmblem className="w-5 h-5 text-white/85" />
+                              )}
+                              {activeMatch.away.logo ? (
+                                <img
+                                  src={activeMatch.away.logo}
+                                  alt=""
+                                  referrerPolicy="no-referrer"
+                                  className="w-6 h-6 object-contain"
+                                />
+                              ) : (
+                                <FlatTeamEmblem className="w-5 h-5 text-white/85" />
+                              )}
+                            </div>
+                          );
+                        }
+                        const maKey = activeChannel
+                          ? resolveMoroccoChannelKey(activeChannel.id, activeChannel.name)
+                          : null;
+                        if (activeChannel && /\bbein\b/i.test(activeChannel.name)) {
+                          return <BeinVectorEmblem name={activeChannel.name} size="sm" />;
+                        }
+                        if (maKey) {
+                          return <MoroccoChannelEmblem channelKey={maKey} size="sm" />;
+                        }
+                        if (activeChannel?.logoUrl && !watermarkImgError) {
+                          return (
+                            <img
+                              src={activeChannel.logoUrl}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-contain"
+                            />
+                          );
+                        }
+                        return <ArcSpinner size={24} className="text-[#FF7A33]" />;
+                      })()}
+                    </div>
+                  </div>
+                )}
 
               {activeServer?.kind === 'iframe' && (
                 <iframe
@@ -7607,7 +7815,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     className="w-full h-9 pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/20"
                   />
                 </div>
-                {hasPendingChannelEdits && (
+                {(hasPendingChannelEdits || channelReorderMode || channelDeleteMode) && (
                   <RustButton
                     type="button"
                     variant="primary"
@@ -7615,7 +7823,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     onClick={handleSaveChannelEdits}
                     className="h-9 px-3.5 shrink-0"
                   >
-                    Save
+                    {hasPendingChannelEdits ? 'Save' : 'Done'}
                   </RustButton>
                 )}
                 <button
@@ -7811,8 +8019,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           isDesktopBrowseCentered={isDesktopBrowseCentered}
                           deleteMode={channelDeleteMode}
                           reorderMode={channelReorderMode}
+                          touchDraggingThis={touchDragChannelId === ch.id}
+                          touchDragOffsetY={touchDragChannelId === ch.id ? touchDragOffsetY : 0}
                           onSelect={handleSelectChannel}
                           onStageDelete={stageDeleteChannel}
+                          onTouchLongPressStart={handleTouchLongPressStart}
+                          onTouchLongPressMove={handleTouchLongPressMove}
+                          onTouchLongPressEnd={handleTouchLongPressEnd}
                         />
                       );
                     })}

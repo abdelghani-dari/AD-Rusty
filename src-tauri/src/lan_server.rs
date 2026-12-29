@@ -5662,6 +5662,652 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         }
     }
 
+    const MAX_MEDIA_UPLOAD_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+    const MEDIA_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+
+    #[derive(Clone)]
+    struct StoredMediaEntry {
+        path: PathBuf,
+        name: String,
+        mime: String,
+        room_id: String,
+        created_at: u64,
+    }
+
+    static MEDIA_FILES: std::sync::OnceLock<RwLock<HashMap<String, StoredMediaEntry>>> =
+        std::sync::OnceLock::new();
+
+    fn media_store() -> &'static RwLock<HashMap<String, StoredMediaEntry>> {
+        MEDIA_FILES.get_or_init(|| RwLock::new(HashMap::new()))
+    }
+
+    fn media_base_dir() -> PathBuf {
+        std::env::temp_dir().join("ad-rusty-media")
+    }
+
+    fn is_strict_media_id(id: &str) -> bool {
+        (16..=40).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    fn sanitize_media_filename(raw: &str) -> String {
+        let base = raw
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("file")
+            .chars()
+            .map(|c| {
+                if c.is_control()
+                    || matches!(c, '\r' | '\n' | '"' | '\\' | '/' | ':' | '*' | '?' | '<' | '>' | '|')
+                {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect::<String>();
+        let trimmed = base.trim();
+        let fallback = if trimmed.is_empty() { "file" } else { trimmed };
+        fallback.chars().take(180).collect()
+    }
+
+    fn normalize_server_mime(raw: &str) -> String {
+        let clean = raw
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if clean.is_empty() {
+            return "application/octet-stream".to_string();
+        }
+        let mut parts = clean.split('/');
+        let (Some(major), Some(minor), None) = (parts.next(), parts.next(), parts.next()) else {
+            return "application/octet-stream".to_string();
+        };
+        let valid_part = |p: &str| {
+            !p.is_empty()
+                && p.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-'))
+        };
+        if valid_part(major) && valid_part(minor) {
+            clean.chars().take(120).collect()
+        } else {
+            "application/octet-stream".to_string()
+        }
+    }
+
+    fn must_force_attachment(mime: &str, name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        const BLOCKED_EXTS: &[&str] = &[
+            ".html", ".htm", ".xhtml", ".svg", ".xml", ".mht", ".js", ".mjs", ".cjs", ".exe",
+            ".bat", ".cmd", ".ps1", ".sh", ".apk", ".msi", ".scr", ".vbs",
+        ];
+        if BLOCKED_EXTS.iter().any(|ext| lower.ends_with(ext)) {
+            return true;
+        }
+        matches!(
+            mime,
+            "text/html"
+                | "application/xhtml+xml"
+                | "image/svg+xml"
+                | "text/javascript"
+                | "application/javascript"
+                | "application/xml"
+                | "text/xml"
+                | "application/x-msdownload"
+                | "application/vnd.android.package-archive"
+        )
+    }
+
+    fn pct_encode_rfc5987(input: &str) -> String {
+        let mut out = String::with_capacity(input.len());
+        for b in input.bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+                out.push(b as char);
+            } else {
+                out.push('%');
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                out.push(HEX[(b >> 4) as usize] as char);
+                out.push(HEX[(b & 0x0F) as usize] as char);
+            }
+        }
+        out
+    }
+
+    fn header_str(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    #[derive(Deserialize)]
+    struct MediaUploadQuery {
+        room: Option<String>,
+        token: Option<String>,
+        name: Option<String>,
+        mime: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct MediaAuthQuery {
+        room: Option<String>,
+        token: Option<String>,
+    }
+
+    async fn api_media_upload(
+        State(state): State<Arc<AppState>>,
+        Query(q): Query<MediaUploadQuery>,
+        headers: axum::http::HeaderMap,
+        body: axum::body::Body,
+    ) -> Response {
+        use std::io::Write;
+
+        let room_id = q
+            .room
+            .or_else(|| header_str(&headers, "x-room-id"))
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_uppercase();
+        let token_val = q
+            .token
+            .or_else(|| header_str(&headers, "x-room-token"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+
+        let authorized_room_id = {
+            let guard = match state.rooms.read() {
+                Ok(g) => g,
+                Err(_) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "ok": false, "error": "Room lock error" })),
+                    )
+                        .into_response();
+                }
+            };
+            match guard.get(&room_id) {
+                Some(room) if !token_val.is_empty() && safe_eq(&room.token, &token_val) => {
+                    room.room_id.clone()
+                }
+                _ => {
+                    return (
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({ "ok": false, "error": "Unauthorized room credentials" })),
+                    )
+                        .into_response();
+                }
+            }
+        };
+
+        if let Some(len_str) = header_str(&headers, "content-length") {
+            if let Ok(len) = len_str.parse::<u64>() {
+                if len > MAX_MEDIA_UPLOAD_BYTES {
+                    return (
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        Json(json!({ "ok": false, "error": "File exceeds 5 GB limit" })),
+                    )
+                        .into_response();
+                }
+            }
+        }
+
+        let safe_name = sanitize_media_filename(
+            q.name
+                .or_else(|| header_str(&headers, "x-file-name"))
+                .as_deref()
+                .unwrap_or("file"),
+        );
+        let mime_type = normalize_server_mime(
+            q.mime
+                .or_else(|| header_str(&headers, "x-file-mime"))
+                .as_deref()
+                .unwrap_or("application/octet-stream"),
+        );
+
+        let mut id_bytes = [0u8; 12];
+        OsRng.fill_bytes(&mut id_bytes);
+        let file_id = hex::encode(id_bytes);
+        let base_dir = media_base_dir();
+        let target_path = base_dir.join(format!("{}.bin", file_id));
+
+        let create_path = target_path.clone();
+        let mut file_opt = match tokio::task::spawn_blocking(move || {
+            let _ = std::fs::create_dir_all(&base_dir);
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&create_path)
+        })
+        .await
+        {
+            Ok(Ok(f)) => Some(f),
+            _ => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": "Failed to create upload file" })),
+                )
+                    .into_response();
+            }
+        };
+
+        let mut stream = body.into_data_stream();
+        let mut bytes_written: u64 = 0;
+
+        while let Some(chunk_res) = stream.next().await {
+            let chunk = match chunk_res {
+                Ok(c) => c,
+                Err(_) => {
+                    drop(file_opt.take());
+                    let _ = std::fs::remove_file(&target_path);
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "ok": false, "error": "Upload stream interrupted" })),
+                    )
+                        .into_response();
+                }
+            };
+            let chunk_len = chunk.len() as u64;
+            if bytes_written.saturating_add(chunk_len) > MAX_MEDIA_UPLOAD_BYTES {
+                drop(file_opt.take());
+                let _ = std::fs::remove_file(&target_path);
+                return (
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    Json(json!({ "ok": false, "error": "File exceeds 5 GB limit" })),
+                )
+                    .into_response();
+            }
+            let Some(mut f) = file_opt.take() else {
+                let _ = std::fs::remove_file(&target_path);
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": "Upload writer closed" })),
+                )
+                    .into_response();
+            };
+            let write_outcome = tokio::task::spawn_blocking(move || {
+                let res = f.write_all(&chunk);
+                (f, res)
+            })
+            .await;
+            match write_outcome {
+                Ok((returned_f, Ok(()))) => {
+                    file_opt = Some(returned_f);
+                    bytes_written = bytes_written.saturating_add(chunk_len);
+                }
+                _ => {
+                    let _ = std::fs::remove_file(&target_path);
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "ok": false, "error": "Disk write error" })),
+                    )
+                        .into_response();
+                }
+            }
+        }
+
+        if let Some(mut f) = file_opt.take() {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = f.flush();
+            })
+            .await;
+        }
+
+        let now = now_ms();
+        if let Ok(mut guard) = state.rooms.write() {
+            if let Some(room) = guard.get_mut(&authorized_room_id) {
+                room.last_activity_at = now;
+            }
+        }
+        if let Ok(mut store) = media_store().write() {
+            let cutoff = now.saturating_sub(MEDIA_TTL_MS);
+            let expired: Vec<(String, PathBuf)> = store
+                .iter()
+                .filter(|(_, e)| e.created_at < cutoff)
+                .map(|(k, e)| (k.clone(), e.path.clone()))
+                .collect();
+            for (k, p) in expired {
+                store.remove(&k);
+                let _ = std::fs::remove_file(p);
+            }
+            store.insert(
+                file_id.clone(),
+                StoredMediaEntry {
+                    path: target_path,
+                    name: safe_name.clone(),
+                    mime: mime_type.clone(),
+                    room_id: authorized_room_id.clone(),
+                    created_at: now,
+                },
+            );
+        }
+
+        let url = format!(
+            "/api/media/{}?room={}&token={}",
+            file_id,
+            pct_encode_rfc5987(&authorized_room_id),
+            pct_encode_rfc5987(&token_val)
+        );
+        Json(json!({
+            "ok": true,
+            "fileId": file_id,
+            "fileName": safe_name,
+            "mimeType": mime_type,
+            "sizeBytes": bytes_written,
+            "url": url,
+        }))
+        .into_response()
+    }
+
+    async fn api_media_download(
+        State(state): State<Arc<AppState>>,
+        Path(file_id): Path<String>,
+        Query(q): Query<MediaAuthQuery>,
+        method: Method,
+        headers: axum::http::HeaderMap,
+    ) -> Response {
+        use std::io::{Read, Seek, SeekFrom};
+
+        if !is_strict_media_id(&file_id) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "Invalid media ID" })),
+            )
+                .into_response();
+        }
+
+        let entry = match media_store().read() {
+            Ok(store) => match store.get(&file_id).cloned() {
+                Some(e) => e,
+                None => {
+                    return (
+                        StatusCode::NOT_FOUND,
+                        Json(json!({ "ok": false, "error": "Media not found" })),
+                    )
+                        .into_response();
+                }
+            },
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": "Media store error" })),
+                )
+                    .into_response();
+            }
+        };
+
+        let room_id = q
+            .room
+            .or_else(|| header_str(&headers, "x-room-id"))
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_uppercase();
+        let token_val = q
+            .token
+            .or_else(|| header_str(&headers, "x-room-token"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+
+        let authorized = state
+            .rooms
+            .read()
+            .ok()
+            .and_then(|g| {
+                let room = g.get(&room_id)?;
+                Some(
+                    room.room_id == entry.room_id
+                        && !token_val.is_empty()
+                        && safe_eq(&room.token, &token_val),
+                )
+            })
+            .unwrap_or(false);
+        if !authorized {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "ok": false, "error": "Unauthorized" })),
+            )
+                .into_response();
+        }
+
+        let (Ok(base_canon), Ok(target_canon)) =
+            (media_base_dir().canonicalize(), entry.path.canonicalize())
+        else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "Media file missing" })),
+            )
+                .into_response();
+        };
+        if !target_canon.starts_with(&base_canon) {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({ "ok": false, "error": "Forbidden" })),
+            )
+                .into_response();
+        }
+
+        let Ok(meta) = std::fs::metadata(&target_canon) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "Media file missing" })),
+            )
+                .into_response();
+        };
+        let total_size = meta.len();
+
+        let force_download = must_force_attachment(&entry.mime, &entry.name);
+        let content_type = if force_download {
+            "application/octet-stream"
+        } else {
+            entry.mime.as_str()
+        };
+        let ascii_name: String = entry
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_ascii() && !c.is_control() && c != '"' && c != '\\' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let disposition = format!(
+            "{}; filename=\"{}\"; filename*=UTF-8''{}",
+            if force_download { "attachment" } else { "inline" },
+            ascii_name,
+            pct_encode_rfc5987(&entry.name)
+        );
+
+        let range_parsed: Option<(u64, u64)> = if let Some(range_raw) = header_str(&headers, "range")
+        {
+            if total_size == 0 {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, "bytes */0")
+                    .body(axum::body::Body::empty())
+                    .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
+            }
+            let spec = range_raw
+                .strip_prefix("bytes=")
+                .or_else(|| range_raw.strip_prefix("BYTES="))
+                .map(|s| s.trim());
+            let Some(spec) = spec else {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{}", total_size))
+                    .body(axum::body::Body::empty())
+                    .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
+            };
+            let mut parts = spec.split('-');
+            let (Some(start_s), Some(end_s), None) = (parts.next(), parts.next(), parts.next())
+            else {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{}", total_size))
+                    .body(axum::body::Body::empty())
+                    .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
+            };
+            let range_res = if start_s.is_empty() && !end_s.is_empty() {
+                match end_s.parse::<u64>() {
+                    Ok(suffix) if suffix > 0 => {
+                        Some((total_size.saturating_sub(suffix), total_size - 1))
+                    }
+                    _ => None,
+                }
+            } else {
+                let start = if start_s.is_empty() {
+                    Ok(0u64)
+                } else {
+                    start_s.parse::<u64>()
+                };
+                let end = if end_s.is_empty() {
+                    Ok(total_size - 1)
+                } else {
+                    end_s.parse::<u64>()
+                };
+                match (start, end) {
+                    (Ok(s), Ok(e)) if s < total_size && e >= s => Some((s, e.min(total_size - 1))),
+                    _ => None,
+                }
+            };
+            let Some(pair) = range_res else {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{}", total_size))
+                    .body(axum::body::Body::empty())
+                    .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
+            };
+            Some(pair)
+        } else {
+            None
+        };
+
+        let (status, start, end, content_length) = match range_parsed {
+            Some((s, e)) => (StatusCode::PARTIAL_CONTENT, s, e, e - s + 1),
+            None => (
+                StatusCode::OK,
+                0,
+                total_size.saturating_sub(1),
+                total_size,
+            ),
+        };
+
+        let mut builder = Response::builder()
+            .status(status)
+            .header("X-Content-Type-Options", "nosniff")
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::CACHE_CONTROL, "private, max-age=3600")
+            .header(header::CONTENT_DISPOSITION, disposition)
+            .header(header::CONTENT_LENGTH, content_length.to_string());
+
+        if let Some((s, e)) = range_parsed {
+            builder = builder.header(
+                header::CONTENT_RANGE,
+                format!("bytes {}-{}/{}", s, e, total_size),
+            );
+        }
+
+        if method == Method::HEAD || content_length == 0 {
+            return builder
+                .body(axum::body::Body::empty())
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+
+        let open_res = std::fs::File::open(&target_canon).and_then(|mut f| {
+            f.seek(SeekFrom::Start(start))?;
+            Ok(f)
+        });
+        let Ok(file) = open_res else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "Media file missing" })),
+            )
+                .into_response();
+        };
+
+        let remaining = end - start + 1;
+        let byte_stream = futures_util::stream::unfold(
+            (Some(file), remaining),
+            |(f_opt, rem)| async move {
+                if rem == 0 {
+                    return None;
+                }
+                let mut f = f_opt?;
+                let to_read = rem.min(128 * 1024) as usize;
+                let res = tokio::task::spawn_blocking(move || {
+                    let mut buf = vec![0u8; to_read];
+                    match f.read(&mut buf) {
+                        Ok(0) => (f, Ok(Vec::new())),
+                        Ok(n) => {
+                            buf.truncate(n);
+                            (f, Ok(buf))
+                        }
+                        Err(e) => (f, Err(e)),
+                    }
+                })
+                .await;
+                match res {
+                    Ok((f, Ok(data))) if !data.is_empty() => {
+                        let read_len = data.len() as u64;
+                        let next_rem = rem.saturating_sub(read_len);
+                        Some((
+                            Ok::<axum::body::Bytes, std::io::Error>(axum::body::Bytes::from(data)),
+                            (Some(f), next_rem),
+                        ))
+                    }
+                    Ok((_, Ok(_))) => None,
+                    Ok((_, Err(e))) => Some((Err(e), (None, 0))),
+                    Err(_) => Some((
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::Other,
+                            "read task failed",
+                        )),
+                        (None, 0),
+                    )),
+                }
+            },
+        );
+
+        builder
+            .body(axum::body::Body::from_stream(byte_stream))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    }
+
+    let media_cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _req| {
+            let s = origin.to_str().unwrap_or("");
+            is_allowed_local_origin(s)
+        }))
+        .allow_methods([Method::GET, Method::POST, Method::HEAD, Method::OPTIONS])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            header::RANGE,
+            axum::http::HeaderName::from_static("x-room-id"),
+            axum::http::HeaderName::from_static("x-room-token"),
+            axum::http::HeaderName::from_static("x-file-name"),
+            axum::http::HeaderName::from_static("x-file-mime"),
+        ])
+        .expose_headers([
+            header::CONTENT_RANGE,
+            header::ACCEPT_RANGES,
+            header::CONTENT_LENGTH,
+            header::CONTENT_DISPOSITION,
+        ]);
+
+    let media_routes: Router<Arc<AppState>> = Router::new()
+        .route(
+            "/api/media/upload",
+            post(api_media_upload).layer(axum::extract::DefaultBodyLimit::disable()),
+        )
+        .route("/api/media/:file_id", get(api_media_download))
+        .layer(media_cors);
+
     let koora_cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods([Method::GET, Method::POST, Method::HEAD, Method::OPTIONS])
@@ -5676,7 +6322,7 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         .route("/api/koora/open-vlc", post(api_koora_open_vlc))
         .layer(koora_cors);
 
-    let app = app.merge(koora_routes).with_state(state);
+    let app = app.merge(media_routes).merge(koora_routes).with_state(state);
 
     axum::serve(
         listener,

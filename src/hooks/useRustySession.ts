@@ -56,6 +56,10 @@ import type {
   WorkspaceTabId,
 } from '../types/rusty';
 import { extractOtpCode, parseHandoffInput } from '../lib/smartDetectors';
+import { normalizeMediaMime } from '../lib/mediaUrl';
+
+const MAX_STREAM_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB
+const MAX_WS_FALLBACK_BYTES = 8 * 1024 * 1024; // 8 MB fallback only if HTTP upload unavailable
 
 const SESSION_STORAGE_KEY = 'ad_rusty_host_room_v2';
 const PIN_GRANT_STORAGE_PREFIX = 'ad_rusty_pin_grant_v2_';
@@ -427,7 +431,7 @@ async function measureMediaDimensions(
       }
       resolve(dims);
     };
-    const timer = window.setTimeout(() => done({}), 1200);
+    const timer = window.setTimeout(() => done({}), 2500);
     if (mediaKind === 'image') {
       const img = new Image();
       img.onload = () =>
@@ -442,12 +446,14 @@ async function measureMediaDimensions(
       const video = document.createElement('video');
       video.preload = 'metadata';
       video.muted = true;
-      video.onloadedmetadata = () =>
-        done(
-          video.videoWidth > 0 && video.videoHeight > 0
-            ? { width: video.videoWidth, height: video.videoHeight }
-            : {}
-        );
+      video.playsInline = true;
+      const tryCapture = () => {
+        if (video.videoWidth > 0 && video.videoHeight > 0) {
+          done({ width: video.videoWidth, height: video.videoHeight });
+        }
+      };
+      video.onloadedmetadata = tryCapture;
+      video.onloadeddata = tryCapture;
       video.onerror = () => done({});
       video.src = objectUrl;
     }
@@ -1247,7 +1253,12 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                   if (!entry) return;
                   let chunkData = p.chunk || '';
                   if (p.envelope) {
-                    const dec = await decryptEnvelopeAuto<{ chunk: string }>(p.envelope);
+                    let dec = await decryptEnvelopeAuto<{ chunk: string }>(p.envelope);
+                    // On a fresh connection, peer key exchange can finish milliseconds after the first media chunk.
+                    if (!dec) {
+                      await new Promise((r) => window.setTimeout(r, 250));
+                      dec = await decryptEnvelopeAuto<{ chunk: string }>(p.envelope);
+                    }
                     if (dec && typeof dec.chunk === 'string') chunkData = dec.chunk;
                   }
                   entry.chunks[p.chunkIndex] = chunkData;
@@ -1998,57 +2009,225 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     [role, deviceName, getActiveCryptoKey, getVaultScopeId, sendRaw]
   );
 
-  // Real-time chunked encrypted media streaming with backpressure pacing, ACK/retry & reconnect resilience
+  // Disk-streamed HTTP upload up to 5 GB (zero RAM/base64 bloat, HTTP Range playable) with fresh-connection handshake & WS fallback for small files
   const sendMediaFile = useCallback(
     async (
       file: File,
-      options?: { hdQuality?: boolean; replyTo?: ChatReplyPreview }
+      options?: { hdQuality?: boolean; replyTo?: ChatReplyPreview; width?: number; height?: number }
     ): Promise<void> => {
-      if (file.size > 18 * 1024 * 1024) {
-        pushToast('File exceeds 18 MB LAN relay limit', file.name, 'warning');
+      if (file.size > MAX_STREAM_UPLOAD_BYTES) {
+        pushToast('File exceeds 5 GB transfer limit', file.name, 'warning');
         return;
       }
 
-      // Wait briefly if socket is reconnecting (common right after returning from Android file picker!)
-      const waitForOpenSocket = async (maxWaitMs = 6000): Promise<WebSocket | null> => {
-        const deadline = Date.now() + maxWaitMs;
+      // Wait for BOTH WebSocket OPEN and initial room state so the very first media message on a fresh connection never drops
+      const waitForReadySession = async (maxWaitMs = 6000): Promise<WebSocket | null> => {
+        const start = Date.now();
+        const deadline = start + maxWaitMs;
+        let requestedSync = false;
         while (Date.now() < deadline) {
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            return wsRef.current;
+          const sock = wsRef.current;
+          if (sock && sock.readyState === WebSocket.OPEN) {
+            if (stateRef.current !== null) return sock;
+            if (!requestedSync && Date.now() - start >= 800) {
+              requestedSync = true;
+              try {
+                sock.send(JSON.stringify({ type: 'room:sync' }));
+              } catch {
+                // Ignore sync send error
+              }
+            }
           }
-          await new Promise((r) => window.setTimeout(r, 150));
+          await new Promise((r) => window.setTimeout(r, 120));
         }
         return wsRef.current && wsRef.current.readyState === WebSocket.OPEN ? wsRef.current : null;
       };
 
       const hdQuality = options?.hdQuality ?? true;
-      const mediaKind = detectMediaKind(file.type, file.name);
+      const cleanMime = normalizeMediaMime(file.type, 'application/octet-stream');
+      const mediaKind = detectMediaKind(cleanMime, file.name);
       const transferId = `tr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const messageId = `msg-${transferId}`;
       const startedAt = Date.now();
 
-      // Measure real image/video dimensions BEFORE upload so sender & receiver show exact aspect-ratio placeholders
-      const dims = await measureMediaDimensions(file, mediaKind);
+      // Prefer caller-measured camera dimensions, falling back to probing the selected file before sending
+      const measuredDims =
+        options?.width && options.width > 0 && options?.height && options.height > 0
+          ? { width: options.width, height: options.height }
+          : await measureMediaDimensions(file, mediaKind);
 
       const initialTransfer: MediaTransferProgress = {
         transferId,
         senderRole: role,
         senderName: deviceName,
         name: file.name,
-        mimeType: file.type || 'application/octet-stream',
+        mimeType: cleanMime,
         sizeBytes: file.size,
         mediaKind,
         receivedChunks: 0,
         totalChunks: 1,
-        percent: 4,
+        percent: 2,
         direction: 'sending',
         startedAt,
         replyTo: options?.replyTo,
         hdQuality,
-        width: dims.width,
-        height: dims.height,
+        width: measuredDims.width,
+        height: measuredDims.height,
       };
       setActiveTransfers((prev) => [...prev, initialTransfer]);
+
+      const openWs = await waitForReadySession(6000);
+      if (!openWs) {
+        setActiveTransfers((prev) => prev.filter((t) => t.transferId !== transferId));
+        pushToast('Connection paused — retry sending', file.name, 'warning');
+        return;
+      }
+
+      // Ensure encryption key is ready before dispatching metadata/chunks
+      const { key, mode } = await getActiveCryptoKey();
+
+      // Try direct disk-streamed HTTP upload first (supports any file type up to 5 GB with Range playback)
+      const uploadViaHttp = (): Promise<{
+        fileId: string;
+        sizeBytes: number;
+        mimeType: string;
+        fileName: string;
+        url: string;
+      } | null> =>
+        new Promise((resolve) => {
+          if (!roomId || !token) {
+            resolve(null);
+            return;
+          }
+          const qs = new URLSearchParams({
+            room: roomId,
+            token,
+            name: file.name || 'file',
+            mime: cleanMime,
+          });
+          const endpoint = `${apiBase}/api/media/upload?${qs.toString()}`;
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', endpoint, true);
+          xhr.timeout = 0; // Allow multi-GB LAN uploads without premature timeout
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.setRequestHeader('X-File-Mime', cleanMime);
+
+          xhr.upload.onprogress = (evt) => {
+            if (!evt.lengthComputable || evt.total <= 0) return;
+            const pct = Math.min(98, Math.max(4, Math.round((evt.loaded / evt.total) * 100)));
+            setActiveTransfers((prev) =>
+              prev.map((t) =>
+                t.transferId === transferId
+                  ? { ...t, receivedChunks: evt.loaded, totalChunks: evt.total, percent: pct }
+                  : t
+              )
+            );
+          };
+
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              try {
+                const parsed = JSON.parse(xhr.responseText || '{}') as {
+                  ok?: boolean;
+                  fileId?: string;
+                  sizeBytes?: number;
+                  mimeType?: string;
+                  fileName?: string;
+                  url?: string;
+                };
+                if (parsed.ok && parsed.fileId) {
+                  const fullUrl = `${apiBase}/api/media/${encodeURIComponent(
+                    parsed.fileId
+                  )}?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(token)}`;
+                  resolve({
+                    fileId: parsed.fileId,
+                    sizeBytes: typeof parsed.sizeBytes === 'number' ? parsed.sizeBytes : file.size,
+                    mimeType: normalizeMediaMime(parsed.mimeType || cleanMime),
+                    fileName: parsed.fileName || file.name,
+                    url: fullUrl,
+                  });
+                  return;
+                }
+              } catch {
+                // Fall through
+              }
+            }
+            resolve(null);
+          };
+          xhr.onerror = () => resolve(null);
+          xhr.onabort = () => resolve(null);
+          xhr.send(file);
+        });
+
+      const uploaded = await uploadViaHttp();
+      if (uploaded) {
+        const createdAt = Date.now();
+        const finalMsg: ChatMessage = {
+          id: messageId,
+          senderRole: role,
+          senderName: deviceName,
+          text: '',
+          createdAt,
+          kind: 'file',
+          encrypted: Boolean(key),
+          replyTo: options?.replyTo,
+          attachment: {
+            name: uploaded.fileName,
+            mimeType: uploaded.mimeType,
+            sizeBytes: uploaded.sizeBytes,
+            dataUrl: '',
+            url: uploaded.url,
+            fileId: uploaded.fileId,
+            mediaKind,
+            isImage: mediaKind === 'image',
+            isVideo: mediaKind === 'video',
+            isAudio: mediaKind === 'audio',
+            hdQuality,
+            width: measuredDims.width,
+            height: measuredDims.height,
+          },
+        };
+
+        await waitForReadySession(3000);
+        if (key) {
+          const envelope = await encryptJsonPayload(
+            key,
+            { text: '', replyTo: options?.replyTo, attachment: finalMsg.attachment },
+            mode
+          );
+          sendRaw({
+            type: 'chat:send',
+            message: {
+              id: messageId,
+              senderRole: role,
+              senderName: deviceName,
+              text: '',
+              createdAt,
+              kind: 'file',
+              encrypted: true,
+              envelope,
+            },
+          });
+        } else {
+          sendRaw({ type: 'chat:send', message: finalMsg });
+        }
+
+        void saveLocalMessage(finalMsg, getVaultScopeId());
+        setActiveTransfers((prev) => prev.filter((t) => t.transferId !== transferId));
+        setState((prev) => {
+          if (!prev) return prev;
+          if (prev.messages.some((m) => m.id === finalMsg.id)) return prev;
+          return { ...prev, messages: [...prev.messages, finalMsg] };
+        });
+        return;
+      }
+
+      // Fallback to chunked WebSocket transfer only for small files when HTTP upload endpoint is unreachable
+      if (file.size > MAX_WS_FALLBACK_BYTES) {
+        setActiveTransfers((prev) => prev.filter((t) => t.transferId !== transferId));
+        pushToast('Stream upload failed — check connection', file.name, 'warning');
+        return;
+      }
 
       const dataUrl = await compressImageIfNeeded(file, hdQuality);
       if (!dataUrl) {
@@ -2056,16 +2235,6 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         pushToast('Could not read selected file', file.name, 'warning');
         return;
       }
-
-      const openWs = await waitForOpenSocket();
-      if (!openWs) {
-        setActiveTransfers((prev) => prev.filter((t) => t.transferId !== transferId));
-        pushToast('Connection paused — retry sending', file.name, 'warning');
-        return;
-      }
-
-      // Ensure encryption key & room state are initialized before first media frame on a fresh connection
-      const { key, mode } = await getActiveCryptoKey();
 
       const totalChunks = Math.max(1, Math.ceil(dataUrl.length / CHUNK_SIZE_CHARS));
       const chunkArray: string[] = [];
@@ -2082,22 +2251,21 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         payload: {
           transferId,
           name: file.name,
-          mimeType: file.type || 'application/octet-stream',
+          mimeType: cleanMime,
           sizeBytes: file.size,
           mediaKind,
           totalChunks,
           replyTo: options?.replyTo,
           hdQuality,
-          width: dims.width,
-          height: dims.height,
+          width: measuredDims.width,
+          height: measuredDims.height,
         },
       });
 
       for (let i = 0; i < totalChunks; i++) {
-        const activeWs = await waitForOpenSocket(4000);
+        const activeWs = await waitForReadySession(4000);
         if (!activeWs) break;
 
-        // Respect WebSocket backpressure on mobile radios so zero frames get dropped
         let bpGuard = 0;
         while (activeWs.bufferedAmount > 384 * 1024 && bpGuard < 40) {
           await new Promise((r) => window.setTimeout(r, 35));
@@ -2128,7 +2296,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         await new Promise((r) => window.setTimeout(r, totalChunks <= 3 ? 30 : 12));
       }
 
-      await waitForOpenSocket(3000);
+      await waitForReadySession(3000);
       sendRaw({
         type: 'media:complete',
         payload: { transferId, messageId, createdAt },
@@ -2145,7 +2313,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         replyTo: options?.replyTo,
         attachment: {
           name: file.name,
-          mimeType: file.type || 'application/octet-stream',
+          mimeType: cleanMime,
           sizeBytes: file.size,
           dataUrl,
           mediaKind,
@@ -2153,12 +2321,11 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           isVideo: mediaKind === 'video',
           isAudio: mediaKind === 'audio',
           hdQuality,
-          width: dims.width,
-          height: dims.height,
+          width: measuredDims.width,
+          height: measuredDims.height,
         },
       };
 
-      // Also persist encrypted media message into room history for files <= 10MB so a reconnecting PC never misses it
       if (dataUrl.length <= 13_500_000) {
         if (key) {
           const envelope = await encryptJsonPayload(
@@ -2192,7 +2359,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         return { ...prev, messages: [...prev.messages, finalMsg] };
       });
     },
-    [role, deviceName, getActiveCryptoKey, getVaultScopeId, pushToast, sendRaw]
+    [apiBase, deviceName, getActiveCryptoKey, getVaultScopeId, pushToast, role, roomId, sendRaw, token]
   );
 
   // Send a synced gallery photo directly into Messages (in-app gallery multi-send)

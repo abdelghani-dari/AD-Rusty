@@ -43,6 +43,8 @@ export interface ChatFileAttachment {
   mimeType: string;
   sizeBytes: number;
   dataUrl: string;
+  url?: string;
+  fileId?: string;
   mediaKind: MediaKind;
   isImage: boolean;
   isVideo: boolean;

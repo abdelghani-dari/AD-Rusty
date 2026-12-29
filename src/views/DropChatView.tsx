@@ -58,6 +58,7 @@ import {
   SharpSendIcon,
 } from '../components/CustomIcons';
 import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
+import { getAttachmentSource, toPlayableMediaUrl } from '../lib/mediaUrl';
 
 interface DropChatViewProps {
   session: RustySessionApi;
@@ -409,14 +410,16 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
   onLoadedMetadata,
 }) => {
   const [posterUrl, setPosterUrl] = useState<string>('');
+  const playableSrc = useMemo(() => toPlayableMediaUrl(src), [src]);
 
   useEffect(() => {
     let cancelled = false;
+    if (!playableSrc) return;
     const v = document.createElement('video');
     v.muted = true;
     v.playsInline = true;
     v.preload = 'auto';
-    v.src = src;
+    v.src = playableSrc;
 
     const captureFrame = () => {
       try {
@@ -442,7 +445,7 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
       const targetTime =
         Number.isFinite(v.duration) && v.duration > 0.6
           ? Math.min(0.6, v.duration * 0.15)
-          : 0.1;
+          : 0.05;
       try {
         v.currentTime = targetTime;
       } catch {
@@ -455,7 +458,7 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
       cancelled = true;
       v.src = '';
     };
-  }, [src]);
+  }, [playableSrc]);
 
   if (posterUrl) {
     return <img src={posterUrl} alt="Video preview" style={style} className={className} />;
@@ -464,7 +467,7 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
   return (
     <div style={style} className={`${className || ''} relative bg-zinc-900 overflow-hidden`}>
       <video
-        src={`${src}#t=0.4`}
+        src={playableSrc}
         playsInline
         muted
         preload="metadata"
@@ -588,10 +591,10 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const chatMediaItems = useMemo(
     () =>
       messages
-        .filter((m) => Boolean(m.attachment && (m.attachment.isImage || m.attachment.isVideo) && m.attachment.dataUrl))
+        .filter((m) => Boolean(m.attachment && (m.attachment.isImage || m.attachment.isVideo) && getAttachmentSource(m.attachment)))
         .map((m) => ({
           id: m.id,
-          url: m.attachment!.dataUrl,
+          url: getAttachmentSource(m.attachment!),
           name: m.attachment!.name,
           isVideo: Boolean(m.attachment!.isVideo),
         })),
@@ -1010,7 +1013,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     e.preventDefault();
     if (selfRole === 'pc') {
       const menuW = 196;
-      const menuH = m.attachment?.dataUrl ? 256 : 216;
+      const menuH = getAttachmentSource(m.attachment) ? 256 : 216;
       const x = Math.max(12, Math.min(window.innerWidth - menuW - 12, e.clientX));
       const y = Math.max(12, Math.min(window.innerHeight - menuH - 12, e.clientY));
       setDesktopPopover({ msg: m, x, y });
@@ -1356,8 +1359,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                   searchMatches[Math.min(activeMatchIdx, searchMatches.length - 1)] === m.id) ||
                 jumpHighlightId === m.id;
 
+              const attachmentSrc = getAttachmentSource(m.attachment);
               const hasVisualMedia = Boolean(
-                m.attachment?.dataUrl && (m.attachment.isImage || m.attachment.isVideo)
+                attachmentSrc && m.attachment && (m.attachment.isImage || m.attachment.isVideo)
               );
               const isPureVisualMedia = hasVisualMedia && !m.text && !m.replyTo;
               const isDocument = Boolean(
@@ -1366,6 +1370,14 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                   !m.attachment.isVideo &&
                   !m.attachment.isAudio
               );
+              const lockedMediaBox =
+                hasVisualMedia && m.attachment
+                  ? computeMediaPreviewBox(
+                      m.attachment.width,
+                      m.attachment.height,
+                      m.attachment.isVideo ? 'video' : 'image'
+                    )
+                  : null;
 
               const showTail = activeBubbleShape.showTail && entry.isFirstInGroup;
               const baseShapeRadius = isMine
@@ -1435,19 +1447,20 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
                   {selectMode && !isMine && <OrangeCheckCircle checked={isSelected} size="sm" />}
 
-                  {/* Sliding Bubble Wrapper */}
+                  {/* Sliding Bubble Wrapper — zero idle transition so bubbles NEVER shift left→right on entry */}
                   <div
                     style={{
-                      transform: isSwipingThis ? `translate3d(${swipeOffsetX}px, 0, 0)` : 'translate3d(0, 0, 0)',
-                      transition: isSwipingThis ? 'none' : 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      transform: isSwipingThis ? `translate3d(${swipeOffsetX}px, 0, 0)` : undefined,
+                      transition: isSwipingThis ? 'none' : undefined,
                     }}
                     className={`relative z-10 flex ${
                       isMine ? 'justify-end' : 'justify-start'
                     } max-w-[85%] sm:max-w-[66%]`}
                   >
                     {/* WhatsApp-Exact Media Bubble */}
-                    {isPureVisualMedia && m.attachment ? (
+                    {isPureVisualMedia && m.attachment && lockedMediaBox ? (
                       <div
+                        style={{ width: `${lockedMediaBox.width + 6}px` }}
                         className={`relative p-[3px] max-w-[272px] sm:max-w-[310px] ${shapeRadius} ${bubbleColors}`}
                       >
                         {showTail && (
@@ -1466,7 +1479,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                                 e.stopPropagation();
                                 setLightboxMedia({
                                   id: m.id,
-                                  url: m.attachment!.dataUrl,
+                                  url: attachmentSrc,
                                   name: m.attachment!.name,
                                   isVideo: false,
                                 });
@@ -1474,17 +1487,14 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               className="block w-full focus-visible:outline-none"
                             >
                                 <img
-                                  src={m.attachment.dataUrl}
+                                  src={attachmentSrc}
                                   alt={m.attachment.name}
                                   referrerPolicy="no-referrer"
                                   onLoad={handleInlineMediaLoaded}
-                                  style={
-                                    m.attachment.width && m.attachment.height
-                                      ? {
-                                          height: `${computeMediaPreviewBox(m.attachment.width, m.attachment.height, 'image').height}px`,
-                                        }
-                                      : undefined
-                                  }
+                                  style={{
+                                    width: '100%',
+                                    height: `${lockedMediaBox.height}px`,
+                                  }}
                                   className="block w-full max-w-[266px] sm:max-w-[304px] max-h-[340px] object-cover"
                                 />
                               </button>
@@ -1496,7 +1506,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                                   e.stopPropagation();
                                   setLightboxMedia({
                                     id: m.id,
-                                    url: m.attachment!.dataUrl,
+                                    url: attachmentSrc,
                                     name: m.attachment!.name,
                                     isVideo: true,
                                   });
@@ -1504,15 +1514,12 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                                 className="relative block w-full bg-black focus-visible:outline-none"
                               >
                                 <VideoBubbleThumb
-                                  src={m.attachment.dataUrl}
+                                  src={attachmentSrc}
                                   onLoadedMetadata={handleInlineMediaLoaded}
-                                  style={
-                                    m.attachment.width && m.attachment.height
-                                      ? {
-                                          height: `${computeMediaPreviewBox(m.attachment.width, m.attachment.height, 'video').height}px`,
-                                        }
-                                      : undefined
-                                  }
+                                  style={{
+                                    width: '100%',
+                                    height: `${lockedMediaBox.height}px`,
+                                  }}
                                   className="block w-full max-w-[266px] sm:max-w-[304px] max-h-[340px] object-cover"
                                 />
                                 <span className="absolute inset-0 flex items-center justify-center bg-black/25">
@@ -1539,10 +1546,15 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                         </div>
                       </div>
                     ) : (
-                      /* WhatsApp-Exact Text / Captioned Media / Document Bubble */
+                      /* WhatsApp-Exact Text / Captioned Media / Document Bubble (vertical padding tightened by 1-2px) */
                       <div
+                        style={
+                          hasVisualMedia && lockedMediaBox
+                            ? { width: `${lockedMediaBox.width + 6}px` }
+                            : undefined
+                        }
                         className={`relative min-w-[82px] ${shapeRadius} ${bubbleColors} ${
-                          hasVisualMedia ? 'p-[3px]' : isDocument ? 'p-[5px]' : 'px-[10px] pt-[6px] pb-[7px]'
+                          hasVisualMedia ? 'p-[3px]' : isDocument ? 'p-[5px]' : 'px-[10px] pt-[5px] pb-[5px]'
                         }`}
                       >
                         {showTail && (
@@ -1567,7 +1579,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                         )}
 
                         {/* Captioned Image */}
-                        {m.attachment && m.attachment.isImage && m.attachment.dataUrl && (
+                        {m.attachment && m.attachment.isImage && attachmentSrc && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1575,7 +1587,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               e.stopPropagation();
                               setLightboxMedia({
                                 id: m.id,
-                                url: m.attachment!.dataUrl,
+                                url: attachmentSrc,
                                 name: m.attachment!.name,
                                 isVideo: false,
                               });
@@ -1583,17 +1595,22 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                             className={`block w-full overflow-hidden ${activeBubbleShape.mediaRadius} focus-visible:outline-none`}
                           >
                             <img
-                              src={m.attachment.dataUrl}
+                              src={attachmentSrc}
                               alt={m.attachment.name}
                               referrerPolicy="no-referrer"
                               onLoad={handleInlineMediaLoaded}
+                              style={
+                                lockedMediaBox
+                                  ? { width: '100%', height: `${lockedMediaBox.height}px` }
+                                  : undefined
+                              }
                               className="block w-full max-w-[290px] max-h-[300px] object-cover"
                             />
                           </button>
                         )}
 
                         {/* Captioned Video */}
-                        {m.attachment && m.attachment.isVideo && m.attachment.dataUrl && (
+                        {m.attachment && m.attachment.isVideo && attachmentSrc && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1601,7 +1618,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               e.stopPropagation();
                               setLightboxMedia({
                                 id: m.id,
-                                url: m.attachment!.dataUrl,
+                                url: attachmentSrc,
                                 name: m.attachment!.name,
                                 isVideo: true,
                               });
@@ -1609,8 +1626,13 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                             className={`relative block w-full bg-black overflow-hidden ${activeBubbleShape.mediaRadius} focus-visible:outline-none`}
                           >
                             <VideoBubbleThumb
-                              src={m.attachment.dataUrl}
+                              src={attachmentSrc}
                               onLoadedMetadata={handleInlineMediaLoaded}
+                              style={
+                                lockedMediaBox
+                                  ? { width: '100%', height: `${lockedMediaBox.height}px` }
+                                  : undefined
+                              }
                               className="block w-full max-w-[290px] max-h-[280px] object-cover"
                             />
                             <span className="absolute inset-0 flex items-center justify-center bg-black/25">
@@ -1622,9 +1644,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                         )}
 
                         {/* Audio */}
-                        {m.attachment && m.attachment.isAudio && m.attachment.dataUrl && (
+                        {m.attachment && m.attachment.isAudio && attachmentSrc && (
                           <div className="mb-1 w-[225px] max-w-full">
-                            <audio src={m.attachment.dataUrl} controls className="w-full h-9" />
+                            <audio src={toPlayableMediaUrl(attachmentSrc, m.attachment.mimeType)} controls className="w-full h-9" />
                           </div>
                         )}
 
@@ -1783,7 +1805,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       <input
         ref={docInputRef}
         type="file"
-        accept="application/*,text/*,audio/*,.pdf,.zip,.rar,.7z,.apk,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.json,.mp3,.wav,.exe,.dmg"
         multiple
         className="hidden"
         onChange={(e) => {
@@ -1948,12 +1969,17 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               </button>
             )}
 
-            {desktopPopover.msg.attachment?.dataUrl && (
+            {getAttachmentSource(desktopPopover.msg.attachment) && (
               <button
                 type="button"
                 onClick={() => {
                   const att = desktopPopover.msg.attachment!;
-                  saveDownloadedDataUrl(att.dataUrl!, att.name, att.mimeType || 'application/octet-stream', selfRole === 'pc');
+                  saveDownloadedDataUrl(
+                    getAttachmentSource(att),
+                    att.name,
+                    att.mimeType || 'application/octet-stream',
+                    selfRole === 'pc'
+                  );
                   setDesktopPopover(null);
                   session.pushToast('Saved to AD-Rusty', att.name, 'accent');
                 }}
@@ -2111,13 +2137,18 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               }}
             />
 
-            {contextMsg.attachment?.dataUrl && (
+            {getAttachmentSource(contextMsg.attachment) && (
               <SheetOptionRow
                 icon={<Download className="w-[18px] h-[18px]" />}
                 label="Download"
                 onClick={() => {
                   const att = contextMsg.attachment!;
-                  saveDownloadedDataUrl(att.dataUrl!, att.name, att.mimeType || 'application/octet-stream', selfRole === 'pc');
+                  saveDownloadedDataUrl(
+                    getAttachmentSource(att),
+                    att.name,
+                    att.mimeType || 'application/octet-stream',
+                    selfRole === 'pc'
+                  );
                   setContextMsg(null);
                   session.pushToast('Saved to AD-Rusty', att.name, 'accent');
                 }}
@@ -2491,8 +2522,13 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       <WhatsAppCameraModal
         open={cameraOpen}
         onClose={() => setCameraOpen(false)}
-        onCaptureFile={(file) => {
-          void session.sendMediaFile(file, { hdQuality, replyTo: replyTo || undefined });
+        onCaptureFile={(file, meta) => {
+          void session.sendMediaFile(file, {
+            hdQuality,
+            replyTo: replyTo || undefined,
+            width: meta?.width,
+            height: meta?.height,
+          });
           setReplyTo(null);
         }}
         onFallbackNativeCamera={() => cameraInputRef.current?.click()}

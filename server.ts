@@ -554,7 +554,63 @@ function buildWindowsBridgeLauncherCmd(origin: string, roomId: string, token: st
   ].join('\r\n');
 }
 
-// Cleanup inactive rooms & expired PIN grants periodically
+const MAX_MEDIA_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB
+const MEDIA_TTL_MS = 24 * 60 * 60 * 1000;
+const MEDIA_BASE_DIR = path.resolve(os.tmpdir(), 'ad-rusty-media');
+
+interface StoredMediaFile {
+  path: string;
+  name: string;
+  mime: string;
+  size: number;
+  roomId: string;
+  createdAt: number;
+}
+
+const mediaFiles = new Map<string, StoredMediaFile>();
+
+try {
+  fs.mkdirSync(MEDIA_BASE_DIR, { recursive: true });
+} catch {
+  // Ignore if created concurrently
+}
+
+function isStrictMediaFileId(value: string): boolean {
+  return /^[a-f0-9]{16,40}$/i.test(value);
+}
+
+function sanitizeMediaFileName(raw: string): string {
+  const base = path.basename(String(raw || 'file')).replace(/[\r\n"\\/:*?<>|\x00-\x1f]/g, '_').trim();
+  return (base || 'file').slice(0, 180);
+}
+
+function normalizeServerMime(raw: string): string {
+  const clean = String(raw || '').split(';')[0].trim().toLowerCase();
+  if (!clean || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(clean)) {
+    return 'application/octet-stream';
+  }
+  return clean.slice(0, 120);
+}
+
+function mustForceAttachment(mime: string, fileName: string): boolean {
+  const lowerName = fileName.toLowerCase();
+  if (/\.(html?|xhtml|svg|xml|mht|js|mjs|cjs|exe|bat|cmd|ps1|sh|apk|msi|scr|vbs)$/i.test(lowerName)) {
+    return true;
+  }
+  return (
+    mime === 'text/html' ||
+    mime === 'application/xhtml+xml' ||
+    mime === 'image/svg+xml' ||
+    mime === 'text/javascript' ||
+    mime === 'application/javascript' ||
+    mime === 'application/xml' ||
+    mime === 'text/xml' ||
+    mime === 'application/x-msdownload' ||
+    mime === 'application/vnd.android.package-archive'
+  );
+}
+
+// Cleanup inactive rooms, expired PIN grants & expired temp media files periodically
 setInterval(() => {
   const now = Date.now();
   const cutoff = now - ROOM_TTL_MS;
@@ -564,6 +620,13 @@ setInterval(() => {
     }
     if (room.clients.size === 0 && room.lastActivityAt < cutoff) {
       rooms.delete(id);
+    }
+  }
+  const mediaCutoff = now - MEDIA_TTL_MS;
+  for (const [fileId, entry] of mediaFiles.entries()) {
+    if (entry.createdAt < mediaCutoff) {
+      mediaFiles.delete(fileId);
+      fs.promises.unlink(entry.path).catch(() => {});
     }
   }
 }, 5 * 60 * 1000);
@@ -586,8 +649,15 @@ async function startServer() {
     if (isLocalNativeOrigin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Accept');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,HEAD,OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type,Accept,Range,X-Room-Id,X-Room-Token,X-File-Name,X-File-Mime'
+      );
+      res.setHeader(
+        'Access-Control-Expose-Headers',
+        'Content-Range,Accept-Ranges,Content-Length,Content-Disposition'
+      );
     }
     if (req.method === 'OPTIONS') {
       res.sendStatus(204);
@@ -2466,6 +2536,232 @@ async function startServer() {
     }
   });
 
+  // Stream any file type (up to 5 GB) directly to disk without buffering in RAM
+  app.post('/api/media/upload', (req, res) => {
+    const roomParam = String(req.query.room || req.headers['x-room-id'] || '')
+      .trim()
+      .toUpperCase();
+    const tokenParam = String(req.query.token || req.headers['x-room-token'] || '').trim();
+    const room = rooms.get(roomParam);
+    if (!room || !tokenParam || !safeTokenCompare(room.token, tokenParam)) {
+      res.status(401).json({ ok: false, error: 'Unauthorized room credentials' });
+      return;
+    }
+
+    const declaredLength = Number(req.headers['content-length'] || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_MEDIA_UPLOAD_BYTES) {
+      res.status(413).json({ ok: false, error: 'File exceeds 5 GB limit' });
+      return;
+    }
+
+    const rawName = String(req.query.name || req.headers['x-file-name'] || 'file');
+    const safeName = sanitizeMediaFileName(rawName);
+    const mimeType = normalizeServerMime(
+      String(req.query.mime || req.headers['x-file-mime'] || 'application/octet-stream')
+    );
+
+    const fileId = crypto.randomBytes(12).toString('hex');
+    const targetPath = path.resolve(MEDIA_BASE_DIR, `${fileId}.bin`);
+    if (!targetPath.startsWith(MEDIA_BASE_DIR + path.sep)) {
+      res.status(400).json({ ok: false, error: 'Invalid upload path' });
+      return;
+    }
+
+    try {
+      fs.mkdirSync(MEDIA_BASE_DIR, { recursive: true });
+    } catch {
+      // Ignore
+    }
+
+    const writeStream = fs.createWriteStream(targetPath, { flags: 'wx' });
+    let bytesWritten = 0;
+    let finished = false;
+
+    const abortUpload = (statusCode: number, message: string) => {
+      if (finished) return;
+      finished = true;
+      req.unpipe(writeStream);
+      writeStream.destroy();
+      fs.promises.unlink(targetPath).catch(() => {});
+      if (!res.headersSent) {
+        res.status(statusCode).json({ ok: false, error: message });
+      }
+    };
+
+    req.on('data', (chunk: Buffer) => {
+      bytesWritten += chunk.length;
+      if (bytesWritten > MAX_MEDIA_UPLOAD_BYTES) {
+        abortUpload(413, 'File exceeds 5 GB limit');
+        req.destroy();
+      }
+    });
+
+    req.on('aborted', () => {
+      abortUpload(499, 'Upload aborted');
+    });
+    req.on('error', () => {
+      abortUpload(400, 'Upload stream error');
+    });
+    writeStream.on('error', () => {
+      abortUpload(500, 'Disk write error');
+    });
+
+    writeStream.on('finish', () => {
+      if (finished) return;
+      finished = true;
+      room.lastActivityAt = Date.now();
+      mediaFiles.set(fileId, {
+        path: targetPath,
+        name: safeName,
+        mime: mimeType,
+        size: bytesWritten,
+        roomId: room.roomId,
+        createdAt: Date.now(),
+      });
+      res.status(200).json({
+        ok: true,
+        fileId,
+        fileName: safeName,
+        mimeType,
+        sizeBytes: bytesWritten,
+        url: `/api/media/${fileId}?room=${encodeURIComponent(room.roomId)}&token=${encodeURIComponent(tokenParam)}`,
+      });
+    });
+
+    req.pipe(writeStream);
+  });
+
+  // Serve uploaded media with strict room auth, path confinement, safe MIME headers & HTTP Range (206) support
+  app.all('/api/media/:fileId', (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.status(405).json({ ok: false, error: 'Method not allowed' });
+      return;
+    }
+
+    const fileId = String(req.params.fileId || '');
+    if (!isStrictMediaFileId(fileId)) {
+      res.status(400).json({ ok: false, error: 'Invalid media ID' });
+      return;
+    }
+
+    const entry = mediaFiles.get(fileId);
+    if (!entry) {
+      res.status(404).json({ ok: false, error: 'Media not found' });
+      return;
+    }
+
+    const roomParam = String(req.query.room || req.headers['x-room-id'] || '')
+      .trim()
+      .toUpperCase();
+    const tokenParam = String(req.query.token || req.headers['x-room-token'] || '').trim();
+    const room = rooms.get(roomParam);
+    if (
+      !room ||
+      room.roomId !== entry.roomId ||
+      !tokenParam ||
+      !safeTokenCompare(room.token, tokenParam)
+    ) {
+      res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return;
+    }
+
+    const resolvedPath = path.resolve(entry.path);
+    if (!resolvedPath.startsWith(MEDIA_BASE_DIR + path.sep)) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(resolvedPath);
+    } catch {
+      mediaFiles.delete(fileId);
+      res.status(404).json({ ok: false, error: 'Media file missing' });
+      return;
+    }
+
+    const totalSize = stat.size;
+    const forceDownload = mustForceAttachment(entry.mime, entry.name);
+    const contentType = forceDownload ? 'application/octet-stream' : entry.mime;
+    const encodedName = encodeURIComponent(entry.name);
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    const asciiName = entry.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+    res.setHeader(
+      'Content-Disposition',
+      `${forceDownload ? 'attachment' : 'inline'}; filename="${asciiName}"; filename*=UTF-8''${encodedName}`
+    );
+
+    const rangeHeader = req.headers.range;
+    if (typeof rangeHeader === 'string' && rangeHeader.trim()) {
+      const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+      if (!match) {
+        res.setHeader('Content-Range', `bytes */${totalSize}`);
+        res.status(416).end();
+        return;
+      }
+      const startStr = match[1];
+      const endStr = match[2];
+      let start = startStr === '' ? 0 : Number.parseInt(startStr, 10);
+      let end = endStr === '' ? totalSize - 1 : Number.parseInt(endStr, 10);
+      if (startStr === '' && endStr !== '') {
+        const suffix = Number.parseInt(endStr, 10);
+        if (!Number.isFinite(suffix) || suffix <= 0) {
+          res.setHeader('Content-Range', `bytes */${totalSize}`);
+          res.status(416).end();
+          return;
+        }
+        start = Math.max(0, totalSize - suffix);
+        end = totalSize - 1;
+      }
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        start < 0 ||
+        end < start ||
+        start >= totalSize
+      ) {
+        res.setHeader('Content-Range', `bytes */${totalSize}`);
+        res.status(416).end();
+        return;
+      }
+      end = Math.min(end, totalSize - 1);
+      const chunkLength = end - start + 1;
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+      res.setHeader('Content-Length', String(chunkLength));
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      const stream = fs.createReadStream(resolvedPath, { start, end });
+      stream.on('error', () => {
+        if (!res.headersSent) res.status(500).end();
+        else res.destroy();
+      });
+      res.on('close', () => stream.destroy());
+      stream.pipe(res);
+      return;
+    }
+
+    res.status(200);
+    res.setHeader('Content-Length', String(totalSize));
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    const stream = fs.createReadStream(resolvedPath);
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.destroy();
+    });
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
+  });
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({
     noServer: true,
@@ -2673,18 +2969,38 @@ async function startServer() {
                 !hasValidEnvelope && incoming.attachment
                   ? {
                       name: String(incoming.attachment.name || 'file').slice(0, 180),
-                      mimeType: String(incoming.attachment.mimeType || 'application/octet-stream').slice(0, 120),
+                      mimeType: normalizeServerMime(
+                        String(incoming.attachment.mimeType || 'application/octet-stream')
+                      ),
                       sizeBytes: Number(incoming.attachment.sizeBytes) || 0,
                       dataUrl:
                         typeof incoming.attachment.dataUrl === 'string' &&
                         /^data:[a-zA-Z0-9.+/-]+;base64,/i.test(incoming.attachment.dataUrl)
                           ? incoming.attachment.dataUrl
                           : '',
+                      url:
+                        typeof incoming.attachment.url === 'string' &&
+                        /^(\/api\/media\/|https?:\/\/)/i.test(incoming.attachment.url)
+                          ? incoming.attachment.url.slice(0, 600)
+                          : undefined,
+                      fileId:
+                        typeof incoming.attachment.fileId === 'string' &&
+                        isStrictMediaFileId(incoming.attachment.fileId)
+                          ? incoming.attachment.fileId
+                          : undefined,
                       mediaKind: incoming.attachment.mediaKind || 'file',
                       isImage: Boolean(incoming.attachment.isImage),
                       isVideo: Boolean(incoming.attachment.isVideo),
                       isAudio: Boolean(incoming.attachment.isAudio),
                       hdQuality: Boolean(incoming.attachment.hdQuality),
+                      width:
+                        typeof incoming.attachment.width === 'number' && incoming.attachment.width > 0
+                          ? incoming.attachment.width
+                          : undefined,
+                      height:
+                        typeof incoming.attachment.height === 'number' && incoming.attachment.height > 0
+                          ? incoming.attachment.height
+                          : undefined,
                     }
                   : undefined,
             };
