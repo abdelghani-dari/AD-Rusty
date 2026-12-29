@@ -791,29 +791,23 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
           <button
             type="button"
             onClick={() => setScopeTab('remote')}
-            className={`h-9 px-3.5 rounded-[10px] text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+            className={`h-9 px-3.5 rounded-[10px] text-xs font-semibold flex items-center transition-colors whitespace-nowrap ${
               scopeTab === 'remote'
                 ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)] shadow-sm'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
-            {peerRole === 'pc' ? (
-              <Laptop className={`w-3.5 h-3.5 ${scopeTab === 'remote' ? 'text-[var(--accent-core)]' : ''}`} />
-            ) : (
-              <Smartphone className={`w-3.5 h-3.5 ${scopeTab === 'remote' ? 'text-[var(--accent-core)]' : ''}`} />
-            )}
             {peerLabel} Files
           </button>
           <button
             type="button"
             onClick={() => setScopeTab('shared')}
-            className={`h-9 px-3.5 rounded-[10px] text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+            className={`h-9 px-3.5 rounded-[10px] text-xs font-semibold flex items-center transition-colors whitespace-nowrap ${
               scopeTab === 'shared'
                 ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)] shadow-sm'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <FolderOpen className={`w-3.5 h-3.5 ${scopeTab === 'shared' ? 'text-[var(--accent-core)]' : ''}`} />
             Shared by Me
           </button>
         </div>
@@ -823,27 +817,23 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
             <button
               type="button"
               onClick={() => handleToggleViewFilter('all')}
-              className={`h-8 px-3 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors ${
+              className={`h-8 px-3 rounded-[9px] text-[11.5px] font-semibold flex items-center transition-colors ${
                 viewFilter === 'all'
                   ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Folder className={`w-3.5 h-3.5 ${viewFilter === 'all' ? 'text-[var(--accent-core)]' : ''}`} />
               All Files
             </button>
             <button
               type="button"
               onClick={() => handleToggleViewFilter('gallery')}
-              className={`h-8 px-3 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 transition-colors ${
+              className={`h-8 px-3 rounded-[9px] text-[11.5px] font-semibold flex items-center transition-colors ${
                 viewFilter === 'gallery'
                   ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Images
-                className={`w-3.5 h-3.5 ${viewFilter === 'gallery' ? 'text-[var(--accent-core)]' : ''}`}
-              />
               Gallery
             </button>
           </div>
@@ -854,15 +844,15 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
       {scopeTab === 'remote' ? (
         remoteAccessStatus !== 'granted' ? (
           <div className="min-h-[52vh] px-6 py-12 flex flex-col items-center justify-center text-center gap-4">
-            <div className="w-14 h-14 rounded-[18px] bg-white/[0.04] flex items-center justify-center text-[var(--text-primary)]">
-              {remoteAccessStatus === 'requesting' ? (
-                <ArcSpinner size={24} className="opacity-65" />
-              ) : illustrationMode ? (
-                <FluentIcon id="gallery" size={32} />
-              ) : (
+            {remoteAccessStatus === 'requesting' ? (
+              <ArcSpinner size={28} className="opacity-65" />
+            ) : illustrationMode ? (
+              <FluentIcon id="gallery" size={46} />
+            ) : (
+              <div className="w-14 h-14 rounded-[18px] bg-white/[0.04] flex items-center justify-center text-[var(--text-primary)]">
                 <FolderOpen className="w-6 h-6" />
-              )}
-            </div>
+              </div>
+            )}
 
             <div className="max-w-sm space-y-1.5">
               <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
@@ -887,7 +877,6 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 size="md"
                 onClick={() => void pickLocalFolder()}
               >
-                <FolderPlus className="w-4 h-4" />
                 Share My {selfLabel} Folder
               </RustButton>
 
@@ -897,11 +886,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 onClick={requestRemoteAccess}
                 disabled={remoteAccessStatus === 'requesting'}
               >
-                {remoteAccessStatus === 'requesting' ? (
-                  <ArcSpinner size={15} />
-                ) : (
-                  <FolderOpen className="w-4 h-4" />
-                )}
+                {remoteAccessStatus === 'requesting' && <ArcSpinner size={15} />}
                 {remoteAccessStatus === 'requesting'
                   ? 'Waiting'
                   : `Request ${peerLabel} Access`}

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BellRing,
-  CornerDownLeft,
+  ChevronRight,
   Flashlight,
   Gauge,
   Keyboard,
@@ -21,6 +21,7 @@ import type { RustySessionApi } from '../hooks/useRustySession';
 import type { WorkspaceTabId } from '../types/rusty';
 import { WORKSPACE_TABS } from './HoverSidebar';
 import { useAppPreferences } from '../hooks/useAppPreferences';
+import { FluentIcon, type FluentIconId } from './FluentIllustrations';
 
 interface CommandItem {
   id: string;
@@ -49,7 +50,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenQr,
   hiddenTabs,
 }) => {
-  const { setAppTheme, snowMode, setSnowMode } = useAppPreferences();
+  const { setAppTheme, snowMode, setSnowMode, illustrationMode } = useAppPreferences();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -326,8 +327,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search pages, device actions, torch, ring, themes..."
-            className="flex-1 bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+            placeholder="Search pages, actions, themes..."
+            className="flex-1 bg-transparent border-0 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none focus:outline-none focus:ring-0 focus:bg-transparent"
           />
           <button
             type="button"
@@ -364,19 +365,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onClick={() => executeItem(item)}
                     className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
                       selected
-                        ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover-row)]'
+                        ? 'bg-white/[0.06] text-[var(--text-primary)]'
+                        : 'bg-white/[0.018] text-[var(--text-secondary)] hover:bg-white/[0.04]'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                          selected
-                            ? 'bg-[var(--accent-strong)]/20 text-[var(--accent-core)]'
-                            : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        <Icon className="w-4 h-4" />
+                      <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 bg-white/[0.03] text-[var(--text-secondary)]">
+                        {illustrationMode && item.id.startsWith('tab-') ? (
+                          <FluentIcon
+                            id={(item.id.replace('tab-', '') === 'connect' ? 'home' : item.id.replace('tab-', '')) as FluentIconId}
+                            size={19}
+                          />
+                        ) : (
+                          <Icon className={`w-4 h-4 ${selected ? 'text-[var(--text-primary)]' : ''}`} />
+                        )}
                       </span>
                       <div className="min-w-0">
                         <p className="text-[13px] font-medium text-[var(--text-primary)] truncate">
@@ -389,9 +391,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         )}
                       </div>
                     </div>
-                    {selected && (
-                      <CornerDownLeft className="w-3.5 h-3.5 text-[var(--accent-core)] shrink-0" />
-                    )}
+                    <ChevronRight
+                      className={`w-4 h-4 shrink-0 transition-opacity ${
+                        selected ? 'text-[var(--text-secondary)] opacity-90' : 'text-[var(--text-muted)] opacity-45'
+                      }`}
+                    />
                   </button>
                 </React.Fragment>
               );

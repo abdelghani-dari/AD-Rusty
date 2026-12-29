@@ -139,7 +139,7 @@ export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
         <div className="w-full max-w-[340px] surface-card rounded-[22px] p-6 text-center space-y-6">
           <div className="w-12 h-12 mx-auto flex items-center justify-center">
             {submitting ? (
-              <ArcSpinner className="w-6 h-6 text-[#EA580C]" />
+              <ArcSpinner className="w-6 h-6 text-[var(--accent-core)]" />
             ) : (
               <svg viewBox="0 0 28 28" className="w-9 h-9" fill="none" aria-hidden="true">
                 <path
@@ -155,11 +155,10 @@ export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
                   width="16"
                   height="11.5"
                   rx="3.5"
-                  fill="rgba(234,88,12,0.18)"
-                  stroke="#EA580C"
+                  style={{ fill: 'var(--accent-soft)', stroke: 'var(--accent-core)' }}
                   strokeWidth="1.9"
                 />
-                <circle cx="14" cy="17.6" r="1.4" fill="#FF9442" />
+                <circle cx="14" cy="17.6" r="1.4" style={{ fill: 'var(--accent-grad-from)' }} />
               </svg>
             )}
           </div>
@@ -210,7 +209,7 @@ export const PinUnlockModal: React.FC<PinUnlockModalProps> = ({
 
           <div className="min-h-[20px]">
             {submitting ? (
-              <p className="text-xs font-medium text-[#EA580C]">Verifying code...</p>
+              <p className="text-xs font-medium text-[var(--accent-core)]">Verifying code...</p>
             ) : error ? (
               <p className="text-xs font-medium text-red-400">{error}</p>
             ) : (

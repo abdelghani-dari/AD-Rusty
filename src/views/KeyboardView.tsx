@@ -27,6 +27,8 @@ import {
   showAndroidKeyboardPicker,
 } from '../lib/nativePermissions';
 import { LiquidSwitch } from '../components/LiquidSwitch';
+import { useAppPreferences } from '../hooks/useAppPreferences';
+import { FluentIcon, PhoneIllustration } from '../components/FluentIllustrations';
 
 interface KeyboardViewProps {
   session: RustySessionApi;
@@ -37,6 +39,7 @@ const MAX_BUFFER_LEN = 320;
 const DIRECT_UNICODE_KEY = 'ad_rusty_kb_direct_unicode_v1';
 
 export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole }) => {
+  const { illustrationMode } = useAppPreferences();
   const isMobile = selfRole === 'mobile';
   const direction: 'to-pc' | 'to-phone' = isMobile ? 'to-pc' : 'to-phone';
   const peers = session.state?.peers ?? [];
@@ -436,25 +439,25 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             <div className="flex items-center gap-3 min-w-0">
               <div
                 className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                  keyboardActive
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
-                    : 'bg-white/[0.05] text-[var(--text-secondary)]'
+                  illustrationMode
+                    ? ''
+                    : keyboardActive
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
+                      : 'bg-white/[0.05] text-[var(--text-secondary)]'
                 }`}
               >
-                <KeyboardIcon className="w-5 h-5" />
+                {illustrationMode ? (
+                  <FluentIcon id="keyboard" size={24} />
+                ) : (
+                  <KeyboardIcon className="w-5 h-5" />
+                )}
               </div>
               <div className="min-w-0">
                 <p className="text-[14px] font-semibold text-[var(--text-primary)] truncate">
-                  Type on {targetName} with this device&apos;s keyboard
+                  Type on {targetName}
                 </p>
-                <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
-                  {keyboardActive
-                    ? isMobile
-                      ? `Keyboard open — typing directly onto ${targetName}`
-                      : `Active — every keystroke streams directly to ${targetName}`
-                    : isMobile
-                      ? `Toggle on to open your keyboard and type straight into ${targetName}`
-                      : `Toggle on to type straight into ${targetName} with zero preview box`}
+                <p className="text-[12px] text-[var(--text-muted)] mt-0.5 truncate">
+                  {keyboardActive ? `Streaming to ${targetName}` : 'Live remote typing'}
                 </p>
               </div>
             </div>
@@ -472,15 +475,23 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           {/* Direct Unicode / Arabic Letter Mode Toggle */}
           <div className="px-4 py-3.5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-white/[0.05] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
-                <Languages className="w-4 h-4" />
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  illustrationMode ? '' : 'bg-white/[0.05] text-[var(--text-secondary)]'
+                }`}
+              >
+                {illustrationMode ? (
+                  <FluentIcon id="handoff" size={21} />
+                ) : (
+                  <Languages className="w-4 h-4" />
+                )}
               </div>
               <div className="min-w-0">
-                <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                  Always type this keyboard&apos;s letters
+                <p className="text-[13.5px] font-medium text-[var(--text-primary)] truncate">
+                  Direct Unicode letters
                 </p>
-                <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
-                  Direct Unicode stream for Arabic (العربية), French accents &amp; emojis without switching PC layout
+                <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5 truncate">
+                  Arabic, accents &amp; emojis directly
                 </p>
               </div>
             </div>
@@ -504,15 +515,23 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           <div className="flex items-center gap-3 min-w-0">
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                peerLocked
-                  ? 'bg-amber-500/15 text-amber-400'
-                  : keyboardActive
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
-                    : 'bg-white/[0.05] text-[var(--text-secondary)]'
+                illustrationMode && !peerLocked
+                  ? ''
+                  : peerLocked
+                    ? 'bg-amber-500/15 text-amber-400'
+                    : keyboardActive
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
+                      : 'bg-white/[0.05] text-[var(--text-secondary)]'
               }`}
             >
               {peerLocked ? (
                 <Lock className="w-4 h-4" />
+              ) : illustrationMode ? (
+                isMobile ? (
+                  <FluentIcon id="home" size={22} />
+                ) : (
+                  <PhoneIllustration connected={remoteConnected} size={22} />
+                )
               ) : isMobile ? (
                 <Laptop className="w-4 h-4" />
               ) : (
@@ -684,7 +703,11 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <ShieldCheck className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+              {illustrationMode ? (
+                <FluentIcon id="security" size={18} />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+              )}
               <div className="min-w-0">
                 <p className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
                   Type from PC into any phone app

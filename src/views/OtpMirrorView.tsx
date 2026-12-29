@@ -219,7 +219,7 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
             value={messageDraft}
             onChange={(e) => setMessageDraft(e.target.value)}
             placeholder="Paste SMS or code..."
-            className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+            className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[var(--bg-input)] border-0 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
           />
           <RustButton type="submit" variant="primary" size="md" disabled={!messageDraft.trim()}>
             <span className="font-mono">{detectedDraftCode || 'Send'}</span>

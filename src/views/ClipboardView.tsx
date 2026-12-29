@@ -3,10 +3,8 @@ import {
   Check,
   Clipboard,
   Copy,
-  Laptop,
   Maximize2,
   Plus,
-  Smartphone,
   Trash2,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
@@ -15,6 +13,8 @@ import { ActionSheet } from '../components/ActionSheet';
 import { LoadingButtonLabel } from '../components/CustomIcons';
 import { RustButton } from '../components/RustButton';
 import { LiquidSwitch } from '../components/LiquidSwitch';
+import { useAppPreferences } from '../hooks/useAppPreferences';
+import { FluentIcon } from '../components/FluentIllustrations';
 
 interface ClipboardViewProps {
   session: RustySessionApi;
@@ -30,6 +30,7 @@ function formatTime24(ts: number): string {
 }
 
 export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole }) => {
+  const { illustrationMode } = useAppPreferences();
   const isMobile = selfRole === 'mobile';
   const [sourceFilter, setSourceFilter] = useState<'pc' | 'mobile'>(
     isMobile ? 'pc' : 'mobile'
@@ -149,26 +150,24 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
               type="button"
               data-snow-frost={sourceFilter === 'pc' ? 'tab' : undefined}
               onClick={() => setSourceFilter('pc')}
-              className={`h-9 px-3 rounded-[11px] text-xs font-semibold flex items-center justify-center gap-2 transition-all whitespace-nowrap ${
+              className={`h-9 px-3 rounded-[11px] text-xs font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
                 sourceFilter === 'pc'
                   ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] shadow-sm'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Laptop className="w-3.5 h-3.5" />
               PC
             </button>
             <button
               type="button"
               data-snow-frost={sourceFilter === 'mobile' ? 'tab' : undefined}
               onClick={() => setSourceFilter('mobile')}
-              className={`h-9 px-3 rounded-[11px] text-xs font-semibold flex items-center justify-center gap-2 transition-all whitespace-nowrap ${
+              className={`h-9 px-3 rounded-[11px] text-xs font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
                 sourceFilter === 'mobile'
                   ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] shadow-sm'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Smartphone className="w-3.5 h-3.5" />
               Phone
             </button>
           </div>
@@ -181,12 +180,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
             className="flex items-center gap-2.5 text-left min-w-0 cursor-pointer"
           >
             <LiquidSwitch checked={liveSync} size="sm" asSpan />
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-[var(--text-primary)] truncate">Live Sync</p>
-              <p className="text-[10.5px] text-[var(--text-muted)] truncate">
-                {liveSync ? 'Auto PC ↔ Phone' : 'Paused'}
-              </p>
-            </div>
+            <p className="text-xs font-semibold text-[var(--text-primary)] truncate">Live Sync</p>
           </button>
 
           <RustButton variant="secondary" size="sm" onClick={() => void handleSyncNow()}>
@@ -236,7 +230,11 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
       {/* Current Live Clipboard + Clean History */}
       {!currentEntry ? (
         <div className="min-h-[34vh] flex flex-col items-center justify-center gap-2.5 text-center px-4">
-          <Clipboard className="w-10 h-10 text-zinc-500/40" strokeWidth={1.3} />
+          {illustrationMode ? (
+            <FluentIcon id="clipboard" size={44} className="opacity-85" />
+          ) : (
+            <Clipboard className="w-10 h-10 text-zinc-500/40" strokeWidth={1.3} />
+          )}
           <p className="text-xs text-[var(--text-muted)]">
             No {sourceFilter === 'pc' ? 'PC' : 'Phone'} clipboard items yet
           </p>
@@ -250,7 +248,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
           <div className="surface-card rounded-[18px] p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#EA580C] shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-core)] shrink-0" />
                 <span className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
                   Latest · {currentEntry.deviceName}
                 </span>
@@ -338,7 +336,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
                             onClick={() => void handleCopy(entry.text, entry.id)}
                           >
                             {isCopied ? (
-                              <Check className="w-3.5 h-3.5 text-[#EA580C]" />
+                              <Check className="w-3.5 h-3.5 text-[var(--accent-core)]" />
                             ) : (
                               <Copy className="w-3.5 h-3.5" />
                             )}

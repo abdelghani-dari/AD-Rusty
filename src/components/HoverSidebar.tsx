@@ -228,8 +228,8 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         aria-current={isActive ? 'page' : undefined}
         className={`group w-full ${groupId ? 'h-[37px]' : 'h-[39px]'} rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors duration-150 cursor-pointer ${
           isActive
-            ? 'bg-white/[0.06] text-white'
-            : 'text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.032]'
+            ? 'bg-white/[0.04] text-white'
+            : 'text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.025]'
         }`}
       >
         <span className="relative w-[22px] h-[22px] flex items-center justify-center shrink-0 overflow-visible">
@@ -416,8 +416,8 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
             aria-current={isSettingsActive ? 'page' : undefined}
             className={`group w-full h-[39px] rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors cursor-pointer ${
               isSettingsActive
-                ? 'bg-white/[0.06] text-white'
-                : 'text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.032]'
+                ? 'bg-white/[0.04] text-white'
+                : 'text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.025]'
             }`}
           >
             <span className="relative w-[22px] h-[22px] flex items-center justify-center shrink-0 overflow-visible">

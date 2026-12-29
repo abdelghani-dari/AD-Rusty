@@ -1105,28 +1105,23 @@ const PairedMobileWorkspaceInner: React.FC<
                     data-snow-pile="true"
                     className="tab-tray-specular h-9 p-1 rounded-xl inline-flex items-center gap-0.5"
                   >
-                    <button
-                      type="button"
-                      onClick={() => setKooraSubTab('matches')}
-                      className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
-                        kooraSubTab === 'matches'
-                          ? 'frost-tab-active'
-                          : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      Matches
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setKooraSubTab('channels')}
-                      className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
-                        kooraSubTab === 'channels'
-                          ? 'frost-tab-active'
-                          : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      Channels
-                    </button>
+                    {(isNativeCapacitorApp()
+                      ? (['channels', 'matches'] as const)
+                      : (['matches', 'channels'] as const)
+                    ).map((sub) => (
+                      <button
+                        key={sub}
+                        type="button"
+                        onClick={() => setKooraSubTab(sub)}
+                        className={`h-7 px-2.5 rounded-[8px] text-[11.5px] whitespace-nowrap transition-colors ${
+                          kooraSubTab === sub
+                            ? 'frost-tab-active'
+                            : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {sub === 'channels' ? 'Channels' : 'Matches'}
+                      </button>
+                    ))}
                   </div>
                 )}
 

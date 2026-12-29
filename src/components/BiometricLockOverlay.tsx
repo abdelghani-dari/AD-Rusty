@@ -130,7 +130,7 @@ export const BiometricLockOverlay: React.FC = () => {
       <div className="w-full max-w-[320px] rounded-[26px] surface-elevated p-6 flex flex-col items-center gap-5 shadow-2xl border border-[var(--border-hairline)]">
         <div className="relative flex items-center justify-center">
           <BrandLogo size={54} />
-          <span className="absolute -bottom-1.5 -right-2 w-7 h-7 rounded-full bg-[#EA580C] text-white flex items-center justify-center shadow-lg">
+          <span className="absolute -bottom-1.5 -right-2 w-7 h-7 rounded-full bg-[var(--accent-strong)] text-white flex items-center justify-center shadow-lg">
             <ShieldCheck className="w-4 h-4" strokeWidth={2.2} />
           </span>
         </div>

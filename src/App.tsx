@@ -916,7 +916,7 @@ const DesktopWorkspaceInner: React.FC<{
   };
 
   return (
-    <div className="relative h-screen overflow-hidden app-canvas flex p-3.5 gap-3.5 select-none">
+    <div className="relative h-screen overflow-hidden app-canvas flex select-none">
       <AmbientGlowBackdrop />
       <RealisticSnowOverlay enabled={snowMode} />
       <DesktopRemoteCursor session={session} />
@@ -933,52 +933,55 @@ const DesktopWorkspaceInner: React.FC<{
             if ((e.target as HTMLElement).closest('button')) return;
             void fetch('/api/window/drag', { method: 'POST' }).catch(() => {});
           }}
-          className="fixed top-2 right-4 z-50 h-[44px] flex items-center gap-1 pl-2"
+          className="fixed top-1 right-2.5 z-50 h-[26px] flex items-center gap-0.5 pl-1 opacity-40 hover:opacity-100 transition-opacity duration-150"
         >
           <button
             type="button"
             aria-label="Minimize"
             onClick={() => void fetch('/api/window/minimize', { method: 'POST' }).catch(() => {})}
-            className="w-8 h-8 rounded-lg hover:bg-white/[0.08] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
+            className="w-6 h-6 rounded-md hover:bg-white/[0.1] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
           >
-            <Minus className="w-3.5 h-3.5" strokeWidth={2.2} />
+            <Minus className="w-2.5 h-2.5" strokeWidth={2.2} />
           </button>
           <button
             type="button"
             aria-label="Maximize"
             onClick={() => void fetch('/api/window/maximize', { method: 'POST' }).catch(() => {})}
-            className="w-8 h-8 rounded-lg hover:bg-white/[0.08] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
+            className="w-6 h-6 rounded-md hover:bg-white/[0.1] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
           >
-            <Square className="w-3 h-3" strokeWidth={2} />
+            <Square className="w-2 h-2" strokeWidth={2.1} />
           </button>
           <button
             type="button"
             aria-label="Close to tray"
             onClick={() => void fetch('/api/window/close', { method: 'POST' }).catch(() => {})}
-            className="w-8 h-8 rounded-lg hover:bg-[#DC2626] text-[var(--text-secondary)] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="w-6 h-6 rounded-md hover:bg-[#DC2626] text-[var(--text-secondary)] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
           >
-            <X className="w-3.5 h-3.5" strokeWidth={2.2} />
+            <X className="w-2.5 h-2.5" strokeWidth={2.2} />
           </button>
         </div>
       )}
 
       {/* Relative Dark Sidebar — smoothly expands & shrinks adjacent workspace box */}
-      <HoverSidebar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        remotePeer={remotePeer}
-        peerTelemetry={session.peerTelemetry}
-        pingMs={session.pingMs}
-        badges={badges}
-        hiddenTabs={isNativeDesktop ? undefined : WEB_HIDDEN_SIDEBAR_TABS}
-        canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
-        onInstallPwa={() => void pwa.install()}
-      />
+      {/* Fixed Sidebar Spacer Container */}
+      <div className="hidden md:flex shrink-0 h-full p-3.5 pr-0">
+        <HoverSidebar
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          remotePeer={remotePeer}
+          peerTelemetry={session.peerTelemetry}
+          pingMs={session.pingMs}
+          badges={badges}
+          hiddenTabs={isNativeDesktop ? undefined : WEB_HIDDEN_SIDEBAR_TABS}
+          canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
+          onInstallPwa={() => void pwa.install()}
+        />
+      </div>
 
-      {/* Framed Height-Matched Desktop Workspace Box (Header + Internal Scroll Pane — zero frost on content container) */}
+      {/* Boxed Rounded Desktop Workspace Container (matches sidebar margins & rounded corners) */}
       <div
         data-no-frost-cards={activeTab === 'apps' ? 'true' : undefined}
-        className={`relative z-10 flex-1 min-w-0 h-full rounded-[24px] overflow-hidden flex flex-col ${
+        className={`relative z-10 flex-1 min-w-0 h-[calc(100%-1.75rem)] my-3.5 mx-3.5 rounded-[24px] overflow-hidden flex flex-col ${
           activeTab === 'apps' ? 'bg-transparent' : 'desktop-workspace-box'
         }`}
       >
@@ -1006,11 +1009,11 @@ const DesktopWorkspaceInner: React.FC<{
                 void fetch('/api/window/maximize', { method: 'POST' }).catch(() => {});
               }}
               className={`shrink-0 z-30 h-[54px] pl-6 ${
-                isNativeDesktop ? 'pr-[132px]' : 'pr-6'
+                isNativeDesktop ? 'pr-[78px]' : 'pr-6'
               } ${
                 activeTab === 'apps'
                   ? 'bg-transparent'
-                  : 'app-header rounded-b-[18px]'
+                  : 'app-header rounded-[18px]'
               } flex items-center justify-between gap-4`}
             >
               <div className="flex items-center gap-2 min-w-0">
@@ -1120,28 +1123,23 @@ const DesktopWorkspaceInner: React.FC<{
                   data-snow-pile="true"
                   className="tab-tray-specular h-9 p-1 rounded-xl inline-flex items-center gap-0.5 shrink-0"
                 >
-                  <button
-                    type="button"
-                    onClick={() => setKooraSubTab('matches')}
-                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors duration-150 cursor-pointer ${
-                      kooraSubTab === 'matches'
-                        ? 'frost-tab-active'
-                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    Matches
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setKooraSubTab('channels')}
-                    className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors duration-150 cursor-pointer ${
-                      kooraSubTab === 'channels'
-                        ? 'frost-tab-active'
-                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    Channels
-                  </button>
+                  {(isNativeDesktop
+                    ? (['channels', 'matches'] as const)
+                    : (['matches', 'channels'] as const)
+                  ).map((sub) => (
+                    <button
+                      key={sub}
+                      type="button"
+                      onClick={() => setKooraSubTab(sub)}
+                      className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors duration-150 cursor-pointer ${
+                        kooraSubTab === sub
+                          ? 'frost-tab-active'
+                          : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {sub === 'channels' ? 'Channels' : 'Matches'}
+                    </button>
+                  ))}
                 </div>
               )}
 

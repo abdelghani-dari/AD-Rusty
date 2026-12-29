@@ -343,7 +343,7 @@ export const LaunchOnboarding: React.FC<LaunchOnboardingProps> = ({
                 aria-label={`Slide ${idx + 1}`}
                 onClick={() => setStepIdx(idx)}
                 className={`h-1.5 rounded-full transition-all duration-300 ${
-                  idx === stepIdx ? 'w-8 bg-[#EA580C]' : 'w-2 bg-white/25 hover:bg-white/40'
+                  idx === stepIdx ? 'w-8 bg-[var(--accent-core)]' : 'w-2 bg-white/25 hover:bg-white/40'
                 }`}
               />
             ))}

@@ -1253,7 +1253,7 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         {incomingRequest && (
           <div className="space-y-4 pt-1">
             <div className="flex items-center gap-3.5">
-              <div className="w-11 h-11 rounded-[14px] bg-[#EA580C]/16 text-[#EA580C] flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
                 <FolderOpen className="w-5 h-5" />
               </div>
               <div className="min-w-0">
@@ -1320,11 +1320,10 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
                 width="16"
                 height="11.5"
                 rx="3.5"
-                fill="rgba(234,88,12,0.18)"
-                stroke="#EA580C"
+                style={{ fill: 'var(--accent-soft)', stroke: 'var(--accent-core)' }}
                 strokeWidth="1.9"
               />
-              <circle cx="14" cy="17.6" r="1.4" fill="#FF9442" />
+              <circle cx="14" cy="17.6" r="1.4" style={{ fill: 'var(--accent-grad-from)' }} />
             </svg>
           </div>
           <p className="font-display text-[15px] font-semibold">Enter PC Pairing PIN</p>

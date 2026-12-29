@@ -237,11 +237,15 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
           transform: `scaleY(${(clamped / 100).toFixed(4)})`,
           transformOrigin: 'bottom',
           transition: dragging ? 'none' : 'transform 120ms cubic-bezier(0.22, 1, 0.36, 1)',
+          background:
+            tone === 'neutral'
+              ? undefined
+              : 'linear-gradient(to top, var(--accent-btn-bottom), var(--accent-grad-from))',
         }}
         className={`pointer-events-none absolute inset-0 will-change-transform ${
           tone === 'neutral'
             ? 'bg-gradient-to-t from-zinc-200/85 via-zinc-100/80 to-white/75 dark:from-zinc-300/32 dark:via-zinc-200/26 dark:to-white/22'
-            : 'bg-gradient-to-t from-[#C2410C]/80 via-[#EA580C]/72 to-[#FB923C]/65'
+            : ''
         }`}
       >
         <div

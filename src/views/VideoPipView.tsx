@@ -20,6 +20,8 @@ import { useBackHandler } from '../hooks/useBackStack';
 import type { PeerRole } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner } from '../components/CustomIcons';
+import { useAppPreferences } from '../hooks/useAppPreferences';
+import { FluentIcon } from '../components/FluentIllustrations';
 
 interface VideoPipViewProps {
   session: RustySessionApi;
@@ -33,6 +35,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
   autoStartCapture = false,
   onAutoStartHandled,
 }) => {
+  const { illustrationMode } = useAppPreferences();
   const {
     streaming,
     receiving,
@@ -97,7 +100,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
       {selfRole === 'pc' && incomingPhoneRequest && !streaming && (
         <div className="surface-card rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] text-[#EA580C] flex items-center justify-center shrink-0">
+            <span className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
               <Tv className="w-4.5 h-4.5" />
             </span>
             <div className="min-w-0">
@@ -135,7 +138,9 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
         className={
           isFullscreen
             ? 'fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden'
-            : 'relative flex-1 min-h-0 w-full rounded-[20px] surface-card overflow-hidden flex items-center justify-center bg-black'
+            : hasVideo
+              ? 'relative flex-1 min-h-0 w-full rounded-[20px] overflow-hidden flex items-center justify-center bg-black'
+              : 'relative flex-1 min-h-0 w-full rounded-[20px] overflow-hidden flex items-center justify-center bg-transparent'
         }
       >
         <video
@@ -166,7 +171,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
 
         {hasVideo && floatingOpen && (
           <div className="flex flex-col items-center justify-center gap-2 text-center px-6 py-8">
-            <PictureInPicture2 className="w-7 h-7 text-[#FF9442]" />
+            <PictureInPicture2 className="w-7 h-7 text-[var(--accent-grad-from)]" />
             <p className="text-xs font-medium text-zinc-300">
               Playing in floating window across all tabs
             </p>
@@ -226,7 +231,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
               onClick={() => setMuted((m) => !m)}
               aria-label={muted ? 'Unmute' : 'Mute'}
               className={`w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center ${
-                muted ? 'text-[#FF853D]' : 'text-white'
+                muted ? 'text-[var(--accent-grad-from)]' : 'text-white'
               }`}
             >
               {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -236,7 +241,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
               onClick={() => setCropFill((c) => !c)}
               aria-label="Crop to fill screen"
               className={`w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center ${
-                cropFill ? 'text-[#FF853D]' : 'text-white'
+                cropFill ? 'text-[var(--accent-grad-from)]' : 'text-white'
               }`}
             >
               {cropFill ? <Shrink className="w-4 h-4" /> : <Expand className="w-4 h-4" />}
@@ -273,13 +278,15 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
 
         {!hasVideo && (
           <div className="w-full max-w-sm mx-auto flex flex-col items-center justify-center gap-4 px-5 py-7 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
-              {requestingFromPc ? (
-                <ArcSpinner size={24} />
-              ) : (
+            {requestingFromPc ? (
+              <ArcSpinner size={28} />
+            ) : illustrationMode ? (
+              <FluentIcon id="pip" size={46} />
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
                 <PictureInPicture2 className="w-6 h-6" strokeWidth={1.7} />
-              )}
-            </div>
+              </div>
+            )}
 
             <div className="space-y-1">
               <p className="text-[15px] font-semibold text-[var(--text-primary)]">
@@ -297,33 +304,6 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
             </div>
 
             <div className="w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2 pt-1">
-              {selfRole === 'mobile' ? (
-                <RustButton
-                  variant="primary"
-                  size="md"
-                  onClick={requestPcVideoFromPhone}
-                  disabled={requestingFromPc}
-                  className="w-full sm:w-auto"
-                >
-                  {requestingFromPc ? (
-                    <ArcSpinner size={15} />
-                  ) : (
-                    <Tv className="w-4 h-4" />
-                  )}
-                  {requestingFromPc ? 'Waiting for PC' : 'Watch PC Video'}
-                </RustButton>
-              ) : (
-                <RustButton
-                  variant="primary"
-                  size="md"
-                  onClick={() => void startTabCast()}
-                  className="w-full sm:w-auto"
-                >
-                  <Play className="w-4 h-4" />
-                  Pick Video Tab
-                </RustButton>
-              )}
-
               <input
                 ref={fileRef}
                 type="file"
@@ -344,9 +324,30 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
                 onClick={() => fileRef.current?.click()}
                 className="w-full sm:w-auto"
               >
-                <Upload className="w-4 h-4" />
                 Local Video
               </RustButton>
+
+              {selfRole === 'mobile' ? (
+                <RustButton
+                  variant="primary"
+                  size="md"
+                  onClick={requestPcVideoFromPhone}
+                  disabled={requestingFromPc}
+                  className="w-full sm:w-auto"
+                >
+                  {requestingFromPc && <ArcSpinner size={15} />}
+                  {requestingFromPc ? 'Waiting for PC' : 'Watch PC Video'}
+                </RustButton>
+              ) : (
+                <RustButton
+                  variant="primary"
+                  size="md"
+                  onClick={() => void startTabCast()}
+                  className="w-full sm:w-auto"
+                >
+                  Pick Video Tab
+                </RustButton>
+              )}
             </div>
           </div>
         )}
@@ -367,7 +368,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
             }}
             className="w-full h-9 px-2.5 rounded-xl hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
           >
-            {muted ? <VolumeX className="w-3.5 h-3.5 text-[#EA580C]" /> : <Volume2 className="w-3.5 h-3.5" />}
+            {muted ? <VolumeX className="w-3.5 h-3.5 text-[var(--accent-core)]" /> : <Volume2 className="w-3.5 h-3.5" />}
             {muted ? 'Unmute Audio' : 'Mute Audio'}
           </button>
 
@@ -404,7 +405,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
                   void startLocalVideoStream(inlineVideoRef.current);
                 }
               }}
-              className="w-full h-9 px-2.5 rounded-xl hover:bg-[var(--bg-subtle)] text-xs font-medium text-[#EA580C] flex items-center gap-2 cursor-pointer"
+              className="w-full h-9 px-2.5 rounded-xl hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--accent-core)] flex items-center gap-2 cursor-pointer"
             >
               <Tv className="w-3.5 h-3.5" />
               Stream to Phone

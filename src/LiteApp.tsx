@@ -204,7 +204,7 @@ const LiteAppInner: React.FC = () => {
               aria-pressed={settingsOpen}
               className={`w-11 h-11 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                 settingsOpen
-                  ? 'bg-[#EA580C]/16 text-[#EA580C]'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
                   : 'hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >

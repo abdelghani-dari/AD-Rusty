@@ -1016,12 +1016,49 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
 
   const activeChatTheme = useMemo(() => {
     const base = CHAT_THEMES.find((t) => t.id === prefs.chatTheme) || CHAT_THEMES[0];
-    if (!isLightTheme) return base;
+    const isBlueAccent = prefs.accentColor === 'blue';
+    if (!isLightTheme) {
+      if (base.id === 'rust' && isBlueAccent) {
+        return {
+          ...base,
+          mineBg: 'bg-[#1D2B4A]',
+          mineTailHex: '#1D2B4A',
+          mineText: 'text-[#F1F5F9]',
+          otherBg: 'bg-[#151A26]',
+          otherTailHex: '#151A26',
+          otherText: 'text-[#F1F5F9]',
+          replyBorder: 'border-[var(--accent-core)]',
+          replyName: 'text-[var(--accent-grad-from)]',
+          canvasTint: 'rgba(100, 124, 196, 0.02)',
+          composerClass:
+            'border-0 bg-[var(--bg-input)] shadow-[0_2px_10px_rgba(0,0,0,0.22)]',
+        };
+      }
+      return {
+        ...base,
+        composerClass:
+          'border-0 bg-[var(--bg-input)] shadow-[0_2px_10px_rgba(0,0,0,0.22)]',
+      };
+    }
+    if (base.id === 'rust' && isBlueAccent) {
+      return {
+        ...base,
+        ...LIGHT_CHAT_THEMES[base.id],
+        mineBg: 'bg-[#3c4e86]',
+        mineTailHex: '#3c4e86',
+        mineText: 'text-white',
+        replyBorder: 'border-[#3c4e86]',
+        replyName: 'text-[#3c4e86]',
+        canvasTint: 'rgba(66, 86, 148, 0.02)',
+        composerClass:
+          'border-0 bg-[var(--bg-input)] shadow-[0_2px_8px_rgba(15,23,42,0.06)]',
+      };
+    }
     return {
       ...base,
       ...LIGHT_CHAT_THEMES[base.id],
     };
-  }, [prefs.chatTheme, isLightTheme]);
+  }, [prefs.chatTheme, prefs.accentColor, isLightTheme]);
 
   const activeBubbleShape = useMemo(
     () => BUBBLE_SHAPES.find((s) => s.id === prefs.bubbleShape) || BUBBLE_SHAPES[0],

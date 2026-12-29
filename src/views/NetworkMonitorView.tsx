@@ -1031,7 +1031,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
             placeholder={getDeviceDisplayName(selectedDevice)}
-            className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] transition-colors"
+            className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
           />
         </div>
 
@@ -1171,8 +1171,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                     y2={125 + Math.sin(headRad) * 102}
                   >
                     <stop offset="0%" style={{ stopColor: 'var(--accent-btn-bottom)' }} />
-                    <stop offset="46%" style={{ stopColor: 'var(--accent-core)' }} />
-                    <stop offset="100%" style={{ stopColor: 'var(--accent-soft)' }} />
+                    <stop offset="100%" style={{ stopColor: 'var(--accent-grad-from)' }} />
                   </linearGradient>
                 );
               })()}

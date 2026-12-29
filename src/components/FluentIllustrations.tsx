@@ -117,26 +117,29 @@ export const FluentIcon: React.FC<FluentIconProps> = ({ id, size = 20, className
       return (
         <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-tv`} x1="2" y1="3.5" x2="22" y2="18.5" gradientUnits="userSpaceOnUse">
-              <stop stopColor="#475569" />
-              <stop offset="1" stopColor="#1E293B" />
-            </linearGradient>
-            <linearGradient id={`${uid}-pitch`} x1="3.5" y1="5" x2="20.5" y2="17" gradientUnits="userSpaceOnUse">
+            <linearGradient id={`${uid}-tv`} x1="2" y1="3.5" x2="20" y2="17.5" gradientUnits="userSpaceOnUse">
               <stop stopColor="#34D399" />
               <stop offset="1" stopColor="#059669" />
             </linearGradient>
+            <clipPath id={`${uid}-ball-clip`}>
+              <circle cx="18.1" cy="17.5" r="4.1" />
+            </clipPath>
           </defs>
-          {/* Minimalist TV bezel */}
-          <rect x="2" y="4" width="20" height="14" rx="3.4" fill={`url(#${uid}-tv)`} />
-          {/* Vivid green pitch */}
-          <rect x="3.8" y="5.7" width="16.4" height="10.6" rx="2.1" fill={`url(#${uid}-pitch)`} />
-          {/* Pitch center line */}
-          <line x1="12" y1="5.7" x2="12" y2="16.3" stroke="#ECFDF5" strokeOpacity="0.4" strokeWidth="0.9" />
+          {/* Clean minimalist green TV */}
+          <rect x="2" y="3.8" width="17.8" height="13.2" rx="3.2" fill={`url(#${uid}-tv)`} />
           {/* TV stand */}
-          <rect x="7.5" y="19.3" width="9" height="1.9" rx="0.95" fill="#94A3B8" fillOpacity="0.72" />
-          {/* Minimalist football */}
-          <circle cx="12" cy="11" r="3.4" fill="#F8FAFC" />
-          <polygon points="12,9.2 13.4,10.2 12.9,11.9 11.1,11.9 10.6,10.2" fill="#0F172A" />
+          <rect x="6.8" y="18.2" width="8.2" height="1.7" rx="0.85" fill="#94A3B8" fillOpacity="0.65" />
+          {/* Smooth white filled play triangle in middle */}
+          <path d="M9.1 7.65c0-.58.64-.93 1.13-.62l4.4 2.75c.46.29.46.96 0 1.25l-4.4 2.75c-.49.31-1.13-.04-1.13-.62V7.65Z" fill="#FFFFFF" />
+          {/* Small smooth football outside bottom-right corner (Mirror-style overlap) */}
+          <circle cx="18.1" cy="17.5" r="4.1" fill="#F8FAFC" />
+          <g clipPath={`url(#${uid}-ball-clip)`}>
+            <path d="M18.1 15.85l1.35.98-.52 1.58h-1.66l-.52-1.58Z" fill="#0F172A" />
+            <path d="M18.1 15.85v-2.1M19.45 16.83l2-.45M18.93 18.41l1.25 1.75M17.27 18.41l-1.25 1.75M16.75 16.83l-2-.45" stroke="#0F172A" strokeWidth="0.72" strokeLinecap="round" />
+            <circle cx="18.1" cy="13.4" r="1" fill="#0F172A" />
+            <circle cx="21.9" cy="16.4" r="0.95" fill="#0F172A" />
+            <circle cx="14.3" cy="16.4" r="0.95" fill="#0F172A" />
+          </g>
         </svg>
       );
 
@@ -202,13 +205,13 @@ export const FluentIcon: React.FC<FluentIconProps> = ({ id, size = 20, className
         <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
           <defs>
             <linearGradient id={`${uid}-a`} x1="3" y1="5" x2="17" y2="19" gradientUnits="userSpaceOnUse">
-              <stop stopColor="#FB7185" />
-              <stop offset="1" stopColor="#E11D48" />
+              <stop stopColor="#94A3B8" />
+              <stop offset="1" stopColor="#475569" />
             </linearGradient>
           </defs>
           <path d="M4 9.2h3.4l5.2-4.2a1 1 0 0 1 1.6.8v12.4a1 1 0 0 1-1.6.8l-5.2-4.2H4a1.4 1.4 0 0 1-1.4-1.4v-2.8A1.4 1.4 0 0 1 4 9.2Z" fill={`url(#${uid}-a)`} />
-          <path d="M16.8 9.2a4.2 4.2 0 0 1 0 5.6" stroke="#FDA4AF" strokeWidth="1.9" strokeLinecap="round" />
-          <path d="M19.3 6.8a7.4 7.4 0 0 1 0 10.4" stroke="#FB7185" strokeWidth="1.9" strokeLinecap="round" />
+          <path d="M16.8 9.2a4.2 4.2 0 0 1 0 5.6" stroke="#93C5FD" strokeOpacity="0.85" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M19.3 6.8a7.4 7.4 0 0 1 0 10.4" stroke="#64748B" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
       );
 

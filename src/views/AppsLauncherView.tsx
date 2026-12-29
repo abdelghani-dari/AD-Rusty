@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   DndContext,
   DragOverlay,
@@ -125,12 +126,8 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
         onPointerUp={onLongPressCancel}
         onPointerLeave={onLongPressCancel}
         onPointerCancel={onLongPressCancel}
-        className={`relative w-full h-[118px] rounded-[18px] p-4 flex flex-col items-start justify-between text-left active:scale-[0.985] transition-all overflow-hidden ${
-          isDesktop
-            ? 'bg-transparent hover:bg-white/[0.035]'
-            : 'bg-white/[0.03] hover:bg-white/[0.055]'
-        } ${
-          reorderMode ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-white/[0.08]' : 'cursor-pointer'
+        className={`relative w-full h-[118px] rounded-[18px] p-4 flex flex-col items-start justify-between text-left active:scale-[0.985] overflow-hidden apps-card-dot-sheen ${
+          reorderMode ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-white/[0.1]' : 'cursor-pointer'
         }`}
       >
         <div className="relative z-10 w-full flex items-center justify-between h-10">
@@ -210,12 +207,10 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
       onPointerLeave={onLongPressCancel}
       onPointerCancel={onLongPressCancel}
       {...(reorderMode ? { ...attributes, ...listeners } : {})}
-      className={`px-3.5 py-2.5 flex items-center justify-between gap-3 rounded-[14px] transition-colors ${
+      className={`px-3.5 py-2.5 flex items-center justify-between gap-3 rounded-[14px] apps-card-dot-sheen ${
         reorderMode
-          ? 'touch-none cursor-grab active:cursor-grabbing bg-white/[0.03]'
-          : isDesktop
-            ? 'hover:bg-white/[0.035]'
-            : 'bg-white/[0.025] hover:bg-white/[0.05]'
+          ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-white/[0.1]'
+          : ''
       }`}
     >
       <button
@@ -492,16 +487,10 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     e.preventDefault();
     cancelLongPress();
     if (isDesktop) {
-      const rect = e.currentTarget.getBoundingClientRect();
-      const menuW = 232;
-      const menuH = app.isRunning ? 240 : 168;
-      const preferredX = Math.min(rect.right - 20, e.clientX);
-      const preferredY = rect.bottom + 6;
-      const x = Math.max(12, Math.min(window.innerWidth - menuW - 12, preferredX));
-      const y =
-        preferredY + menuH > window.innerHeight - 12
-          ? Math.max(12, rect.top - menuH - 6)
-          : Math.max(12, preferredY);
+      const menuW = 224;
+      const menuH = app.isRunning ? 240 : 172;
+      const x = Math.max(8, Math.min(window.innerWidth - menuW - 8, e.clientX));
+      const y = Math.max(8, Math.min(window.innerHeight - menuH - 8, e.clientY));
       setDesktopMenu({ app, x, y });
     } else {
       setContextApp(app);
@@ -572,7 +561,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search installed PC apps..."
-            className="w-full h-11 pl-10 pr-4 rounded-xl bg-white/[0.04] hover:bg-white/[0.055] focus:bg-white/[0.06] text-sm placeholder:text-[var(--text-muted)] focus:outline-none transition-colors"
+            className="w-full h-11 pl-10 pr-4 rounded-xl bg-[var(--bg-input)] text-sm placeholder:text-[var(--text-muted)] outline-none border-0 shadow-none"
           />
         </div>
 
@@ -757,7 +746,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
           )}
         </div>
       ) : (
-        <div ref={listContainerRef} className="overflow-x-hidden">
+        <div ref={listContainerRef} className="overflow-x-hidden overlay-hover-scroll pr-0.5">
           <DndContext
             sensors={sensors}
             collisionDetection={closestCenter}
@@ -790,7 +779,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                   ))}
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
                   {pinned.map((app) => (
                     <SortableAppGridCard
                       key={app.id}
@@ -864,74 +853,76 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
         </div>
       )}
 
-      {/* Desktop Right-Click Popover Menu */}
-      {desktopMenu && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          style={{ left: desktopMenu.x, top: desktopMenu.y }}
-          className="fixed z-50 w-56 rounded-[15px] desktop-popover p-1.5 animate-popover"
-        >
-          {desktopMenu.app.isRunning && (
-            <button
-              type="button"
-              onClick={() => handleStreamWindow(desktopMenu.app)}
-              className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
-            >
-              <AppWindow className="w-4 h-4 text-[var(--accent-core)]" />
-              <span>View &amp; Control Window</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              const target = desktopMenu.app;
-              setDesktopMenu(null);
-              handleActivateApp(target);
-            }}
-            className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+      {/* Desktop Right-Click Popover Menu — portaled to body for cursor-exact positioning */}
+      {desktopMenu &&
+        createPortal(
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{ left: desktopMenu.x, top: desktopMenu.y }}
+            className="fixed z-[150] w-56 rounded-[15px] desktop-popover p-1.5 animate-popover"
           >
-            <ExternalLink className="w-4 h-4 text-[var(--text-secondary)]" />
-            <span>{desktopMenu.app.isRunning ? 'Focus Window' : 'Open App'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              session.togglePinApp(desktopMenu.app.id);
-              setDesktopMenu(null);
-            }}
-            className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
-          >
-            {desktopMenu.app.pinned ? (
-              <PinOff className="w-4 h-4 text-[var(--text-secondary)]" />
-            ) : (
-              <Pin className="w-4 h-4 text-[var(--text-secondary)]" />
+            {desktopMenu.app.isRunning && (
+              <button
+                type="button"
+                onClick={() => handleStreamWindow(desktopMenu.app)}
+                className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <AppWindow className="w-4 h-4 text-[var(--accent-core)]" />
+                <span>View &amp; Control Window</span>
+              </button>
             )}
-            <span>{desktopMenu.app.pinned ? 'Unpin App' : 'Pin App'}</span>
-          </button>
-          {desktopMenuProc && (
             <button
               type="button"
               onClick={() => {
-                session.killProcess(desktopMenuProc.pid);
+                const target = desktopMenu.app;
+                setDesktopMenu(null);
+                handleActivateApp(target);
+              }}
+              className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+            >
+              <ExternalLink className="w-4 h-4 text-[var(--text-secondary)]" />
+              <span>{desktopMenu.app.isRunning ? 'Focus Window' : 'Open App'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                session.togglePinApp(desktopMenu.app.id);
                 setDesktopMenu(null);
               }}
+              className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+            >
+              {desktopMenu.app.pinned ? (
+                <PinOff className="w-4 h-4 text-[var(--text-secondary)]" />
+              ) : (
+                <Pin className="w-4 h-4 text-[var(--text-secondary)]" />
+              )}
+              <span>{desktopMenu.app.pinned ? 'Unpin App' : 'Pin App'}</span>
+            </button>
+            {desktopMenuProc && (
+              <button
+                type="button"
+                onClick={() => {
+                  session.killProcess(desktopMenuProc.pid);
+                  setDesktopMenu(null);
+                }}
+                className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/12 text-xs font-medium text-red-400 flex items-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <XCircle className="w-4 h-4" />
+                <span>Close App</span>
+              </button>
+            )}
+            <div className="my-1 border-t border-white/[0.06]" />
+            <button
+              type="button"
+              onClick={() => openUninstallConfirm(desktopMenu.app)}
               className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/12 text-xs font-medium text-red-400 flex items-center gap-2.5 transition-colors cursor-pointer"
             >
-              <XCircle className="w-4 h-4" />
-              <span>Close App</span>
+              <Trash2 className="w-4 h-4" />
+              <span>Uninstall App</span>
             </button>
-          )}
-          <div className="my-1 border-t border-white/[0.06]" />
-          <button
-            type="button"
-            onClick={() => openUninstallConfirm(desktopMenu.app)}
-            className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/12 text-xs font-medium text-red-400 flex items-center gap-2.5 transition-colors cursor-pointer"
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>Uninstall App</span>
-          </button>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Mobile Options Sheet (Layout Switch + Reorder + Refresh + Add App) */}
       <ActionSheet open={mobileOptionsOpen} onClose={closeMobileOptions} title="Apps Options">
@@ -1160,14 +1151,14 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="Application name (e.g. Ableton Live)"
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-input)] text-sm placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-white/20"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-input)] text-sm placeholder:text-[var(--text-muted)] outline-none border-0 shadow-none"
           />
           <input
             type="text"
             value={newExe}
             onChange={(e) => setNewExe(e.target.value)}
             placeholder="Executable (e.g. Live.exe)"
-            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-input)] text-sm font-mono placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-white/20"
+            className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-input)] text-sm font-mono placeholder:text-[var(--text-muted)] outline-none border-0 shadow-none"
           />
           <RustButton type="submit" variant="primary" size="lg" fullWidth>
             Add App

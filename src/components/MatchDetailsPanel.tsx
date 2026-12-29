@@ -269,7 +269,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
 
           {loading && !detail ? (
             <div className="py-12 flex items-center justify-center">
-              <ArcSpinner size={22} className="text-[#EA580C]" />
+              <ArcSpinner size={22} className="text-[var(--accent-core)]" />
             </div>
           ) : tab === 'stats' ? (
             <div className="space-y-3">
@@ -279,7 +279,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                     <span
                       className={`text-[15px] font-bold tracking-tight ${
                         possessionSplit.homeIsOrange
-                          ? 'text-[#FF7A33]'
+                          ? 'text-[var(--accent-grad-from)]'
                           : 'text-[var(--text-primary)]'
                       }`}
                     >
@@ -291,7 +291,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                     <span
                       className={`text-[15px] font-bold tracking-tight ${
                         !possessionSplit.homeIsOrange
-                          ? 'text-[#FF7A33]'
+                          ? 'text-[var(--accent-grad-from)]'
                           : 'text-[var(--text-primary)]'
                       }`}
                     >
@@ -299,22 +299,25 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                     </span>
                   </div>
 
-                  {/* Single unified continuous possession bar — orange leads from dominant side, flat center seam on 50/50 tie */}
+                  {/* Single unified continuous possession bar — 2-stop active theme gradient */}
                   <div className="relative h-3.5 w-full rounded-[6px] overflow-hidden bg-zinc-400/22 dark:bg-white/[0.09] shadow-[inset_0_1px_2px_rgba(0,0,0,0.22)]">
                     <div
                       className={`absolute inset-y-0 transition-all duration-300 overflow-hidden ${
                         possessionSplit.homeIsOrange
-                          ? `left-0 bg-gradient-to-r from-[#FF9240] via-[#F96B22] to-[#EA580C] ${
+                          ? `left-0 ${
                               possessionSplit.isTie ? 'rounded-none' : 'rounded-r-[4px]'
                             }`
-                          : 'right-0 bg-gradient-to-l from-[#FF9240] via-[#F96B22] to-[#EA580C] rounded-l-[4px]'
-                      } shadow-[inset_0_1px_0_rgba(255,232,210,0.52)]`}
+                          : 'right-0 rounded-l-[4px]'
+                      }`}
                       style={{
                         width: `${
                           possessionSplit.homeIsOrange
                             ? possessionSplit.homeWidth
                             : possessionSplit.awayWidth
                         }%`,
+                        background: possessionSplit.homeIsOrange
+                          ? 'linear-gradient(to right, var(--accent-btn-bottom), var(--accent-grad-from))'
+                          : 'linear-gradient(to left, var(--accent-btn-bottom), var(--accent-grad-from))',
                       }}
                     >
                       <span
@@ -450,7 +453,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                               key={`hp-${rIdx}-${pIdx}-${p.jersey}`}
                               className="flex flex-col items-center gap-1 min-w-0 max-w-[68px]"
                             >
-                              <span className="w-7 h-7 rounded-full bg-[#EA580C] text-white text-[11px] font-bold tabular-nums flex items-center justify-center shadow-sm">
+                              <span className="w-7 h-7 rounded-full bg-[var(--accent-strong)] text-white text-[11px] font-bold tabular-nums flex items-center justify-center shadow-sm">
                                 {p.jersey || '·'}
                               </span>
                               <span className="text-[10px] font-medium text-white/85 truncate max-w-full leading-tight">
@@ -507,7 +510,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                                 {p.name}
                               </span>
                               {p.subbedIn && (
-                                <span className="text-[10px] font-semibold text-[#FF7A33] shrink-0">
+                                <span className="text-[10px] font-semibold text-[var(--accent-grad-from)] shrink-0">
                                   IN
                                 </span>
                               )}
@@ -555,7 +558,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                       >
                         <td
                           className={`py-3 pl-2.5 pr-1.5 text-[13px] font-semibold ${
-                            isPlaying ? 'text-[#FF7A33]' : 'text-[var(--text-muted)]'
+                            isPlaying ? 'text-[var(--accent-grad-from)]' : 'text-[var(--text-muted)]'
                           }`}
                         >
                           {row.rank}
@@ -591,7 +594,7 @@ export const MatchDetailsPanel: React.FC<MatchDetailsPanelProps> = ({
                         </td>
                         <td
                           className={`py-3 pl-2 pr-2.5 text-right text-[14px] font-bold ${
-                            isPlaying ? 'text-[#FF7A33]' : 'text-[var(--text-primary)]'
+                            isPlaying ? 'text-[var(--accent-grad-from)]' : 'text-[var(--text-primary)]'
                           }`}
                         >
                           {row.points}

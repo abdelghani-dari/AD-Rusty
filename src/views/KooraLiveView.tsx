@@ -6837,10 +6837,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           .pip-bot { position: absolute; bottom: 0; left: 0; right: 0; padding: 8px 10px; background: linear-gradient(to top, rgba(6,7,11,0.92), transparent); display: flex; align-items: center; justify-content: space-between; gap: 8px; opacity: 0; transition: opacity 160ms ease; z-index: 5; }
           .pip-wrap:hover .pip-top, .pip-wrap:hover .pip-bot { opacity: 1; }
           .pip-brand { display: flex; align-items: center; gap: 6px; min-width: 0; }
-          .pip-dot { width: 8px; height: 8px; border-radius: 999px; background: #EA580C; flex-shrink: 0; }
+          .pip-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--accent-core, #7c93d4); flex-shrink: 0; }
           .pip-title { font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255,255,255,0.94); }
           .pip-btn { border: 0; background: rgba(255,255,255,0.12); color: #fff; border-radius: 999px; height: 28px; padding: 0 10px; font-size: 11px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: background 140ms ease; }
-          .pip-btn:hover { background: #EA580C; }
+          .pip-btn:hover { background: var(--accent-strong, #3c4e86); }
           .pip-live { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: rgba(255,255,255,0.9); }
           .pip-live-dot { width: 7px; height: 7px; border-radius: 999px; background: #EF4444; box-shadow: 0 0 6px rgba(239,68,68,0.8); }
         `;
@@ -8463,7 +8463,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search channels..."
-                    className="w-full h-9 pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/20"
+                    className="w-full h-9 pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
                   />
                 </div>
                 {(hasPendingChannelEdits || channelReorderMode || channelDeleteMode) && (
@@ -8730,7 +8730,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     value={matchQuery}
                     onChange={(e) => setMatchQuery(e.target.value)}
                     placeholder="Search team or league..."
-                    className="w-full h-9 pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-white/20"
+                    className="w-full h-9 pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
                   />
                 </div>
                 <button
@@ -9002,7 +9002,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Channel name"
-                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 outline-none shadow-none"
                 />
               </div>
 
@@ -9038,7 +9038,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   value={newUrl1}
                   onChange={(e) => setNewUrl1(e.target.value)}
                   placeholder="Stream URL"
-                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 outline-none shadow-none"
                 />
               </div>
 
@@ -9050,7 +9050,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   value={newUrl2}
                   onChange={(e) => setNewUrl2(e.target.value)}
                   placeholder="Backup URL (optional)"
-                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 outline-none shadow-none"
                 />
               </div>
 
@@ -9061,7 +9061,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   value={newLogoUrl}
                   onChange={(e) => setNewLogoUrl(e.target.value)}
                   placeholder="Logo URL (optional)"
-                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 outline-none shadow-none"
                 />
               </div>
 
@@ -9107,7 +9107,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   value={m3uFileName}
                   onChange={(e) => setM3uFileName(e.target.value)}
                   placeholder="my-playlist.m3u"
-                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 outline-none shadow-none"
                 />
               </div>
 
@@ -9118,7 +9118,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   value={m3uRawText}
                   onChange={(e) => setM3uRawText(e.target.value)}
                   placeholder="Paste #EXTM3U content..."
-                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25 resize-none"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border-0 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 outline-none shadow-none resize-none"
                 />
               </div>
 
@@ -9165,7 +9165,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               value={matchStreamUrl}
               onChange={(e) => setMatchStreamUrl(e.target.value)}
               placeholder="Stream or embed URL"
-              className="w-full h-9 px-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 focus:outline-none focus:border-white/25"
+              className="w-full h-9 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/75 outline-none shadow-none"
             />
           </div>
 

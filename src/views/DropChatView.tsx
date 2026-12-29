@@ -58,6 +58,7 @@ import {
   SharpSendIcon,
 } from '../components/CustomIcons';
 import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
+import { FluentIcon, PhoneIllustration } from '../components/FluentIllustrations';
 import { getAttachmentSource, toPlayableMediaUrl } from '../lib/mediaUrl';
 import { getAndroidNativeBridge } from '../lib/nativePermissions';
 
@@ -527,6 +528,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     setShowMessageNotifications,
     showMessagePreviewInNotification,
     setShowMessagePreviewInNotification,
+    illustrationMode,
   } = useAppPreferences();
 
   const [draft, setDraft] = useState('');
@@ -1261,15 +1263,19 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         />
       )}
 
-      {/* Slim Clean Top Navbar — Peer Name Only + WhatsApp 3-Vertical-Dots Menu */}
-      <header className="relative z-30 app-header rounded-b-[18px] shrink-0 no-mobile-select">
+      {/* Slim Clean Top Navbar — Rounded matching other pages on desktop, right-aligned 3-dot menu */}
+      <header
+        className={`relative z-30 app-header shrink-0 no-mobile-select ${
+          selfRole === 'pc' ? 'rounded-[18px]' : 'rounded-b-[18px]'
+        }`}
+      >
         <div
           className={`h-[54px] pl-3 sm:pl-5 flex items-center justify-between gap-2.5 ${
             selfRole === 'pc' &&
             typeof window !== 'undefined' &&
             (new URLSearchParams(window.location.search).get('native_app') === 'desktop' ||
               '__TAURI_INTERNALS__' in window)
-              ? 'pr-[132px]'
+              ? 'pr-[78px]'
               : 'pr-3 sm:pr-5'
           }`}
         >
@@ -1420,13 +1426,23 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 )}
 
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-8 h-8 rounded-full bg-[var(--bg-icon-well)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
-                    {selfRole === 'mobile' ? (
-                      <Laptop className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
-                    ) : (
-                      <Smartphone className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
-                    )}
-                  </span>
+                  {illustrationMode ? (
+                    <span className="w-8 h-8 flex items-center justify-center shrink-0">
+                      {selfRole === 'mobile' ? (
+                        <FluentIcon id="home" size={24} />
+                      ) : (
+                        <PhoneIllustration connected={Boolean(remotePeer)} size={24} />
+                      )}
+                    </span>
+                  ) : (
+                    <span className="w-8 h-8 rounded-full bg-[var(--bg-icon-well)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
+                      {selfRole === 'mobile' ? (
+                        <Laptop className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
+                      ) : (
+                        <Smartphone className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
+                      )}
+                    </span>
+                  )}
                   <p className="font-display text-[15.5px] font-semibold truncate">{peerTitle}</p>
                 </div>
               </div>
@@ -2075,7 +2091,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       <form
         onSubmit={handleSendText}
         autoComplete="off"
-        className="relative z-20 px-2.5 sm:px-4 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] flex items-end gap-2 shrink-0"
+        className={`relative z-20 px-2.5 sm:px-3.5 py-2 flex items-end gap-2 shrink-0 ${
+          selfRole === 'pc' ? 'pb-3.5' : 'pb-[calc(0.5rem+env(safe-area-inset-bottom))]'
+        }`}
       >
         <div
           data-snow-frost="input"

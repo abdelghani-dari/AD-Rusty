@@ -20,6 +20,7 @@ import {
 import type { WorkspaceTabId } from '../types/rusty';
 import { MessagesChatIcon, TabCountBadge, TabDotBadge } from './CustomIcons';
 import { useAppPreferences } from '../hooks/useAppPreferences';
+import { FluentIcon, type FluentIconId } from './FluentIllustrations';
 
 export type ToolCardId = Exclude<WorkspaceTabId, 'connect'>;
 export type ResizeEdge = 'top' | 'right' | 'bottom' | 'left';
@@ -259,17 +260,29 @@ interface GlassToolCardProps {
  * with optional floating notification count (99+) or gradient orange dot badge.
  */
 const FrostedIconGlyph: React.FC<{
+  toolId: ToolCardId;
   Icon: React.FC<{ className?: string; strokeWidth?: number }>;
   size?: 'sm' | 'md';
   badgeCount?: number;
   showBadgeDot?: boolean;
-}> = ({ Icon, size = 'sm', badgeCount, showBadgeDot }) => (
+  illustrationMode?: boolean;
+}> = ({ toolId, Icon, size = 'sm', badgeCount, showBadgeDot, illustrationMode = false }) => (
   <span
-    className={`relative ${
-      size === 'md' ? 'w-9 h-9 rounded-[11px]' : 'w-8 h-8 rounded-[10px]'
-    } bg-white/[0.11] text-white backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] flex items-center justify-center shrink-0`}
+    className={`relative flex items-center justify-center shrink-0 ${
+      illustrationMode
+        ? size === 'md'
+          ? 'w-9 h-9'
+          : 'w-8 h-8'
+        : size === 'md'
+          ? 'w-9 h-9 rounded-[11px] bg-white/[0.11] text-white backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+          : 'w-8 h-8 rounded-[10px] bg-white/[0.11] text-white backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+    }`}
   >
-    <Icon className={size === 'md' ? 'w-[17px] h-[17px]' : 'w-[15.5px] h-[15.5px]'} strokeWidth={1.9} />
+    {illustrationMode ? (
+      <FluentIcon id={toolId as FluentIconId} size={size === 'md' ? 28 : 25} />
+    ) : (
+      <Icon className={size === 'md' ? 'w-[17px] h-[17px]' : 'w-[15.5px] h-[15.5px]'} strokeWidth={1.9} />
+    )}
     {typeof badgeCount === 'number' && badgeCount > 0 ? (
       <TabCountBadge count={badgeCount} cutoutColor="#12131B" />
     ) : showBadgeDot ? (
@@ -296,9 +309,36 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
   const spec = TOOL_CARD_SPECS[toolId];
   const Icon = spec.icon;
   const [imgFailed, setImgFailed] = useState(false);
-  const { hideCardDescriptions } = useAppPreferences();
+  const { hideCardDescriptions, illustrationMode, accentColor } = useAppPreferences();
+  const isBlueAccent = accentColor === 'blue';
   const showArtwork = Boolean(spec.artwork && !imgFailed);
   const showDesc = !hideCardDescriptions;
+  const effectiveGradient =
+    isBlueAccent &&
+    (toolId === 'drop' ||
+      toolId === 'keyboard' ||
+      toolId === 'apps' ||
+      toolId === 'network' ||
+      toolId === 'handoff' ||
+      toolId === 'boost' ||
+      toolId === 'touchpad' ||
+      toolId === 'lock')
+      ? 'from-[#2A3A63]/34 via-[#141A2B]/78 to-[#0D1018]/95'
+      : spec.glassGradient;
+  const effectiveOrb =
+    isBlueAccent &&
+    (toolId === 'drop' ||
+      toolId === 'keyboard' ||
+      toolId === 'apps' ||
+      toolId === 'network' ||
+      toolId === 'handoff' ||
+      toolId === 'boost' ||
+      toolId === 'touchpad' ||
+      toolId === 'lock')
+      ? 'bg-[var(--accent-soft)]'
+      : spec.ambientOrb;
+  const artToneClass =
+    isBlueAccent && toolId === 'drop' ? 'hue-rotate-[195deg] saturate-[0.72]' : '';
   const triggerActivate = () => {
     if (onSelectTool) onSelectTool(toolId);
     else onClick?.();
@@ -393,7 +433,7 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
               triggerActivate();
             }
           }}
-          className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3.5 flex flex-col justify-between text-left focus-visible:outline-none`}
+          className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${effectiveGradient} p-3.5 flex flex-col justify-between text-left focus-visible:outline-none`}
         >
           {showArtwork ? (
             <>
@@ -402,16 +442,16 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
                 alt={spec.label}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
-                className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} opacity-[0.62] group-hover:opacity-[0.75] transition-opacity duration-300`}
+                className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} ${artToneClass} opacity-[0.62] group-hover:opacity-[0.75] transition-opacity duration-300`}
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#090A10]/92 via-[#090A10]/28 to-[#090A10]/18" />
             </>
           ) : (
-            <div className={`absolute -bottom-8 -right-8 w-28 h-28 rounded-full blur-2xl ${spec.ambientOrb}`} />
+            <div className={`absolute -bottom-8 -right-8 w-28 h-28 rounded-full blur-2xl ${effectiveOrb}`} />
           )}
 
           <div className="relative z-10 flex items-center justify-between">
-            <FrostedIconGlyph Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} />
+            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} />
           </div>
 
           <div className="relative z-10 min-w-0 pt-2">
@@ -442,7 +482,7 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
               triggerActivate();
             }
           }}
-          className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 py-3 flex items-center justify-between gap-3 text-left focus-visible:outline-none`}
+          className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-r ${effectiveGradient} px-3.5 py-3 flex items-center justify-between gap-3 text-left focus-visible:outline-none`}
         >
           {showArtwork ? (
             <>
@@ -451,16 +491,16 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
                 alt={spec.label}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
-                className="bento-art-motion absolute inset-y-0 right-0 w-[68%] h-full object-cover object-right art-fade-right opacity-[0.68] group-hover:opacity-[0.8] transition-opacity duration-300"
+                className={`bento-art-motion absolute inset-y-0 right-0 w-[68%] h-full object-cover object-right art-fade-right ${artToneClass} opacity-[0.68] group-hover:opacity-[0.8] transition-opacity duration-300`}
               />
               <div className="absolute inset-0 bg-gradient-to-r from-[#0E0F15]/88 via-[#0E0F15]/48 to-transparent" />
             </>
           ) : (
-            <div className={`absolute -right-6 -bottom-6 w-28 h-28 rounded-full blur-2xl ${spec.ambientOrb}`} />
+            <div className={`absolute -right-6 -bottom-6 w-28 h-28 rounded-full blur-2xl ${effectiveOrb}`} />
           )}
 
           <div className="relative z-10 flex items-center gap-3 min-w-0">
-            <FrostedIconGlyph Icon={Icon} size="md" badgeCount={badgeCount} showBadgeDot={showBadgeDot} />
+            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="md" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} />
             <div className="min-w-0">
               <p className="font-display text-[14.5px] font-semibold text-white tracking-tight leading-snug truncate">
                 {spec.label}
@@ -490,7 +530,7 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
               triggerActivate();
             }
           }}
-          className={`group relative w-full h-[66px] overflow-hidden rounded-[14px] glass-bento-card bg-gradient-to-r ${spec.glassGradient} px-3.5 flex items-center gap-3 text-left focus-visible:outline-none`}
+          className={`group relative w-full h-[66px] overflow-hidden rounded-[14px] glass-bento-card bg-gradient-to-r ${effectiveGradient} px-3.5 flex items-center gap-3 text-left focus-visible:outline-none`}
         >
           {showArtwork ? (
             <>
@@ -499,16 +539,16 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
                 alt={spec.label}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
-                className="bento-art-motion absolute inset-y-0 right-0 w-[56%] h-full object-cover object-center art-fade-right opacity-[0.62] group-hover:opacity-[0.74] transition-opacity duration-300"
+                className={`bento-art-motion absolute inset-y-0 right-0 w-[56%] h-full object-cover object-center art-fade-right ${artToneClass} opacity-[0.62] group-hover:opacity-[0.74] transition-opacity duration-300`}
               />
               <div className="absolute inset-0 bg-gradient-to-r from-[#0D0E14]/84 via-[#0D0E14]/45 to-transparent" />
             </>
           ) : (
-            <div className={`absolute right-2 top-1/2 -translate-y-1/2 w-24 h-16 rounded-full blur-2xl ${spec.ambientOrb}`} />
+            <div className={`absolute right-2 top-1/2 -translate-y-1/2 w-24 h-16 rounded-full blur-2xl ${effectiveOrb}`} />
           )}
 
           <div className="relative z-10">
-            <FrostedIconGlyph Icon={Icon} size="md" badgeCount={badgeCount} showBadgeDot={showBadgeDot} />
+            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="md" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} />
           </div>
 
           <div className="relative z-10 min-w-0 flex-1 pr-4">
@@ -539,7 +579,7 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
               triggerActivate();
             }
           }}
-          className={`group relative w-full min-h-[108px] overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} p-3 flex flex-col justify-between text-left focus-visible:outline-none`}
+          className={`group relative w-full min-h-[108px] overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${effectiveGradient} p-3 flex flex-col justify-between text-left focus-visible:outline-none`}
         >
           {showArtwork ? (
             <>
@@ -548,16 +588,16 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
                 alt={spec.label}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
-                className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} opacity-[0.55] group-hover:opacity-[0.68] transition-opacity duration-300`}
+                className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} ${artToneClass} opacity-[0.55] group-hover:opacity-[0.68] transition-opacity duration-300`}
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#0A0B10]/92 via-[#0A0B10]/40 to-[#0A0B10]/18" />
             </>
           ) : (
-            <div className={`absolute -bottom-6 -right-6 w-24 h-24 rounded-full blur-2xl ${spec.ambientOrb}`} />
+            <div className={`absolute -bottom-6 -right-6 w-24 h-24 rounded-full blur-2xl ${effectiveOrb}`} />
           )}
 
           <div className="relative z-10 flex items-start gap-2.5">
-            <FrostedIconGlyph Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} />
+            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} />
           </div>
 
           <div className="relative z-10 min-w-0 pt-2.5">
@@ -588,7 +628,7 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
             triggerActivate();
           }
         }}
-        className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${spec.glassGradient} px-3 py-2.5 flex items-center gap-2.5 text-left focus-visible:outline-none`}
+        className={`group relative w-full h-full overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${effectiveGradient} px-3 py-2.5 flex items-center gap-2.5 text-left focus-visible:outline-none`}
       >
         {showArtwork ? (
           <>
@@ -597,16 +637,16 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
               alt={spec.label}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className="bento-art-motion absolute inset-y-0 right-0 w-[72%] h-full object-cover object-right art-fade-right opacity-[0.6] group-hover:opacity-[0.72] transition-opacity duration-300"
+              className={`bento-art-motion absolute inset-y-0 right-0 w-[72%] h-full object-cover object-right art-fade-right ${artToneClass} opacity-[0.6] group-hover:opacity-[0.72] transition-opacity duration-300`}
             />
             <div className="absolute inset-0 bg-gradient-to-r from-[#0C0D14]/86 via-[#0C0D14]/45 to-transparent" />
           </>
         ) : (
-          <div className={`absolute -bottom-6 -right-6 w-24 h-24 rounded-full blur-2xl ${spec.ambientOrb}`} />
+          <div className={`absolute -bottom-6 -right-6 w-24 h-24 rounded-full blur-2xl ${effectiveOrb}`} />
         )}
 
         <div className="relative z-10">
-          <FrostedIconGlyph Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} />
+          <FrostedIconGlyph toolId={toolId} Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} />
         </div>
 
         <div className="relative z-10 min-w-0 flex-1">

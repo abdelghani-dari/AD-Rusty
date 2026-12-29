@@ -431,7 +431,7 @@ function buildInitialCategories(
     {
       id: 'browser_cache',
       title: 'Browser & Stream Cache',
-      description: 'Cached web assets, HLS/EPG metadata & resource buffers',
+      description: 'Cached assets & stream buffers',
       bytes: 0,
       files: 0,
       enabled: true,
@@ -441,10 +441,10 @@ function buildInitialCategories(
     },
     {
       id: 'app_cache',
-      title: isAndroidNative ? 'App Internal & External Cache' : 'App & Media Temp Cache',
+      title: isAndroidNative ? 'App Internal Cache' : 'App & Media Cache',
       description: isAndroidNative
-        ? 'Temporary app cache & media thumbnails'
-        : 'Temporary transfer cache & old update leftovers',
+        ? 'Temp app cache & thumbnails'
+        : 'Temp transfers & old leftovers',
       bytes: 0,
       files: 0,
       enabled: true,
@@ -456,10 +456,10 @@ function buildInitialCategories(
   if (isNativeDesktop || isAndroidNative) {
     list.push({
       id: 'temp_files',
-      title: isAndroidNative ? 'WebView HTTP & GPU Cache' : 'Windows Temporary Files',
+      title: isAndroidNative ? 'WebView & GPU Cache' : 'Windows Temp Files',
       description: isAndroidNative
-        ? 'WebView HTTP cache, compiled code & shader cache'
-        : 'Safe stale files inside %TEMP% and Windows Temp',
+        ? 'HTTP & shader cache'
+        : 'Stale %TEMP% files',
       bytes: 0,
       files: 0,
       enabled: true,
@@ -471,8 +471,8 @@ function buildInitialCategories(
   if (isNativeDesktop) {
     list.push({
       id: 'system_junk',
-      title: 'Shader Cache & Crash Dumps',
-      description: 'Direct3D shader cache, crash dumps & stale web cache',
+      title: 'Shaders & Crash Dumps',
+      description: 'D3D cache & crash logs',
       bytes: 0,
       files: 0,
       enabled: true,
@@ -484,15 +484,15 @@ function buildInitialCategories(
   list.push({
     id: 'ram_network',
     title: isNativeDesktop
-      ? 'RAM Trim & DNS Speed Boost'
+      ? 'RAM Trim & DNS Boost'
       : isAndroidNative
-        ? 'RAM & Background Cache Boost'
-        : 'Memory & Session Speed Boost',
+        ? 'RAM & Cache Boost'
+        : 'Memory Speed Boost',
     description: isNativeDesktop
-      ? 'Flush Windows DNS cache & trim idle working-set RAM'
+      ? 'Flush DNS & trim idle RAM'
       : isAndroidNative
-        ? 'Reclaim idle app memory & trim WebView cache'
-        : 'Release resource buffers & optimize active memory',
+        ? 'Reclaim idle memory'
+        : 'Release idle buffers',
     bytes: 0,
     files: 1,
     enabled: true,
@@ -1033,13 +1033,21 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
     }
   }, [apiBase, isAndroidNative, isSmartTv, selectedCategories, telemetry.engineType, telemetry.ramPercent]);
 
-  // SVG Circular Progress Geometry
-  const ringSize = 224;
-  const strokeWidth = 11;
-  const radius = (ringSize - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
+  // Sculpted Half-Circle Gauge Geometry (180° arch)
+  const gaugeW = 256;
+  const gaugeH = 148;
+  const cx = gaugeW / 2;
+  const cy = 128;
+  const radius = 104;
+  const strokeWidth = 14;
+  const halfCirc = Math.PI * radius;
   const clampedPct = Math.max(0, Math.min(100, ringProgress));
-  const strokeOffset = circumference * (1 - clampedPct / 100);
+  const strokeOffset = halfCirc * (1 - clampedPct / 100);
+  const arcPath = `M ${cx - radius} ${cy} A ${radius} ${radius} 0 0 1 ${cx + radius} ${cy}`;
+  const innerArcPath = `M ${cx - (radius - 20)} ${cy} A ${radius - 20} ${radius - 20} 0 0 1 ${cx + (radius - 20)} ${cy}`;
+  const headAngle = Math.PI * (1 - clampedPct / 100);
+  const headX = cx + Math.cos(headAngle) * radius;
+  const headY = cy - Math.sin(headAngle) * radius;
 
   const { illustrationMode } = useAppPreferences();
   const isWorking = phase === 'scanning' || phase === 'boosting';
@@ -1063,19 +1071,11 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
   return (
     <div className="h-full overflow-y-auto px-4 py-5 sm:px-6 lg:px-8">
       <div className="max-w-5xl mx-auto space-y-5 pb-8">
-        {/* Minimalist Header Row — no badge clutter, no icon well */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            {illustrationMode && <FluentIcon id="boost" size={28} />}
-            <div className="min-w-0">
-              <h1 className="text-lg font-semibold text-white tracking-tight truncate">
-                Device Boost &amp; Clean
-              </h1>
-              <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
-                Last boost: <span className="text-zinc-200">{formatRelativeTime(lastBoostTs)}</span>
-              </p>
-            </div>
-          </div>
+        {/* Compact utility bar (page title already in top header) */}
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-zinc-400 tabular-nums">
+            Last boost: <span className="text-zinc-200">{formatRelativeTime(lastBoostTs)}</span>
+          </p>
 
           <button
             type="button"
@@ -1101,63 +1101,150 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
               }}
             />
 
-            {/* Precision Circular Progress Gauge */}
-            <div className="relative flex items-center justify-center my-2">
+            {/* Sculpted Half-Circle Cleanup Gauge */}
+            <div className="relative flex flex-col items-center justify-center w-full max-w-[264px] mt-1 mb-1">
               <svg
-                width={ringSize}
-                height={ringSize}
-                viewBox={`0 0 ${ringSize} ${ringSize}`}
-                className="relative z-10 -rotate-90"
+                width={gaugeW}
+                height={gaugeH}
+                viewBox={`0 0 ${gaugeW} ${gaugeH}`}
+                className="relative z-10 w-full h-auto overflow-visible"
               >
                 <defs>
-                  <linearGradient id="boostRingAccent" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <linearGradient id="boostArcAccent" x1="0%" y1="100%" x2="100%" y2="0%">
                     <stop offset="0%" style={{ stopColor: 'var(--accent-btn-bottom)' }} />
-                    <stop offset="55%" style={{ stopColor: 'var(--accent-core)' }} />
                     <stop offset="100%" style={{ stopColor: 'var(--accent-grad-from)' }} />
                   </linearGradient>
-                  <linearGradient id="boostRingDone" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#10B981" />
-                    <stop offset="65%" stopColor="#34D399" />
-                    <stop offset="100%" style={{ stopColor: 'var(--accent-core)' }} />
+                  <linearGradient id="boostArcDone" x1="0%" y1="100%" x2="100%" y2="0%">
+                    <stop offset="0%" stopColor="#059669" />
+                    <stop offset="100%" stopColor="#34D399" />
                   </linearGradient>
+                  <radialGradient id="boostArcGlow" cx="50%" cy="100%" r="70%">
+                    <stop
+                      offset="0%"
+                      style={{
+                        stopColor: isDone ? '#10B981' : 'var(--accent-core)',
+                        stopOpacity: 0.16,
+                      }}
+                    />
+                    <stop offset="100%" stopColor="transparent" stopOpacity="0" />
+                  </radialGradient>
                 </defs>
 
-                {/* Track */}
-                <circle
-                  cx={ringSize / 2}
-                  cy={ringSize / 2}
-                  r={radius}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.07)"
-                  strokeWidth={strokeWidth}
+                {/* Soft recessed dome glow inside the arch */}
+                <path
+                  d={`M ${cx - radius} ${cy} A ${radius} ${radius} 0 0 1 ${cx + radius} ${cy} Z`}
+                  fill="url(#boostArcGlow)"
                 />
 
-                {/* Animated Progress Arc */}
-                <circle
-                  cx={ringSize / 2}
-                  cy={ringSize / 2}
-                  r={radius}
+                {/* Subtle outer hairline halo */}
+                <path
+                  d={`M ${cx - (radius + 11)} ${cy} A ${radius + 11} ${radius + 11} 0 0 1 ${cx + (radius + 11)} ${cy}`}
                   fill="none"
-                  stroke={isDone ? 'url(#boostRingDone)' : 'url(#boostRingAccent)'}
+                  stroke="currentColor"
+                  strokeOpacity="0.06"
+                  strokeWidth="1"
+                  strokeLinecap="round"
+                />
+
+                {/* Sculpted precision tick ring inside the arch */}
+                {Array.from({ length: 25 }).map((_, i) => {
+                  const t = i / 24;
+                  const ang = Math.PI * (1 - t);
+                  const isMajor = i % 6 === 0;
+                  const rIn = radius - (isMajor ? 22 : 19);
+                  const rOut = radius - 14;
+                  const activeTick = t * 100 <= clampedPct;
+                  return (
+                    <line
+                      key={i}
+                      x1={cx + Math.cos(ang) * rIn}
+                      y1={cy - Math.sin(ang) * rIn}
+                      x2={cx + Math.cos(ang) * rOut}
+                      y2={cy - Math.sin(ang) * rOut}
+                      stroke={
+                        activeTick
+                          ? isDone
+                            ? '#34D399'
+                            : 'var(--accent-grad-from)'
+                          : 'currentColor'
+                      }
+                      strokeOpacity={activeTick ? (isMajor ? 0.85 : 0.45) : isMajor ? 0.2 : 0.1}
+                      strokeWidth={isMajor ? 2 : 1.25}
+                      strokeLinecap="round"
+                      style={{ transition: 'stroke-opacity 240ms ease, stroke 240ms ease' }}
+                    />
+                  );
+                })}
+
+                {/* Inner dashed guide arc */}
+                <path
+                  d={innerArcPath}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeOpacity="0.055"
+                  strokeWidth="1"
+                  strokeDasharray="3 5"
+                />
+
+                {/* Base track arch */}
+                <path
+                  d={arcPath}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeOpacity="0.085"
                   strokeWidth={strokeWidth}
                   strokeLinecap="round"
-                  strokeDasharray={circumference}
+                />
+
+                {/* Animated 2-color sweep arch */}
+                <path
+                  d={arcPath}
+                  fill="none"
+                  stroke={isDone ? 'url(#boostArcDone)' : 'url(#boostArcAccent)'}
+                  strokeWidth={strokeWidth}
+                  strokeLinecap="round"
+                  strokeDasharray={halfCirc}
                   strokeDashoffset={strokeOffset}
                   style={{
-                    transition: 'stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    transition: 'stroke-dashoffset 520ms cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                 />
+
+                {/* Active glowing tip cap */}
+                {clampedPct > 2 && (
+                  <g
+                    style={{
+                      transform: `translate(${headX}px, ${headY}px)`,
+                      transition: 'transform 520ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    }}
+                  >
+                    <circle
+                      r="5.2"
+                      fill="#ffffff"
+                      fillOpacity={isWorking ? 0.96 : 0.9}
+                    />
+                    <circle
+                      r="2.4"
+                      fill={isDone ? '#10B981' : 'var(--accent-btn-bottom)'}
+                    />
+                  </g>
+                )}
               </svg>
 
-              {/* Inner Dial Readout — pure minimal typography */}
-              <div className="absolute inset-[24px] rounded-full bg-black/25 flex flex-col items-center justify-center px-4 z-20">
+              {/* Centered Readout Seated Inside the Half-Circle */}
+              <div className="absolute inset-x-0 bottom-[18px] flex flex-col items-center justify-end px-4 z-20 pointer-events-none">
                 {isDone ? (
                   <>
-                    <Check className="w-6 h-6 text-emerald-400 mb-1" strokeWidth={2.5} />
-                    <div className="text-3xl font-bold text-white tabular-nums tracking-tight leading-none">
+                    <div className="flex items-center gap-1 text-emerald-400 mb-0.5">
+                      <Check className="w-4 h-4" strokeWidth={2.5} />
+                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.12em]">
+                        Clean
+                      </span>
+                    </div>
+                    <div className="text-[34px] font-bold text-[var(--text-primary)] tabular-nums tracking-tight leading-none">
                       100%
                     </div>
-                    <div className="text-[11px] font-medium text-emerald-400 mt-1.5">
+                    <div className="text-[11px] font-medium text-emerald-400 mt-1">
                       {summary && summary.freedBytes > 0
                         ? `Freed ${formatBytes(summary.freedBytes)}`
                         : 'Optimized'}
@@ -1165,34 +1252,32 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                   </>
                 ) : phase === 'boosting' ? (
                   <>
-                    <div className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-[var(--accent-core)]">
-                      Boosting
-                    </div>
-                    <div className="text-4xl font-bold text-white tabular-nums tracking-tight leading-none mt-1">
+                    <Sparkles className="w-4 h-4 text-[var(--accent-grad-from)] mb-0.5 animate-pulse" />
+                    <div className="text-[36px] font-bold text-[var(--text-primary)] tabular-nums tracking-tight leading-none">
                       {Math.round(clampedPct)}%
                     </div>
-                    <div className="text-xs text-zinc-400 mt-1.5 tabular-nums">
-                      {liveFreedBytes > 0 ? `${formatBytes(liveFreedBytes)} freed` : 'Freeing memory'}
+                    <div className="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">
+                      {liveFreedBytes > 0 ? `${formatBytes(liveFreedBytes)} freed` : 'Optimizing'}
                     </div>
                   </>
                 ) : phase === 'scanning' ? (
                   <>
-                    <div className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-zinc-400">
+                    <div className="text-[10.5px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)] mb-0.5">
                       Scanning
                     </div>
-                    <div className="text-4xl font-bold text-white tabular-nums tracking-tight leading-none mt-1">
+                    <div className="text-[36px] font-bold text-[var(--text-primary)] tabular-nums tracking-tight leading-none">
                       {Math.round(clampedPct)}%
                     </div>
                   </>
                 ) : (
                   <>
-                    <div className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-zinc-400">
+                    <div className="text-[10.5px] font-medium uppercase tracking-[0.12em] text-[var(--text-muted)] mb-0.5">
                       {selectedJunkBytes > 0 ? 'Cleanable' : 'Health'}
                     </div>
-                    <div className="text-3xl sm:text-[34px] font-bold text-white tabular-nums tracking-tight leading-tight mt-1">
+                    <div className="text-[32px] font-bold text-[var(--text-primary)] tabular-nums tracking-tight leading-none">
                       {selectedJunkBytes > 0 ? formatBytes(selectedJunkBytes) : `${Math.round(clampedPct)}%`}
                     </div>
-                    <div className="text-[11px] font-medium text-[var(--accent-core)] mt-1 tabular-nums">
+                    <div className="text-[11px] font-medium text-[var(--accent-grad-from)] mt-1 tabular-nums">
                       {Math.round(clampedPct)} / 100
                     </div>
                   </>
@@ -1418,7 +1503,11 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
 
             {/* Quiet Safety Note */}
             <div className="flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-white/[0.025] text-xs text-zinc-400">
-              <ShieldCheck className="w-4 h-4 text-emerald-400/90 shrink-0" />
+              {illustrationMode ? (
+                <FluentIcon id="security" size={18} />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-emerald-400/90 shrink-0" />
+              )}
               <span>
                 Only removes temporary caches and idle memory. Paired devices, saved playlists, and personal files are never touched.
               </span>

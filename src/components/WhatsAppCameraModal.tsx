@@ -936,14 +936,14 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
                 }}
                 className="h-10 px-3.5 rounded-full bg-white/12 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                <Crop className="w-4 h-4 text-[#FF9442]" />
+                <Crop className="w-4 h-4 text-[var(--accent-grad-from)]" />
                 Crop
               </button>
             ) : (
               <button
                 type="button"
                 onClick={commitCrop}
-                className="h-10 px-4 rounded-full bg-[#EA580C] hover:bg-[#F97316] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="h-10 px-4 rounded-full bg-[var(--accent-strong)] hover:brightness-110 text-white text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
               >
                 <Check className="w-4 h-4" />
                 Apply
@@ -1009,7 +1009,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
                         onPointerDown={(e) => handleCropPointerDown(corner, e)}
                         className={`absolute ${pos} w-6 h-6 flex items-center justify-center touch-none`}
                       >
-                        <span className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#EA580C] shadow-md" />
+                        <span className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[var(--accent-strong)] shadow-md" />
                       </button>
                     );
                   })}
@@ -1030,7 +1030,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
                   onClick={() => applyPresetRect(preset, capturedPhoto.width, capturedPhoto.height)}
                   className={`h-8 px-3 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                     cropPreset === preset
-                      ? 'bg-[#EA580C] text-white'
+                      ? 'bg-[var(--accent-strong)] text-white'
                       : 'bg-white/12 text-zinc-200 hover:bg-white/20'
                   }`}
                 >
@@ -1051,7 +1051,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
                 type="button"
                 disabled={sending}
                 onClick={() => void confirmSendPhoto()}
-                className="h-12 px-6 rounded-full bg-gradient-to-br from-[#FF7A33] to-[#EA580C] hover:brightness-110 text-white text-sm font-semibold flex items-center gap-2 shadow-[0_0_24px_rgba(234,88,12,0.45)] active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                className="btn-primary-rust h-12 px-6 rounded-full text-white text-sm font-semibold flex items-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
               >
                 {sending ? <ArcSpinner size={16} /> : <Send className="w-4 h-4" />}
                 Send
@@ -1109,7 +1109,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             type="button"
             disabled={sending}
             onClick={confirmSendVideo}
-            className="h-12 px-6 rounded-full bg-gradient-to-br from-[#FF7A33] to-[#EA580C] hover:brightness-110 text-white text-sm font-semibold flex items-center gap-2 shadow-[0_0_24px_rgba(234,88,12,0.45)] active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+            className="btn-primary-rust h-12 px-6 rounded-full text-white text-sm font-semibold flex items-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
           >
             <Send className="w-4 h-4" />
             Send Video
@@ -1220,7 +1220,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
               className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer backdrop-blur-sm ${
                 flashMode === 'off'
                   ? 'bg-black/45 text-white hover:bg-black/65'
-                  : 'bg-[#EA580C] text-white'
+                  : 'bg-[var(--accent-strong)] text-white'
               }`}
             >
               {flashMode === 'off' ? (
@@ -1384,8 +1384,8 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
               className={`relative w-[76px] h-[76px] rounded-full p-[5px] flex items-center justify-center active:scale-95 transition-transform cursor-pointer touch-none disabled:opacity-50 ${
                 mode === 'photo'
                   ? holdRecording
-                    ? 'border-[3.5px] border-[#EA580C]/25'
-                    : 'border-[3.5px] border-[#C2410C]'
+                    ? 'border-[3.5px] border-[var(--accent-soft)]'
+                    : 'border-[3.5px] border-[var(--accent-btn-bottom)]'
                   : 'border-[3.5px] border-[#DC2626]'
               }`}
             >
@@ -1412,7 +1412,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
                   className={`transition-all ${
                     holdRecording
                       ? 'w-7 h-7 rounded-md bg-[#DC2626]'
-                      : 'w-full h-full rounded-full bg-gradient-to-br from-[#FF853D] to-[#EA580C] shadow-lg'
+                      : 'w-full h-full rounded-full btn-primary-rust shadow-lg'
                   }`}
                 />
               ) : (

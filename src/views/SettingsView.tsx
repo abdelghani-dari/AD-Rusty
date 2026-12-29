@@ -1074,7 +1074,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(e) => setNameDraft(e.target.value)}
                 maxLength={36}
                 placeholder="Device name"
-                className="flex-1 min-w-0 h-10 px-3 rounded-[11px] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] transition-colors"
+                className="flex-1 min-w-0 h-10 px-3 rounded-[11px] bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
               />
               <RustButton type="submit" variant="secondary" size="sm">
                 Save
@@ -1138,7 +1138,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={pinDraft}
                     onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="Custom 6-digit PIN"
-                    className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] transition-colors"
+                    className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] border-0 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
                   />
                   <RustButton
                     type="submit"
@@ -1248,17 +1248,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="border-t border-[var(--border-hairline)] pt-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <Unlock className="w-4 h-4 text-[#EA580C] shrink-0" />
+                  <Unlock className="w-4 h-4 text-[var(--accent-core)] shrink-0" />
                   <div className="min-w-0">
                     <p className="text-[13px] font-medium text-[var(--text-primary)] leading-tight">
                       Windows PC Unlock
                     </p>
                     <p className="text-[11px] text-[var(--text-muted)] truncate">
                       {unlockStatus?.helperInstalled && unlockStatus?.passwordConfigured
-                        ? 'Ready · Full Lock Screen unlock enabled'
+                        ? 'Lock-screen unlock ready'
                         : unlockStatus?.helperInstalled
-                          ? 'Helper ready · Save password or enter on unlock'
-                          : '1-time admin setup for Windows Lock Screen'}
+                          ? 'Helper ready'
+                          : 'One-time setup required'}
                     </p>
                   </div>
                 </div>
@@ -1288,7 +1288,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       ? 'Update saved Windows password / PIN'
                       : 'Windows password or PIN (encrypted on PC)'
                   }
-                  className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] transition-colors"
+                  className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none border-0 shadow-none"
                 />
                 <RustButton
                   type="submit"
@@ -1423,7 +1423,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         cy="20"
                         r="16"
                         fill="none"
-                        stroke="#EA580C"
+                        stroke="var(--accent-core)"
                         strokeWidth="3.8"
                         strokeLinecap="round"
                         strokeDasharray={100.53}
@@ -1431,7 +1431,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         style={{ transition: 'stroke-dashoffset 180ms ease-out' }}
                       />
                     </svg>
-                    <span className="absolute font-mono text-[9.5px] font-bold tabular-nums text-[#FF9442]">
+                    <span className="absolute font-mono text-[9.5px] font-bold tabular-nums text-[var(--accent-grad-from)]">
                       {updater.percent}%
                     </span>
                   </div>
@@ -1474,7 +1474,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={updater.downloadFullInstaller}
-                className="text-[11px] font-semibold text-[#FF9442] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                className="text-[11px] font-semibold text-[var(--accent-grad-from)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Download installer
               </button>
@@ -1559,7 +1559,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="space-y-1.5 px-2">
               <h3 className="font-display text-lg font-bold tracking-tight">AbdelGhani Dari</h3>
-              <p className="text-xs font-semibold text-[#FF9442]">Full-Stack Web Developer</p>
+              <p className="text-xs font-semibold text-[var(--accent-grad-from)]">Full-Stack Web Developer</p>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed max-w-sm mx-auto pt-1">
                 Passionate about coding, modern technologies, and building clean, practical software solutions that make everyday life easier.
               </p>
@@ -1603,7 +1603,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 px-3.5 py-2.5 flex items-center justify-between gap-3 transition-all"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <Mail className="w-4 h-4 text-[#FF9442] shrink-0" />
+                  <Mail className="w-4 h-4 text-[var(--accent-grad-from)] shrink-0" />
                   <div className="min-w-0">
                     <p className="text-xs font-semibold">Email</p>
                     <p className="text-[11px] text-[var(--text-muted)] truncate">abdelghanidari.main@gmail.com</p>

@@ -2874,7 +2874,7 @@ fn handle_ws_message(
             } else {
                 let st_clone = state.clone();
                 let actor_owned = role.to_string();
-                let room_id_owned = room.id.clone();
+                let room_id_owned = room.room_id.clone();
                 std::thread::spawn(move || {
                     let result = windows_host::uninstall_installed_app(&name, &exe, remove_leftovers);
                     let ok = result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);

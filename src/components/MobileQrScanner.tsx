@@ -373,7 +373,7 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
                   onChange={(e) => setPcHostInput(e.target.value)}
                   placeholder="http://192.168.1.10:47321"
                   autoComplete="off"
-                  className="w-full h-11 px-3.5 rounded-xl bg-[#111114] border border-white/[0.08] text-center text-xs font-mono text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/25"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[var(--bg-input)] border-0 text-center text-xs font-mono text-white placeholder:text-zinc-500 outline-none shadow-none"
                 />
               </div>
             )}
@@ -384,7 +384,7 @@ export const MobileQrScanner: React.FC<MobileQrScannerProps> = ({
               placeholder="e.g. A7K9P2B4C1"
               autoComplete="off"
               autoFocus
-              className="w-full h-12 px-4 rounded-xl bg-[#111114] border border-white/[0.08] text-center text-base font-mono tracking-[0.2em] text-white placeholder:text-zinc-600 focus:outline-none focus:border-white/25"
+              className="w-full h-12 px-4 rounded-xl bg-[var(--bg-input)] border-0 text-center text-base font-mono tracking-[0.2em] text-white placeholder:text-zinc-500 outline-none shadow-none"
             />
             {codeError && <p className="text-xs text-red-400 text-center">{codeError}</p>}
             <RustButton

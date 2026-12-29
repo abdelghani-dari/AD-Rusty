@@ -548,7 +548,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 size="md"
                 onClick={requestPeerScreenShare}
               >
-                <MonitorSmartphone className="w-4 h-4" />
                 {outgoingShareRequestPending
                   ? 'Requested…'
                   : selfRole === 'pc'
@@ -556,7 +555,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                     : 'Request PC Screen'}
               </RustButton>
               <RustButton variant="primary" size="md" onClick={() => void startScreenShare()}>
-                <Radio className="w-4 h-4" />
                 {selfRole === 'pc' ? 'Share PC Screen' : 'Share Phone Screen'}
               </RustButton>
             </div>

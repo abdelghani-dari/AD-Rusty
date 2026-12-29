@@ -38,7 +38,7 @@ function masterSliderFillStyle(value: number, active: boolean): React.CSSPropert
     };
   }
   return {
-    background: `linear-gradient(90deg, #C2410C 0%, #EA580C ${Math.max(12, pct * 0.7)}%, #FB923C ${pct}%, rgba(148,163,184,0.18) ${pct}%)`,
+    background: `linear-gradient(90deg, var(--accent-btn-bottom) 0%, var(--accent-grad-from) ${pct}%, rgba(148,163,184,0.18) ${pct}%)`,
   };
 }
 

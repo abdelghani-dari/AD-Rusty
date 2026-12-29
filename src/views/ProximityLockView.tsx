@@ -284,7 +284,7 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
                 placeholder="Windows PIN or password"
                 autoFocus
                 autoComplete="off"
-                className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+                className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-[var(--bg-input)] border-0 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
               />
               <button
                 type="button"
@@ -393,7 +393,7 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
                           : 'Enter Windows PIN or password'
                       }
                       autoComplete="off"
-                      className="w-full h-10 pl-3 pr-9 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+                      className="w-full h-10 pl-3 pr-9 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
                     />
                     <button
                       type="button"

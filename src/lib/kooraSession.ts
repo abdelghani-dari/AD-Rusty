@@ -17,10 +17,22 @@ const KOORA_SESSION_KEY = 'ad_rusty_koora_session_v1';
 
 let memorySession: KooraSessionState | null = null;
 
+function isNativeAppContext(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  const isDesktopNative =
+    params.get('native_app') === 'desktop' ||
+    '__TAURI_INTERNALS__' in window ||
+    '__TAURI__' in window;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  const isMobileNative = Boolean(cap?.isNativePlatform?.()) || params.get('native_app') === 'android';
+  return isDesktopNative || isMobileNative;
+}
+
 function buildDefaultSession(): KooraSessionState {
   return {
     version: getInstalledAppVersion(),
-    subTab: 'matches',
+    subTab: isNativeAppContext() ? 'channels' : 'matches',
     hasDesktopSelection: false,
     desktopSelectionKind: null,
     selectedMatchId: null,

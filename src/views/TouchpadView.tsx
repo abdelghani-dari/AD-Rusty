@@ -401,9 +401,9 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
           >
             <LoadingButtonLabel loading={unlockBusy} spinnerSize={14}>
               {unlockStatus.passwordConfigured && checkBiometricAvailable() ? (
-                <Fingerprint className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+                <Fingerprint className="w-3.5 h-3.5 text-[var(--accent-core)] shrink-0" />
               ) : (
-                <Unlock className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+                <Unlock className="w-3.5 h-3.5 text-[var(--accent-core)] shrink-0" />
               )}
               <span className="truncate">Unlock</span>
             </LoadingButtonLabel>
@@ -499,7 +499,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             session.updateMasterAudio({ muted: !masterMuted });
           }}
           className={`min-h-[44px] h-11 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center active:scale-95 transition-all ${
-            masterMuted || masterVolume === 0 ? 'text-[#EA580C]' : 'text-[var(--text-primary)]'
+            masterMuted || masterVolume === 0 ? 'text-[var(--accent-core)]' : 'text-[var(--text-primary)]'
           }`}
         >
           {masterMuted || masterVolume === 0 ? (
@@ -514,7 +514,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
           aria-label={micMuted ? 'Unmute PC microphone' : 'Mute PC microphone'}
           onClick={() => session.togglePcMicMute(!micMuted)}
           className={`min-h-[44px] h-11 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center active:scale-95 transition-all ${
-            micMuted ? 'text-[#EA580C]' : 'text-[var(--text-primary)]'
+            micMuted ? 'text-[var(--accent-core)]' : 'text-[var(--text-primary)]'
           }`}
         >
           {micMuted ? (
@@ -530,7 +530,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
           title={`Pointer sensitivity (${sensitivity.toFixed(1)}×)`}
           onClick={() => setSensitivitySheetOpen(true)}
           className={`min-h-[44px] h-11 rounded-xl hover:bg-[var(--bg-subtle)] flex items-center justify-center active:scale-95 transition-all ${
-            sensitivitySheetOpen ? 'bg-[var(--bg-subtle)] text-[#EA580C]' : 'text-[var(--text-primary)]'
+            sensitivitySheetOpen ? 'bg-[var(--bg-subtle)] text-[var(--accent-core)]' : 'text-[var(--text-primary)]'
           }`}
         >
           <Gauge className="w-[18px] h-[18px]" strokeWidth={1.9} />
@@ -763,7 +763,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
                   onChange={(e) => setSensitivity(Number(e.target.value))}
                   aria-label="Touchpad Sensitivity"
                   style={{
-                    background: `linear-gradient(90deg, #C2410C 0%, #EA580C ${Math.max(12, pct * 0.7)}%, #FB923C ${pct}%, rgba(148,163,184,0.2) ${pct}%)`,
+                    background: `linear-gradient(90deg, var(--accent-btn-bottom) 0%, var(--accent-grad-from) ${pct}%, rgba(148,163,184,0.2) ${pct}%)`,
                   }}
                   className="w-full rusty-audio-slider"
                 />
@@ -845,7 +845,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
                         : 'Windows login password or PIN'
                     }
                     autoComplete="off"
-                    className="w-full h-10 pl-3 pr-9 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+                    className="w-full h-10 pl-3 pr-9 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
                   />
                   <button
                     type="button"
@@ -892,14 +892,14 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder="Shortcut name"
-                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
               />
               <input
                 type="text"
                 value={shortcut}
                 onChange={(e) => setShortcut(e.target.value)}
                 placeholder="Win + Shift + S"
-                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+                className="h-10 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
               />
             </div>
             <RustButton type="submit" variant="primary" size="md" fullWidth>
@@ -945,7 +945,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
               placeholder="Windows PIN or password"
               autoFocus
               autoComplete="off"
-              className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+              className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-[var(--bg-input)] border-0 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
             />
             <button
               type="button"

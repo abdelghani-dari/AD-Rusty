@@ -240,7 +240,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
                   }
                 }}
                 placeholder="Paste link..."
-                className="w-full h-11 pl-3.5 pr-9 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+                className="w-full h-11 pl-3.5 pr-9 rounded-xl bg-[var(--bg-input)] border-0 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
               />
               {rawUrl && (
                 <button
@@ -265,14 +265,14 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
                   value={timestampInput}
                   onChange={(e) => setTimestampInput(e.target.value)}
                   placeholder="Start time (e.g. 14:32)"
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
                 />
                 <input
                   type="text"
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
                   placeholder="Label (optional)"
-                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+                  className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
                 />
               </div>
             )}

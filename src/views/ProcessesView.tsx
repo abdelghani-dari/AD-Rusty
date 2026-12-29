@@ -230,7 +230,7 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search open PC apps..."
-          className="w-full h-11 pl-10 pr-4 rounded-xl surface-card border border-[var(--border-hairline)] text-sm placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+          className="w-full h-11 pl-10 pr-4 rounded-xl bg-[var(--bg-input)] border-0 text-sm placeholder:text-[var(--text-muted)] outline-none shadow-none"
         />
       </div>
 
@@ -264,7 +264,7 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
             <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-2">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="flex items-center gap-1.5 text-[var(--text-muted)]">
-                  <Cpu className="w-3.5 h-3.5 text-[#EA580C]" />
+                  <Cpu className="w-3.5 h-3.5 text-[var(--accent-core)]" />
                   CPU
                 </span>
                 <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
@@ -273,7 +273,7 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
               </div>
               <LiveMetricChart
                 values={history.map((h) => h.cpuPercent)}
-                stroke="#EA580C"
+                stroke="var(--accent-core)"
                 fillId="proc-cpu-grad"
               />
             </div>

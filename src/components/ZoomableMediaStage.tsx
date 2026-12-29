@@ -223,7 +223,7 @@ const CustomLightboxVideo: React.FC<CustomLightboxVideoProps> = ({
             value={Math.min(currentTime, duration > 0 ? duration : 1)}
             onChange={handleSeek}
             aria-label="Seek video"
-            className="flex-1 h-1 accent-[#EA580C] cursor-pointer"
+            className="flex-1 h-1 accent-[var(--accent-core)] cursor-pointer"
           />
 
           <span className="text-[11px] tabular-nums text-white/70 shrink-0 min-w-[34px] text-right">
