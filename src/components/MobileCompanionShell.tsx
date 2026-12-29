@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Activity,
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   Fingerprint,
   FolderOpen,
   Home,
+  Info,
   Keyboard,
   LayoutDashboard,
   LayoutGrid,
@@ -60,6 +61,8 @@ import { RustButton } from './RustButton';
 import { ActionSheet, SheetOptionRow } from './ActionSheet';
 import { MobileQrScanner } from './MobileQrScanner';
 import { PinUnlockModal } from './PinUnlockModal';
+import { StreamDiagnosticsModal } from './StreamDiagnosticsModal';
+import { streamDiagnostics } from '../lib/streamEngine';
 import {
   ArcSpinner,
   MessagesChatIcon,
@@ -333,6 +336,12 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   const [pendingTool, setPendingTool] = useState<MobileToolId | null>(null);
   const [unpairedSettingsOpen, setUnpairedSettingsOpen] = useState(false);
   const [unpairedKooraOpen, setUnpairedKooraOpen] = useState(() => initialTool === 'koora');
+  const [unpairedDiagOpen, setUnpairedDiagOpen] = useState(false);
+  const unpairedDiagSnap = useSyncExternalStore(
+    streamDiagnostics.subscribe,
+    streamDiagnostics.getSnapshot,
+    streamDiagnostics.getSnapshot
+  );
   const [unpairedKooraSubTab, setUnpairedKooraSubTabState] = useState<'channels' | 'matches'>(
     () => readKooraSession().subTab
   );
@@ -528,6 +537,17 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
                   </button>
                 </div>
               )}
+              <button
+                type="button"
+                onClick={() => setUnpairedDiagOpen(true)}
+                aria-label="Stream error & info"
+                className="relative w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
+              >
+                <Info className="w-5 h-5" strokeWidth={2.2} />
+                {unpairedDiagSnap.lastError && (
+                  <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[var(--bg-surface)]" />
+                )}
+              </button>
             </div>
           </div>
         </header>
@@ -558,6 +578,10 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
             }}
           />
         )}
+        <StreamDiagnosticsModal
+          open={unpairedDiagOpen}
+          onClose={() => setUnpairedDiagOpen(false)}
+        />
         <RealisticSnowOverlay enabled={snowMode} />
         <BiometricLockOverlay />
       </div>
@@ -690,6 +714,12 @@ const PairedMobileWorkspaceInner: React.FC<
     patchKooraSession({ subTab: next });
   }, []);
   const [kooraMobileDetail, setKooraMobileDetail] = useState<MobileKooraDetailHeader | null>(null);
+  const [streamDiagOpen, setStreamDiagOpen] = useState(false);
+  const streamDiagSnap = useSyncExternalStore(
+    streamDiagnostics.subscribe,
+    streamDiagnostics.getSnapshot,
+    streamDiagnostics.getSnapshot
+  );
 
   const remoteFiles = useRemoteFiles();
   const mirror = useMirrorStream();
@@ -1107,6 +1137,20 @@ const PairedMobileWorkspaceInner: React.FC<
                   </button>
                 )}
 
+                {activeTool === 'koora' && (
+                  <button
+                    type="button"
+                    onClick={() => setStreamDiagOpen(true)}
+                    aria-label="Stream error & info"
+                    className="relative w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center transition-colors shrink-0"
+                  >
+                    <Info className="w-5 h-5" strokeWidth={2.2} />
+                    {streamDiagSnap.lastError && (
+                      <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[var(--bg-surface)]" />
+                    )}
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setMenuOpen(true)}
@@ -1171,6 +1215,19 @@ const PairedMobileWorkspaceInner: React.FC<
           )}
         </div>
       )}
+
+      <StreamDiagnosticsModal
+        open={streamDiagOpen}
+        onClose={() => setStreamDiagOpen(false)}
+        onSendToPc={
+          connected
+            ? (reportText) => {
+                void session.sendChatMessage(reportText);
+                void session.pushClipboard(reportText);
+              }
+            : undefined
+        }
+      />
 
       {activeTool !== 'drop' && activeTool !== 'mirror' && activeTool !== 'settings' && (
         <FloatingUpdateBadge

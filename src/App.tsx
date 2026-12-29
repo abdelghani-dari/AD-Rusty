@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { AppWindow, CheckSquare, Minus, MonitorSmartphone, MoreVertical, Play, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { AppWindow, CheckSquare, Info, Minus, MonitorSmartphone, MoreVertical, Play, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
 import { ArcSpinner, RefreshArcIcon } from './components/CustomIcons';
 import { patchKooraSession, readKooraSession } from './lib/kooraSession';
+import { streamDiagnostics } from './lib/streamEngine';
+import { StreamDiagnosticsModal } from './components/StreamDiagnosticsModal';
 import { useRustySession, type RustySessionApi } from './hooks/useRustySession';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { AppPreferencesProvider, useAppPreferences } from './hooks/useAppPreferences';
@@ -523,6 +525,12 @@ const DesktopWorkspaceInner: React.FC<{
   const [activeTab, setActiveTabState] = useState<WorkspaceTabId>(initialTab);
   const [qrOpen, setQrOpen] = useState(false);
   const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
+  const [streamDiagOpen, setStreamDiagOpen] = useState(false);
+  const streamDiagSnap = useSyncExternalStore(
+    streamDiagnostics.subscribe,
+    streamDiagnostics.getSnapshot,
+    streamDiagnostics.getSnapshot
+  );
   const [toolSheetOpen, setToolSheetOpen] = useState(false);
   const [pipRequestBanner, setPipRequestBanner] = useState(false);
   const [windowStreamReq, setWindowStreamReq] = useState<string | null>(null);
@@ -983,6 +991,21 @@ const DesktopWorkspaceInner: React.FC<{
               )}
 
               {activeTab === 'koora' && (
+                <button
+                  type="button"
+                  onClick={() => setStreamDiagOpen(true)}
+                  aria-label="Stream error & info"
+                  title="Stream Error & Info"
+                  className="relative btn-specular w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer"
+                >
+                  <Info className="w-[17px] h-[17px]" />
+                  {streamDiagSnap.lastError && (
+                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[var(--bg-surface)]" />
+                  )}
+                </button>
+              )}
+
+              {activeTab === 'koora' && (
                 <div
                   data-snow-frost="tab"
                   data-snow-pile="true"
@@ -1244,6 +1267,11 @@ const DesktopWorkspaceInner: React.FC<{
         onClose={() => setDisconnectConfirmOpen(false)}
         onConfirm={() => session.disconnectSession()}
         peerName={remotePeer?.name}
+      />
+
+      <StreamDiagnosticsModal
+        open={streamDiagOpen}
+        onClose={() => setStreamDiagOpen(false)}
       />
 
       {/* Proximity Lock Overlay */}

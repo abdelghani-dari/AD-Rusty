@@ -1339,88 +1339,227 @@ async function startServer() {
     return { validTs: true, videoCodec, audioCodec };
   };
 
+  const sanitizeByteRangeHeader = (raw: string | undefined): string | null => {
+    if (!raw) return null;
+    const s = raw.trim();
+    if (!s.startsWith('bytes=') || s.length > 48 || s.includes(',')) return null;
+    const rest = s.slice(6);
+    const dashIdx = rest.indexOf('-');
+    if (dashIdx < 0) return null;
+    const a = rest.slice(0, dashIdx);
+    const b = rest.slice(dashIdx + 1);
+    if (!a && !b) return null;
+    if ((a && !/^\d+$/.test(a)) || (b && !/^\d+$/.test(b))) return null;
+    return `bytes=${a}-${b}`;
+  };
+
+  const extractTsPacketPts = (pkt: Uint8Array, offset: number): number | null => {
+    if (offset + 188 > pkt.length || pkt[offset] !== 0x47) return null;
+    const pusi = (pkt[offset + 1] & 0x40) !== 0;
+    if (!pusi) return null;
+    const pid = ((pkt[offset + 1] & 0x1f) << 8) | pkt[offset + 2];
+    if (pid === 0 || pid === 0x1fff) return null;
+    const afc = (pkt[offset + 3] >> 4) & 0x03;
+    if (afc === 0 || afc === 2) return null;
+    let off = offset + 4;
+    if (afc === 3) {
+      if (off >= offset + 188) return null;
+      off += 1 + pkt[off];
+    }
+    if (off + 14 > offset + 188) return null;
+    if (pkt[off] !== 0x00 || pkt[off + 1] !== 0x00 || pkt[off + 2] !== 0x01) return null;
+    const streamId = pkt[off + 3];
+    if (streamId < 0xc0 || streamId > 0xef) return null;
+    const ptsDtsFlags = (pkt[off + 7] >> 6) & 0x03;
+    if ((ptsDtsFlags & 0x02) === 0) return null;
+    const p = off + 9;
+    if (p + 5 > offset + 188) return null;
+    const highBits = ((pkt[p] & 0x0e) >>> 1) * 0x40000000;
+    const lowBits =
+      ((pkt[p + 1] << 22) >>> 0) +
+      (((pkt[p + 2] & 0xfe) << 14) >>> 0) +
+      ((pkt[p + 3] << 7) >>> 0) +
+      ((pkt[p + 4] & 0xfe) >>> 1);
+    return highBits + lowBits;
+  };
+
+  const ptsDiffSigned = (a: number, b: number): number => {
+    const MOD = 8589934592; // 2^33
+    const HALF = 4294967296; // 2^32
+    let d = a - b;
+    if (d > HALF) d -= MOD;
+    else if (d < -HALF) d += MOD;
+    return d;
+  };
+
+  const sendProxyError = (
+    res: express.Response,
+    statusCode: number,
+    error: string,
+    detail: string,
+    upstreamHost: string,
+    upstreamStatus = statusCode
+  ) => {
+    const safeHdr = detail.replace(/[\r\n]+/g, ' ').slice(0, 220);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'X-Koora-Proxy-Error, X-Koora-Upstream-Status, X-Koora-Transport'
+    );
+    res.setHeader('X-Koora-Proxy-Error', safeHdr);
+    res.setHeader('X-Koora-Upstream-Status', String(upstreamStatus));
+    res.status(statusCode).json({
+      ok: false,
+      error,
+      detail,
+      upstreamHost,
+      status: upstreamStatus,
+    });
+  };
+
   app.get('/api/koora/proxy', async (req, res) => {
     const rawTarget = String(req.query.url || '').trim();
     const safeReferer = validateSafeReferer(String(req.query.referer || ''));
     const safeUa = sanitizeHeaderValue(String(req.query.ua || ''), 256);
+    const byteRange = sanitizeByteRangeHeader(
+      typeof req.headers.range === 'string' ? req.headers.range : undefined
+    );
+    let parsedHost = '';
+    try {
+      parsedHost = new URL(rawTarget).hostname;
+    } catch {
+      parsedHost = '';
+    }
 
-    let currentUrl = await validatePublicStreamUrl(rawTarget);
-    if (!currentUrl) {
-      res.status(400).json({ ok: false, error: 'Invalid or blocked stream URL' });
+    const initialUrl = await validatePublicStreamUrl(rawTarget);
+    if (!initialUrl) {
+      sendProxyError(
+        res,
+        400,
+        'Invalid or blocked stream URL',
+        'URL failed validation or resolved to a private/unreachable host',
+        parsedHost,
+        400
+      );
       return;
     }
 
-    const slotKey = getMacSlotKey(currentUrl);
+    const slotKey = getMacSlotKey(initialUrl);
     await releaseMacSlotBeforeOpen(slotKey);
 
-    const upstreamHeaders: Record<string, string> = {
-      'User-Agent': safeUa || defaultStreamUaForUrl(currentUrl.toString()),
-      Accept: '*/*',
-      'Cache-Control': 'no-cache, no-store',
-      Pragma: 'no-cache',
+    const buildUpstreamHeaders = (targetStr: string, withRange: string | null) => {
+      const h: Record<string, string> = {
+        'User-Agent': safeUa || defaultStreamUaForUrl(targetStr),
+        Accept: '*/*',
+      };
+      if (withRange) h.Range = withRange;
+      if (safeReferer) {
+        h.Referer = safeReferer.toString();
+        h.Origin = safeReferer.origin;
+      }
+      return h;
     };
-    if (safeReferer) {
-      upstreamHeaders.Referer = safeReferer.toString();
-      upstreamHeaders.Origin = safeReferer.origin;
-    }
+
+    const openValidatedUpstream = async (
+      startUrl: URL,
+      withRange: string | null
+    ): Promise<{ url: URL; response: globalThis.Response } | { error: string; detail: string; status: number }> => {
+      let cur = startUrl;
+      for (let hop = 0; hop < 6; hop++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 14_000);
+        let upstream: globalThis.Response;
+        try {
+          upstream = await fetch(cur.toString(), {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: buildUpstreamHeaders(cur.toString(), withRange),
+          });
+        } catch (err) {
+          clearTimeout(timer);
+          const msg = err instanceof Error ? err.message : String(err);
+          return { error: 'Upstream stream request failed', detail: `node-fetch: ${msg}`, status: 502 };
+        }
+        clearTimeout(timer);
+
+        if (upstream.status >= 300 && upstream.status < 400) {
+          void upstream.body?.cancel().catch(() => {});
+          const loc = upstream.headers.get('location');
+          if (!loc) {
+            return {
+              error: 'Invalid redirect from stream server',
+              detail: `HTTP ${upstream.status} missing Location header`,
+              status: 502,
+            };
+          }
+          let nextCandidate: string;
+          try {
+            nextCandidate = new URL(loc, cur.toString()).toString();
+          } catch {
+            return {
+              error: 'Malformed redirect from stream server',
+              detail: `Malformed redirect Location: ${loc}`,
+              status: 502,
+            };
+          }
+          const validated = await validatePublicStreamUrl(nextCandidate);
+          if (!validated) {
+            return {
+              error: 'Blocked redirect target',
+              detail: 'Redirect target resolved to private or invalid address',
+              status: 403,
+            };
+          }
+          cur = validated;
+          continue;
+        }
+        return { url: cur, response: upstream };
+      }
+      return { error: 'Too many redirects', detail: 'Exceeded 6 redirect hops', status: 502 };
+    };
 
     const extraQuery =
       (safeReferer ? `&referer=${encodeURIComponent(safeReferer.toString())}` : '') +
       (safeUa ? `&ua=${encodeURIComponent(safeUa)}` : '');
 
     try {
-      let upstream: globalThis.Response | null = null;
-      for (let hop = 0; hop < 5; hop++) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 15_000);
-        try {
-          upstream = await fetch(currentUrl.toString(), {
-            method: 'GET',
-            redirect: 'manual',
-            signal: controller.signal,
-            headers: upstreamHeaders,
-          });
-        } finally {
-          clearTimeout(timer);
-        }
-
-        if (upstream.status >= 300 && upstream.status < 400) {
-          void upstream.body?.cancel().catch(() => {});
-          const loc = upstream.headers.get('location');
-          if (!loc) {
-            res.status(502).json({ ok: false, error: 'Invalid redirect from stream server' });
-            return;
-          }
-          const nextCandidate = new URL(loc, currentUrl.toString()).toString();
-          const validated = await validatePublicStreamUrl(nextCandidate);
-          if (!validated) {
-            res.status(403).json({ ok: false, error: 'Blocked redirect target' });
-            return;
-          }
-          currentUrl = validated;
-          continue;
-        }
-        break;
+      const opened = await openValidatedUpstream(initialUrl, byteRange);
+      if ('error' in opened) {
+        sendProxyError(res, opened.status, opened.error, opened.detail, parsedHost, opened.status);
+        return;
       }
 
-      if (!upstream || !upstream.ok) {
-        void upstream?.body?.cancel().catch(() => {});
-        res.status(upstream ? upstream.status : 502).json({
-          ok: false,
-          error: 'Upstream stream unavailable',
-          status: upstream ? upstream.status : 502,
-        });
+      const currentUrl = opened.url;
+      const upstream = opened.response;
+      const activeHost = currentUrl.hostname || parsedHost;
+
+      if (!upstream.ok) {
+        void upstream.body?.cancel().catch(() => {});
+        sendProxyError(
+          res,
+          upstream.status || 502,
+          'Upstream stream unavailable',
+          `Upstream server returned HTTP ${upstream.status} via node-fetch`,
+          activeHost,
+          upstream.status || 502
+        );
         return;
       }
 
       const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const contentLengthHeader = upstream.headers.get('content-length');
+      const contentRangeHeader = upstream.headers.get('content-range');
+      const hasFiniteContentLength = Boolean(
+        contentLengthHeader && /^\d+$/.test(contentLengthHeader.trim())
+      );
       const pathname = currentUrl.pathname.toLowerCase();
       const queryLower = currentUrl.search.toLowerCase();
       const explicitlyTs =
         pathname.endsWith('.ts') ||
         queryLower.includes('extension=ts') ||
         queryLower.includes('output=ts');
-      const looksLikePlaylist =
+      let looksLikePlaylist =
         !explicitlyTs &&
         (contentType.includes('mpegurl') ||
           pathname.endsWith('.m3u8') ||
@@ -1430,14 +1569,62 @@ async function startServer() {
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Koora-Transport', 'node-fetch');
 
-      if (looksLikePlaylist) {
+      let activeReader = upstream.body?.getReader() ?? null;
+      if (!activeReader) {
         const buf = Buffer.from(await upstream.arrayBuffer());
-        if (buf.length > 4 * 1024 * 1024) {
-          res.status(502).json({ ok: false, error: 'Manifest too large' });
+        const text = buf.toString('utf8');
+        if (!explicitlyTs && text.replace(/^\uFEFF/, '').trimStart().startsWith('#EXTM3U')) {
+          const rewritten = rewriteHlsManifest(text.replace(/^\uFEFF/, ''), currentUrl.toString(), extraQuery);
+          res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+          res.send(rewritten);
           return;
         }
-        const text = buf.toString('utf8');
+        res.setHeader('Content-Type', contentType || 'application/octet-stream');
+        res.send(buf);
+        return;
+      }
+
+      // Peek first chunk to catch HLS manifests served as text/plain or octet-stream
+      const firstRead = await activeReader.read();
+      let pendingFirstChunk: Uint8Array | null =
+        !firstRead.done && firstRead.value && firstRead.value.byteLength > 0 ? firstRead.value : null;
+
+      if (!looksLikePlaylist && !explicitlyTs && pendingFirstChunk) {
+        const headSample = Buffer.from(
+          pendingFirstChunk.subarray(0, Math.min(64, pendingFirstChunk.byteLength))
+        )
+          .toString('utf8')
+          .replace(/^\uFEFF/, '')
+          .trimStart();
+        if (headSample.startsWith('#EXTM3U')) {
+          looksLikePlaylist = true;
+        }
+      }
+
+      if (looksLikePlaylist) {
+        const chunks: Buffer[] = [];
+        let totalLen = 0;
+        if (pendingFirstChunk) {
+          chunks.push(Buffer.from(pendingFirstChunk));
+          totalLen += pendingFirstChunk.byteLength;
+        }
+        while (totalLen <= 4 * 1024 * 1024) {
+          const { done, value } = await activeReader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          totalLen += value.byteLength;
+          if (totalLen > 4 * 1024 * 1024) break;
+          chunks.push(Buffer.from(value));
+        }
+        void activeReader.cancel().catch(() => {});
+        if (totalLen > 4 * 1024 * 1024) {
+          sendProxyError(res, 502, 'Manifest too large', 'Upstream playlist exceeded 4 MB limit', activeHost, 502);
+          return;
+        }
+        const buf = Buffer.concat(chunks);
+        const text = buf.toString('utf8').replace(/^\uFEFF/, '');
         if (text.trimStart().startsWith('#EXTM3U')) {
           const rewritten = rewriteHlsManifest(text, currentUrl.toString(), extraQuery);
           res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
@@ -1461,19 +1648,39 @@ async function startServer() {
         'Content-Type',
         isTsStream && !contentType.includes('mp2t') ? 'video/mp2t' : contentType || fallbackType
       );
+      if (upstream.status === 206) {
+        res.status(206);
+        if (contentRangeHeader) res.setHeader('Content-Range', contentRangeHeader);
+      }
+      if (hasFiniteContentLength && contentLengthHeader) {
+        res.setHeader('Content-Length', contentLengthHeader);
+      }
 
-      const reader = upstream.body?.getReader();
-      if (!reader) {
-        const buf = Buffer.from(await upstream.arrayBuffer());
-        res.send(buf);
-        return;
+      const looksLikeHlsSegment =
+        pathname.includes('fragment') ||
+        pathname.includes('chunk') ||
+        pathname.includes('seg') ||
+        queryLower.includes('starttime=');
+      const isContinuousLiveTs =
+        isTsStream &&
+        !hasFiniteContentLength &&
+        !byteRange &&
+        !looksLikeHlsSegment &&
+        (queryLower.includes('extension=ts') ||
+          queryLower.includes('output=ts') ||
+          pathname.includes('play/live.php') ||
+          pathname.endsWith('.ts') ||
+          contentType.includes('mp2t'));
+
+      if (isContinuousLiveTs) {
+        res.setHeader('X-Koora-Stitch', 'pts-v1');
       }
 
       let clientClosed = false;
       const teardown = () => {
         if (clientClosed) return;
         clientClosed = true;
-        void reader.cancel().catch(() => {});
+        void activeReader?.cancel().catch(() => {});
         if (!res.writableEnded) {
           try {
             res.end();
@@ -1488,39 +1695,157 @@ async function startServer() {
       req.on('close', teardown);
       res.flushHeaders?.();
 
-      const READ_STALL_TIMEOUT_MS = 20_000;
-      try {
-        while (!clientClosed) {
-          let stallTimer: ReturnType<typeof setTimeout> | null = null;
-          const readResult = await Promise.race([
-            reader.read(),
-            new Promise<{ done: true; value: undefined; timedOut: true }>((resolve) => {
-              stallTimer = setTimeout(
-                () => resolve({ done: true, value: undefined, timedOut: true }),
-                READ_STALL_TIMEOUT_MS
-              );
-            }),
-          ]);
-          if (stallTimer) clearTimeout(stallTimer);
-          if ('timedOut' in readResult && readResult.timedOut) {
-            // Upstream froze without sending FIN/RST — close promptly so player recovers live edge cleanly
-            teardown();
+      // MPEG-TS 188-byte PTS continuity stitcher state for infinite live streams
+      let highestPts: number | null = null;
+      let pmtPid = -1;
+      let remainder = Buffer.alloc(0);
+      let catchingUp = false;
+      let catchupStartedAt = 0;
+      let catchupPacketsSeen = 0;
+
+      const stitchTsChunk = (incoming: Uint8Array): Buffer => {
+        if (!isContinuousLiveTs) return Buffer.from(incoming);
+        const combined = remainder.length > 0 ? Buffer.concat([remainder, Buffer.from(incoming)]) : Buffer.from(incoming);
+        let pos = 0;
+        const len = combined.length;
+        while (pos < len) {
+          if (combined[pos] === 0x47 && (pos + 188 >= len || combined[pos + 188] === 0x47)) {
             break;
           }
-          const { done, value } = readResult;
-          if (done || clientClosed) break;
-          if (!value || value.byteLength === 0) continue;
-          const ok = res.write(Buffer.from(value));
-          if (!ok) {
-            await new Promise<void>((resolve) => {
-              const onDrain = () => {
-                res.off('close', onDrain);
-                resolve();
-              };
-              res.once('drain', onDrain);
-              res.once('close', onDrain);
-            });
+          pos += 1;
+        }
+        const outParts: Buffer[] = [];
+        while (pos + 188 <= len) {
+          if (combined[pos] !== 0x47) {
+            pos += 1;
+            continue;
           }
+          const pid = ((combined[pos + 1] & 0x1f) << 8) | combined[pos + 2];
+          if (pid === 0) {
+            const pusi = (combined[pos + 1] & 0x40) !== 0;
+            const afc = (combined[pos + 3] >> 4) & 0x03;
+            if (afc === 1 || afc === 3) {
+              let off = pos + 4;
+              if (afc === 3 && off < pos + 188) off += 1 + combined[off];
+              if (pusi && off < pos + 188) off += 1 + combined[off];
+              if (off + 12 < pos + 188) {
+                const prog = (combined[off + 8] << 8) | combined[off + 9];
+                const mpid = ((combined[off + 10] & 0x1f) << 8) | combined[off + 11];
+                if (prog !== 0 && mpid !== 0) pmtPid = mpid;
+              }
+            }
+          }
+          const pts = extractTsPacketPts(combined, pos);
+          if (catchingUp) {
+            catchupPacketsSeen += 1;
+            const timedOut = Date.now() - catchupStartedAt > 3200 || catchupPacketsSeen > 24_000;
+            if (pts !== null && highestPts !== null) {
+              const diff = ptsDiffSigned(pts, highestPts);
+              if (diff > 900 || Math.abs(diff) > 95 * 90_000) {
+                catchingUp = false;
+                highestPts = pts;
+                outParts.push(combined.subarray(pos, pos + 188));
+              } else if (pid === 0 || pid === pmtPid) {
+                outParts.push(combined.subarray(pos, pos + 188));
+              }
+            } else if (timedOut) {
+              catchingUp = false;
+              if (pts !== null) highestPts = pts;
+              outParts.push(combined.subarray(pos, pos + 188));
+            } else if (pid === 0 || pid === pmtPid) {
+              outParts.push(combined.subarray(pos, pos + 188));
+            }
+          } else {
+            if (pts !== null) {
+              if (highestPts === null) {
+                highestPts = pts;
+              } else {
+                const diff = ptsDiffSigned(pts, highestPts);
+                if (diff > 0 || Math.abs(diff) > 95 * 90_000) {
+                  highestPts = pts;
+                }
+              }
+            }
+            outParts.push(combined.subarray(pos, pos + 188));
+          }
+          pos += 188;
+        }
+        remainder = pos < len && len - pos <= 65536 ? Buffer.from(combined.subarray(pos)) : Buffer.alloc(0);
+        return outParts.length > 0 ? Buffer.concat(outParts) : Buffer.alloc(0);
+      };
+
+      const writeToClient = async (buf: Buffer): Promise<boolean> => {
+        if (buf.length === 0 || clientClosed) return !clientClosed;
+        const ok = res.write(buf);
+        if (!ok) {
+          await new Promise<void>((resolve) => {
+            const onDrain = () => {
+              res.off('close', onDrain);
+              resolve();
+            };
+            res.once('drain', onDrain);
+            res.once('close', onDrain);
+          });
+        }
+        return !clientClosed;
+      };
+
+      const READ_STALL_TIMEOUT_MS = isContinuousLiveTs ? 7_000 : 18_000;
+      let reconnects = 0;
+
+      try {
+        while (!clientClosed) {
+          if (pendingFirstChunk) {
+            const stitched = stitchTsChunk(pendingFirstChunk);
+            pendingFirstChunk = null;
+            if (!(await writeToClient(stitched))) break;
+          }
+
+          let stalledOrEof = false;
+          while (!clientClosed && activeReader) {
+            let stallTimer: ReturnType<typeof setTimeout> | null = null;
+            const readResult = await Promise.race([
+              activeReader.read(),
+              new Promise<{ done: true; value: undefined; timedOut: true }>((resolve) => {
+                stallTimer = setTimeout(
+                  () => resolve({ done: true, value: undefined, timedOut: true }),
+                  READ_STALL_TIMEOUT_MS
+                );
+              }),
+            ]);
+            if (stallTimer) clearTimeout(stallTimer);
+            if ('timedOut' in readResult && readResult.timedOut) {
+              void activeReader.cancel().catch(() => {});
+              stalledOrEof = true;
+              break;
+            }
+            const { done, value } = readResult;
+            if (done || clientClosed) {
+              stalledOrEof = true;
+              break;
+            }
+            if (!value || value.byteLength === 0) continue;
+            const stitched = stitchTsChunk(value);
+            if (!(await writeToClient(stitched))) break;
+          }
+
+          if (clientClosed || !isContinuousLiveTs || !stalledOrEof || reconnects >= 24) {
+            break;
+          }
+
+          reconnects += 1;
+          await new Promise((r) => setTimeout(r, slotKey ? 200 : 90));
+          if (clientClosed) break;
+
+          const nextOpened = await openValidatedUpstream(initialUrl, null);
+          if ('error' in nextOpened || !nextOpened.response.ok || !nextOpened.response.body) {
+            break;
+          }
+          activeReader = nextOpened.response.body.getReader();
+          remainder = Buffer.alloc(0);
+          catchingUp = highestPts !== null;
+          catchupStartedAt = Date.now();
+          catchupPacketsSeen = 0;
         }
       } finally {
         req.off('close', teardown);
@@ -1531,9 +1856,10 @@ async function startServer() {
           res.end();
         }
       }
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       if (!res.headersSent) {
-        res.status(502).json({ ok: false, error: 'Stream proxy request failed' });
+        sendProxyError(res, 502, 'Stream proxy request failed', msg, parsedHost, 502);
       } else if (!res.writableEnded) {
         res.end();
       }

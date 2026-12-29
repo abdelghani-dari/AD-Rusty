@@ -35,6 +35,7 @@ import {
   ChevronRight,
   ExternalLink,
   GripVertical,
+  Info,
   Maximize2,
   Minimize2,
   MoreVertical,
@@ -53,8 +54,10 @@ import {
   SmartRefreshController,
   getHlsProfileConfig,
   getMpegTsProfileConfig,
+  streamDiagnostics,
 } from '../lib/streamEngine';
 import { ActionSheet } from '../components/ActionSheet';
+import { StreamDiagnosticsModal } from '../components/StreamDiagnosticsModal';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner, OrangeCheckCircle } from '../components/CustomIcons';
 import { VerticalControlPill } from '../components/VerticalControlPill';
@@ -3133,6 +3136,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const mobileListScrollRef = useRef<HTMLDivElement | null>(null);
   const lastPresentedTimeRef = useRef<number>(-1);
   const lastCapturedTimeRef = useRef<number>(-1);
+  const liveMirrorCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastMirroredMediaTimeRef = useRef<number>(-1);
+  const stallAnchorTimeRef = useRef<number | null>(null);
+  const [diagModalOpen, setDiagModalOpen] = useState(false);
   const pullContentRef = useRef<HTMLDivElement | null>(null);
   const pullBadgeRef = useRef<HTMLDivElement | null>(null);
   const pullSpinnerRef = useRef<HTMLDivElement | null>(null);
@@ -4651,31 +4658,61 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     };
   }, [showStage, activeEntityKey, activeServerUrlsKey, apiBase, serverMenuOpen, serverSheetOpen]);
 
-  // Capture exact last rendered video frame into a backing canvas right when stalling/stopping/reconnecting
+  // Capture exact last rendered video frame into a backing canvas right when stalling/stopping/reconnecting.
+  // Uses live <video> if its decoded frame is fresh, otherwise falls back to the continuous ~120ms GPU mirror
+  // so it NEVER falls back to an older frame from 10s earlier when MSE drains and readyState drops below 2.
   const captureFrozenFrame = useCallback((force = false) => {
     const video = videoRef.current;
     const canvas = frozenFrameCanvasRef.current;
-    if (!video || !canvas || video.videoWidth <= 0 || video.videoHeight <= 0 || video.readyState < 2) {
-      return false;
+    if (!canvas) return false;
+
+    const mirror = liveMirrorCanvasRef.current;
+    const mirrorTime = lastMirroredMediaTimeRef.current;
+    const hasFreshVideo = Boolean(
+      video &&
+        video.videoWidth > 0 &&
+        video.videoHeight > 0 &&
+        video.readyState >= 2 &&
+        (mirrorTime < 0 || video.currentTime >= mirrorTime - 0.12)
+    );
+
+    if (hasFreshVideo && video) {
+      const cur = video.currentTime;
+      if (!force && lastCapturedTimeRef.current >= 0 && Math.abs(cur - lastCapturedTimeRef.current) < 0.02) {
+        setIsBufferingOverFrame(true);
+        return true;
+      }
+      try {
+        if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+        if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return false;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        lastCapturedTimeRef.current = cur;
+        setHasFrozenFrame(true);
+        setIsBufferingOverFrame(true);
+        return true;
+      } catch {
+        // Fall through to mirror canvas
+      }
     }
-    const cur = video.currentTime;
-    if (!force && lastCapturedTimeRef.current >= 0 && Math.abs(cur - lastCapturedTimeRef.current) < 0.02) {
-      setIsBufferingOverFrame(true);
-      return true;
+
+    if (mirror && mirror.width > 0 && mirror.height > 0 && mirrorTime >= 0) {
+      try {
+        if (canvas.width !== mirror.width) canvas.width = mirror.width;
+        if (canvas.height !== mirror.height) canvas.height = mirror.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return false;
+        ctx.drawImage(mirror, 0, 0, canvas.width, canvas.height);
+        lastCapturedTimeRef.current = mirrorTime;
+        setHasFrozenFrame(true);
+        setIsBufferingOverFrame(true);
+        return true;
+      } catch {
+        return false;
+      }
     }
-    try {
-      if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
-      if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return false;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      lastCapturedTimeRef.current = cur;
-      setHasFrozenFrame(true);
-      setIsBufferingOverFrame(true);
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }, []);
 
   // Attach VLC-grade MPEG-TS / HLS Light / local H.264 transcode / native video stream only when stage is active
@@ -4684,11 +4721,25 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     const switchedChannel = lastStreamEntityKeyRef.current !== activeEntityKey;
     lastStreamEntityKeyRef.current = activeEntityKey;
 
-    if (switchedChannel) {
+    const resetFreezeSurfaces = () => {
       lastPresentedTimeRef.current = -1;
       lastCapturedTimeRef.current = -1;
+      lastMirroredMediaTimeRef.current = -1;
+      stallAnchorTimeRef.current = null;
+      if (frozenFrameCanvasRef.current) {
+        frozenFrameCanvasRef.current.width = 0;
+        frozenFrameCanvasRef.current.height = 0;
+      }
+      if (liveMirrorCanvasRef.current) {
+        liveMirrorCanvasRef.current.width = 0;
+        liveMirrorCanvasRef.current.height = 0;
+      }
       setHasFrozenFrame(false);
       setIsBufferingOverFrame(false);
+    };
+
+    if (switchedChannel) {
+      resetFreezeSurfaces();
     }
 
     const destroyEngines = () => {
@@ -4717,8 +4768,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     if (!showStage || !activeServer || !activeEntityKey) {
       setHasVideoFrame(false);
-      setHasFrozenFrame(false);
-      setIsBufferingOverFrame(false);
+      resetFreezeSurfaces();
       setSwitchingServerLabel(null);
       setPlayerState('error');
       const v = videoRef.current;
@@ -4729,10 +4779,21 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       return;
     }
 
+    const activeChannelTitle =
+      isMatchMode && activeMatch
+        ? `${activeMatch.home.name} vs ${activeMatch.away.name}`
+        : activeChannel?.name || activeEntityKey;
+
+    streamDiagnostics.setActiveStream({
+      channelName: activeChannelTitle,
+      serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+      url: activeServer.url,
+      engine: activeServer.kind,
+    });
+
     if (activeServer.kind === 'iframe') {
       setHasVideoFrame(true);
-      setHasFrozenFrame(false);
-      setIsBufferingOverFrame(false);
+      resetFreezeSurfaces();
       setSwitchingServerLabel(null);
       setPlayerState('playing');
       return;
@@ -4757,19 +4818,130 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     let frameCheckTimer: number | null = null;
     let fallbackDelayTimer: number | null = null;
     let liveWatchdogTimer: number | null = null;
+    let mirrorIntervalTimer: number | null = null;
+    let mirrorRvfcHandle: number | null = null;
     let frameConfirmed = false;
     let nativeCleanup: (() => void) | null = null;
     let triedNoWorker = false;
+    let triedHlsNoWorker = false;
     let triedTranscode = false;
     let triedM3u8 = false;
     let triedNativeHls = false;
     let triedDirectFallback = false;
+
+    // Continuous low-cost GPU live frame mirror (~120ms cadence) so when a stream stalls/drops,
+    // the frozen frame is guaranteed to match the EXACT last played frame (never a 10s-old frame).
+    let lastMirrorWallMs = 0;
+    const mirrorCurrentVideoFrame = () => {
+      if (cancelled || !video || video.paused || video.readyState < 2) return;
+      if (video.videoWidth <= 0 || video.videoHeight <= 0) return;
+      const cur = video.currentTime;
+      if (!Number.isFinite(cur) || cur <= lastMirroredMediaTimeRef.current + 0.02) return;
+      const now = performance.now();
+      if (now - lastMirrorWallMs < 120) return;
+      lastMirrorWallMs = now;
+      try {
+        let mirror = liveMirrorCanvasRef.current;
+        if (!mirror) {
+          mirror = document.createElement('canvas');
+          liveMirrorCanvasRef.current = mirror;
+        }
+        const scale = video.videoWidth > 1280 ? 1280 / video.videoWidth : 1;
+        const targetW = Math.max(1, Math.round(video.videoWidth * scale));
+        const targetH = Math.max(1, Math.round(video.videoHeight * scale));
+        if (mirror.width !== targetW) mirror.width = targetW;
+        if (mirror.height !== targetH) mirror.height = targetH;
+        const ctx = mirror.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(video, 0, 0, targetW, targetH);
+        lastMirroredMediaTimeRef.current = cur;
+      } catch {
+        // Ignore cross-origin tainted frame error
+      }
+    };
+
+    const videoWithRvfc = video as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number;
+      cancelVideoFrameCallback?: (handle: number) => void;
+    };
+    if (typeof videoWithRvfc.requestVideoFrameCallback === 'function') {
+      const pumpMirror = () => {
+        if (cancelled) return;
+        mirrorCurrentVideoFrame();
+        mirrorRvfcHandle = videoWithRvfc.requestVideoFrameCallback!(pumpMirror);
+      };
+      mirrorRvfcHandle = videoWithRvfc.requestVideoFrameCallback(pumpMirror);
+    } else {
+      mirrorIntervalTimer = window.setInterval(mirrorCurrentVideoFrame, 160);
+    }
 
     const parsedActiveServer = splitStreamUrlWithHeaders(activeServer.url);
     const rawDirectUrl = parsedActiveServer.url;
     const requiresCustomHeaders = Boolean(
       parsedActiveServer.referer || parsedActiveServer.userAgent
     );
+
+    // Lightweight diagnostic probe when a proxy stream fails before first frame so Error Info shows exact upstream status/cause
+    const probeProxyFailureDetail = (targetUrl: string, fallbackCode: string, fallbackDetail: string) => {
+      if (!targetUrl.includes('/api/koora/proxy')) {
+        streamDiagnostics.record({
+          level: 'error',
+          channelName: activeChannelTitle,
+          serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+          engine: 'mpegts',
+          code: fallbackCode,
+          detail: fallbackDetail,
+          url: targetUrl,
+        });
+        return;
+      }
+      const ac = new AbortController();
+      const abortTimer = window.setTimeout(() => ac.abort(), 3200);
+      void fetch(targetUrl, { method: 'GET', signal: ac.signal })
+        .then(async (res) => {
+          const proxyErr = res.headers.get('x-koora-proxy-error') || undefined;
+          const upstreamStatus = res.headers.get('x-koora-upstream-status') || undefined;
+          const transport = res.headers.get('x-koora-transport') || undefined;
+          let detail = fallbackDetail;
+          if (!res.ok) {
+            try {
+              const text = (await res.text()).slice(0, 260);
+              const parsed = JSON.parse(text) as { detail?: string; error?: string };
+              if (parsed?.detail) detail = parsed.detail;
+              else if (parsed?.error) detail = parsed.error;
+            } catch {
+              // Keep fallback detail
+            }
+          } else {
+            ac.abort();
+          }
+          streamDiagnostics.record({
+            level: 'error',
+            channelName: activeChannelTitle,
+            serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+            engine: 'mpegts',
+            code: fallbackCode,
+            detail: transport ? `${detail} [${transport}]` : detail,
+            httpStatus: upstreamStatus ? Number(upstreamStatus) || res.status : res.status,
+            proxyError: proxyErr,
+            url: targetUrl,
+          });
+        })
+        .catch(() => {
+          streamDiagnostics.record({
+            level: 'error',
+            channelName: activeChannelTitle,
+            serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+            engine: 'mpegts',
+            code: fallbackCode,
+            detail: fallbackDetail,
+            url: targetUrl,
+          });
+        })
+        .finally(() => {
+          window.clearTimeout(abortTimer);
+        });
+    };
 
     const clearTimers = () => {
       if (frameCheckTimer !== null) {
@@ -4814,6 +4986,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
       lastLiveAutoReconnectRef.current = Date.now();
       captureFrozenFrame(true);
+      streamDiagnostics.record({
+        level: 'warn',
+        channelName: activeChannelTitle,
+        serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+        engine: 'smart-refresh',
+        code: `smart_refresh:${reason}`,
+        detail: `Background recovery triggered (${reason}) after ${decision.backoffMs}ms`,
+        url: activeServer.url,
+      });
       if (decision.backoffMs > 0) {
         if (fallbackDelayTimer !== null) window.clearTimeout(fallbackDelayTimer);
         fallbackDelayTimer = window.setTimeout(() => {
@@ -4869,6 +5050,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       setSwitchingServerLabel(null);
       setHasVideoFrame(false);
       setPlayerState('error');
+      streamDiagnostics.record({
+        level: 'error',
+        channelName: activeChannelTitle,
+        serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+        engine: 'player',
+        code: 'playback_failed',
+        detail: 'All playback routes failed for this server. Tap Copy Error to inspect upstream/decoder cause.',
+        url: activeServer.url,
+      });
     };
 
     // Keep the Live dot BRIGHT RED on entry and throughout our 2–5s safety delay cushion (grays out ONLY when paused or >12s behind live!)
@@ -4940,6 +5130,59 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       return false;
     };
 
+    const restoreContinuityAnchorIfJumped = () => {
+      const anchor = stallAnchorTimeRef.current;
+      if (anchor === null || cancelled || userPausedRef.current || manualBehindLiveRef.current) {
+        return false;
+      }
+      if (video.readyState < 2 || !Number.isFinite(video.currentTime)) return false;
+      const cur = video.currentTime;
+      if (cur - anchor > 2.5) {
+        // Player jumped ahead after a stall — check if the exact stopped point is still buffered/seekable and restore it!
+        let anchorAvailable = false;
+        try {
+          if (video.buffered) {
+            for (let i = 0; i < video.buffered.length; i += 1) {
+              if (anchor >= video.buffered.start(i) - 0.15 && anchor <= video.buffered.end(i) - 0.15) {
+                anchorAvailable = true;
+                break;
+              }
+            }
+          }
+          if (!anchorAvailable && video.seekable && video.seekable.length > 0) {
+            const sStart = video.seekable.start(0);
+            const sEnd = video.seekable.end(video.seekable.length - 1);
+            if (anchor >= sStart + 0.2 && anchor <= sEnd - 0.2) {
+              anchorAvailable = true;
+            }
+          }
+        } catch {
+          anchorAvailable = false;
+        }
+        stallAnchorTimeRef.current = null;
+        if (anchorAvailable) {
+          try {
+            video.currentTime = anchor + 0.04;
+            streamDiagnostics.record({
+              level: 'info',
+              channelName: activeChannelTitle,
+              serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+              engine: 'continuity',
+              code: 'continuity_anchor_restored',
+              detail: `Prevented ${(cur - anchor).toFixed(1)}s scene jump; resumed from ${anchor.toFixed(2)}s`,
+              url: activeServer.url,
+            });
+            return true;
+          } catch {
+            // Ignore seek failure
+          }
+        }
+      } else if (cur >= anchor + 0.15) {
+        stallAnchorTimeRef.current = null;
+      }
+      return false;
+    };
+
     const clearFrozenOverlayIfAdvancing = () => {
       if (video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= 2) {
         lastPresentedTimeRef.current = video.currentTime;
@@ -4957,8 +5200,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         frameConfirmed = true;
         clearTimers();
         markActiveUrlHealth('online');
+        streamDiagnostics.clearErrorBadge();
         setSwitchingServerLabel(null);
+        restoreContinuityAnchorIfJumped();
         clearFrozenOverlayIfAdvancing();
+        mirrorCurrentVideoFrame();
         if (!wasConfirmed && !userPausedRef.current && !volumeOpen) {
           setControlsVisible(false);
         }
@@ -4972,11 +5218,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       const moved =
         lastPresentedTimeRef.current < 0 || Math.abs(cur - lastPresentedTimeRef.current) >= 0.03;
       if (moved && video.videoWidth > 0 && video.readyState >= 2) {
+        if (restoreContinuityAnchorIfJumped()) {
+          return;
+        }
         lastPresentedTimeRef.current = cur;
         if (!frameConfirmed && cur > 0) {
           frameConfirmed = true;
           clearTimers();
           markActiveUrlHealth('online');
+          streamDiagnostics.clearErrorBadge();
           setSwitchingServerLabel(null);
         }
         lastCapturedTimeRef.current = -1;
@@ -4989,9 +5239,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     const onVideoWaiting = () => {
       if (cancelled || !frameConfirmed || userPausedRef.current) return;
-      if (video.readyState >= 2 && video.videoWidth > 0) {
-        captureFrozenFrame(false);
+      if (stallAnchorTimeRef.current === null) {
+        const bestTime = Math.max(
+          Number.isFinite(video.currentTime) ? video.currentTime : 0,
+          lastMirroredMediaTimeRef.current
+        );
+        if (bestTime > 0.2) {
+          stallAnchorTimeRef.current = bestTime;
+        }
       }
+      captureFrozenFrame(true);
       setIsBufferingOverFrame(true);
     };
 
@@ -5019,14 +5276,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       );
     };
 
-    const startHlsEngine = async (hlsTargetUrl: string): Promise<boolean> => {
+    const startHlsEngine = async (hlsTargetUrl: string, enableWorker = true): Promise<boolean> => {
       if (cancelled) return false;
       try {
         const Hls = await loadHlsLight();
         if (cancelled) return false;
         if (Hls.isSupported()) {
           destroyEngines();
-          const hls = new Hls(getHlsProfileConfig('live-sports'));
+          const hls = new Hls({
+            ...getHlsProfileConfig('live-sports'),
+            enableWorker,
+          });
           hlsRef.current = hls;
           armPatientHealthCheck(13500);
           hls.loadSource(hlsTargetUrl);
@@ -5041,6 +5301,31 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           let triedTsFromHls = false;
           hls.on(Hls.Events.ERROR, (_ev, data) => {
             if (!data.fatal || cancelled) return;
+            const resp = (data as {
+              response?: { code?: number; text?: string };
+              networkDetails?: XMLHttpRequest;
+              frag?: { url?: string };
+              url?: string;
+            });
+            const httpCode = Number(resp.response?.code || 0);
+            let proxyHeaderErr: string | undefined;
+            try {
+              proxyHeaderErr =
+                resp.networkDetails?.getResponseHeader?.('X-Koora-Proxy-Error') || undefined;
+            } catch {
+              proxyHeaderErr = undefined;
+            }
+            streamDiagnostics.record({
+              level: frameConfirmed ? 'warn' : 'error',
+              channelName: activeChannelTitle,
+              serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+              engine: enableWorker ? 'hls' : 'hls-inline',
+              code: `hls:${String(data.type)}:${String(data.details)}`,
+              detail: `${data.details || 'HLS error'}${!enableWorker ? ' (inline mode)' : ''}`,
+              httpStatus: httpCode > 0 ? httpCode : undefined,
+              proxyError: proxyHeaderErr,
+              url: resp.url || resp.frag?.url || hlsTargetUrl,
+            });
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRetries < 3) {
               mediaRetries += 1;
               hls.recoverMediaError();
@@ -5050,9 +5335,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             // Only jump to live edge (-1) when the server confirms the old segment expired (404 / 410).
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR && frameConfirmed && networkRetries < 3) {
               networkRetries += 1;
-              const httpCode = Number(
-                (data as { response?: { code?: number } }).response?.code || 0
-              );
               const segmentExpired = httpCode === 404 || httpCode === 410;
               try {
                 if (segmentExpired) {
@@ -5065,6 +5347,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               }
               return;
             }
+            if (!frameConfirmed && enableWorker && !triedHlsNoWorker) {
+              triedHlsNoWorker = true;
+              void startHlsEngine(hlsTargetUrl, false).then((ok) => {
+                if (!ok && !cancelled) failOrAutoAdvance();
+              });
+              return;
+            }
             if (
               !frameConfirmed &&
               !triedDirectFallback &&
@@ -5073,7 +5362,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               rawDirectUrl.startsWith('https://')
             ) {
               triedDirectFallback = true;
-              void startHlsEngine(rawDirectUrl).then((ok) => {
+              void startHlsEngine(rawDirectUrl, true).then((ok) => {
                 if (!ok && !cancelled) failOrAutoAdvance();
               });
               return;
@@ -5109,8 +5398,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           });
           return true;
         }
-      } catch {
-        // Fall through
+      } catch (err) {
+        streamDiagnostics.record({
+          level: 'error',
+          channelName: activeChannelTitle,
+          serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+          engine: 'hls',
+          code: 'hls_init_exception',
+          detail: err instanceof Error ? err.message : String(err),
+          url: hlsTargetUrl,
+        });
       }
       return false;
     };
@@ -5262,6 +5559,19 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           if (cancelled || handledInstanceError || mpegtsRef.current !== player) return;
           handledInstanceError = true;
           const reason = `${String(errType || '')}:${String(errDetail || '')}`;
+          if (!frameConfirmed) {
+            probeProxyFailureDetail(targetUrl, `mpegts:${reason}`, `MPEG-TS boot failed (${reason})`);
+          } else {
+            streamDiagnostics.record({
+              level: 'warn',
+              channelName: activeChannelTitle,
+              serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+              engine: 'mpegts',
+              code: `mpegts:${reason}`,
+              detail: `Live MPEG-TS interrupted (${reason})`,
+              url: targetUrl,
+            });
+          }
           // Defer teardown/fallback off mpegts.js's internal emit call stack so destroy() never nulls _emitter mid-dispatch!
           window.setTimeout(() => {
             if (cancelled || mpegtsRef.current !== player) return;
@@ -5313,7 +5623,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
       if (status === 'frozen_12s') {
         try {
-          captureFrozenFrame(false);
+          if (stallAnchorTimeRef.current === null) {
+            const bestTime = Math.max(
+              Number.isFinite(video.currentTime) ? video.currentTime : 0,
+              lastMirroredMediaTimeRef.current
+            );
+            if (bestTime > 0.2) stallAnchorTimeRef.current = bestTime;
+          }
+          captureFrozenFrame(true);
           bridgeBrokenBufferHole();
           if (hlsRef.current) {
             // Resume from the exact next unloaded segment first so NO seconds are skipped!
@@ -5418,6 +5735,21 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       isActivelyStreamingRef.current = false;
       clearTimers();
       clearWatchdog();
+      if (mirrorIntervalTimer !== null) {
+        window.clearInterval(mirrorIntervalTimer);
+        mirrorIntervalTimer = null;
+      }
+      if (
+        mirrorRvfcHandle !== null &&
+        typeof videoWithRvfc.cancelVideoFrameCallback === 'function'
+      ) {
+        try {
+          videoWithRvfc.cancelVideoFrameCallback(mirrorRvfcHandle);
+        } catch {
+          // Ignore
+        }
+        mirrorRvfcHandle = null;
+      }
       video.removeEventListener('loadeddata', onFrameReady);
       video.removeEventListener('resize', onFrameReady);
       video.removeEventListener('playing', onFrameReady);
@@ -7367,13 +7699,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               </div>
             )}
 
-            {/* Center flat open-arc retry icon ONLY when stream actually errored (zero loading spinner!) */}
+            {/* Center flat open-arc retry icon + compact Error Info button ONLY when stream actually errored */}
             {!noMatchStreamAvailable &&
               activeServer?.kind === 'hls' &&
               !switchingServerLabel &&
               !hasFrozenFrame &&
               playerState === 'error' && (
-                <div className="absolute inset-0 z-10 flex items-center justify-center">
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={handleReloadStream}
@@ -7386,6 +7718,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                         isReloadActive ? 'animate-reload-spin text-[#FF7A33]' : ''
                       }`}
                     />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDiagModalOpen(true);
+                    }}
+                    className="h-8 px-3 rounded-full bg-black/60 hover:bg-black/75 border border-white/15 backdrop-blur-md text-[11.5px] font-medium text-white/85 hover:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Info className="w-3.5 h-3.5 text-[#FF8A4C]" />
+                    <span>Error Info</span>
                   </button>
                 </div>
               )}
@@ -9222,6 +9565,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             </div>
           </ActionSheet>
         )}
+      <StreamDiagnosticsModal open={diagModalOpen} onClose={() => setDiagModalOpen(false)} />
     </div>
   );
 };

@@ -4570,12 +4570,14 @@ fn default_koora_ua_for_url(url_str: &str) -> &'static str {
 }
 
 static KOORA_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+static KOORA_HTTP1_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
 
 fn koora_http_client() -> &'static reqwest::Client {
     KOORA_HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(std::time::Duration::from_secs(7))
+            .connect_timeout(std::time::Duration::from_secs(8))
+            .pool_idle_timeout(std::time::Duration::from_secs(25))
             .tcp_nodelay(true)
             .pool_max_idle_per_host(8)
             .build()
@@ -4583,40 +4585,279 @@ fn koora_http_client() -> &'static reqwest::Client {
     })
 }
 
-/// Unified pure-Rust async HTTP/1.1 + HTTP/2 + TLS 1.3 streaming relay via reqwest (rustls).
-/// Replaces legacy WinINet so both HTTPS CDNs (CloudFront/Cloudflare HLS) and raw HTTP MPEG-TS
-/// IPTV streams behave identically to Node's fetch() in web preview, with automatic gzip
-/// manifest decoding, no-cache upstream headers, and instant socket abort on channel switch.
-async fn open_stream_hop_unified(
+fn koora_http1_client() -> &'static reqwest::Client {
+    KOORA_HTTP1_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .http1_only()
+            .connect_timeout(std::time::Duration::from_secs(8))
+            .pool_idle_timeout(std::time::Duration::from_secs(15))
+            .tcp_nodelay(true)
+            .pool_max_idle_per_host(4)
+            .build()
+            .expect("failed to initialize Koora HTTP/1.1 fallback client")
+    })
+}
+
+fn sanitize_byte_range_header(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    let rest = s.strip_prefix("bytes=")?;
+    if rest.is_empty() || rest.len() > 40 || rest.contains(',') {
+        return None;
+    }
+    let mut parts = rest.splitn(2, '-');
+    let a = parts.next()?;
+    let b = parts.next()?;
+    if a.is_empty() && b.is_empty() {
+        return None;
+    }
+    if (!a.is_empty() && !a.bytes().all(|c| c.is_ascii_digit()))
+        || (!b.is_empty() && !b.bytes().all(|c| c.is_ascii_digit()))
+    {
+        return None;
+    }
+    Some(format!("bytes={a}-{b}"))
+}
+
+fn extract_ts_packet_pts(pkt: &[u8]) -> Option<u64> {
+    if pkt.len() < 188 || pkt[0] != 0x47 {
+        return None;
+    }
+    let pusi = (pkt[1] & 0x40) != 0;
+    if !pusi {
+        return None;
+    }
+    let pid = (((pkt[1] & 0x1f) as u16) << 8) | (pkt[2] as u16);
+    if pid == 0 || pid == 0x1fff {
+        return None;
+    }
+    let afc = (pkt[3] >> 4) & 0x03;
+    if afc == 0 || afc == 2 {
+        return None;
+    }
+    let mut off = 4usize;
+    if afc == 3 {
+        if off >= 188 {
+            return None;
+        }
+        off += 1 + (pkt[off] as usize);
+    }
+    if off + 14 > 188 {
+        return None;
+    }
+    // PES start code prefix 0x000001
+    if pkt[off] != 0x00 || pkt[off + 1] != 0x00 || pkt[off + 2] != 0x01 {
+        return None;
+    }
+    let stream_id = pkt[off + 3];
+    // Video (0xE0..=0xEF) or Audio (0xC0..=0xDF) PES packets
+    if !((0xc0..=0xef).contains(&stream_id)) {
+        return None;
+    }
+    let pts_dts_flags = (pkt[off + 7] >> 6) & 0x03;
+    if (pts_dts_flags & 0x02) == 0 {
+        return None;
+    }
+    let p = off + 9;
+    if p + 5 > 188 {
+        return None;
+    }
+    let pts: u64 = (((pkt[p] as u64 & 0x0e) << 29)
+        | ((pkt[p + 1] as u64) << 22)
+        | (((pkt[p + 2] as u64) & 0xfe) << 14)
+        | ((pkt[p + 3] as u64) << 7)
+        | (((pkt[p + 4] as u64) & 0xfe) >> 1))
+        & 0x1_ffff_ffff;
+    Some(pts)
+}
+
+/// Signed 33-bit MPEG-TS PTS difference (a - b) in 90kHz ticks.
+fn pts_diff_signed(a: u64, b: u64) -> i64 {
+    const MOD: i64 = 1i64 << 33;
+    const HALF: i64 = 1i64 << 32;
+    let mut d = (a as i64) - (b as i64);
+    if d > HALF {
+        d -= MOD;
+    } else if d < -HALF {
+        d += MOD;
+    }
+    d
+}
+
+struct MpegTsStitchState {
+    highest_pts: Option<u64>,
+    pmt_pid: Option<u16>,
+    remainder: Vec<u8>,
+    catching_up: bool,
+    catchup_started_at: std::time::Instant,
+    catchup_packets_seen: u32,
+}
+
+impl MpegTsStitchState {
+    fn new() -> Self {
+        Self {
+            highest_pts: None,
+            pmt_pid: None,
+            remainder: Vec::with_capacity(512),
+            catching_up: false,
+            catchup_started_at: std::time::Instant::now(),
+            catchup_packets_seen: 0,
+        }
+    }
+
+    fn begin_reconnect_stitch(&mut self) {
+        self.remainder.clear();
+        self.catching_up = self.highest_pts.is_some();
+        self.catchup_started_at = std::time::Instant::now();
+        self.catchup_packets_seen = 0;
+    }
+
+    fn process_chunk(&mut self, incoming: &[u8]) -> Vec<u8> {
+        self.remainder.extend_from_slice(incoming);
+        let mut out = Vec::with_capacity(self.remainder.len());
+
+        // Align to 188-byte MPEG-TS 0x47 sync boundary
+        let mut pos = 0usize;
+        let len = self.remainder.len();
+        while pos < len {
+            if self.remainder[pos] == 0x47
+                && (pos + 188 >= len || self.remainder[pos + 188] == 0x47)
+            {
+                break;
+            }
+            pos += 1;
+        }
+
+        while pos + 188 <= len {
+            if self.remainder[pos] != 0x47 {
+                pos += 1;
+                continue;
+            }
+            let pkt = &self.remainder[pos..pos + 188];
+            let pid = (((pkt[1] & 0x1f) as u16) << 8) | (pkt[2] as u16);
+
+            // Track PMT PID from PAT so PAT/PMT tables always pass cleanly during reconnect stitching
+            if pid == 0 {
+                let pusi = (pkt[1] & 0x40) != 0;
+                let afc = (pkt[3] >> 4) & 0x03;
+                if afc == 1 || afc == 3 {
+                    let mut off = 4usize;
+                    if afc == 3 && off < 188 {
+                        off += 1 + (pkt[off] as usize);
+                    }
+                    if pusi && off < 188 {
+                        off += 1 + (pkt[off] as usize);
+                    }
+                    if off + 12 < 188 {
+                        let prog = ((pkt[off + 8] as u16) << 8) | (pkt[off + 9] as u16);
+                        let mpid = (((pkt[off + 10] & 0x1f) as u16) << 8) | (pkt[off + 11] as u16);
+                        if prog != 0 && mpid != 0 {
+                            self.pmt_pid = Some(mpid);
+                        }
+                    }
+                }
+            }
+
+            let maybe_pts = extract_ts_packet_pts(pkt);
+            if self.catching_up {
+                self.catchup_packets_seen = self.catchup_packets_seen.saturating_add(1);
+                let timed_out = self.catchup_started_at.elapsed()
+                    > std::time::Duration::from_millis(3200)
+                    || self.catchup_packets_seen > 24_000;
+
+                if let (Some(pts), Some(high)) = (maybe_pts, self.highest_pts) {
+                    let diff = pts_diff_signed(pts, high);
+                    // Resume immediately once the reconnected stream passes our exact last emitted PTS,
+                    // OR if the server jumped to a brand-new PTS epoch (> 95s away).
+                    if diff > 900 || diff.abs() > 95 * 90_000 {
+                        self.catching_up = false;
+                        self.highest_pts = Some(pts);
+                        out.extend_from_slice(pkt);
+                    } else if pid == 0 || Some(pid) == self.pmt_pid {
+                        out.extend_from_slice(pkt);
+                    }
+                } else if timed_out {
+                    self.catching_up = false;
+                    if let Some(pts) = maybe_pts {
+                        self.highest_pts = Some(pts);
+                    }
+                    out.extend_from_slice(pkt);
+                } else if pid == 0 || Some(pid) == self.pmt_pid {
+                    out.extend_from_slice(pkt);
+                }
+            } else {
+                if let Some(pts) = maybe_pts {
+                    match self.highest_pts {
+                        None => self.highest_pts = Some(pts),
+                        Some(high) => {
+                            let diff = pts_diff_signed(pts, high);
+                            if diff > 0 || diff.abs() > 95 * 90_000 {
+                                self.highest_pts = Some(pts);
+                            }
+                        }
+                    }
+                }
+                out.extend_from_slice(pkt);
+            }
+
+            pos += 188;
+        }
+
+        if pos > 0 {
+            self.remainder.drain(0..pos);
+        }
+        if self.remainder.len() > 65536 {
+            self.remainder.clear();
+        }
+        out
+    }
+}
+
+struct UnifiedStreamOpen {
+    head: windows_host::HttpStreamHead,
+    content_length: Option<u64>,
+    content_range: Option<String>,
+    transport: &'static str,
+}
+
+async fn open_stream_hop_reqwest(
+    client: &reqwest::Client,
+    transport_label: &'static str,
     target: &url::Url,
     custom_ua: Option<&str>,
     custom_referer: Option<&str>,
-) -> Result<windows_host::HttpStreamHead, String> {
+    byte_range: Option<&str>,
+) -> Result<UnifiedStreamOpen, String> {
     let ua = custom_ua
         .map(|s| s.replace(['\r', '\n'], "").trim().chars().take(240).collect::<String>())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_koora_ua_for_url(target.as_str()).to_string());
 
-    let target_low = target.as_str().to_ascii_lowercase();
-    let is_binary_media = target_low.contains("extension=ts")
-        || target_low.contains("output=ts")
-        || target_low.contains("/live/")
-        || target_low.ends_with(".ts")
-        || target_low.ends_with(".m4s")
-        || target_low.ends_with(".mp4")
-        || target_low.ends_with(".aac");
+    let path_low = target.path().to_ascii_lowercase();
+    let query_low = target.query().unwrap_or("").to_ascii_lowercase();
+    let is_playlist_url = path_low.ends_with(".m3u8") || path_low.ends_with(".m3u");
+    let is_binary_media = !is_playlist_url
+        && (query_low.contains("extension=ts")
+            || query_low.contains("output=ts")
+            || path_low.ends_with(".ts")
+            || path_low.ends_with(".m4s")
+            || path_low.ends_with(".mp4")
+            || path_low.ends_with(".aac"));
 
-    let mut req = koora_http_client()
+    let mut req = client
         .get(target.as_str())
         .header(reqwest::header::USER_AGENT, ua)
-        .header(reqwest::header::ACCEPT, "*/*")
-        .header(reqwest::header::CACHE_CONTROL, "no-cache, no-store")
-        .header(reqwest::header::PRAGMA, "no-cache");
+        .header(reqwest::header::ACCEPT, "*/*");
 
+    // CRITICAL: NEVER set Accept-Encoding manually on playlists or non-binary URLs!
+    // Setting Accept-Encoding manually disables reqwest's built-in gzip/deflate/brotli
+    // decompressor and breaks Brotli/Gzipped HLS CDNs (Medi1, EasyBroadcast, Akamai, etc.).
     if is_binary_media {
         req = req.header(reqwest::header::ACCEPT_ENCODING, "identity");
-    } else {
-        req = req.header(reqwest::header::ACCEPT_ENCODING, "gzip, deflate, br");
+    }
+
+    if let Some(rng) = byte_range {
+        req = req.header(reqwest::header::RANGE, rng);
     }
 
     if let Some(raw_ref) = custom_referer {
@@ -4640,10 +4881,10 @@ async fn open_stream_hop_unified(
         }
     }
 
-    let resp = tokio::time::timeout(std::time::Duration::from_secs(10), req.send())
+    let resp = tokio::time::timeout(std::time::Duration::from_secs(11), req.send())
         .await
-        .map_err(|_| "Upstream stream connect timeout".to_string())?
-        .map_err(|e| format!("Upstream stream request failed: {e}"))?;
+        .map_err(|_| format!("{transport_label}: connect/response timeout (11s)"))?
+        .map_err(|e| format!("{transport_label}: {e}"))?;
 
     let status_code = resp.status().as_u16();
     let content_type = resp
@@ -4652,6 +4893,17 @@ async fn open_stream_hop_unified(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
+    let content_length = resp
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok());
+    let content_range = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let location = if (300..400).contains(&status_code) {
         resp.headers()
             .get(reqwest::header::LOCATION)
@@ -4663,16 +4915,21 @@ async fn open_stream_hop_unified(
     };
 
     if !(200..300).contains(&status_code) {
-        return Ok(windows_host::HttpStreamHead {
-            status: status_code,
-            content_type,
-            location,
-            rx: None,
-            abort: None,
+        return Ok(UnifiedStreamOpen {
+            head: windows_host::HttpStreamHead {
+                status: status_code,
+                content_type,
+                location,
+                rx: None,
+                abort: None,
+            },
+            content_length,
+            content_range,
+            transport: transport_label,
         });
     }
 
-    let (tx, rx) = mpsc::channel::<Vec<u8>>(48);
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(64);
     let task = tokio::spawn(async move {
         let mut byte_stream = resp.bytes_stream();
         while let Some(item) = byte_stream.next().await {
@@ -4694,23 +4951,206 @@ async fn open_stream_hop_unified(
         task.abort();
     });
 
-    Ok(windows_host::HttpStreamHead {
-        status: status_code,
-        content_type,
-        location,
-        rx: Some(rx),
-        abort: Some(abort_handle),
+    Ok(UnifiedStreamOpen {
+        head: windows_host::HttpStreamHead {
+            status: status_code,
+            content_type,
+            location,
+            rx: Some(rx),
+            abort: Some(abort_handle),
+        },
+        content_length,
+        content_range,
+        transport: transport_label,
     })
 }
 
-async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Response {
-    let raw_target = params.get("url").map(|s| s.trim()).unwrap_or("");
-    let Some(mut current_url) = validate_public_stream_url(raw_target).await else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "Invalid or blocked stream URL" })),
+/// 3-tier resilient stream opener for Desktop Windows:
+/// 1) reqwest (rustls + Windows native roots, HTTP/2+1.1, auto gzip/deflate/br)
+/// 2) reqwest HTTP/1.1-only fallback (recovers broken HTTP/2 CDNs & pooled GOAWAY resets)
+/// 3) Windows native WinINet/Schannel fallback (honors Windows system proxy/VPN/TLS CAs)
+async fn open_stream_hop_resilient(
+    target: &url::Url,
+    custom_ua: Option<&str>,
+    custom_referer: Option<&str>,
+    byte_range: Option<&str>,
+) -> Result<UnifiedStreamOpen, String> {
+    match open_stream_hop_reqwest(
+        koora_http_client(),
+        "reqwest-h2",
+        target,
+        custom_ua,
+        custom_referer,
+        byte_range,
+    )
+    .await
+    {
+        Ok(opened) => return Ok(opened),
+        Err(err1) => {
+            if let Ok(opened) = open_stream_hop_reqwest(
+                koora_http1_client(),
+                "reqwest-h1",
+                target,
+                custom_ua,
+                custom_referer,
+                byte_range,
+            )
+            .await
+            {
+                return Ok(opened);
+            }
+
+            if windows_host::is_supported_platform() && byte_range.is_none() {
+                let target_s = target.as_str().to_string();
+                let ua_s = custom_ua.map(|s| s.to_string());
+                let ref_s = custom_referer.map(|s| s.to_string());
+                if let Ok(Ok(head)) = tokio::task::spawn_blocking(move || {
+                    windows_host::http_open_stream_hop(
+                        &target_s,
+                        ua_s.as_deref(),
+                        ref_s.as_deref(),
+                    )
+                })
+                .await
+                {
+                    return Ok(UnifiedStreamOpen {
+                        head,
+                        content_length: None,
+                        content_range: None,
+                        transport: "win-schannel",
+                    });
+                }
+            }
+            Err(err1)
+        }
+    }
+}
+
+async fn open_stream_hop_unified(
+    target: &url::Url,
+    custom_ua: Option<&str>,
+    custom_referer: Option<&str>,
+) -> Result<windows_host::HttpStreamHead, String> {
+    open_stream_hop_resilient(target, custom_ua, custom_referer, None)
+        .await
+        .map(|o| o.head)
+}
+
+async fn open_validated_stream_with_redirects(
+    initial_url: &url::Url,
+    custom_ua: Option<&str>,
+    custom_referer: Option<&str>,
+    byte_range: Option<&str>,
+) -> Result<(url::Url, UnifiedStreamOpen), (StatusCode, String, String)> {
+    let mut current_url = initial_url.clone();
+    for _ in 0..6 {
+        let opened = match open_stream_hop_resilient(
+            &current_url,
+            custom_ua,
+            custom_referer,
+            byte_range,
         )
-            .into_response();
+        .await
+        {
+            Ok(o) => o,
+            Err(err_detail) => {
+                return Err((
+                    StatusCode::BAD_GATEWAY,
+                    "Upstream stream request failed".to_string(),
+                    err_detail,
+                ));
+            }
+        };
+
+        if (300..400).contains(&opened.head.status) {
+            let Some(loc) = opened.head.location.as_deref() else {
+                return Err((
+                    StatusCode::BAD_GATEWAY,
+                    "Invalid redirect from stream server".to_string(),
+                    format!("HTTP {} missing Location header", opened.head.status),
+                ));
+            };
+            let Ok(joined) = current_url.join(loc) else {
+                return Err((
+                    StatusCode::BAD_GATEWAY,
+                    "Malformed redirect from stream server".to_string(),
+                    format!("Could not resolve redirect Location: {loc}"),
+                ));
+            };
+            let Some(validated) = validate_public_stream_url(joined.as_str()).await else {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "Blocked redirect target".to_string(),
+                    "Redirect target resolved to private or invalid address".to_string(),
+                ));
+            };
+            current_url = validated;
+            continue;
+        }
+
+        return Ok((current_url, opened));
+    }
+
+    Err((
+        StatusCode::BAD_GATEWAY,
+        "Too many redirects".to_string(),
+        "Exceeded 6 redirect hops".to_string(),
+    ))
+}
+
+fn proxy_error_response(
+    status: StatusCode,
+    error: &str,
+    detail: &str,
+    host: &str,
+    upstream_status: u16,
+) -> Response {
+    let safe_hdr_detail: String = detail
+        .replace(['\r', '\n'], " ")
+        .chars()
+        .take(220)
+        .collect();
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            "X-Koora-Proxy-Error, X-Koora-Upstream-Status, X-Koora-Transport",
+        )
+        .header("X-Koora-Proxy-Error", safe_hdr_detail)
+        .header("X-Koora-Upstream-Status", upstream_status.to_string())
+        .body(axum::body::Body::from(
+            json!({
+                "ok": false,
+                "error": error,
+                "detail": detail,
+                "upstreamHost": host,
+                "status": upstream_status,
+            })
+            .to_string(),
+        ))
+        .unwrap_or_else(|_| status.into_response())
+}
+
+async fn api_koora_proxy(
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    let raw_target = params.get("url").map(|s| s.trim()).unwrap_or("");
+    let parsed_host = url::Url::parse(raw_target)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_string()))
+        .unwrap_or_default();
+    let Some(initial_url) = validate_public_stream_url(raw_target).await else {
+        return proxy_error_response(
+            StatusCode::BAD_REQUEST,
+            "Invalid or blocked stream URL",
+            "URL failed validation or DNS resolved a private/unreachable address",
+            &parsed_host,
+            400,
+        );
     };
 
     let custom_ua: Option<String> = params
@@ -4728,23 +5168,26 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
         .get("transcode")
         .map(|s| s.eq_ignore_ascii_case("h264") || s == "1" || s.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
+    let byte_range = sanitize_byte_range_header(
+        headers
+            .get(header::RANGE)
+            .and_then(|v| v.to_str().ok()),
+    );
 
-    let slot_key = mac_slot_key(&current_url);
+    let slot_key = mac_slot_key(&initial_url);
     release_mac_slot_before_open(slot_key.as_deref()).await;
 
     if want_transcode {
         if !windows_host::has_local_transcoder() {
-            return (
+            return proxy_error_response(
                 StatusCode::NOT_IMPLEMENTED,
-                Json(json!({
-                    "ok": false,
-                    "error": "No local FFmpeg or VLC transcoder available on PC",
-                    "localTranscoderAvailable": false
-                })),
-            )
-                .into_response();
+                "No local FFmpeg or VLC transcoder available on PC",
+                "Install FFmpeg or VLC to enable local H.264 transcoding",
+                &parsed_host,
+                501,
+            );
         }
-        let target_str = current_url.as_str().to_string();
+        let target_str = initial_url.as_str().to_string();
         let ua_arg = custom_ua.clone();
         let ref_arg = custom_referer.clone();
         let spawned = tokio::task::spawn_blocking(move || {
@@ -4792,112 +5235,101 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
                 .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                 .header(
                     header::ACCESS_CONTROL_EXPOSE_HEADERS,
-                    "X-Koora-Local-Transcoder, X-Koora-Transcoded",
+                    "X-Koora-Local-Transcoder, X-Koora-Transcoded, X-Koora-Transport",
                 )
                 .header("X-Content-Type-Options", "nosniff")
                 .header("X-Koora-Transcoded", "h264")
+                .header("X-Koora-Transport", "local-transcode")
                 .body(axum::body::Body::from_stream(byte_stream))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
-        return (
+        return proxy_error_response(
             StatusCode::BAD_GATEWAY,
-            Json(json!({ "ok": false, "error": "Failed to spawn local H.264 transcoder" })),
-        )
-            .into_response();
+            "Failed to spawn local H.264 transcoder",
+            "Local transcoder process exited before opening stream",
+            &parsed_host,
+            502,
+        );
     }
 
-    let mut final_head: Option<windows_host::HttpStreamHead> = None;
-    for _ in 0..5 {
-        let hop_res = open_stream_hop_unified(
-            &current_url,
-            custom_ua.as_deref(),
-            custom_referer.as_deref(),
-        )
-        .await;
-        let Ok(head) = hop_res else {
-            return (
-                StatusCode::BAD_GATEWAY,
-                Json(json!({ "ok": false, "error": "Upstream stream unavailable" })),
-            )
-                .into_response();
-        };
-
-        if (300..400).contains(&head.status) {
-            let Some(loc) = head.location.as_deref() else {
-                return (
-                    StatusCode::BAD_GATEWAY,
-                    Json(json!({ "ok": false, "error": "Invalid redirect" })),
-                )
-                    .into_response();
-            };
-            let Ok(joined) = current_url.join(loc) else {
-                return (
-                    StatusCode::BAD_GATEWAY,
-                    Json(json!({ "ok": false, "error": "Malformed redirect" })),
-                )
-                    .into_response();
-            };
-            let Some(validated) = validate_public_stream_url(joined.as_str()).await else {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(json!({ "ok": false, "error": "Blocked redirect target" })),
-                )
-                    .into_response();
-            };
-            current_url = validated;
-            continue;
+    let (current_url, mut opened) = match open_validated_stream_with_redirects(
+        &initial_url,
+        custom_ua.as_deref(),
+        custom_referer.as_deref(),
+        byte_range.as_deref(),
+    )
+    .await
+    {
+        Ok(pair) => pair,
+        Err((status, err, detail)) => {
+            return proxy_error_response(status, &err, &detail, &parsed_host, status.as_u16());
         }
-
-        final_head = Some(head);
-        break;
-    }
-
-    let Some(mut head) = final_head else {
-        return (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "ok": false, "error": "Too many redirects" })),
-        )
-            .into_response();
     };
 
-    if head.status < 200 || head.status >= 300 {
-        let code = StatusCode::from_u16(head.status).unwrap_or(StatusCode::BAD_GATEWAY);
-        return (
+    let active_host = current_url.host_str().unwrap_or(&parsed_host).to_string();
+    if opened.head.status < 200 || opened.head.status >= 300 {
+        let code = StatusCode::from_u16(opened.head.status).unwrap_or(StatusCode::BAD_GATEWAY);
+        return proxy_error_response(
             code,
-            Json(json!({ "ok": false, "error": "Upstream stream unavailable", "status": head.status })),
-        )
-            .into_response();
+            "Upstream stream unavailable",
+            &format!("Upstream server returned HTTP {} via {}", opened.head.status, opened.transport),
+            &active_host,
+            opened.head.status,
+        );
     }
 
-    let Some(mut rx) = head.rx.take() else {
-        return (
+    let Some(mut rx) = opened.head.rx.take() else {
+        return proxy_error_response(
             StatusCode::BAD_GATEWAY,
-            Json(json!({ "ok": false, "error": "Empty upstream response" })),
-        )
-            .into_response();
+            "Empty upstream response",
+            "Upstream returned 2xx without a readable stream body",
+            &active_host,
+            502,
+        );
     };
-    let mut head_abort = head.abort.take();
+    let mut head_abort = opened.head.abort.take();
 
-    let ct_lower = head.content_type.to_ascii_lowercase();
+    let ct_lower = opened.head.content_type.to_ascii_lowercase();
     let path_lower = current_url.path().to_ascii_lowercase();
     let query_lower = current_url.query().unwrap_or("").to_ascii_lowercase();
     let explicitly_ts = path_lower.ends_with(".ts")
         || query_lower.contains("extension=ts")
         || query_lower.contains("output=ts");
-    let looks_like_playlist = !explicitly_ts
+    let mut looks_like_playlist = !explicitly_ts
         && (ct_lower.contains("mpegurl")
             || path_lower.ends_with(".m3u8")
             || path_lower.ends_with(".m3u"));
 
+    // Peek first chunk so content-sniffing catches HLS manifests served as text/plain or octet-stream
+    let first_chunk = rx.recv().await;
+    if !looks_like_playlist && !explicitly_ts {
+        if let Some(ref fc) = first_chunk {
+            let probe = &fc[..fc.len().min(64)];
+            if let Ok(s) = std::str::from_utf8(probe) {
+                if s.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U") {
+                    looks_like_playlist = true;
+                }
+            }
+        }
+    }
+
     if looks_like_playlist {
         let mut buf = Vec::new();
-        let mut exceeded = false;
-        while let Some(chunk) = rx.recv().await {
-            if buf.len().saturating_add(chunk.len()) > 4 * 1024 * 1024 {
-                exceeded = true;
-                break;
+        if let Some(fc) = first_chunk {
+            buf.extend_from_slice(&fc);
+        }
+        let mut exceeded = buf.len() > 4 * 1024 * 1024;
+        while !exceeded {
+            match rx.recv().await {
+                Some(chunk) => {
+                    if buf.len().saturating_add(chunk.len()) > 4 * 1024 * 1024 {
+                        exceeded = true;
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk);
+                }
+                None => break,
             }
-            buf.extend_from_slice(&chunk);
         }
         if !exceeded {
             if let Some(mut h) = head_abort.take() {
@@ -4917,7 +5349,12 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
                         .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
                         .header(header::CACHE_CONTROL, "no-store")
                         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .header(
+                            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                            "X-Koora-Transport, X-Koora-Proxy-Error",
+                        )
                         .header("X-Content-Type-Options", "nosniff")
+                        .header("X-Koora-Transport", opened.transport)
                         .body(axum::body::Body::from(rewritten))
                         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
                 }
@@ -4926,21 +5363,30 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
                 .status(StatusCode::OK)
                 .header(
                     header::CONTENT_TYPE,
-                    if head.content_type.is_empty() {
+                    if opened.head.content_type.is_empty() {
                         "application/octet-stream".to_string()
                     } else {
-                        head.content_type
+                        opened.head.content_type
                     },
                 )
                 .header(header::CACHE_CONTROL, "no-store")
                 .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                 .header("X-Content-Type-Options", "nosniff")
+                .header("X-Koora-Transport", opened.transport)
                 .body(axum::body::Body::from(buf))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
+        return proxy_error_response(
+            StatusCode::BAD_GATEWAY,
+            "Manifest too large",
+            "Upstream playlist exceeded 4 MB limit",
+            &active_host,
+            502,
+        );
     }
 
-    let fallback_ct = if explicitly_ts || path_lower.contains("/live/") {
+    let is_ts_stream = explicitly_ts || ct_lower.contains("mp2t") || path_lower.contains("/live/");
+    let fallback_ct = if is_ts_stream {
         "video/mp2t"
     } else if path_lower.ends_with(".m4s") || path_lower.ends_with(".mp4") {
         "video/mp4"
@@ -4949,13 +5395,193 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
     } else {
         "video/mp2t"
     };
-    let final_ct = if head.content_type.is_empty()
+    let final_ct = if opened.head.content_type.is_empty()
         || (explicitly_ts && ct_lower.contains("octet-stream"))
     {
         fallback_ct.to_string()
     } else {
-        head.content_type
+        opened.head.content_type.clone()
     };
+
+    // Continuous live MPEG-TS streams (infinite, no finite Content-Length, not a finite HLS .ts fragment)
+    // get seamless proxy-side reconnect + 188-byte PTS continuity stitching so upstream drops NEVER
+    // kill the client MediaSource, NEVER replay old buffered seconds, and NEVER jump scenes!
+    let looks_like_hls_segment = path_lower.contains("fragment")
+        || path_lower.contains("chunk")
+        || path_lower.contains("seg")
+        || query_lower.contains("starttime=");
+    let is_continuous_live_ts = is_ts_stream
+        && opened.content_length.is_none()
+        && byte_range.is_none()
+        && !looks_like_hls_segment
+        && (query_lower.contains("extension=ts")
+            || query_lower.contains("output=ts")
+            || path_lower.contains("play/live.php")
+            || path_lower.ends_with(".ts")
+            || ct_lower.contains("mp2t"));
+
+    let resp_status = if opened.head.status == 206 {
+        StatusCode::PARTIAL_CONTENT
+    } else {
+        StatusCode::OK
+    };
+
+    if is_continuous_live_ts {
+        let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>(64);
+        let shared_abort = Arc::new(std::sync::Mutex::new(head_abort));
+        let pump_abort = shared_abort.clone();
+        let reconnect_url = initial_url.clone();
+        let reconnect_ua = custom_ua.clone();
+        let reconnect_ref = custom_referer.clone();
+        let is_mac_slot = slot_key.is_some();
+
+        let pump_task = tokio::spawn(async move {
+            let mut stitch = MpegTsStitchState::new();
+            let mut active_rx = rx;
+            let mut pending_first = first_chunk;
+            let mut reconnects: u32 = 0;
+
+            loop {
+                if let Some(fc) = pending_first.take() {
+                    let stitched = stitch.process_chunk(&fc);
+                    if !stitched.is_empty() && out_tx.send(stitched).await.is_err() {
+                        break;
+                    }
+                }
+
+                let mut stalled_or_eof = false;
+                loop {
+                    match tokio::time::timeout(
+                        std::time::Duration::from_secs(7),
+                        active_rx.recv(),
+                    )
+                    .await
+                    {
+                        Ok(Some(chunk)) => {
+                            let stitched = stitch.process_chunk(&chunk);
+                            if !stitched.is_empty() && out_tx.send(stitched).await.is_err() {
+                                return;
+                            }
+                        }
+                        Ok(None) | Err(_) => {
+                            stalled_or_eof = true;
+                            break;
+                        }
+                    }
+                }
+
+                if out_tx.is_closed() || !stalled_or_eof || reconnects >= 24 {
+                    break;
+                }
+
+                // Tear down the dead upstream socket cleanly before opening the stitched continuation
+                if let Ok(mut g) = pump_abort.lock() {
+                    if let Some(mut h) = g.take() {
+                        h.abort();
+                    }
+                }
+
+                reconnects += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(if is_mac_slot {
+                    200
+                } else {
+                    90
+                }))
+                .await;
+
+                if out_tx.is_closed() {
+                    break;
+                }
+
+                let Ok((_next_url, mut next_open)) = open_validated_stream_with_redirects(
+                    &reconnect_url,
+                    reconnect_ua.as_deref(),
+                    reconnect_ref.as_deref(),
+                    None,
+                )
+                .await
+                else {
+                    break;
+                };
+
+                if !(200..300).contains(&next_open.head.status) {
+                    break;
+                }
+                let Some(next_rx) = next_open.head.rx.take() else {
+                    break;
+                };
+                if let Ok(mut g) = pump_abort.lock() {
+                    *g = next_open.head.abort.take();
+                }
+                stitch.begin_reconnect_stitch();
+                active_rx = next_rx;
+            }
+
+            if let Ok(mut g) = pump_abort.lock() {
+                if let Some(mut h) = g.take() {
+                    h.abort();
+                }
+            }
+        });
+
+        let task_abort_shared = Arc::new(std::sync::Mutex::new(Some(
+            windows_host::StreamAbortHandle::new(move || {
+                pump_task.abort();
+                if let Ok(mut g) = shared_abort.lock() {
+                    if let Some(mut h) = g.take() {
+                        h.abort();
+                    }
+                }
+            }),
+        )));
+        let slot_abort = task_abort_shared.clone();
+        register_mac_slot_handle(
+            slot_key.as_deref(),
+            windows_host::StreamAbortHandle::new(move || {
+                if let Ok(mut g) = slot_abort.lock() {
+                    if let Some(mut h) = g.take() {
+                        h.abort();
+                    }
+                }
+            }),
+        );
+        let stream_guard = windows_host::StreamAbortHandle::new(move || {
+            if let Ok(mut g) = task_abort_shared.lock() {
+                if let Some(mut h) = g.take() {
+                    h.abort();
+                }
+            }
+        });
+
+        let byte_stream =
+            futures_util::stream::unfold((out_rx, stream_guard), |(mut stream_rx, guard)| async move {
+                stream_rx.recv().await.map(|chunk| {
+                    (
+                        Ok::<axum::body::Bytes, std::io::Error>(axum::body::Bytes::from(chunk)),
+                        (stream_rx, guard),
+                    )
+                })
+            });
+
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, final_ct)
+            .header(header::CACHE_CONTROL, "no-store")
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(
+                header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                "X-Koora-Local-Transcoder, X-Koora-Transcoded, X-Koora-Transport, X-Koora-Stitch",
+            )
+            .header("X-Content-Type-Options", "nosniff")
+            .header("X-Koora-Transport", opened.transport)
+            .header("X-Koora-Stitch", "pts-v1")
+            .header(
+                "X-Koora-Local-Transcoder",
+                if windows_host::has_local_transcoder() { "1" } else { "0" },
+            )
+            .body(axum::body::Body::from_stream(byte_stream))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
 
     let shared_abort = Arc::new(std::sync::Mutex::new(head_abort));
     let slot_abort = shared_abort.clone();
@@ -4977,30 +5603,46 @@ async fn api_koora_proxy(Query(params): Query<HashMap<String, String>>) -> Respo
         }
     });
 
-    let byte_stream =
-        futures_util::stream::unfold((rx, stream_guard), |(mut stream_rx, guard)| async move {
+    let byte_stream = futures_util::stream::unfold(
+        (first_chunk, rx, stream_guard),
+        |(mut pending_first, mut stream_rx, guard)| async move {
+            if let Some(fc) = pending_first.take() {
+                return Some((
+                    Ok::<axum::body::Bytes, std::io::Error>(axum::body::Bytes::from(fc)),
+                    (None, stream_rx, guard),
+                ));
+            }
             stream_rx.recv().await.map(|chunk| {
                 (
                     Ok::<axum::body::Bytes, std::io::Error>(axum::body::Bytes::from(chunk)),
-                    (stream_rx, guard),
+                    (None, stream_rx, guard),
                 )
             })
-        });
+        },
+    );
 
-    Response::builder()
-        .status(StatusCode::OK)
+    let mut builder = Response::builder()
+        .status(resp_status)
         .header(header::CONTENT_TYPE, final_ct)
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .header(
             header::ACCESS_CONTROL_EXPOSE_HEADERS,
-            "X-Koora-Local-Transcoder, X-Koora-Transcoded",
+            "X-Koora-Local-Transcoder, X-Koora-Transcoded, X-Koora-Transport, Content-Range, Accept-Ranges",
         )
         .header("X-Content-Type-Options", "nosniff")
+        .header("X-Koora-Transport", opened.transport)
         .header(
             "X-Koora-Local-Transcoder",
             if windows_host::has_local_transcoder() { "1" } else { "0" },
-        )
+        );
+    if let Some(cr) = opened.content_range {
+        builder = builder.header(header::CONTENT_RANGE, cr);
+    }
+    if let Some(cl) = opened.content_length {
+        builder = builder.header(header::CONTENT_LENGTH, cl.to_string());
+    }
+    builder
         .body(axum::body::Body::from_stream(byte_stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }

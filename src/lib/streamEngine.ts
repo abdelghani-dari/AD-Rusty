@@ -300,15 +300,17 @@ export function getHlsProfileConfig(profile: StreamProfile) {
   return {
     enableWorker: true,
     lowLatencyMode: false,
-    liveSyncDurationCount: 3,
-    liveMaxLatencyDurationCount: 10,
+    // Generous VLC-grade 4-segment safety buffer cushion + Infinity max latency so a 2-5s stall
+    // NEVER triggers an automatic forward live-edge jump (e.g. 25:00 -> 25:11).
+    liveSyncDurationCount: 4,
+    liveMaxLatencyDurationCount: Infinity,
     maxLiveSyncPlaybackRate: 1.0,
     liveDurationInfinity: true,
-    backBufferLength: 60,
-    maxBufferLength: 30,
-    maxMaxBufferLength: 60,
+    backBufferLength: 120,
+    maxBufferLength: 45,
+    maxMaxBufferLength: 90,
     maxBufferHole: 0.8,
-    nudgeMaxRetry: 8,
+    nudgeMaxRetry: 10,
     fragLoadingMaxRetry: 6,
     fragLoadingRetryDelay: 700,
     levelLoadingMaxRetry: 6,
@@ -327,3 +329,212 @@ export function buildVlcLaunchUri(rawUrl: string): string {
   }
   return clean;
 }
+
+export type StreamDiagLevel = 'info' | 'warn' | 'error';
+
+export interface StreamDiagnosticEvent {
+  id: number;
+  ts: number;
+  level: StreamDiagLevel;
+  channelName: string;
+  serverLabel: string;
+  url: string;
+  engine: string;
+  code: string;
+  detail: string;
+  httpStatus?: number;
+  proxyError?: string;
+}
+
+export interface StreamDiagnosticSnapshot {
+  platform: string;
+  hevcMse: boolean;
+  activeChannel: string;
+  activeServer: string;
+  activeUrl: string;
+  activeEngine: string;
+  lastError: StreamDiagnosticEvent | null;
+  events: StreamDiagnosticEvent[];
+}
+
+function sanitizeDiagUrl(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const pipeIdx = trimmed.indexOf('|');
+  const mainPart = pipeIdx >= 0 ? trimmed.slice(0, pipeIdx) : trimmed;
+  try {
+    const parsed = new URL(mainPart);
+    const sensitive = ['password', 'pass', 'pwd', 'token', 'auth', 'key', 'sig', 'secret'];
+    parsed.searchParams.forEach((_v, k) => {
+      if (sensitive.includes(k.toLowerCase())) {
+        parsed.searchParams.set(k, '***');
+      }
+    });
+    return parsed.toString();
+  } catch {
+    return mainPart.slice(0, 200);
+  }
+}
+
+function detectRuntimePlatform(): string {
+  if (typeof window === 'undefined') return 'server';
+  const w = window as unknown as {
+    AdRustyAndroid?: unknown;
+    __TAURI__?: unknown;
+    __TAURI_INTERNALS__?: unknown;
+  };
+  const ua = navigator.userAgent || '';
+  if (w.AdRustyAndroid) return 'android-apk';
+  if (
+    w.__TAURI__ ||
+    w.__TAURI_INTERNALS__ ||
+    window.location.search.includes('native_app=desktop')
+  ) {
+    return 'desktop-windows-tauri';
+  }
+  if (/android/i.test(ua)) return 'mobile-web-android';
+  if (/iphone|ipad|ipod/i.test(ua)) return 'mobile-web-ios';
+  return 'web-desktop';
+}
+
+function detectHevcSupport(): boolean {
+  if (typeof window === 'undefined' || typeof MediaSource === 'undefined') return false;
+  try {
+    return (
+      typeof MediaSource.isTypeSupported === 'function' &&
+      (MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L120.90"') ||
+        MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L120.90"'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+class StreamDiagnosticsBus {
+  private seq = 1;
+  private listeners = new Set<() => void>();
+  private snapshot: StreamDiagnosticSnapshot = {
+    platform: detectRuntimePlatform(),
+    hevcMse: detectHevcSupport(),
+    activeChannel: '',
+    activeServer: '',
+    activeUrl: '',
+    activeEngine: '',
+    lastError: null,
+    events: [],
+  };
+
+  public subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  };
+
+  private emit(): void {
+    this.listeners.forEach((fn) => {
+      try {
+        fn();
+      } catch {
+        // Ignore subscriber errors
+      }
+    });
+  }
+
+  public getSnapshot = (): StreamDiagnosticSnapshot => this.snapshot;
+
+  public setActiveStream(info: {
+    channelName: string;
+    serverLabel: string;
+    url: string;
+    engine?: string;
+  }): void {
+    this.snapshot = {
+      ...this.snapshot,
+      platform: detectRuntimePlatform(),
+      hevcMse: detectHevcSupport(),
+      activeChannel: info.channelName,
+      activeServer: info.serverLabel,
+      activeUrl: sanitizeDiagUrl(info.url),
+      activeEngine: info.engine ?? this.snapshot.activeEngine,
+    };
+    this.emit();
+  }
+
+  public record(ev: Omit<StreamDiagnosticEvent, 'id' | 'ts'>): void {
+    const entry: StreamDiagnosticEvent = {
+      ...ev,
+      id: this.seq++,
+      ts: Date.now(),
+      url: sanitizeDiagUrl(ev.url),
+    };
+    const nextEvents = [entry, ...this.snapshot.events].slice(0, 30);
+    this.snapshot = {
+      ...this.snapshot,
+      platform: detectRuntimePlatform(),
+      hevcMse: detectHevcSupport(),
+      activeChannel: ev.channelName || this.snapshot.activeChannel,
+      activeServer: ev.serverLabel || this.snapshot.activeServer,
+      activeUrl: entry.url || this.snapshot.activeUrl,
+      activeEngine: ev.engine || this.snapshot.activeEngine,
+      lastError: ev.level === 'error' ? entry : this.snapshot.lastError,
+      events: nextEvents,
+    };
+    this.emit();
+  }
+
+  public clearErrorBadge(): void {
+    if (!this.snapshot.lastError) return;
+    this.snapshot = { ...this.snapshot, lastError: null };
+    this.emit();
+  }
+
+  public clearAll(): void {
+    this.snapshot = {
+      ...this.snapshot,
+      lastError: null,
+      events: [],
+    };
+    this.emit();
+  }
+
+  public formatReport(): string {
+    const s = this.snapshot;
+    const lines: string[] = [
+      '=== AD Rusty Stream Diagnostics ===',
+      `Time: ${new Date().toISOString()}`,
+      `Platform: ${s.platform}`,
+      `Origin: ${typeof window !== 'undefined' ? window.location.origin : 'n/a'}`,
+      `HEVC MSE: ${s.hevcMse ? 'supported' : 'no'}`,
+      `Channel: ${s.activeChannel || 'none'}`,
+      `Server: ${s.activeServer || 'none'}`,
+      `Engine: ${s.activeEngine || 'none'}`,
+      `Stream URL: ${s.activeUrl || 'none'}`,
+    ];
+    if (s.lastError) {
+      lines.push(
+        '',
+        '--- Latest Failure ---',
+        `Code: ${s.lastError.code}`,
+        `HTTP Status: ${s.lastError.httpStatus ?? 'n/a'}`,
+        `Detail: ${s.lastError.detail}`,
+        ...(s.lastError.proxyError ? [`Proxy Detail: ${s.lastError.proxyError}`] : [])
+      );
+    }
+    if (s.events.length > 0) {
+      lines.push('', '--- Recent Stream Log (newest first) ---');
+      for (const e of s.events.slice(0, 18)) {
+        const t = new Date(e.ts).toISOString().slice(11, 23);
+        const statusPart = e.httpStatus ? ` [HTTP ${e.httpStatus}]` : '';
+        const proxyPart = e.proxyError ? ` | proxy=${e.proxyError}` : '';
+        lines.push(
+          `[${t}] [${e.level.toUpperCase()}] (${e.engine}) ${e.channelName} / ${e.serverLabel}: ${e.code}${statusPart} — ${e.detail}${proxyPart}`
+        );
+      }
+    }
+    return lines.join('\n');
+  }
+}
+
+export const streamDiagnostics = new StreamDiagnosticsBus();
+
