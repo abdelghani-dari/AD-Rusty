@@ -1596,7 +1596,8 @@ html[data-koora-fullscreen="true"] [data-koora-stage="true"]::after,
 
 /* Prevent ancestor transform/will-change from trapping fixed fullscreen video inside a collapsed container */
 html[data-koora-fullscreen="true"] .koora-mobile-detail-enter,
-html[data-koora-fullscreen="true"] .koora-stage-enter {
+html[data-koora-fullscreen="true"] .koora-stage-enter,
+html[data-koora-fullscreen="true"] .will-change-transform {
   animation: none !important;
   transform: none !important;
   will-change: auto !important;

@@ -7517,7 +7517,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               onMouseLeave={handleStageMouseLeave}
               className={
                 effectiveFullscreen
-                  ? 'fixed inset-0 z-[200] w-screen h-full rounded-none border-0 overflow-hidden bg-black cursor-pointer'
+                  ? 'fixed inset-0 z-[200] w-screen h-dvh rounded-none border-0 overflow-hidden bg-black cursor-pointer'
                   : 'relative w-full aspect-video shrink-0 rounded-[18px] sm:rounded-[20px] overflow-hidden bg-[#06070B] border border-[var(--border-hairline)] shadow-[0_18px_48px_rgba(0,0,0,0.45)] cursor-pointer'
               }
             >

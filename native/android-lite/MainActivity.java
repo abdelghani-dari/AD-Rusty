@@ -95,17 +95,7 @@ public class MainActivity extends BridgeActivity {
                     settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
                 }
                 webView.addJavascriptInterface(new LiteNativeBridge(), "AdRustyAndroid");
-                webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
-                    @Override
-                    public void onShowCustomView(View view, WebChromeClient.CustomViewCallback callback) {
-                        runOnUiThread(() -> showNativeFullscreenView(view, callback));
-                    }
-
-                    @Override
-                    public void onHideCustomView() {
-                        runOnUiThread(() -> hideNativeFullscreenView());
-                    }
-                });
+                webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()));
             }
         } catch (Throwable ignored) {}
     }
