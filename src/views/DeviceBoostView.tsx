@@ -1105,7 +1105,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
               style={{
                 background: isDone
                   ? 'radial-gradient(circle at 50% 0%, rgba(16,185,129,0.22), transparent 70%)'
-                  : 'radial-gradient(circle at 50% 0%, rgba(234,88,12,0.24), transparent 70%)',
+                  : 'radial-gradient(circle at 50% 0%, rgba(96,165,250,0.18), transparent 70%)',
               }}
             />
 
@@ -1119,14 +1119,14 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
               >
                 <defs>
                   <linearGradient id="boostRingOrange" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#EA580C" />
-                    <stop offset="55%" stopColor="#FF7A2F" />
-                    <stop offset="100%" stopColor="#FDBA74" />
+                    <stop offset="0%" stopColor="var(--accent-strong)" />
+                    <stop offset="55%" stopColor="var(--accent-core)" />
+                    <stop offset="100%" stopColor="#93C5FD" />
                   </linearGradient>
                   <linearGradient id="boostRingDone" x1="0%" y1="0%" x2="100%" y2="100%">
                     <stop offset="0%" stopColor="#10B981" />
                     <stop offset="65%" stopColor="#34D399" />
-                    <stop offset="100%" stopColor="#FF9442" />
+                    <stop offset="100%" stopColor="var(--accent-core)" />
                   </linearGradient>
                 </defs>
 
@@ -1270,7 +1270,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                 className={`w-full py-3.5 px-5 rounded-2xl font-bold text-sm tracking-tight flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-55 disabled:cursor-not-allowed ${
                   isDone
                     ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-400/30'
-                    : 'bg-gradient-to-r from-[#EA580C] via-[#F97316] to-[#FF8A3D] hover:brightness-110 text-white border border-white/15'
+                    : 'btn-primary-rust text-white border border-white/10'
                 }`}
               >
                 {phase === 'boosting' ? (
@@ -1404,7 +1404,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                       disabled={isWorking}
                       className={`w-full text-left px-5 py-3.5 flex items-center gap-3.5 transition-colors border-l-2 ${
                         isRowCleaning
-                          ? 'bg-[#EA580C]/[0.08] border-l-[#FF7A2F]'
+                          ? 'bg-[var(--accent-soft)] border-l-[var(--accent-core)]'
                           : isRowDone
                             ? 'border-l-emerald-400/70'
                             : item.enabled
@@ -1418,9 +1418,9 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                           isRowDone
                             ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-400'
                             : isRowCleaning
-                              ? 'bg-[#EA580C]/25 border-[#FF7A2F] text-[#FF9442]'
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent-core)] text-[var(--accent-core)]'
                               : item.enabled
-                                ? 'bg-[#EA580C] border-[#FF9442]/60 text-white'
+                                ? 'bg-[var(--accent-strong)] border-[var(--accent-border)] text-white'
                                 : 'bg-white/[0.04] border-white/[0.15] text-transparent'
                         }`}
                       >
@@ -1433,7 +1433,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                           isRowDone
                             ? 'bg-emerald-500/10 border-emerald-400/20 text-emerald-400'
                             : item.isSpeedBoost || isRowCleaning
-                              ? 'bg-[#EA580C]/15 border-[#FF7A2F]/25 text-[#FF9442]'
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-core)]'
                               : 'bg-white/[0.05] border-white/[0.08] text-zinc-200'
                         }`}
                       >

@@ -23,6 +23,8 @@ import {
   commitRemoteKeyboardToAndroid,
   dispatchAndroidRemoteSwipe,
   dispatchAndroidRemoteTouch,
+  executeAndroidDeviceControl,
+  getAndroidDeviceTelemetry,
   getAndroidNativeBridge,
   sanitizeServerOrigin,
   syncAndroidRemoteKeyboardEndpoint,
@@ -36,6 +38,8 @@ import type {
   ChatReplyPreview,
   ClipboardEntry,
   DesktopAppItem,
+  DeviceControlAction,
+  DeviceControlCommand,
   EncryptedEnvelope,
   GalleryPhoto,
   HandoffItem,
@@ -47,6 +51,7 @@ import type {
   MirrorControlPayload,
   NetworkDeviceControl,
   OtpMirrorItem,
+  PeerDeviceTelemetry,
   PeerRole,
   ProximityState,
   RemoteFilesSignal,
@@ -525,7 +530,12 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const [activeTransfers, setActiveTransfers] = useState<MediaTransferProgress[]>([]);
   const [remoteKeyboardActive, setRemoteKeyboardActive] = useState<boolean>(false);
   const [remoteKeyboardActor, setRemoteKeyboardActor] = useState<PeerRole | null>(null);
+  const [pingMs, setPingMs] = useState<number | null>(null);
+  const [localTelemetry, setLocalTelemetry] = useState<PeerDeviceTelemetry | null>(null);
   const remoteKbTimeoutRef = useRef<number | null>(null);
+  const lastSentTelemetryHashRef = useRef<string>('');
+  const webChimeTimerRef = useRef<number | null>(null);
+  const webChimeActiveRef = useRef<boolean>(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -1073,7 +1083,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           try {
             const msg = JSON.parse(String(ev.data));
             if (!msg || typeof msg.type !== 'string') return;
-            if (msg.type === 'pong') return;
+            if (msg.type === 'pong') {
+              if (typeof msg.clientTs === 'number') {
+                const rtt = Math.max(1, Math.min(9999, Math.round(Date.now() - msg.clientTs)));
+                setPingMs(rtt);
+              }
+              return;
+            }
 
             switch (msg.type) {
               case 'e2ee:pubkey': {
@@ -1834,6 +1850,35 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 pushToast('Phone Unlocked', 'Screen shield cleared', 'accent');
                 break;
               }
+
+              case 'device:telemetry': {
+                const telRole = msg.role === 'mobile' ? 'mobile' : 'pc';
+                const tel = msg.telemetry as PeerDeviceTelemetry | undefined;
+                if (tel && typeof tel === 'object') {
+                  setState((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          deviceTelemetry: {
+                            ...(prev.deviceTelemetry || {}),
+                            [telRole]: tel,
+                          },
+                        }
+                      : prev
+                  );
+                }
+                break;
+              }
+
+              case 'device:control': {
+                const cmd = msg.command as DeviceControlCommand | undefined;
+                if (cmd && cmd.targetRole === role) {
+                  window.dispatchEvent(
+                    new CustomEvent('ad-rusty-incoming-device-control', { detail: cmd })
+                  );
+                }
+                break;
+              }
             }
           } catch {
             // Ignore non-JSON frames
@@ -2002,7 +2047,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         return;
       }
       try {
-        cur.send(JSON.stringify({ type: 'ping' }));
+        cur.send(JSON.stringify({ type: 'ping', clientTs: Date.now() }));
       } catch {
         // Ignore
       }
@@ -3273,6 +3318,341 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     []
   );
 
+  const stopBrowserRingChime = useCallback(() => {
+    webChimeActiveRef.current = false;
+    if (webChimeTimerRef.current) {
+      window.clearInterval(webChimeTimerRef.current);
+      webChimeTimerRef.current = null;
+    }
+  }, []);
+
+  const startBrowserRingChime = useCallback(() => {
+    stopBrowserRingChime();
+    webChimeActiveRef.current = true;
+    const playTone = () => {
+      if (!webChimeActiveRef.current) return;
+      try {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const freqs = [880, 1174, 1397];
+        freqs.forEach((f, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = f;
+          gain.gain.setValueAtTime(0.001, ctx.currentTime + idx * 0.14);
+          gain.gain.exponentialRampToValueAtTime(0.22, ctx.currentTime + idx * 0.14 + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.14 + 0.13);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + idx * 0.14);
+          osc.stop(ctx.currentTime + idx * 0.14 + 0.14);
+        });
+        window.setTimeout(() => {
+          void ctx.close().catch(() => {});
+        }, 700);
+      } catch {
+        // Ignore audio policy errors
+      }
+    };
+    playTone();
+    webChimeTimerRef.current = window.setInterval(playTone, 1400);
+    window.setTimeout(() => stopBrowserRingChime(), 25_000);
+  }, [stopBrowserRingChime]);
+
+  const publishTelemetryIfChanged = useCallback(
+    (tel: PeerDeviceTelemetry, force = false) => {
+      const enriched: PeerDeviceTelemetry = {
+        ...tel,
+        role: role === 'mobile' ? 'mobile' : 'pc',
+        deviceName: tel.deviceName || deviceName,
+        pingMs: pingMs ?? tel.pingMs ?? null,
+        updatedAt: Date.now(),
+      };
+      setLocalTelemetry(enriched);
+      const hash = JSON.stringify({
+        n: enriched.deviceName,
+        b: enriched.batteryPercent,
+        c: enriched.charging,
+        su: enriched.storageUsedGb,
+        st: enriched.storageTotalGb,
+        nt: enriched.networkLabel,
+        sq: enriched.signalQuality,
+        t: enriched.torchOn,
+        d: enriched.dndOn,
+        r: enriched.ringerMode,
+        rg: enriched.ringing,
+        br: enriched.brightness,
+        v: enriched.volumes,
+      });
+      if (!force && hash === lastSentTelemetryHashRef.current) return;
+      lastSentTelemetryHashRef.current = hash;
+      sendRaw({ type: 'device:telemetry', telemetry: enriched });
+    },
+    [deviceName, pingMs, role, sendRaw]
+  );
+
+  const collectLocalTelemetry = useCallback(async (): Promise<PeerDeviceTelemetry> => {
+    if (role === 'mobile') {
+      const nativeTel = getAndroidDeviceTelemetry();
+      if (nativeTel) return nativeTel;
+      let batteryPercent: number | null = null;
+      let charging = false;
+      try {
+        const navAny = navigator as Navigator & {
+          getBattery?: () => Promise<{ level: number; charging: boolean }>;
+        };
+        if (typeof navAny.getBattery === 'function') {
+          const b = await navAny.getBattery();
+          batteryPercent = Math.round(b.level * 100);
+          charging = Boolean(b.charging);
+        }
+      } catch {
+        // Ignore
+      }
+      return {
+        role: 'mobile',
+        deviceName,
+        manufacturer: deviceBrand,
+        platform: 'web',
+        batteryPercent,
+        charging,
+        storageUsedGb: null,
+        storageTotalGb: null,
+        networkType: 'Wi-Fi',
+        networkLabel: 'Wi-Fi',
+        signalQuality: 'Good',
+        torchOn: false,
+        torchAvailable: false,
+        dndOn: false,
+        ringerMode: 'normal',
+        ringing: webChimeActiveRef.current,
+        volumes: { media: 70, ring: 70, notification: 70, alarm: 70 },
+        updatedAt: Date.now(),
+      };
+    }
+
+    try {
+      const res = await fetch(`${apiBase}/api/device/telemetry`);
+      if (res.ok) {
+        const data = (await res.json()) as PeerDeviceTelemetry;
+        if (data && typeof data === 'object') {
+          return {
+            ...data,
+            role: 'pc',
+            deviceName: deviceName || data.deviceName,
+            ringing: Boolean(data.ringing || webChimeActiveRef.current),
+            updatedAt: Date.now(),
+          };
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+    return {
+      role: 'pc',
+      deviceName,
+      manufacturer: deviceBrand,
+      platform: isNativeTauriRuntime() ? 'windows' : 'web',
+      batteryPercent: null,
+      charging: false,
+      storageUsedGb: null,
+      storageTotalGb: null,
+      networkType: 'Wi-Fi',
+      networkLabel: 'Local Network',
+      signalQuality: 'Excellent',
+      torchOn: false,
+      torchAvailable: false,
+      dndOn: false,
+      ringerMode: stateRef.current?.audio.masterMuted ? 'silent' : 'normal',
+      ringing: webChimeActiveRef.current,
+      brightness: stateRef.current?.audio.brightness ?? null,
+      volumes: {
+        media: stateRef.current?.audio.masterVolume ?? 65,
+        ring: stateRef.current?.audio.masterVolume ?? 65,
+        notification: stateRef.current?.audio.masterVolume ?? 65,
+        alarm: stateRef.current?.audio.masterVolume ?? 65,
+        master: stateRef.current?.audio.masterVolume ?? 65,
+        muted: Boolean(stateRef.current?.audio.masterMuted),
+      },
+      updatedAt: Date.now(),
+    };
+  }, [apiBase, deviceBrand, deviceName, role]);
+
+  const refreshDeviceTelemetry = useCallback(
+    async (force = true) => {
+      const tel = await collectLocalTelemetry();
+      publishTelemetryIfChanged(tel, force);
+    },
+    [collectLocalTelemetry, publishTelemetryIfChanged]
+  );
+
+  // Real-time bidirectional telemetry sync & incoming remote control execution
+  useEffect(() => {
+    if (phase !== 'connected') return;
+    let active = true;
+    lastSentTelemetryHashRef.current = '';
+    void collectLocalTelemetry().then((tel) => {
+      if (active) publishTelemetryIfChanged(tel, true);
+    });
+
+    const onNativeAndroidTelemetry = (evt: Event) => {
+      const detail = (evt as CustomEvent<PeerDeviceTelemetry>).detail;
+      if (detail && typeof detail === 'object') {
+        publishTelemetryIfChanged(detail, true);
+      }
+    };
+
+    const onIncomingControl = (evt: Event) => {
+      const cmd = (evt as CustomEvent<DeviceControlCommand>).detail;
+      if (!cmd || cmd.targetRole !== role) return;
+
+      if (role === 'mobile') {
+        const updated = executeAndroidDeviceControl(cmd);
+        if (updated) {
+          publishTelemetryIfChanged(updated, true);
+          return;
+        }
+        if (cmd.action === 'ring_device') {
+          startBrowserRingChime();
+          pushToast('Finding this device', 'Ringing now', 'accent');
+        } else if (cmd.action === 'stop_ring') {
+          stopBrowserRingChime();
+        }
+        void collectLocalTelemetry().then((tel) => {
+          if (active) publishTelemetryIfChanged(tel, true);
+        });
+        return;
+      }
+
+      // PC side (native desktop handles most actions directly in lan_server.rs; browser/web handles chime & sync)
+      if (cmd.action === 'ring_device') {
+        if (!isNativeTauriRuntime()) {
+          startBrowserRingChime();
+        }
+        pushToast('Ring PC triggered', 'Paired device is locating this PC', 'accent');
+      } else if (cmd.action === 'stop_ring') {
+        stopBrowserRingChime();
+      }
+      if (isNativeTauriRuntime()) {
+        window.setTimeout(() => {
+          void collectLocalTelemetry().then((tel) => {
+            if (active) publishTelemetryIfChanged(tel, true);
+          });
+        }, 220);
+      } else {
+        void collectLocalTelemetry().then((tel) => {
+          if (active) publishTelemetryIfChanged(tel, true);
+        });
+      }
+    };
+
+    window.addEventListener('ad-rusty-device-telemetry', onNativeAndroidTelemetry);
+    window.addEventListener('ad-rusty-incoming-device-control', onIncomingControl);
+
+    // Lightweight periodic poll so hardware volume buttons on PC or battery % changes sync in real time
+    const pollMs = role === 'pc' ? 2500 : 12000;
+    const pollTimer = window.setInterval(() => {
+      if (!active || document.hidden) return;
+      void collectLocalTelemetry().then((tel) => {
+        if (active) publishTelemetryIfChanged(tel, false);
+      });
+    }, pollMs);
+
+    return () => {
+      active = false;
+      window.removeEventListener('ad-rusty-device-telemetry', onNativeAndroidTelemetry);
+      window.removeEventListener('ad-rusty-incoming-device-control', onIncomingControl);
+      window.clearInterval(pollTimer);
+      stopBrowserRingChime();
+    };
+  }, [
+    phase,
+    role,
+    collectLocalTelemetry,
+    publishTelemetryIfChanged,
+    pushToast,
+    startBrowserRingChime,
+    stopBrowserRingChime,
+  ]);
+
+  const sendDeviceControl = useCallback(
+    (
+      action: DeviceControlAction,
+      options?: {
+        targetRole?: 'pc' | 'mobile';
+        channel?: 'media' | 'ring' | 'notification' | 'alarm' | 'master';
+        value?: number;
+        enabled?: boolean;
+        mode?: 'normal' | 'vibrate' | 'silent';
+      }
+    ) => {
+      const targetRole: 'pc' | 'mobile' =
+        options?.targetRole || (role === 'pc' ? 'mobile' : 'pc');
+      const command: DeviceControlCommand = {
+        targetRole,
+        action,
+        channel: options?.channel,
+        value:
+          typeof options?.value === 'number'
+            ? Math.max(0, Math.min(100, Math.round(options.value)))
+            : undefined,
+        enabled: options?.enabled,
+        mode: options?.mode,
+        timestamp: Date.now(),
+      };
+
+      // Optimistic local state update so sliders & toggles feel zero-latency
+      setState((prev) => {
+        if (!prev?.deviceTelemetry?.[targetRole]) return prev;
+        const cur = prev.deviceTelemetry[targetRole]!;
+        const next: PeerDeviceTelemetry = {
+          ...cur,
+          volumes: { ...cur.volumes },
+          updatedAt: Date.now(),
+        };
+        if (action === 'toggle_torch') next.torchOn = !cur.torchOn;
+        else if (action === 'set_torch' && typeof command.enabled === 'boolean') {
+          next.torchOn = command.enabled;
+        } else if (action === 'set_dnd' && typeof command.enabled === 'boolean') {
+          next.dndOn = command.enabled;
+        } else if (action === 'set_ringer' && command.mode) {
+          next.ringerMode = command.mode;
+        } else if (action === 'ring_device') {
+          next.ringing = true;
+        } else if (action === 'stop_ring') {
+          next.ringing = false;
+        } else if (action === 'set_brightness' && typeof command.value === 'number') {
+          next.brightness = command.value;
+        } else if (action === 'set_volume') {
+          if (typeof command.value === 'number') {
+            const ch = command.channel || 'media';
+            next.volumes[ch] = command.value;
+            if (ch === 'master') next.volumes.media = command.value;
+          }
+          if (typeof command.enabled === 'boolean') {
+            next.volumes.muted = command.enabled;
+          }
+        }
+        return {
+          ...prev,
+          deviceTelemetry: {
+            ...prev.deviceTelemetry,
+            [targetRole]: next,
+          },
+        };
+      });
+
+      sendRaw({ type: 'device:control', command });
+    },
+    [role, sendRaw]
+  );
+
+  const peerRoleKey: 'pc' | 'mobile' = role === 'pc' ? 'mobile' : 'pc';
+  const peerTelemetry: PeerDeviceTelemetry | null =
+    state?.deviceTelemetry?.[peerRoleKey] || null;
+
   const subscribeFilesSignal = useCallback((fn: (ev: RemoteFilesSignal) => void) => {
     filesListenersRef.current.add(fn);
     return () => {
@@ -3307,6 +3687,11 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     activeTransfers,
     bridgeDownloadUrl,
     bridgeConnected,
+    pingMs,
+    localTelemetry,
+    peerTelemetry,
+    sendDeviceControl,
+    refreshDeviceTelemetry,
     pushToast,
     buildPairingUrl,
     regenerateRoom: () => createFreshRoom(true),

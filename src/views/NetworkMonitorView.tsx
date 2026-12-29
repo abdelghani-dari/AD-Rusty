@@ -116,6 +116,42 @@ const OUI_VENDORS: Record<string, string> = {
   '24:0A:C4': 'Espressif',
   '30:AE:A4': 'Espressif',
   'A4:CF:12': 'Espressif',
+  'AC:67:B2': 'Espressif',
+  'F4:F5:D8': 'Google',
+  '3C:5A:B4': 'Google',
+  '54:60:09': 'Google',
+  'A4:77:33': 'Google',
+  '94:65:2D': 'OnePlus',
+  'C0:EE:FB': 'OnePlus',
+  'AC:37:43': 'HTC',
+  '2C:5B:B8': 'Oppo',
+  'A4:3B:FA': 'Oppo',
+  'E8:9F:80': 'Honor',
+  'C4:17:FE': 'Honor',
+  '74:51:BA': 'Honor',
+  'AC:9E:17': 'Asus',
+  '04:D4:C4': 'Asus',
+  '38:D5:47': 'Asus',
+  'B4:2E:99': 'Gigabyte',
+  'D8:BB:C1': 'MSI',
+  '00:25:64': 'Dell',
+  'F8:BC:12': 'Dell',
+  '3C:D9:2B': 'HP',
+  '98:E7:F4': 'HP',
+  '54:EE:75': 'Lenovo',
+  'C8:5B:76': 'Lenovo',
+  '00:1B:63': 'Apple',
+  'AC:BC:32': 'Apple',
+  '00:09:DF': 'LG',
+  'A8:23:FE': 'LG',
+  '58:A2:B5': 'LG',
+  '00:1D:BA': 'Sony',
+  'AC:9B:0A': 'Sony',
+  '70:9E:29': 'PlayStation',
+  '28:18:78': 'Microsoft',
+  '7C:1E:52': 'Microsoft',
+  'FC:65:DE': 'Amazon',
+  '44:65:0D': 'Amazon',
 };
 
 function loadOuiCache(): Record<string, string> {
@@ -476,15 +512,23 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
 
   const getDeviceDisplayName = (dev: NetworkDevice): string => {
     if (dev.mac && deviceNames[dev.mac]) return deviceNames[dev.mac];
-    if (scan.callerIp && dev.ip === scan.callerIp && !dev.isSelf) return 'This Phone';
-    if (dev.isSelf) return isPhoneCaller ? 'Host PC' : 'This PC';
+    if (scan.callerIp && dev.ip === scan.callerIp && !dev.isSelf) {
+      return session.peerTelemetry?.deviceName || session.deviceName || 'This Phone';
+    }
+    if (dev.isSelf) {
+      const hostClean =
+        dev.hostname && dev.hostname.trim() && dev.hostname.trim() !== dev.ip
+          ? dev.hostname.replace(/\.(local|lan|home)$/i, '')
+          : '';
+      return hostClean || session.localTelemetry?.deviceName || (isPhoneCaller ? 'Host PC' : 'This PC');
+    }
     if (dev.isGateway) return 'Wi-Fi Router';
     if (dev.hostname && dev.hostname.trim() && dev.hostname.trim() !== dev.ip) {
-      return dev.hostname.replace(/\.local$/i, '');
+      return dev.hostname.replace(/\.(local|lan|home|arpa)$/i, '');
     }
     const brand = lookupVendor(dev.mac, dev.isGateway, ouiCache);
     if (brand !== 'Network Device' && !brand.startsWith('Private MAC')) {
-      return `${brand} · ${dev.ip.split('.').pop()}`;
+      return `${brand} · .${dev.ip.split('.').pop()}`;
     }
     return dev.ip;
   };

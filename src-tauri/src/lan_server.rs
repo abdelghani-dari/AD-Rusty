@@ -1790,7 +1790,11 @@ fn handle_ws_message(
                 }
             }
         }
-        let pong = json!({ "type": "pong", "ts": now_ms() });
+        let client_ts = msg.get("clientTs").cloned();
+        let pong = match client_ts {
+            Some(ct) => json!({ "type": "pong", "ts": now_ms(), "clientTs": ct }),
+            None => json!({ "type": "pong", "ts": now_ms() }),
+        };
         if let Ok(s) = serde_json::to_string(&pong) {
             let _ = tx.send(Message::Text(s));
         }
@@ -3124,6 +3128,92 @@ fn handle_ws_message(
             let prox = room.state.get("proximity").cloned().unwrap_or_else(|| default_proximity(now));
             broadcast_room(room, &json!({ "type": "proximity:phone_unlocked", "proximity": prox, "actor": role }), None);
         }
+        "device:telemetry" => {
+            if let Some(tel) = msg.get("telemetry") {
+                if tel.is_object() {
+                    let tel_role = if role == "mobile" { "mobile" } else { "pc" };
+                    let mut clean = tel.clone();
+                    if let Some(obj) = clean.as_object_mut() {
+                        obj.insert("role".to_string(), Value::String(tel_role.to_string()));
+                        obj.insert("updatedAt".to_string(), json!(now));
+                    }
+                    if let Some(state_obj) = room.state.as_object_mut() {
+                        let entry = state_obj
+                            .entry("deviceTelemetry".to_string())
+                            .or_insert_with(|| json!({}));
+                        if let Some(map) = entry.as_object_mut() {
+                            map.insert(tel_role.to_string(), clean.clone());
+                        }
+                    }
+                    broadcast_room(
+                        room,
+                        &json!({ "type": "device:telemetry", "role": tel_role, "telemetry": clean }),
+                        Some(client_id),
+                    );
+                }
+            }
+        }
+        "device:control" => {
+            if let Some(cmd) = msg.get("command").and_then(|v| v.as_object()) {
+                let action = cmd.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                let allowed = matches!(
+                    action,
+                    "toggle_torch"
+                        | "set_torch"
+                        | "set_dnd"
+                        | "set_ringer"
+                        | "set_volume"
+                        | "ring_device"
+                        | "stop_ring"
+                        | "lock_device"
+                        | "sleep_device"
+                        | "set_brightness"
+                        | "request_state"
+                );
+                if allowed {
+                    let target_role = cmd.get("targetRole").and_then(|v| v.as_str()).unwrap_or("mobile");
+                    if target_role == "pc" {
+                        let act = action.to_string();
+                        let val = cmd.get("value").and_then(|v| v.as_u64()).map(|v| v.min(100));
+                        let enabled = cmd.get("enabled").and_then(|v| v.as_bool());
+                        let mode = cmd.get("mode").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        std::thread::spawn(move || match act.as_str() {
+                            "set_volume" => {
+                                windows_host::set_master_volume(val, enabled);
+                            }
+                            "set_ringer" => {
+                                let mute = matches!(mode.as_deref(), Some("silent"));
+                                windows_host::set_master_volume(None, Some(mute));
+                            }
+                            "set_brightness" => {
+                                if let Some(b) = val {
+                                    windows_host::set_brightness(b);
+                                }
+                            }
+                            "ring_device" => {
+                                windows_host::play_pc_ring_chime();
+                            }
+                            "stop_ring" => {
+                                windows_host::stop_pc_ring_chime();
+                            }
+                            "lock_device" => {
+                                windows_host::lock_workstation();
+                            }
+                            _ => {}
+                        });
+                    }
+                    broadcast_room(
+                        room,
+                        &json!({
+                            "type": "device:control",
+                            "fromRole": role,
+                            "command": cmd
+                        }),
+                        Some(client_id),
+                    );
+                }
+            }
+        }
         _ => {}
     }
 
@@ -3774,6 +3864,48 @@ fn boost_scan_or_clean_system_junk(delete_files: bool) -> (u64, u64) {
         }
     }
     (total_bytes, total_files)
+}
+
+async fn api_device_telemetry() -> Response {
+    let result = tokio::task::spawn_blocking(windows_host::get_pc_device_telemetry)
+        .await
+        .unwrap_or_else(|_| json!({ "role": "pc", "deviceName": "Windows PC" }));
+    Json(result).into_response()
+}
+
+async fn api_device_control(Json(body): Json<Value>) -> Response {
+    let action = body
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let val = body.get("value").and_then(|v| v.as_u64()).map(|v| v.min(100));
+    let enabled = body.get("enabled").and_then(|v| v.as_bool());
+    let mode = body.get("mode").and_then(|v| v.as_str()).map(|s| s.to_string());
+
+    let result = tokio::task::spawn_blocking(move || {
+        match action.as_str() {
+            "set_volume" => windows_host::set_master_volume(val, enabled),
+            "set_ringer" => {
+                let mute = matches!(mode.as_deref(), Some("silent"));
+                windows_host::set_master_volume(None, Some(mute));
+            }
+            "set_brightness" => {
+                if let Some(b) = val {
+                    windows_host::set_brightness(b);
+                }
+            }
+            "ring_device" => windows_host::play_pc_ring_chime(),
+            "stop_ring" => windows_host::stop_pc_ring_chime(),
+            "lock_device" => windows_host::lock_workstation(),
+            _ => {}
+        }
+        windows_host::get_pc_device_telemetry()
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "ok": false }));
+
+    Json(result).into_response()
 }
 
 async fn api_boost_scan() -> Response {
@@ -7192,6 +7324,8 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         .route("/api/network/install-engine", post(api_network_install_engine))
         .route("/api/network/engine-status", get(api_network_engine_status))
         .route("/api/system/metrics", get(api_system_metrics))
+        .route("/api/device/telemetry", get(api_device_telemetry))
+        .route("/api/device/control", post(api_device_control))
         .route("/api/boost/scan", get(api_boost_scan))
         .route("/api/boost/clean", post(api_boost_clean))
         .route("/api/system/startup", get(api_system_startup_get).post(api_system_startup_set))

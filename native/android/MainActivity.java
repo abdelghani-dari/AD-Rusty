@@ -23,21 +23,31 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.PixelFormat;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioPlaybackCaptureConfiguration;
 import android.media.AudioRecord;
 import android.media.Image;
 import android.media.ImageReader;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -48,6 +58,7 @@ import android.os.StatFs;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
+import org.json.JSONObject;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.DisplayMetrics;
@@ -159,6 +170,19 @@ public class MainActivity extends BridgeActivity {
     private static final String KEY_APP_LOCK_ENABLED = "biometric_app_lock_enabled";
     private static final String KEY_APP_LOCK_MODE = "biometric_app_lock_mode";
     private LocalKooraProxyServer localKooraProxyServer = null;
+
+    // Live device telemetry & remote control monitors (TwinDesk-grade real-time bidirectional sync)
+    private volatile boolean torchCurrentlyOn = false;
+    private volatile boolean torchSupported = false;
+    private String backFlashCameraId = null;
+    private CameraManager.TorchCallback torchCallback = null;
+    private BroadcastReceiver deviceTelemetryReceiver = null;
+    private ContentObserver volumeSettingsObserver = null;
+    private volatile Ringtone activeRingtone = null;
+    private volatile boolean phoneCurrentlyRinging = false;
+    private final Handler telemetryHandler = new Handler(android.os.Looper.getMainLooper());
+    private Runnable stopRingRunnable = null;
+    private Runnable debouncedTelemetryPush = null;
 
     public static class ScreenCastService extends Service {
         public interface ErrorCallback {
@@ -340,9 +364,348 @@ public class MainActivity extends BridgeActivity {
             registerReceiver(screenOffReceiver, new IntentFilter(Intent.ACTION_SCREEN_OFF));
         } catch (Throwable ignored) {}
 
+        // Register live battery, volume, ringer, DND, and flashlight observers (zero extra permissions)
+        initDeviceTelemetryMonitors();
+
         // Request core permissions cleanly upon entering the app if not yet granted
         requestMissingStartupPermissions();
         handleIncomingShareIntent(getIntent());
+    }
+
+    private void initDeviceTelemetryMonitors() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+                if (cm != null) {
+                    for (String id : cm.getCameraIdList()) {
+                        CameraCharacteristics chars = cm.getCameraCharacteristics(id);
+                        Boolean hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                        Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
+                        if (Boolean.TRUE.equals(hasFlash)) {
+                            if (backFlashCameraId == null || (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK)) {
+                                backFlashCameraId = id;
+                                torchSupported = true;
+                            }
+                        }
+                    }
+                    torchCallback = new CameraManager.TorchCallback() {
+                        @Override
+                        public void onTorchModeChanged(@NonNull String cameraId, boolean enabled) {
+                            if (cameraId.equals(backFlashCameraId)) {
+                                torchCurrentlyOn = enabled;
+                                scheduleTelemetryPush();
+                            }
+                        }
+                    };
+                    cm.registerTorchCallback(torchCallback, telemetryHandler);
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            deviceTelemetryReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    scheduleTelemetryPush();
+                }
+            };
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_BATTERY_CHANGED);
+            filter.addAction(AudioManager.RINGER_MODE_CHANGED_ACTION);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                filter.addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED);
+            }
+            filter.addAction("android.media.VOLUME_CHANGED_ACTION");
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(deviceTelemetryReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(deviceTelemetryReceiver, filter);
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            volumeSettingsObserver = new ContentObserver(telemetryHandler) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    super.onChange(selfChange);
+                    scheduleTelemetryPush();
+                }
+            };
+            getContentResolver().registerContentObserver(
+                Settings.System.CONTENT_URI,
+                true,
+                volumeSettingsObserver
+            );
+        } catch (Throwable ignored) {}
+    }
+
+    private void cleanupDeviceTelemetryMonitors() {
+        stopPhoneRing();
+        if (debouncedTelemetryPush != null) {
+            telemetryHandler.removeCallbacks(debouncedTelemetryPush);
+            debouncedTelemetryPush = null;
+        }
+        if (torchCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+                if (cm != null) cm.unregisterTorchCallback(torchCallback);
+            } catch (Throwable ignored) {}
+            torchCallback = null;
+        }
+        if (deviceTelemetryReceiver != null) {
+            try { unregisterReceiver(deviceTelemetryReceiver); } catch (Throwable ignored) {}
+            deviceTelemetryReceiver = null;
+        }
+        if (volumeSettingsObserver != null) {
+            try { getContentResolver().unregisterContentObserver(volumeSettingsObserver); } catch (Throwable ignored) {}
+            volumeSettingsObserver = null;
+        }
+    }
+
+    private void scheduleTelemetryPush() {
+        if (debouncedTelemetryPush != null) {
+            telemetryHandler.removeCallbacks(debouncedTelemetryPush);
+        }
+        debouncedTelemetryPush = () -> {
+            try {
+                final String payloadJson = buildDeviceTelemetryJson();
+                runOnUiThread(() -> {
+                    if (getBridge() != null && getBridge().getWebView() != null) {
+                        getBridge().getWebView().evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('ad-rusty-device-telemetry',{detail:" + payloadJson + "}));",
+                            null
+                        );
+                    }
+                });
+            } catch (Throwable ignored) {}
+        };
+        telemetryHandler.postDelayed(debouncedTelemetryPush, 120);
+    }
+
+    private String getRealAndroidDeviceName() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+                String globalName = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
+                if (!TextUtils.isEmpty(globalName) && !"unknown".equalsIgnoreCase(globalName.trim())) {
+                    return globalName.trim();
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            String btName = Settings.Secure.getString(getContentResolver(), "bluetooth_name");
+            if (!TextUtils.isEmpty(btName) && !"unknown".equalsIgnoreCase(btName.trim())) {
+                return btName.trim();
+            }
+        } catch (Throwable ignored) {}
+        String mfg = Build.MANUFACTURER != null ? Build.MANUFACTURER.trim() : "";
+        String model = Build.MODEL != null ? Build.MODEL.trim() : "Android Phone";
+        if (!mfg.isEmpty() && !model.toLowerCase(Locale.ROOT).startsWith(mfg.toLowerCase(Locale.ROOT))) {
+            String capMfg = mfg.substring(0, 1).toUpperCase(Locale.ROOT) + mfg.substring(1);
+            return (capMfg + " " + model).trim();
+        }
+        return model;
+    }
+
+    private int readStreamVolumePercent(AudioManager am, int streamType) {
+        if (am == null) return 50;
+        try {
+            int max = am.getStreamMaxVolume(streamType);
+            if (max <= 0) return 0;
+            int cur = am.getStreamVolume(streamType);
+            return Math.max(0, Math.min(100, (int) Math.round((cur * 100.0) / max)));
+        } catch (Throwable ignored) {
+            return 50;
+        }
+    }
+
+    private void setStreamVolumePercent(AudioManager am, int streamType, int percent) {
+        if (am == null) return;
+        try {
+            int clamped = Math.max(0, Math.min(100, percent));
+            int max = am.getStreamMaxVolume(streamType);
+            if (max <= 0) return;
+            int target = (int) Math.round((clamped / 100.0) * max);
+            am.setStreamVolume(streamType, target, 0);
+        } catch (Throwable ignored) {}
+    }
+
+    private void startPhoneRing() {
+        stopPhoneRing();
+        try {
+            Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            Ringtone ringtone = RingtoneManager.getRingtone(getApplicationContext(), uri);
+            if (ringtone != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    ringtone.setAudioAttributes(
+                        new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    );
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ringtone.setLooping(true);
+                }
+                activeRingtone = ringtone;
+                phoneCurrentlyRinging = true;
+                ringtone.play();
+                stopRingRunnable = () -> {
+                    stopPhoneRing();
+                    scheduleTelemetryPush();
+                };
+                telemetryHandler.postDelayed(stopRingRunnable, 40_000L);
+            }
+        } catch (Throwable ignored) {
+            phoneCurrentlyRinging = false;
+        }
+    }
+
+    private void stopPhoneRing() {
+        if (stopRingRunnable != null) {
+            telemetryHandler.removeCallbacks(stopRingRunnable);
+            stopRingRunnable = null;
+        }
+        Ringtone r = activeRingtone;
+        activeRingtone = null;
+        phoneCurrentlyRinging = false;
+        if (r != null) {
+            try { r.stop(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private String buildDeviceTelemetryJson() {
+        try {
+            String devName = getRealAndroidDeviceName();
+            String mfg = Build.MANUFACTURER != null ? Build.MANUFACTURER.trim() : "";
+
+            // Battery (sticky intent — zero extra permissions)
+            int batteryPct = -1;
+            boolean charging = false;
+            try {
+                Intent bat = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                if (bat != null) {
+                    int level = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                    int scale = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                    if (level >= 0 && scale > 0) {
+                        batteryPct = Math.max(0, Math.min(100, (int) Math.round((level * 100.0) / scale)));
+                    }
+                    int status = bat.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                    charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                        || status == BatteryManager.BATTERY_STATUS_FULL;
+                }
+            } catch (Throwable ignored) {}
+
+            // Storage GB
+            double storageUsedGb = -1;
+            double storageTotalGb = -1;
+            try {
+                StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+                long total = stat.getTotalBytes();
+                long avail = stat.getAvailableBytes();
+                if (total > 0) {
+                    storageTotalGb = Math.round((total / (1024.0 * 1024.0 * 1024.0)) * 10.0) / 10.0;
+                    storageUsedGb = Math.round((Math.max(0L, total - avail) / (1024.0 * 1024.0 * 1024.0)) * 10.0) / 10.0;
+                }
+            } catch (Throwable ignored) {}
+
+            // Network type & signal quality (zero location permission required)
+            String netType = "Wi-Fi";
+            String netLabel = "Wi-Fi";
+            String signalQuality = "Good";
+            try {
+                ConnectivityManager connMgr = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (connMgr != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    Network activeNet = connMgr.getActiveNetwork();
+                    NetworkCapabilities caps = activeNet != null ? connMgr.getNetworkCapabilities(activeNet) : null;
+                    if (caps != null) {
+                        boolean hasWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                        boolean hasCell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
+                        boolean hasEth = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
+                        if (hasWifi) {
+                            netType = "Wi-Fi";
+                            netLabel = hasCell ? "Wi-Fi, Mobile" : "Wi-Fi";
+                        } else if (hasEth) {
+                            netType = "Ethernet";
+                            netLabel = "Ethernet";
+                        } else if (hasCell) {
+                            netType = "Cellular";
+                            netLabel = "Mobile Data";
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            int sig = caps.getSignalStrength();
+                            if (sig != Integer.MIN_VALUE && sig < 0) {
+                                if (sig >= -58) signalQuality = "Excellent";
+                                else if (sig >= -70) signalQuality = "Good";
+                                else if (sig >= -82) signalQuality = "Fair";
+                                else signalQuality = "Weak";
+                            } else if (hasWifi || hasEth) {
+                                signalQuality = "Excellent";
+                            }
+                        } else if (hasWifi || hasEth) {
+                            signalQuality = "Excellent";
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+
+            // Audio volumes & ringer
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            int volMedia = readStreamVolumePercent(am, AudioManager.STREAM_MUSIC);
+            int volRing = readStreamVolumePercent(am, AudioManager.STREAM_RING);
+            int volNotif = readStreamVolumePercent(am, AudioManager.STREAM_NOTIFICATION);
+            int volAlarm = readStreamVolumePercent(am, AudioManager.STREAM_ALARM);
+            String ringerMode = "normal";
+            if (am != null) {
+                int rm = am.getRingerMode();
+                if (rm == AudioManager.RINGER_MODE_VIBRATE) ringerMode = "vibrate";
+                else if (rm == AudioManager.RINGER_MODE_SILENT) ringerMode = "silent";
+            }
+
+            // Do Not Disturb
+            boolean dndOn = false;
+            boolean dndAccess = false;
+            try {
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    dndAccess = nm.isNotificationPolicyAccessGranted();
+                    int filter = nm.getCurrentInterruptionFilter();
+                    dndOn = filter != NotificationManager.INTERRUPTION_FILTER_ALL
+                        && filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN;
+                }
+            } catch (Throwable ignored) {}
+
+            JSONObject volumes = new JSONObject();
+            volumes.put("media", volMedia);
+            volumes.put("ring", volRing);
+            volumes.put("notification", volNotif);
+            volumes.put("alarm", volAlarm);
+
+            JSONObject root = new JSONObject();
+            root.put("role", "mobile");
+            root.put("deviceName", devName);
+            root.put("manufacturer", mfg);
+            root.put("platform", "android");
+            root.put("batteryPercent", batteryPct >= 0 ? batteryPct : JSONObject.NULL);
+            root.put("charging", charging);
+            root.put("storageUsedGb", storageUsedGb >= 0 ? storageUsedGb : JSONObject.NULL);
+            root.put("storageTotalGb", storageTotalGb >= 0 ? storageTotalGb : JSONObject.NULL);
+            root.put("networkType", netType);
+            root.put("networkLabel", netLabel);
+            root.put("signalQuality", signalQuality);
+            root.put("torchOn", torchCurrentlyOn);
+            root.put("torchAvailable", torchSupported);
+            root.put("dndOn", dndOn);
+            root.put("dndAccessGranted", dndAccess);
+            root.put("ringerMode", ringerMode);
+            root.put("ringing", phoneCurrentlyRinging);
+            root.put("volumes", volumes);
+            root.put("appVersion", getApkVersionName());
+            root.put("updatedAt", System.currentTimeMillis());
+            return root.toString();
+        } catch (Throwable t) {
+            return "{\"role\":\"mobile\",\"deviceName\":\"Android Phone\",\"volumes\":{\"media\":50,\"ring\":50,\"notification\":50,\"alarm\":50}}";
+        }
     }
 
     @Override
@@ -350,6 +713,7 @@ public class MainActivity extends BridgeActivity {
         if (activeInstance == this) {
             activeInstance = null;
         }
+        cleanupDeviceTelemetryMonitors();
         if (screenOffReceiver != null) {
             try { unregisterReceiver(screenOffReceiver); } catch (Throwable ignored) {}
             screenOffReceiver = null;
@@ -3381,6 +3745,112 @@ public class MainActivity extends BridgeActivity {
             } catch (Throwable t) {
                 return "{\"ok\":false,\"platform\":\"android-native\",\"freedBytes\":0,\"removedFiles\":0}";
             }
+        }
+
+        @JavascriptInterface
+        public String getDeviceName() {
+            return getRealAndroidDeviceName();
+        }
+
+        @JavascriptInterface
+        public String getDeviceTelemetryJson() {
+            return buildDeviceTelemetryJson();
+        }
+
+        @JavascriptInterface
+        public String executeDeviceControl(String commandJson) {
+            try {
+                if (TextUtils.isEmpty(commandJson)) {
+                    return buildDeviceTelemetryJson();
+                }
+                JSONObject cmd = new JSONObject(commandJson);
+                String action = cmd.optString("action", "");
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+
+                switch (action) {
+                    case "toggle_torch":
+                    case "set_torch": {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && backFlashCameraId != null) {
+                            boolean next = "toggle_torch".equals(action)
+                                ? !torchCurrentlyOn
+                                : cmd.optBoolean("enabled", false);
+                            CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+                            if (cm != null) {
+                                cm.setTorchMode(backFlashCameraId, next);
+                                torchCurrentlyOn = next;
+                            }
+                        }
+                        break;
+                    }
+                    case "set_volume": {
+                        String channel = cmd.optString("channel", "media");
+                        int value = Math.max(0, Math.min(100, cmd.optInt("value", 50)));
+                        int streamType = AudioManager.STREAM_MUSIC;
+                        if ("ring".equals(channel)) streamType = AudioManager.STREAM_RING;
+                        else if ("notification".equals(channel)) streamType = AudioManager.STREAM_NOTIFICATION;
+                        else if ("alarm".equals(channel)) streamType = AudioManager.STREAM_ALARM;
+                        setStreamVolumePercent(am, streamType, value);
+                        break;
+                    }
+                    case "set_ringer": {
+                        if (am != null) {
+                            String mode = cmd.optString("mode", "normal");
+                            try {
+                                if ("vibrate".equals(mode)) {
+                                    am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE);
+                                } else if ("silent".equals(mode)) {
+                                    am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
+                                } else {
+                                    am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
+                                }
+                            } catch (SecurityException se) {
+                                // Silent mode requires DND policy access on Android 7+; fall back to vibrate
+                                if ("silent".equals(mode)) {
+                                    try { am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE); } catch (Throwable ignored) {}
+                                }
+                            }
+                        }
+                        break;
+                    }
+                    case "set_dnd": {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                            if (nm != null) {
+                                if (nm.isNotificationPolicyAccessGranted()) {
+                                    boolean en = cmd.optBoolean("enabled", false);
+                                    nm.setInterruptionFilter(
+                                        en
+                                            ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                                            : NotificationManager.INTERRUPTION_FILTER_ALL
+                                    );
+                                } else {
+                                    runOnUiThread(() -> {
+                                        try {
+                                            Intent i = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+                                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                            startActivity(i);
+                                        } catch (Throwable ignored) {}
+                                    });
+                                }
+                            }
+                        }
+                        break;
+                    }
+                    case "ring_device": {
+                        startPhoneRing();
+                        break;
+                    }
+                    case "stop_ring": {
+                        stopPhoneRing();
+                        break;
+                    }
+                    case "request_state":
+                    default:
+                        break;
+                }
+                scheduleTelemetryPush();
+            } catch (Throwable ignored) {}
+            return buildDeviceTelemetryJson();
         }
     }
 

@@ -78,6 +78,7 @@ import {
   type ToolCardId,
 } from './GlassToolCard';
 import { FloatingUpdateBadge } from './FloatingUpdateBadge';
+import { DeviceControlDeck } from './DeviceControlDeck';
 import { useSharedUpdater } from '../lib/appVersion';
 import { DropChatView } from '../views/DropChatView';
 import { ClipboardView } from '../views/ClipboardView';
@@ -1034,6 +1035,7 @@ const PairedMobileWorkspaceInner: React.FC<
       {/* Persistent Home view kept mounted so navigating to tools and pressing Back is instantaneous (0ms) */}
       <div className={activeTool !== null ? 'hidden' : 'contents'}>
         <MobileHomeView
+          session={session}
           connected={connected}
           pcPeer={pcPeer}
           roomId={pair.roomId}
@@ -1458,6 +1460,7 @@ const ActiveToolBody: React.FC<{
 };
 
 interface MobileHomeViewProps {
+  session?: RustySessionApi;
   connected: boolean;
   pcPeer?: RoomPeer;
   roomId: string | null;
@@ -1475,6 +1478,7 @@ interface MobileHomeViewProps {
 }
 
 const MobileHomeView: React.FC<MobileHomeViewProps> = ({
+  session,
   connected,
   pcPeer,
   roomId,
@@ -2484,6 +2488,9 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         )}
 
         <div ref={pullContentRef} className="will-change-transform">
+        {session && connected && pcPeer && !editMode && (
+          <DeviceControlDeck mode="mobile" session={session} peer={pcPeer} />
+        )}
         {homeViewMode === 'bento' && (
           <div
             ref={bentoGridRef}

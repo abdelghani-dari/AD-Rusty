@@ -15,7 +15,6 @@ import {
   Palette,
   RotateCcw,
   Smartphone,
-  Unlink2,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import { APP_THEMES, useAppPreferences } from '../hooks/useAppPreferences';
@@ -23,6 +22,7 @@ import { PremiumQrCode } from '../components/PremiumQrCode';
 import { RustButton } from '../components/RustButton';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { GlassToolCard, type ToolCardId } from '../components/GlassToolCard';
+import { DeviceControlDeck } from '../components/DeviceControlDeck';
 import { ArcSpinner, LoadingButtonLabel } from '../components/CustomIcons';
 import type { WorkspaceTabId } from '../types/rusty';
 
@@ -249,104 +249,96 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
   };
 
   return (
-    <div className="min-h-full flex items-center justify-center py-2 select-none">
-      <div className="w-full max-w-[1140px] grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Left: Connected Device + Recent Activity (when paired) OR Crisp Flat Pairing Deck */}
-        <div className="lg:col-span-5 rounded-[20px] surface-card p-6 flex flex-col justify-between text-center">
-          {phonePeer ? (
-            <div className="w-full h-full flex flex-col justify-between gap-4 text-left">
-              <div className="flex items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-2xl bg-[#EA580C]/14 text-[#EA580C] flex items-center justify-center shrink-0">
-                    <Smartphone className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                      {phonePeer.name}
-                    </p>
-                    <p className="text-xs text-[var(--text-muted)] truncate">
-                      {phonePeer.deviceBrand || 'Connected'} · Room {session.roomId || '—'}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => session.disconnectSession()}
-                  title="Disconnect phone"
-                  aria-label="Disconnect phone"
-                  className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] hover:bg-red-500/15 text-[var(--text-muted)] hover:text-red-400 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
-                >
-                  <Unlink2 className="w-4 h-4" />
-                </button>
-              </div>
+    <div className="min-h-full flex flex-col items-center justify-center py-2 select-none">
+      <div className="w-full max-w-[1140px] space-y-6">
+        {/* Live TwinDesk-Style Connected Phone Status, Quick Actions & Bidirectional Volumes */}
+        {phonePeer && (
+          <DeviceControlDeck
+            mode="desktop"
+            session={session}
+            peer={phonePeer}
+            onOpenMirror={() => openTool('mirror')}
+            onDisconnect={() => session.disconnectSession()}
+          />
+        )}
 
-              <div className="flex-1 min-h-0 flex flex-col">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2.5">
-                  Recent Activity
-                </p>
-                {recentActivities.length > 0 ? (
-                  <div className="space-y-1.5">
-                    {recentActivities.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => openTool(item.tab)}
-                        className="w-full px-3 py-2 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2.5 text-left transition-all cursor-pointer"
-                      >
-                        <span className="w-7 h-7 rounded-lg bg-[var(--text-primary)]/[0.06] text-[#EA580C] flex items-center justify-center shrink-0">
-                          {item.icon === 'message' ? (
-                            <MessageSquare className="w-3.5 h-3.5" />
-                          ) : item.icon === 'clipboard' ? (
-                            <Clipboard className="w-3.5 h-3.5" />
-                          ) : (
-                            <FolderOpen className="w-3.5 h-3.5" />
-                          )}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-medium text-[var(--text-primary)] truncate">
-                            {item.label}
-                          </p>
-                          <p className="text-[10px] text-[var(--text-muted)] truncate">
-                            {item.sub}
-                          </p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex-1 flex flex-col items-center justify-center text-center py-6 px-4 rounded-2xl bg-[var(--bg-subtle)]/60">
-                    <p className="text-xs font-medium text-[var(--text-primary)]">
-                      Ready to sync with {phonePeer.name}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          {/* Left: Recent Activity (when paired) OR Crisp Flat Pairing Deck */}
+          <div className="lg:col-span-5 rounded-[20px] surface-card p-6 flex flex-col justify-between text-center">
+            {phonePeer ? (
+              <div className="w-full h-full flex flex-col justify-between gap-4 text-left">
+                <div className="flex-1 min-h-0 flex flex-col">
+                  <div className="flex items-center justify-between mb-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Recent Activity
                     </p>
-                    <p className="text-[11px] text-[var(--text-muted)] mt-1">
-                      Send messages, mirror screens, or browse phone files from the cards on the right
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-2">
-                {requirePin && session.localPin ? (
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="px-3 py-1.5 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2 text-xs transition-all cursor-pointer"
-                  >
-                    <KeyRound className="w-3.5 h-3.5 text-[#EA580C]" />
-                    <span className="font-mono font-semibold tracking-[0.2em] tabular-nums text-[var(--text-primary)]">
-                      {session.localPin}
+                    <span className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
+                      Room {session.roomId || '—'}
                     </span>
-                  </button>
-                ) : (
-                  <span />
-                )}
-                <RustButton variant="secondary" size="sm" onClick={() => setDownloadsOpen(true)}>
-                  <Download className="w-3.5 h-3.5" />
-                  Install Apps
-                </RustButton>
+                  </div>
+                  {recentActivities.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {recentActivities.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => openTool(item.tab)}
+                          className="w-full px-3 py-2 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2.5 text-left transition-all cursor-pointer"
+                        >
+                          <span className="w-7 h-7 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
+                            {item.icon === 'message' ? (
+                              <MessageSquare className="w-3.5 h-3.5" />
+                            ) : item.icon === 'clipboard' ? (
+                              <Clipboard className="w-3.5 h-3.5" />
+                            ) : (
+                              <FolderOpen className="w-3.5 h-3.5" />
+                            )}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-medium text-[var(--text-primary)] truncate">
+                              {item.label}
+                            </p>
+                            <p className="text-[10px] text-[var(--text-muted)] truncate">
+                              {item.sub}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex-1 flex flex-col items-center justify-center text-center py-6 px-4 rounded-2xl bg-[var(--bg-subtle)]/60">
+                      <p className="text-xs font-medium text-[var(--text-primary)]">
+                        Ready to sync with {session.peerTelemetry?.deviceName || phonePeer.name}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                        Send messages, mirror screens, or browse phone files from the cards on the right
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2">
+                  {requirePin && session.localPin ? (
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="px-3 py-1.5 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2 text-xs transition-all cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                      <span className="font-mono font-semibold tracking-[0.2em] tabular-nums text-[var(--text-primary)]">
+                        {session.localPin}
+                      </span>
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <RustButton variant="secondary" size="sm" onClick={() => setDownloadsOpen(true)}>
+                    <Download className="w-3.5 h-3.5" />
+                    Install Apps
+                  </RustButton>
+                </div>
               </div>
-            </div>
-          ) : (
+            ) : (
             <div className="flex flex-col items-center justify-center my-auto">
               {pairingUrl && !session.regenerating ? (
                 <PremiumQrCode value={pairingUrl} size={232} />
@@ -392,7 +384,7 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
                   onClick={onOpenSettings}
                   className="mt-3.5 px-4 py-2 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2.5 text-xs transition-all"
                 >
-                  <KeyRound className="w-3.5 h-3.5 text-[#EA580C]" />
+                  <KeyRound className="w-3.5 h-3.5 text-[var(--accent-core)]" />
                   <span className="text-[var(--text-muted)]">Code</span>
                   <span className="font-mono font-semibold tracking-[0.22em] tabular-nums text-[var(--text-primary)]">
                     {session.localPin}
@@ -464,6 +456,7 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
           })}
         </div>
       </div>
+    </div>
 
       {/* Desktop Right-Click Context Menu for Home Cards */}
       {ctxMenu && (

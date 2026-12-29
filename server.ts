@@ -779,6 +779,32 @@ async function startServer() {
     });
   });
 
+  // Safe local host telemetry summary (hostname & OS stats, zero sensitive data)
+  app.get('/api/device/telemetry', (_req, res) => {
+    const rawHost = os.hostname() || 'AD Rusty Host';
+    const platform = os.platform() === 'win32' ? 'windows' : 'web';
+    res.json({
+      role: 'pc',
+      deviceName: rawHost.slice(0, 42),
+      manufacturer: platform === 'windows' ? 'Windows PC' : 'Web Relay',
+      platform,
+      batteryPercent: null,
+      charging: false,
+      storageUsedGb: null,
+      storageTotalGb: null,
+      networkType: 'Wi-Fi',
+      networkLabel: 'Local Network',
+      signalQuality: 'Excellent',
+      torchOn: false,
+      torchAvailable: false,
+      dndOn: false,
+      ringerMode: 'normal',
+      ringing: false,
+      volumes: { media: 70, ring: 70, notification: 70, alarm: 70, master: 70, muted: false },
+      updatedAt: Date.now(),
+    });
+  });
+
   // Create a fresh ephemeral LAN pairing room (preserves existing PIN when rotating QR)
   app.post('/api/rooms', (req, res) => {
     const body = (req.body || {}) as { preservePin?: string; requirePin?: boolean };
@@ -3505,7 +3531,8 @@ async function startServer() {
         switch (msg.type) {
           case 'ping': {
             if (ws.readyState === WebSocket.OPEN) {
-              ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+              const clientTs = typeof msg.clientTs === 'number' ? msg.clientTs : undefined;
+              ws.send(JSON.stringify({ type: 'pong', ts: Date.now(), clientTs }));
             }
             break;
           }
@@ -4367,6 +4394,131 @@ async function startServer() {
             room.state.proximity.phoneLocked = false;
             room.state.proximity.lastChangedAt = Date.now();
             broadcast(room, { type: 'proximity:phone_unlocked', proximity: room.state.proximity, actor: role });
+            break;
+          }
+
+          case 'device:telemetry': {
+            const rawTel = msg.telemetry as Record<string, unknown> | undefined;
+            if (!rawTel || typeof rawTel !== 'object') return;
+            const telRole: 'pc' | 'mobile' = role === 'mobile' ? 'mobile' : 'pc';
+            const clampOptPct = (v: unknown): number | null =>
+              typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : null;
+            const clampOptGb = (v: unknown): number | null =>
+              typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1_000_000
+                ? Math.round(v * 10) / 10
+                : null;
+            const rawVols = (rawTel.volumes && typeof rawTel.volumes === 'object'
+              ? rawTel.volumes
+              : {}) as Record<string, unknown>;
+            const clampVol = (v: unknown, fb = 50): number =>
+              typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : fb;
+            const ringer =
+              rawTel.ringerMode === 'vibrate' || rawTel.ringerMode === 'silent'
+                ? rawTel.ringerMode
+                : 'normal';
+            const sig =
+              rawTel.signalQuality === 'Excellent' ||
+              rawTel.signalQuality === 'Good' ||
+              rawTel.signalQuality === 'Fair' ||
+              rawTel.signalQuality === 'Weak'
+                ? rawTel.signalQuality
+                : 'Unknown';
+
+            const sanitized = {
+              role: telRole,
+              deviceName: String(rawTel.deviceName || peer.name || 'Device').trim().slice(0, 48),
+              manufacturer: typeof rawTel.manufacturer === 'string' ? rawTel.manufacturer.trim().slice(0, 36) : undefined,
+              platform:
+                rawTel.platform === 'android' || rawTel.platform === 'windows' || rawTel.platform === 'web'
+                  ? rawTel.platform
+                  : 'other',
+              batteryPercent: clampOptPct(rawTel.batteryPercent),
+              charging: Boolean(rawTel.charging),
+              storageUsedGb: clampOptGb(rawTel.storageUsedGb),
+              storageTotalGb: clampOptGb(rawTel.storageTotalGb),
+              networkType: String(rawTel.networkType || 'Wi-Fi').slice(0, 24),
+              networkLabel: String(rawTel.networkLabel || 'Wi-Fi').slice(0, 40),
+              signalQuality: sig,
+              pingMs: typeof rawTel.pingMs === 'number' && Number.isFinite(rawTel.pingMs) ? Math.max(0, Math.min(9999, Math.round(rawTel.pingMs))) : null,
+              torchOn: Boolean(rawTel.torchOn),
+              torchAvailable: Boolean(rawTel.torchAvailable),
+              dndOn: Boolean(rawTel.dndOn),
+              dndAccessGranted: typeof rawTel.dndAccessGranted === 'boolean' ? rawTel.dndAccessGranted : undefined,
+              ringerMode: ringer,
+              ringing: Boolean(rawTel.ringing),
+              brightness: clampOptPct(rawTel.brightness),
+              volumes: {
+                media: clampVol(rawVols.media, 50),
+                ring: clampVol(rawVols.ring, 50),
+                notification: clampVol(rawVols.notification, 50),
+                alarm: clampVol(rawVols.alarm, 50),
+                master: typeof rawVols.master === 'number' ? clampVol(rawVols.master, 50) : undefined,
+                muted: typeof rawVols.muted === 'boolean' ? rawVols.muted : undefined,
+              },
+              appVersion: typeof rawTel.appVersion === 'string' ? rawTel.appVersion.slice(0, 20) : undefined,
+              updatedAt: Date.now(),
+            };
+
+            const roomStateAny = room.state as unknown as Record<string, unknown>;
+            const prevMap = (roomStateAny.deviceTelemetry && typeof roomStateAny.deviceTelemetry === 'object'
+              ? roomStateAny.deviceTelemetry
+              : {}) as Record<string, unknown>;
+            roomStateAny.deviceTelemetry = { ...prevMap, [telRole]: sanitized };
+            broadcast(room, { type: 'device:telemetry', role: telRole, telemetry: sanitized }, clientId);
+            break;
+          }
+
+          case 'device:control': {
+            const rawCmd = msg.command as Record<string, unknown> | undefined;
+            if (!rawCmd || typeof rawCmd !== 'object') return;
+            const allowedActions = new Set([
+              'toggle_torch',
+              'set_torch',
+              'set_dnd',
+              'set_ringer',
+              'set_volume',
+              'ring_device',
+              'stop_ring',
+              'lock_device',
+              'sleep_device',
+              'set_brightness',
+              'request_state',
+            ]);
+            const action = String(rawCmd.action || '');
+            if (!allowedActions.has(action)) return;
+            const targetRole = rawCmd.targetRole === 'pc' ? 'pc' : 'mobile';
+            const allowedChannels = new Set(['media', 'ring', 'notification', 'alarm', 'master']);
+            const channel =
+              typeof rawCmd.channel === 'string' && allowedChannels.has(rawCmd.channel)
+                ? rawCmd.channel
+                : undefined;
+            const mode =
+              rawCmd.mode === 'normal' || rawCmd.mode === 'vibrate' || rawCmd.mode === 'silent'
+                ? rawCmd.mode
+                : undefined;
+            const value =
+              typeof rawCmd.value === 'number' && Number.isFinite(rawCmd.value)
+                ? Math.max(0, Math.min(100, Math.round(rawCmd.value)))
+                : undefined;
+            const enabled = typeof rawCmd.enabled === 'boolean' ? rawCmd.enabled : undefined;
+
+            broadcast(
+              room,
+              {
+                type: 'device:control',
+                fromRole: role,
+                command: {
+                  targetRole,
+                  action,
+                  channel,
+                  value,
+                  enabled,
+                  mode,
+                  timestamp: Date.now(),
+                },
+              },
+              clientId
+            );
             break;
           }
         }

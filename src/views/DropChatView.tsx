@@ -59,6 +59,7 @@ import {
 } from '../components/CustomIcons';
 import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
 import { getAttachmentSource, toPlayableMediaUrl } from '../lib/mediaUrl';
+import { getAndroidNativeBridge } from '../lib/nativePermissions';
 
 interface DropChatViewProps {
   session: RustySessionApi;
@@ -535,6 +536,12 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [hdQuality, setHdQuality] = useState(true);
+  const [recentMediaOpen, setRecentMediaOpen] = useState(false);
+  const [loadingRecentMedia, setLoadingRecentMedia] = useState(false);
+  const [sendingRecentId, setSendingRecentId] = useState<string | null>(null);
+  const [nativeRecentPhotos, setNativeRecentPhotos] = useState<
+    Array<{ id: number; name: string; thumbDataUrl: string }>
+  >([]);
 
   // In-chat WhatsApp search bar
   const [searchOpen, setSearchOpen] = useState(false);
@@ -882,6 +889,79 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     scrollChatToBottom();
   };
 
+  const loadRecentMediaStrip = useCallback(() => {
+    const bridge = getAndroidNativeBridge();
+    if (!bridge || typeof bridge.getRecentMediaThumbnails !== 'function') return;
+    setLoadingRecentMedia(true);
+    window.setTimeout(() => {
+      try {
+        const raw = bridge.getRecentMediaThumbnails?.(14);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Array<{
+            id?: number;
+            name?: string;
+            thumbDataUrl?: string;
+          }>;
+          if (Array.isArray(parsed)) {
+            setNativeRecentPhotos(
+              parsed.filter(
+                (p): p is { id: number; name: string; thumbDataUrl: string } =>
+                  typeof p?.id === 'number' && typeof p?.thumbDataUrl === 'string' && p.thumbDataUrl.startsWith('data:image/')
+              )
+            );
+          }
+        }
+      } catch {
+        // Ignore bridge read errors
+      } finally {
+        setLoadingRecentMedia(false);
+      }
+    }, 10);
+  }, []);
+
+  useEffect(() => {
+    if (recentMediaOpen) {
+      loadRecentMediaStrip();
+    }
+  }, [recentMediaOpen, loadRecentMediaStrip]);
+
+  const fallbackRecentPhotos = useMemo(() => {
+    const gallery = Array.isArray(session.state?.gallery) ? session.state.gallery : [];
+    return gallery.slice(0, 12).map((p) => ({
+      id: p.id,
+      name: p.name || 'photo.jpg',
+      url: toPlayableMediaUrl(p.url, session.serverOrigin),
+      photoObj: p,
+    }));
+  }, [session.state?.gallery, session.serverOrigin]);
+
+  const handleSendNativeRecentPhoto = async (item: {
+    id: number;
+    name: string;
+    thumbDataUrl: string;
+  }) => {
+    const bridge = getAndroidNativeBridge();
+    const key = `native-${item.id}`;
+    setSendingRecentId(key);
+    try {
+      const dataUrl =
+        bridge && typeof bridge.readMediaStoreImageBase64 === 'function'
+          ? bridge.readMediaStoreImageBase64(item.id) || item.thumbDataUrl
+          : item.thumbDataUrl;
+      const resp = await fetch(dataUrl);
+      const blob = await resp.blob();
+      const file = new File([blob], item.name || `photo-${item.id}.jpg`, {
+        type: blob.type || 'image/jpeg',
+      });
+      setRecentMediaOpen(false);
+      await handleFilesSelected([file], hdQuality);
+    } catch {
+      session.pushToast('Could not read photo', item.name, 'warning');
+    } finally {
+      setSendingRecentId(null);
+    }
+  };
+
   const handleFilesSelected = async (files: FileList | File[] | null, forceHd?: boolean) => {
     if (!files) return;
     const list = Array.from(files);
@@ -889,6 +969,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     const activeReply = replyTo || undefined;
     setReplyTo(null);
     setAttachSheetOpen(false);
+    setRecentMediaOpen(false);
     scrollChatToBottom();
     for (const file of list) {
       await session.sendMediaFile(file, {
@@ -1876,6 +1957,120 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
         }}
       />
 
+      {/* Quick Camera & Recent Media Strip */}
+      {recentMediaOpen && (
+        <div className="relative z-20 px-2.5 sm:px-4 pt-1.5 shrink-0">
+          <div className="rounded-2xl surface-card border border-[var(--border-hairline)] p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Quick Camera &amp; Recent Media
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setHdQuality((v) => !v)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-colors cursor-pointer ${
+                    hdQuality
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-core)] border-[var(--accent-border)]'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] border-[var(--border-hairline)]'
+                  }`}
+                >
+                  {hdQuality ? 'HD' : 'Fast'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRecentMediaOpen(false)}
+                aria-label="Close recent media strip"
+                className="w-6 h-6 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              {/* Instant Camera Tile */}
+              <button
+                type="button"
+                onClick={() => {
+                  setRecentMediaOpen(false);
+                  setCameraOpen(true);
+                }}
+                className="w-[68px] h-[68px] rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent-core)] flex flex-col items-center justify-center gap-1 shrink-0 hover:brightness-110 transition-all cursor-pointer"
+              >
+                <Camera className="w-5 h-5" />
+                <span className="text-[10px] font-semibold">Camera</span>
+              </button>
+
+              {/* Full Gallery Picker Tile */}
+              <button
+                type="button"
+                onClick={() => {
+                  setRecentMediaOpen(false);
+                  mediaInputRef.current?.click();
+                }}
+                className="w-[68px] h-[68px] rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] flex flex-col items-center justify-center gap-1 shrink-0 hover:brightness-110 transition-all cursor-pointer"
+              >
+                <FolderOpen className="w-5 h-5" />
+                <span className="text-[10px] font-medium">Gallery</span>
+              </button>
+
+              {loadingRecentMedia ? (
+                <div className="w-[68px] h-[68px] rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
+                  <ArcSpinner size={18} className="text-[var(--accent-core)]" />
+                </div>
+              ) : nativeRecentPhotos.length > 0 ? (
+                nativeRecentPhotos.map((item) => {
+                  const busy = sendingRecentId === `native-${item.id}`;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSendNativeRecentPhoto(item)}
+                      title={`Send ${item.name}`}
+                      className="relative w-[68px] h-[68px] rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-subtle)] shrink-0 hover:border-[var(--accent-core)] transition-all active:scale-95 cursor-pointer"
+                    >
+                      <img
+                        src={item.thumbDataUrl}
+                        alt={item.name}
+                        loading="lazy"
+                        className="w-full h-full object-cover"
+                      />
+                      {busy && (
+                        <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                          <ArcSpinner size={18} className="text-white" />
+                        </div>
+                      )}
+                    </button>
+                  );
+                })
+              ) : (
+                fallbackRecentPhotos.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setRecentMediaOpen(false);
+                      void session.sendGalleryPhotoToChat(item.photoObj);
+                    }}
+                    title={`Send ${item.name}`}
+                    className="relative w-[68px] h-[68px] rounded-xl overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-subtle)] shrink-0 hover:border-[var(--accent-core)] transition-all active:scale-95 cursor-pointer"
+                  >
+                    <img
+                      src={item.url}
+                      alt={item.name}
+                      loading="lazy"
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* WhatsApp-Exact Auto-Growing Pill Composer Bar + Circular Send Button */}
       <form
         onSubmit={handleSendText}
@@ -1932,6 +2127,24 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
             onClick={() => {
               composerInputRef.current?.blur();
               (document.activeElement as HTMLElement | null)?.blur?.();
+              setRecentMediaOpen((v) => !v);
+            }}
+            aria-label="Recent photos and quick camera"
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all active:scale-90 ${
+              recentMediaOpen
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
+                : 'hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+            }`}
+          >
+            <ImageIcon className="w-[18px] h-[18px]" strokeWidth={1.9} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              composerInputRef.current?.blur();
+              (document.activeElement as HTMLElement | null)?.blur?.();
+              setRecentMediaOpen(false);
               setAttachSheetOpen(true);
             }}
             aria-label="Attach files or media"
@@ -1946,6 +2159,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               onClick={() => {
                 composerInputRef.current?.blur();
                 (document.activeElement as HTMLElement | null)?.blur?.();
+                setRecentMediaOpen(false);
                 setCameraOpen(true);
               }}
               aria-label="Camera"

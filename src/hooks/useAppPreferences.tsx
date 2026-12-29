@@ -92,12 +92,12 @@ export const APP_THEMES: AppThemeMeta[] = [
   },
   {
     id: 'slate',
-    label: 'Midnight',
-    previewBg: '#080C15',
-    previewCard: '#131B2B',
-    previewAccent: '#38BDF8',
+    label: 'Twin Slate',
+    previewBg: '#0B1018',
+    previewCard: '#121A26',
+    previewAccent: '#60A5FA',
     artwork: '/src/assets/images/art_mirror_screen_1797972790767.jpg',
-    cardOverlay: 'from-[#091224]/85 via-[#13203A]/55 to-[#090D16]/75',
+    cardOverlay: 'from-[#0B1018]/88 via-[#121A26]/62 to-[#0B1018]/80',
   },
   {
     id: 'ember',
@@ -651,8 +651,8 @@ function readStoredPrefs(): StoredPrefs {
     // Ignore storage parse error
   }
   return {
-    appTheme: 'obsidian',
-    chatTheme: 'rust',
+    appTheme: 'slate',
+    chatTheme: 'ocean',
     bubbleShape: 'tail',
     animateCards: true,
     animateTransitions: true,

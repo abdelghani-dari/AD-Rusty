@@ -1,4 +1,5 @@
 import type { PeerRole } from '../types/rusty';
+import { getAndroidRealDeviceName } from './nativePermissions';
 
 const DEVICE_NAME_STORAGE_KEY = 'ad_rusty_custom_device_name_v1';
 const DEVICE_UID_STORAGE_KEY = 'ad_rusty_device_uid_v1';
@@ -99,6 +100,40 @@ export async function detectDeviceIdentity(role: PeerRole): Promise<{
   brand: string;
 }> {
   const custom = getSavedCustomDeviceName();
+
+  // 1. On native Android APK, read Settings.Global.DEVICE_NAME / Build.MODEL (zero extra permissions)
+  if (role === 'mobile') {
+    const nativeAndroidName = getAndroidRealDeviceName();
+    if (nativeAndroidName) {
+      return {
+        name: custom || nativeAndroidName,
+        brand: nativeAndroidName,
+      };
+    }
+  }
+
+  // 2. On Windows Desktop / local host, prefer actual OS computer name from /api/device/telemetry
+  if (role === 'pc' && typeof fetch === 'function') {
+    try {
+      const controller = new AbortController();
+      const t = window.setTimeout(() => controller.abort(), 1200);
+      const res = await fetch('/api/device/telemetry', { signal: controller.signal });
+      window.clearTimeout(t);
+      if (res.ok) {
+        const data = (await res.json()) as { deviceName?: string; manufacturer?: string };
+        const hostName = String(data.deviceName || '').trim().slice(0, 42);
+        if (hostName && !/^localhost$/i.test(hostName)) {
+          return {
+            name: custom || hostName,
+            brand: data.manufacturer ? `${data.manufacturer} · ${hostName}` : hostName,
+          };
+        }
+      }
+    } catch {
+      // Fall through to browser UA detection
+    }
+  }
+
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
   const uaData = (
     navigator as Navigator & {

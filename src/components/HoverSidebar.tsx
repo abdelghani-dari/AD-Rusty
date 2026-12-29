@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  BatteryCharging,
+  ChevronDown,
   Clipboard,
   Download,
   Fingerprint,
@@ -13,12 +15,13 @@ import {
   PictureInPicture2,
   QrCode,
   Settings,
+  Smartphone,
   Tv,
   Volume2,
   Wifi,
   Zap,
 } from 'lucide-react';
-import type { RoomPeer, WorkspaceTabId } from '../types/rusty';
+import type { PeerDeviceTelemetry, RoomPeer, WorkspaceTabId } from '../types/rusty';
 import { BrandLogo } from './BrandLogo';
 import { MessagesChatIcon, TabCountBadge, TabDotBadge } from './CustomIcons';
 
@@ -35,15 +38,15 @@ export const WORKSPACE_TABS: NavTabDefinition[] = [
   { id: 'connect', label: 'Home', icon: QrCode },
   { id: 'koora', label: 'Koora Live', icon: Tv },
   { id: 'drop', label: 'Messages', icon: MessagesChatIcon },
-  { id: 'clipboard', label: 'Clipboard', icon: Clipboard },
-  { id: 'handoff', label: 'Handoff', icon: Zap },
-  { id: 'otp', label: 'OTP & 2FA', icon: KeyRound },
   { id: 'keyboard', label: 'Keyboard', icon: Keyboard },
+  { id: 'mirror', label: 'Mirror', icon: MonitorSmartphone },
   { id: 'audio', label: 'Audio', icon: Volume2 },
   { id: 'apps', label: 'Apps', icon: LayoutGrid },
   { id: 'pip', label: 'Video PiP', icon: PictureInPicture2 },
-  { id: 'mirror', label: 'Mirror', icon: MonitorSmartphone },
   { id: 'gallery', label: 'Files & Gallery', icon: FolderOpen },
+  { id: 'clipboard', label: 'Clipboard', icon: Clipboard },
+  { id: 'handoff', label: 'Handoff', icon: Zap },
+  { id: 'otp', label: 'OTP & 2FA', icon: KeyRound },
   { id: 'network', label: 'Wi-Fi Monitor', icon: Wifi },
   { id: 'boost', label: 'Boost & Clean', icon: Gauge },
   { id: 'lock', label: 'Lock', icon: Fingerprint },
@@ -70,12 +73,61 @@ export const ALL_TAB_LABELS: Record<WorkspaceTabId, string> = {
   settings: 'Settings',
 };
 
+const PINNED_TAB_IDS: WorkspaceTabId[] = ['connect', 'koora', 'drop'];
+
+interface SidebarGroupDef {
+  id: 'control' | 'share' | 'system';
+  label: string;
+  tabIds: WorkspaceTabId[];
+}
+
+const SIDEBAR_GROUPS: SidebarGroupDef[] = [
+  {
+    id: 'control',
+    label: 'Control & Input',
+    tabIds: ['keyboard', 'mirror', 'audio', 'apps', 'pip'],
+  },
+  {
+    id: 'share',
+    label: 'Share & Sync',
+    tabIds: ['gallery', 'clipboard', 'handoff', 'otp'],
+  },
+  {
+    id: 'system',
+    label: 'System & Network',
+    tabIds: ['network', 'boost', 'lock'],
+  },
+];
+
+const SIDEBAR_GROUPS_STORAGE_KEY = 'ad_rusty_sidebar_groups_v1';
+
+function loadGroupOpenState(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_GROUPS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, boolean>;
+      if (parsed && typeof parsed === 'object') {
+        return {
+          control: parsed.control !== false,
+          share: parsed.share !== false,
+          system: parsed.system !== false,
+        };
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return { control: true, share: true, system: true };
+}
+
 export type TabBadgeMap = Partial<Record<WorkspaceTabId, number | boolean>>;
 
 interface HoverSidebarProps {
   activeTab: WorkspaceTabId;
   onSelectTab: (tab: WorkspaceTabId) => void;
   remotePeer?: RoomPeer;
+  peerTelemetry?: PeerDeviceTelemetry | null;
+  pingMs?: number | null;
   badges?: TabBadgeMap;
   hiddenTabs?: WorkspaceTabId[];
   canInstallPwa?: boolean;
@@ -86,16 +138,93 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   activeTab,
   onSelectTab,
   remotePeer,
+  peerTelemetry,
+  pingMs,
   badges,
   hiddenTabs,
   canInstallPwa,
   onInstallPwa,
 }) => {
   const [expanded, setExpanded] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadGroupOpenState);
   const isSettingsActive = activeTab === 'settings';
-  const visibleTabs = hiddenTabs?.length
-    ? WORKSPACE_TABS.filter((tab) => !hiddenTabs.includes(tab.id))
-    : WORKSPACE_TABS;
+  const hiddenSet = new Set<WorkspaceTabId>(hiddenTabs || []);
+
+  const tabMap = new Map<WorkspaceTabId, NavTabDefinition>();
+  for (const t of WORKSPACE_TABS) {
+    if (!hiddenSet.has(t.id)) tabMap.set(t.id, t);
+  }
+
+  // Ensure the group containing the active tab is always expanded
+  useEffect(() => {
+    const owner = SIDEBAR_GROUPS.find((g) => g.tabIds.includes(activeTab));
+    if (owner && !openGroups[owner.id]) {
+      setOpenGroups((prev) => ({ ...prev, [owner.id]: true }));
+    }
+  }, [activeTab]);
+
+  const toggleGroup = (groupId: string) => {
+    setOpenGroups((prev) => {
+      const next = { ...prev, [groupId]: !prev[groupId] };
+      try {
+        localStorage.setItem(SIDEBAR_GROUPS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  };
+
+  const pinnedTabs = PINNED_TAB_IDS.map((id) => tabMap.get(id)).filter(
+    (t): t is NavTabDefinition => Boolean(t)
+  );
+
+  const peerDisplayName = peerTelemetry?.deviceName || remotePeer?.name || '';
+  const peerBattery = peerTelemetry?.batteryPercent ?? null;
+  const peerCharging = Boolean(peerTelemetry?.charging);
+
+  const renderTabButton = (tab: NavTabDefinition, nested = false) => {
+    const Icon = tab.id === 'connect' && remotePeer ? Home : tab.icon;
+    const isActive = activeTab === tab.id;
+    const badge = badges?.[tab.id];
+    const badgeCount = typeof badge === 'number' ? badge : 0;
+    const showDot = badge === true;
+
+    return (
+      <button
+        key={tab.id}
+        type="button"
+        onClick={() => onSelectTab(tab.id)}
+        title={expanded ? undefined : tab.label}
+        aria-current={isActive ? 'page' : undefined}
+        className={`group w-full ${nested ? 'h-[38px]' : 'h-[40px]'} rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors duration-150 cursor-pointer ${
+          isActive
+            ? 'bg-[var(--accent-soft)] text-white'
+            : 'text-[#8B97AD] hover:text-white hover:bg-white/[0.045]'
+        }`}
+      >
+        <span className="relative w-5 h-5 flex items-center justify-center shrink-0 overflow-visible">
+          <Icon
+            className={`w-[18px] h-[18px] transition-colors duration-150 ${
+              isActive ? 'text-[var(--accent-core)]' : 'text-current'
+            }`}
+          />
+          {badgeCount > 0 ? (
+            <TabCountBadge count={badgeCount} ringColor="#0F1622" />
+          ) : showDot ? (
+            <TabDotBadge show ringColor="#0F1622" />
+          ) : null}
+        </span>
+        <span
+          className={`text-[13px] whitespace-nowrap truncate transition-opacity duration-150 ${
+            expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          } ${isActive ? 'font-semibold text-white' : 'font-medium'}`}
+        >
+          {tab.label}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <div
@@ -111,144 +240,195 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
     >
       <aside
         data-snow-frost="sidebar"
-        style={{ width: expanded ? 224 : 68 }}
-        className="relative h-full flex flex-col justify-between floating-sidebar rounded-[24px] transition-[width] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] select-none overflow-hidden"
+        style={{ width: expanded ? 236 : 68 }}
+        className="relative h-full flex flex-col justify-between floating-sidebar rounded-[22px] transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] select-none overflow-hidden"
         aria-label="Workspace Navigation"
       >
-      {/* Subtle low-opacity inner sheen */}
-      <div className="floating-sidebar-glow" aria-hidden="true" />
+        <div className="relative z-10 flex-1 flex flex-col min-h-0">
+          {/* Clean Brand Header */}
+          <div className="h-[56px] flex items-center px-[18px] shrink-0">
+            <button
+              type="button"
+              onClick={() => onSelectTab('connect')}
+              className="flex items-center gap-3 min-w-0 outline-none focus:outline-none rounded-xl cursor-pointer"
+            >
+              <span className="w-8 h-8 flex items-center justify-center shrink-0">
+                <BrandLogo size={28} forceLight />
+              </span>
+              <span
+                className={`font-display font-bold text-[15px] tracking-tight text-white whitespace-nowrap transition-opacity duration-150 ${
+                  expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}
+              >
+                AD Rusty
+              </span>
+            </button>
+          </div>
 
-      {/* userSpaceOnUse gradient guarantees straight horizontal/vertical SVG strokes always render */}
-      <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
-        <defs>
-          <linearGradient id="rusty-icon-grad" gradientUnits="userSpaceOnUse" x1="2" y1="2" x2="22" y2="22">
-            <stop offset="0%" stopColor="#FF9852" />
-            <stop offset="52%" stopColor="#EA580C" />
-            <stop offset="100%" stopColor="#B84308" />
-          </linearGradient>
-        </defs>
-      </svg>
-
-      <div className="relative z-10 flex-1 flex flex-col min-h-0">
-        {/* Clean Brand Logo Header */}
-        <div className="h-[62px] flex items-center px-[18px] shrink-0">
-          <button
-            type="button"
-            onClick={() => onSelectTab('connect')}
-            className="flex items-center gap-3 min-w-0 outline-none focus:outline-none rounded-xl"
-          >
-            <span className="w-8 h-8 flex items-center justify-center shrink-0">
-              <BrandLogo size={30} forceLight />
-            </span>
-            <span
-              className={`font-display font-bold text-[15px] tracking-tight text-white whitespace-nowrap transition-opacity duration-200 ${
-                expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          {/* TwinDesk-inspired Connected Device Status Tile */}
+          <div className="px-2.5 pb-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSelectTab('connect')}
+              title={
+                expanded
+                  ? undefined
+                  : remotePeer
+                    ? `${peerDisplayName} · Connected`
+                    : 'Not paired'
+              }
+              className={`w-full rounded-xl border transition-colors flex items-center gap-2.5 px-2.5 py-2 cursor-pointer text-left ${
+                remotePeer
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] hover:brightness-110'
+                  : 'bg-white/[0.03] border-white/[0.06] hover:bg-white/[0.05]'
               }`}
             >
-              AD Rusty
+              <span className="relative w-6 h-6 rounded-lg bg-white/[0.06] flex items-center justify-center shrink-0">
+                <Smartphone
+                  className={`w-3.5 h-3.5 ${
+                    remotePeer ? 'text-[var(--accent-core)]' : 'text-[#6B768B]'
+                  }`}
+                />
+                <span
+                  className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[#0F1622] ${
+                    remotePeer ? 'bg-emerald-400' : 'bg-[#6B768B]/60'
+                  }`}
+                />
+              </span>
+
+              <div
+                className={`min-w-0 flex-1 transition-opacity duration-150 ${
+                  expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}
+              >
+                <p className="text-[12.5px] font-semibold text-white truncate leading-tight">
+                  {remotePeer ? peerDisplayName : 'Not paired'}
+                </p>
+                <p className="text-[10.5px] text-[#8B97AD] truncate flex items-center gap-1 mt-0.5">
+                  {remotePeer ? (
+                    <>
+                      {pingMs != null && <span>{pingMs} ms</span>}
+                      {pingMs != null && peerBattery != null && <span>·</span>}
+                      {peerBattery != null ? (
+                        <span className="inline-flex items-center gap-0.5">
+                          {peerCharging && <BatteryCharging className="w-3 h-3 text-emerald-400" />}
+                          {peerBattery}%
+                        </span>
+                      ) : pingMs == null ? (
+                        <span>Connected</span>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span>Pair a device</span>
+                  )}
+                </p>
+              </div>
+            </button>
+          </div>
+
+          <div className="mx-3 h-px bg-white/[0.07] shrink-0" />
+
+          {/* Navigation: Pinned Top Favorites + 3 Collapsible Chevron Groups */}
+          <nav className="flex-1 pt-2 pb-2 px-2.5 space-y-2 overflow-y-auto overflow-x-hidden no-scrollbar">
+            {/* Pinned Top Favorites */}
+            <div className="space-y-0.5">
+              {pinnedTabs.map((tab) => renderTabButton(tab, false))}
+            </div>
+
+            {/* Collapsible Chevron Groups */}
+            {SIDEBAR_GROUPS.map((group) => {
+              const items = group.tabIds
+                .map((id) => tabMap.get(id))
+                .filter((t): t is NavTabDefinition => Boolean(t));
+              if (items.length === 0) return null;
+
+              const isOpen = openGroups[group.id] !== false;
+              const groupHasBadge = items.some((t) => Boolean(badges?.[t.id]));
+
+              return (
+                <div key={group.id} className="pt-1.5 border-t border-white/[0.06]">
+                  {expanded && (
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(group.id)}
+                      aria-expanded={isOpen}
+                      className="w-full px-2.5 py-1.5 mb-0.5 flex items-center justify-between text-[11px] font-semibold tracking-wide text-[#738096] hover:text-[#B4C0D4] transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5 truncate">
+                        <span className="truncate">{group.label}</span>
+                        {!isOpen && groupHasBadge && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-core)] shrink-0" />
+                        )}
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                          isOpen ? 'rotate-0' : '-rotate-90'
+                        }`}
+                      />
+                    </button>
+                  )}
+
+                  {(isOpen || !expanded) && (
+                    <div className="space-y-0.5">
+                      {items.map((tab) => renderTabButton(tab, true))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Bottom Settings & Install */}
+        <div className="relative z-10 p-2.5 space-y-1 border-t border-white/[0.07] shrink-0">
+          {canInstallPwa && onInstallPwa && (
+            <button
+              type="button"
+              onClick={onInstallPwa}
+              title={expanded ? undefined : 'Install App'}
+              className="w-full h-[38px] rounded-xl flex items-center px-3 gap-3 text-[#8B97AD] hover:text-white hover:bg-white/[0.045] outline-none focus:outline-none transition-colors cursor-pointer"
+            >
+              <span className="w-5 h-5 flex items-center justify-center shrink-0">
+                <Download className="w-[18px] h-[18px]" />
+              </span>
+              <span
+                className={`text-[13px] font-medium whitespace-nowrap transition-opacity duration-150 ${
+                  expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                }`}
+              >
+                Install App
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onSelectTab('settings')}
+            title={expanded ? undefined : 'Settings'}
+            aria-current={isSettingsActive ? 'page' : undefined}
+            className={`w-full h-[40px] rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors cursor-pointer ${
+              isSettingsActive
+                ? 'bg-[var(--accent-soft)] text-white'
+                : 'text-[#8B97AD] hover:text-white hover:bg-white/[0.045]'
+            }`}
+          >
+            <span className="relative w-5 h-5 flex items-center justify-center shrink-0 overflow-visible">
+              <Settings
+                className={`w-[18px] h-[18px] ${
+                  isSettingsActive ? 'text-[var(--accent-core)]' : 'text-current'
+                }`}
+              />
+              {badges?.settings === true && <TabDotBadge show ringColor="#0F1622" />}
+            </span>
+            <span
+              className={`text-[13px] whitespace-nowrap transition-opacity duration-150 ${
+                expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+              } ${isSettingsActive ? 'font-semibold text-white' : 'font-medium'}`}
+            >
+              Settings
             </span>
           </button>
         </div>
-
-        {/* Clean separator below top logo */}
-        <div className="mx-3.5 h-px bg-white/[0.08] shrink-0" />
-
-        {/* Top-aligned Workspace Navigation — zero background pill on active item, icon-only orange gradient */}
-        <nav className="pt-2.5 pb-1.5 px-2.5 space-y-1 overflow-y-auto overflow-x-hidden no-scrollbar">
-          {visibleTabs.map((tab) => {
-            const Icon = tab.id === 'connect' && remotePeer ? Home : tab.icon;
-            const isActive = activeTab === tab.id;
-            const badge = badges?.[tab.id];
-            const badgeCount = typeof badge === 'number' ? badge : 0;
-            const showDot = badge === true;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => onSelectTab(tab.id)}
-                title={expanded ? undefined : tab.label}
-                aria-current={isActive ? 'page' : undefined}
-                className={`group w-full h-[42px] rounded-xl flex items-center px-3 gap-3.5 outline-none focus:outline-none transition-colors duration-150 ${
-                  isActive
-                    ? 'text-white'
-                    : 'text-[#8E93A6] hover:text-white/95 hover:bg-white/[0.045]'
-                }`}
-              >
-                <span className="relative w-5 h-5 flex items-center justify-center shrink-0 overflow-visible">
-                  <Icon
-                    className="w-5 h-5 transition-transform duration-150 group-hover:scale-[1.06]"
-                    stroke={isActive ? 'url(#rusty-icon-grad)' : 'currentColor'}
-                    fill={isActive ? 'rgba(255, 255, 255, 0.12)' : 'none'}
-                  />
-                  {badgeCount > 0 ? (
-                    <TabCountBadge count={badgeCount} ringColor="#14151C" />
-                  ) : showDot ? (
-                    <TabDotBadge show ringColor="#14151C" />
-                  ) : null}
-                </span>
-                <span
-                  className={`text-[13.5px] whitespace-nowrap transition-opacity duration-200 ${
-                    expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                  } ${isActive ? 'font-semibold text-white' : 'font-medium'}`}
-                >
-                  {tab.label}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* Bottom Settings & Install */}
-      <div className="relative z-10 p-2.5 space-y-1 border-t border-white/[0.07] shrink-0">
-        {canInstallPwa && onInstallPwa && (
-          <button
-            type="button"
-            onClick={onInstallPwa}
-            title={expanded ? undefined : 'Install App'}
-            className="w-full h-[40px] rounded-xl flex items-center px-3 gap-3.5 text-[#8E93A6] hover:text-white hover:bg-white/[0.045] outline-none focus:outline-none transition-colors"
-          >
-            <span className="w-5 h-5 flex items-center justify-center shrink-0">
-              <Download className="w-5 h-5" />
-            </span>
-            <span
-              className={`text-[13px] font-medium whitespace-nowrap transition-opacity duration-200 ${
-                expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-              }`}
-            >
-              Install App
-            </span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => onSelectTab('settings')}
-          title={expanded ? undefined : 'Settings'}
-          aria-current={isSettingsActive ? 'page' : undefined}
-          className={`w-full h-[42px] rounded-xl flex items-center px-3 gap-3.5 outline-none focus:outline-none transition-colors ${
-            isSettingsActive
-              ? 'text-white'
-              : 'text-[#8E93A6] hover:text-white hover:bg-white/[0.045]'
-          }`}
-        >
-          <span className="relative w-5 h-5 flex items-center justify-center shrink-0 overflow-visible">
-            <Settings
-              className="w-5 h-5"
-              stroke={isSettingsActive ? 'url(#rusty-icon-grad)' : 'currentColor'}
-              fill={isSettingsActive ? 'rgba(255, 255, 255, 0.12)' : 'none'}
-            />
-            {badges?.settings === true && <TabDotBadge show ringColor="#14151C" />}
-          </span>
-          <span
-            className={`text-[13.5px] whitespace-nowrap transition-opacity duration-200 ${
-              expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-            } ${isSettingsActive ? 'font-semibold text-white' : 'font-medium'}`}
-          >
-            Settings
-          </span>
-        </button>
-      </div>
       </aside>
     </div>
   );

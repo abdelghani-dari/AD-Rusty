@@ -296,6 +296,61 @@ export interface NetworkDeviceControl {
   updatedAt: number;
 }
 
+export interface PeerDeviceTelemetry {
+  role: 'pc' | 'mobile';
+  deviceName: string;
+  manufacturer?: string;
+  platform?: 'android' | 'windows' | 'web' | 'other';
+  batteryPercent: number | null;
+  charging: boolean;
+  storageUsedGb: number | null;
+  storageTotalGb: number | null;
+  networkType: string;
+  networkLabel: string;
+  signalQuality: 'Excellent' | 'Good' | 'Fair' | 'Weak' | 'Unknown';
+  pingMs?: number | null;
+  torchOn: boolean;
+  torchAvailable: boolean;
+  dndOn: boolean;
+  dndAccessGranted?: boolean;
+  ringerMode: 'normal' | 'vibrate' | 'silent';
+  ringing: boolean;
+  brightness?: number | null;
+  volumes: {
+    media: number;
+    ring: number;
+    notification: number;
+    alarm: number;
+    master?: number;
+    muted?: boolean;
+  };
+  appVersion?: string;
+  updatedAt: number;
+}
+
+export type DeviceControlAction =
+  | 'toggle_torch'
+  | 'set_torch'
+  | 'set_dnd'
+  | 'set_ringer'
+  | 'set_volume'
+  | 'ring_device'
+  | 'stop_ring'
+  | 'lock_device'
+  | 'sleep_device'
+  | 'set_brightness'
+  | 'request_state';
+
+export interface DeviceControlCommand {
+  targetRole: 'pc' | 'mobile';
+  action: DeviceControlAction;
+  channel?: 'media' | 'ring' | 'notification' | 'alarm' | 'master';
+  value?: number;
+  enabled?: boolean;
+  mode?: 'normal' | 'vibrate' | 'silent';
+  timestamp: number;
+}
+
 export interface RoomStateSnapshot {
   roomId: string;
   pairId?: string;
@@ -312,6 +367,7 @@ export interface RoomStateSnapshot {
   handoffs?: HandoffItem[];
   otpFeed?: OtpMirrorItem[];
   networkControls?: Record<string, NetworkDeviceControl>;
+  deviceTelemetry?: Partial<Record<'pc' | 'mobile', PeerDeviceTelemetry>>;
 }
 
 export interface ActivityToast {

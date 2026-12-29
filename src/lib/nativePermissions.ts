@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { KeyboardEventPayload } from '../types/rusty';
+import type {
+  DeviceControlCommand,
+  KeyboardEventPayload,
+  PeerDeviceTelemetry,
+} from '../types/rusty';
 
 export type PermissionKey = 'camera' | 'microphone' | 'media' | 'notifications';
 export type PermissionStatus = 'granted' | 'prompt' | 'denied' | 'permanently_denied';
@@ -82,6 +86,9 @@ export interface AndroidNativeBridge {
   openInExternalPlayer?: (url: string, title?: string) => boolean;
   scanDeviceBoost?: () => string;
   runDeviceBoostClean?: (categoriesJson: string) => string;
+  getDeviceName?: () => string;
+  getDeviceTelemetryJson?: () => string;
+  executeDeviceControl?: (commandJson: string) => string;
 }
 
 export const REQUIRED_NATIVE_BRIDGE_VERSION = 3;
@@ -810,6 +817,44 @@ export function runAndroidDeviceBoostClean<T = unknown>(categories: string[]): T
     const raw = bridge.runDeviceBoostClean(JSON.stringify(categories));
     if (!raw) return null;
     return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function getAndroidRealDeviceName(): string {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge?.getDeviceName) return '';
+  try {
+    return String(bridge.getDeviceName() || '').trim().slice(0, 42);
+  } catch {
+    return '';
+  }
+}
+
+export function getAndroidDeviceTelemetry(): PeerDeviceTelemetry | null {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge?.getDeviceTelemetryJson) return null;
+  try {
+    const raw = bridge.getDeviceTelemetryJson();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PeerDeviceTelemetry;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function executeAndroidDeviceControl(
+  command: DeviceControlCommand
+): PeerDeviceTelemetry | null {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge?.executeDeviceControl) return null;
+  try {
+    const raw = bridge.executeDeviceControl(JSON.stringify(command));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PeerDeviceTelemetry;
+    return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
     return null;
   }

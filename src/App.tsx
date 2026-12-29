@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { AppWindow, CheckSquare, Info, Minus, MonitorSmartphone, MoreVertical, Play, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
+import { AppWindow, CheckSquare, Info, Minus, MonitorSmartphone, MoreVertical, Play, QrCode, Radio, Search, Square, Tv, WifiOff, X } from 'lucide-react';
 import { ArcSpinner, RefreshArcIcon } from './components/CustomIcons';
 import { patchKooraSession, readKooraSession } from './lib/kooraSession';
 import { streamDiagnostics } from './lib/streamEngine';
@@ -53,6 +53,7 @@ import { DesktopPermissionToastWindow } from './components/DesktopPermissionToas
 import { DisconnectConfirmDialog } from './components/DisconnectConfirmDialog';
 import { FloatingPipWindow } from './components/FloatingPipWindow';
 import { OverlayScrollArea } from './components/OverlayScrollArea';
+import { CommandPalette } from './components/CommandPalette';
 
 const MOBILE_PAIR_STORAGE_KEY = 'ad_rusty_mobile_pair_v1';
 const DESKTOP_TAB_STORAGE_KEY = 'ad_rusty_desktop_active_tab_v1';
@@ -867,6 +868,20 @@ const DesktopWorkspaceInner: React.FC<{
   const peers = session.state?.peers ?? [];
   const remotePeer =
     session.phase === 'disconnected' ? undefined : peers.find((p) => p.role === 'mobile');
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+
+  // Global Ctrl+K / Cmd+K Command Palette shortcut
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, []);
+
   const isFullBleedMessages = activeTab === 'drop';
   const hasToolSheet = activeTab === 'apps' || activeTab === 'gallery';
 
@@ -924,15 +939,16 @@ const DesktopWorkspaceInner: React.FC<{
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         remotePeer={remotePeer}
+        peerTelemetry={session.peerTelemetry}
+        pingMs={session.pingMs}
         badges={badges}
         hiddenTabs={isNativeDesktop ? undefined : WEB_HIDDEN_SIDEBAR_TABS}
         canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
         onInstallPwa={() => void pwa.install()}
       />
 
-      {/* Framed Height-Matched Desktop Workspace Box (Header + Internal Scroll Pane) */}
+      {/* Framed Height-Matched Desktop Workspace Box (Header + Internal Scroll Pane — zero frost on content container) */}
       <div
-        data-snow-frost="workspace"
         className="relative z-10 flex-1 min-w-0 h-full rounded-[24px] desktop-workspace-box overflow-hidden flex flex-col"
       >
         {isFullBleedMessages ? (
@@ -945,8 +961,9 @@ const DesktopWorkspaceInner: React.FC<{
           </div>
         ) : (
           <>
-            {/* Locked Non-Scrolling Header Inside Framed Box (Draggable on Native Desktop) */}
+            {/* Locked Non-Scrolling Header Inside Framed Box (Header-Only Frost + Draggable on Native Desktop) */}
             <header
+              data-snow-frost="header"
               onMouseDown={(e) => {
                 if (!isNativeDesktop || e.button !== 0) return;
                 if ((e.target as HTMLElement).closest('button, a, input')) return;
@@ -966,6 +983,20 @@ const DesktopWorkspaceInner: React.FC<{
               </h1>
 
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCommandPaletteOpen(true)}
+                title="Search pages & commands (Ctrl+K)"
+                aria-label="Search commands"
+                className="hidden sm:inline-flex items-center gap-2 h-8 px-2.5 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[var(--text-muted)]">
+                  <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-sans">Ctrl</kbd>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-sans">K</kbd>
+                </span>
+              </button>
+
               {mirror.active && activeTab !== 'mirror' && (
                 <button
                   type="button"
@@ -1324,6 +1355,16 @@ const DesktopWorkspaceInner: React.FC<{
       <StreamDiagnosticsModal
         open={streamDiagOpen}
         onClose={() => setStreamDiagOpen(false)}
+      />
+
+      {/* Global Ctrl+K Command Palette */}
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        session={session}
+        onSelectTab={setActiveTab}
+        onOpenQr={openConnectQr}
+        hiddenTabs={isNativeDesktop ? undefined : WEB_HIDDEN_SIDEBAR_TABS}
       />
 
       {/* Proximity Lock Overlay */}

@@ -5,8 +5,10 @@ import {
   ArrowRight,
   ArrowUp,
   ChevronDown,
+  CornerDownLeft,
   Delete,
-  Eraser,
+  Keyboard as KeyboardIcon,
+  Languages,
   Laptop,
   Lock,
   Settings2,
@@ -30,47 +32,58 @@ interface KeyboardViewProps {
   selfRole: PeerRole;
 }
 
-const MAX_BUFFER_LEN = 400;
+const MAX_BUFFER_LEN = 320;
+const DIRECT_UNICODE_KEY = 'ad_rusty_kb_direct_unicode_v1';
 
 export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole }) => {
   const isMobile = selfRole === 'mobile';
-  // Fixed single direction per device: Phone ONLY types on PC; PC ONLY types on Phone
   const direction: 'to-pc' | 'to-phone' = isMobile ? 'to-pc' : 'to-phone';
-  const targetLabel = isMobile ? 'PC' : 'Phone';
+  const peers = session.state?.peers ?? [];
+  const remotePeer = peers.find((p) =>
+    isMobile ? p.role === 'pc' || p.role === 'bridge' : p.role === 'mobile'
+  );
+  const targetName =
+    session.peerTelemetry?.deviceName || remotePeer?.name || (isMobile ? 'PC' : 'Phone');
+  const remoteConnected = Boolean(remotePeer);
   const remoteActorLabel =
     session.remoteKeyboardActor === 'mobile'
-      ? 'Phone'
+      ? session.peerTelemetry?.deviceName || 'Phone'
       : session.remoteKeyboardActor === 'pc'
-        ? 'PC'
-        : targetLabel;
+        ? session.peerTelemetry?.deviceName || 'PC'
+        : targetName;
 
   const peerLocked = Boolean(session.remoteKeyboardActive);
 
-  const [focused, setFocused] = useState(false);
-  const [hasDraft, setHasDraft] = useState(false);
+  const [keyboardActive, setKeyboardActive] = useState(false);
+  const [directUnicode, setDirectUnicode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(DIRECT_UNICODE_KEY);
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [keystrokePulse, setKeystrokePulse] = useState(false);
   const [imeStatus, setImeStatus] = useState(() => getAndroidRemoteKeyboardStatus());
   const [a11yAvailable, setA11yAvailable] = useState(() => hasAndroidAccessibilityBridge());
   const [a11yEnabled, setA11yEnabled] = useState(() => isAndroidAccessibilityEnabled());
   const [a11yGuideOpen, setA11yGuideOpen] = useState(false);
-  // Mobile silent caret auto-focus: keep inputMode="none" on mount so caret appears WITHOUT popping soft keyboard until user taps
-  const [mobileKbUnlocked, setMobileKbUnlocked] = useState(false);
 
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const hiddenInputRef = useRef<HTMLTextAreaElement | null>(null);
   const prevValueRef = useRef<string>('');
   const isComposingRef = useRef<boolean>(false);
   const lastEmptyBackspaceTsRef = useRef<number>(0);
-  const lastBeforeInputRef = useRef<{ inputType: string; selectionLen: number; ts: number }>({
-    inputType: '',
-    selectionLen: 0,
-    ts: 0,
-  });
+  const pulseTimerRef = useRef<number | null>(null);
   const sendKeyboardFocusRef = useRef(session.sendKeyboardFocus);
   sendKeyboardFocusRef.current = session.sendKeyboardFocus;
 
-  const peers = session.state?.peers ?? [];
-  const remoteConnected = peers.some((p) =>
-    isMobile ? p.role === 'pc' || p.role === 'bridge' : p.role === 'mobile'
-  );
+  useEffect(() => {
+    try {
+      localStorage.setItem(DIRECT_UNICODE_KEY, directUnicode ? '1' : '0');
+    } catch {
+      // Ignore storage error
+    }
+  }, [directUnicode]);
 
   // Refresh Android Accessibility & IME status when returning from system settings
   useEffect(() => {
@@ -89,81 +102,95 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
     };
   }, [isMobile]);
 
-  // Peer Focus-Lock: immediately blur local typing box whenever remote device starts typing
+  // Peer Focus-Lock: immediately turn off local capture whenever remote device starts typing
   useEffect(() => {
-    if (peerLocked && inputRef.current && document.activeElement === inputRef.current) {
-      inputRef.current.blur();
-      setFocused(false);
+    if (peerLocked && keyboardActive) {
+      setKeyboardActive(false);
+      hiddenInputRef.current?.blur();
     }
-  }, [peerLocked]);
+  }, [peerLocked, keyboardActive]);
 
-  // Release focus lock cleanly when leaving the Keyboard view
+  // Release focus lock cleanly when leaving Keyboard view
   useEffect(() => {
     return () => {
+      if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
       sendKeyboardFocusRef.current(false);
     };
   }, []);
 
+  const flashPulse = useCallback(() => {
+    setKeystrokePulse(true);
+    if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
+    pulseTimerRef.current = window.setTimeout(() => setKeystrokePulse(false), 260);
+  }, []);
+
   const emitKey = useCallback(
     (payload: Omit<KeyboardEventPayload, 'direction' | 'timestamp'>) => {
+      flashPulse();
       session.sendKeyboardEvent({
         direction,
         ...payload,
         timestamp: Date.now(),
       });
     },
-    [direction, session]
+    [direction, flashPulse, session]
   );
 
-  const focusInput = useCallback((unlockMobileSoftKeyboard = false) => {
-    const el = inputRef.current;
-    if (!el) return;
-    if (isMobile && unlockMobileSoftKeyboard) {
-      el.inputMode = 'text';
-      setMobileKbUnlocked(true);
-    }
-    el.focus({ preventScroll: true });
-    try {
-      const len = el.value.length;
-      el.setSelectionRange(len, len);
-    } catch {
-      // Ignore
-    }
-  }, [isMobile]);
+  const toggleKeyboard = useCallback(
+    (nextState?: boolean) => {
+      if (peerLocked) return;
+      const target = typeof nextState === 'boolean' ? nextState : !keyboardActive;
+      const el = hiddenInputRef.current;
 
-  // Auto-focus on open: Desktop gets live focus immediately; Mobile gets silent caret focus (inputMode="none") without popping soft keyboard
-  useEffect(() => {
-    if (peerLocked) return;
-    const t = window.setTimeout(() => focusInput(false), 60);
-    return () => window.clearTimeout(t);
-  }, [focusInput, peerLocked]);
+      if (target) {
+        prevValueRef.current = '';
+        if (el) {
+          el.value = '';
+          el.focus({ preventScroll: true });
+          try {
+            el.setSelectionRange(0, 0);
+          } catch {
+            // Ignore
+          }
+        }
+        setKeyboardActive(true);
+        session.sendKeyboardFocus(true);
+      } else {
+        setKeyboardActive(false);
+        isComposingRef.current = false;
+        prevValueRef.current = '';
+        if (el) {
+          el.value = '';
+          el.blur();
+        }
+        session.sendKeyboardFocus(false);
+      }
+    },
+    [keyboardActive, peerLocked, session]
+  );
 
-  // Desktop: if user starts pressing keys while Keyboard tab is open (and Phone isn't typing), capture immediately
+  // Desktop: if keyboard toggle is active and focus drifted away to body, keep routing keystrokes seamlessly
   useEffect(() => {
-    if (isMobile || peerLocked) return;
+    if (isMobile || !keyboardActive || peerLocked) return;
     const onWindowKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') return;
       const active = document.activeElement as HTMLElement | null;
+      if (active === hiddenInputRef.current) return;
       if (
         active &&
-        (active === inputRef.current ||
-          active.tagName === 'INPUT' ||
-          active.tagName === 'TEXTAREA' ||
-          active.isContentEditable)
+        (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)
       ) {
         return;
       }
-      if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') {
-        return;
-      }
-      focusInput(false);
+      if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
+      hiddenInputRef.current?.focus({ preventScroll: true });
     };
     window.addEventListener('keydown', onWindowKeyDown);
     return () => window.removeEventListener('keydown', onWindowKeyDown);
-  }, [isMobile, peerLocked, focusInput]);
+  }, [isMobile, keyboardActive, peerLocked]);
 
-  // Live keypress & IME diff sync — streams English, Arabic, French, accents, symbols & emojis in real time
-  // Uses uncontrolled DOM textarea + codepoint-safe diff so Android IME never corrupts Arabic composing spans on Backspace
+  // Codepoint-safe UTF-16 diff stream — preserves Arabic joined glyphs, accents, symbols & emojis
   const syncLiveDiff = useCallback(
     (nextVal: string, el?: HTMLTextAreaElement | null) => {
       const prevVal = prevValueRef.current;
@@ -178,7 +205,6 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         prefix += 1;
       }
 
-      // Compute suffix match too so edits/ligature updates don't over-delete
       let suffix = 0;
       while (
         suffix < prevChars.length - prefix &&
@@ -206,12 +232,16 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         }
       }
 
-      // Never mutate textarea.value mid-session on mobile (breaks Android Gboard Arabic IME spans)
-      if (!isMobile && !isComposingRef.current && nextVal.length > MAX_BUFFER_LEN && (nextVal.endsWith(' ') || nextVal.endsWith('\n'))) {
-        const trimmed = nextVal.slice(-Math.floor(MAX_BUFFER_LEN * 0.6));
+      // Trim invisible buffer safely on desktop word boundaries (never mid-composition on mobile Arabic IME)
+      if (
+        !isMobile &&
+        !isComposingRef.current &&
+        nextVal.length > MAX_BUFFER_LEN &&
+        (nextVal.endsWith(' ') || nextVal.endsWith('\n'))
+      ) {
+        const trimmed = nextVal.slice(-Math.floor(MAX_BUFFER_LEN * 0.5));
         prevValueRef.current = trimmed;
-        setHasDraft(trimmed.length > 0);
-        const targetEl = el ?? inputRef.current;
+        const targetEl = el ?? hiddenInputRef.current;
         if (targetEl) {
           targetEl.value = trimmed;
           try {
@@ -222,7 +252,6 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         }
       } else {
         prevValueRef.current = nextVal;
-        setHasDraft(nextVal.length > 0);
       }
     },
     [emitKey, isMobile]
@@ -230,18 +259,11 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
 
   const handleBeforeInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
     const native = e.nativeEvent as InputEvent | undefined;
-    const el = e.currentTarget;
     if (!native) return;
-    const selectionLen = Math.abs((el.selectionEnd ?? 0) - (el.selectionStart ?? 0));
-    lastBeforeInputRef.current = {
-      inputType: native.inputType || '',
-      selectionLen,
-      ts: Date.now(),
-    };
     if (native.inputType === 'deleteContentBackward' && prevValueRef.current.length === 0) {
       e.preventDefault();
       const now = Date.now();
-      if (now - lastEmptyBackspaceTsRef.current > 55) {
+      if (now - lastEmptyBackspaceTsRef.current > 45) {
         lastEmptyBackspaceTsRef.current = now;
         emitKey({ action: 'backspace', deleteCount: 1 });
       }
@@ -251,31 +273,21 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const ctrlOrMeta = e.ctrlKey || e.metaKey;
     const el = e.currentTarget;
+
     if (ctrlOrMeta && !e.altKey) {
       const low = e.key.toLowerCase();
+      if (low === 'k') return; // Allow global Ctrl+K command palette
       if (low === 'a') {
-        try {
-          el.setSelectionRange(0, el.value.length);
-        } catch {
-          // Ignore
-        }
+        e.preventDefault();
         emitKey({ action: 'combo', key: 'select_all' });
         return;
       }
       if (low === 'c') {
+        e.preventDefault();
         emitKey({ action: 'combo', key: 'copy' });
         return;
       }
       if (low === 'x') {
-        const start = el.selectionStart ?? 0;
-        const end = el.selectionEnd ?? 0;
-        if (end > start) {
-          const selected = el.value.slice(start, end);
-          void navigator.clipboard?.writeText(selected).catch(() => {});
-          el.setRangeText('', start, end, 'end');
-          prevValueRef.current = el.value;
-          setHasDraft(el.value.length > 0);
-        }
         e.preventDefault();
         emitKey({ action: 'combo', key: 'cut' });
         return;
@@ -289,21 +301,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
               emitKey({ action: 'combo', key: 'paste' });
               return;
             }
-            const start = el.selectionStart ?? el.value.length;
-            const end = el.selectionEnd ?? el.value.length;
-            const replacedCount = Math.max(0, end - start);
-            emitKey({
-              action: 'text',
-              text,
-              ...(replacedCount > 0 ? { deleteCount: replacedCount } : {}),
-            });
-            el.setRangeText(text, start, end, 'end');
-            const next = el.value.slice(-MAX_BUFFER_LEN);
-            if (next !== el.value) {
-              el.value = next;
-            }
-            prevValueRef.current = el.value;
-            setHasDraft(el.value.length > 0);
+            emitKey({ action: 'text', text });
           })
           .catch(() => emitKey({ action: 'combo', key: 'paste' }));
         return;
@@ -315,36 +313,21 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
       }
     }
 
-    if (e.key === 'Backspace') {
-      lastBeforeInputRef.current = {
-        inputType: 'deleteContentBackward',
-        selectionLen: Math.abs((el.selectionEnd ?? 0) - (el.selectionStart ?? 0)),
-        ts: Date.now(),
-      };
-      if (prevValueRef.current.length === 0) {
-        e.preventDefault();
-        const now = Date.now();
-        if (now - lastEmptyBackspaceTsRef.current > 55) {
-          lastEmptyBackspaceTsRef.current = now;
-          emitKey({ action: 'backspace', deleteCount: 1 });
-        }
-        return;
+    if (e.key === 'Backspace' && prevValueRef.current.length === 0) {
+      e.preventDefault();
+      const now = Date.now();
+      if (now - lastEmptyBackspaceTsRef.current > 45) {
+        lastEmptyBackspaceTsRef.current = now;
+        emitKey({ action: 'backspace', deleteCount: 1 });
       }
+      return;
     }
 
-    // On mobile, let Android IME insert '\n' naturally so syncLiveDiff emits Enter without resetting InputConnection
     if (!isMobile && e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
       emitKey({ action: 'key', key: 'Enter' });
-      const start = el.selectionStart ?? el.value.length;
-      const end = el.selectionEnd ?? el.value.length;
-      el.setRangeText('\n', start, end, 'end');
-      const next = el.value.slice(-MAX_BUFFER_LEN);
-      if (next !== el.value) {
-        el.value = next;
-      }
-      prevValueRef.current = el.value;
-      setHasDraft(el.value.length > 0);
+      prevValueRef.current = '';
+      el.value = '';
       return;
     }
 
@@ -374,34 +357,187 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
     }
   };
 
-  const handleClear = () => {
-    prevValueRef.current = '';
-    setHasDraft(false);
-    if (inputRef.current) {
-      inputRef.current.value = '';
-    }
-    focusInput(isMobile);
-  };
-
   const handleTakeControl = () => {
     session.sendKeyboardFocus(true);
-    window.setTimeout(() => focusInput(isMobile), 20);
+    window.setTimeout(() => toggleKeyboard(true), 25);
+  };
+
+  const sendSpecialKey = (
+    payload: Omit<KeyboardEventPayload, 'direction' | 'timestamp'>
+  ) => {
+    emitKey(payload);
+    if (keyboardActive && hiddenInputRef.current) {
+      hiddenInputRef.current.focus({ preventScroll: true });
+    }
   };
 
   return (
-    <div className="w-full max-w-xl mx-auto flex flex-col gap-3 pb-6 overflow-x-hidden">
-      {/* Minimalist Single-Direction Live Typing Box */}
-      <div className="relative rounded-[20px] surface-card p-4 sm:p-5 transition-all">
-        <div className="flex items-center justify-between gap-2.5 mb-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                focused && !peerLocked
-                  ? 'bg-[var(--text-primary)]/[0.12] text-[var(--text-primary)]'
-                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+    <div className="w-full max-w-2xl mx-auto flex flex-col gap-4 pb-8 overflow-x-hidden">
+      {/* Hidden invisible off-screen input — captures live phone/PC keystrokes & Arabic IME directly without showing any typing box */}
+      <textarea
+        ref={hiddenInputRef}
+        data-remote-keyboard-pad="true"
+        data-gramm="false"
+        dir="auto"
+        defaultValue=""
+        disabled={peerLocked}
+        tabIndex={-1}
+        aria-hidden="true"
+        autoCapitalize="off"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="send"
+        onCompositionStart={() => {
+          isComposingRef.current = true;
+        }}
+        onCompositionEnd={(e) => {
+          isComposingRef.current = false;
+          syncLiveDiff(e.currentTarget.value, e.currentTarget);
+        }}
+        onChange={(e) => {
+          syncLiveDiff(e.currentTarget.value, e.currentTarget);
+        }}
+        onBeforeInput={handleBeforeInput}
+        onKeyDown={handleKeyDown}
+        onBlur={() => {
+          if (isMobile) {
+            setKeyboardActive(false);
+            isComposingRef.current = false;
+            prevValueRef.current = '';
+            if (hiddenInputRef.current) hiddenInputRef.current.value = '';
+            session.sendKeyboardFocus(false);
+          }
+        }}
+        className="fixed -left-[9999px] top-0 w-[1px] h-[1px] opacity-0 pointer-events-none"
+      />
+
+      {/* Section: Keyboard Switching (TwinDesk-style flat matte list) */}
+      <div className="space-y-2">
+        <p className="text-[12px] font-medium text-[var(--text-secondary)] px-1">
+          Keyboard switching
+        </p>
+
+        <div className="rounded-[16px] surface-card overflow-hidden divide-y divide-[var(--border-hairline)]">
+          {/* Primary Toggle-Only Live Keyboard Row */}
+          <div
+            onClick={() => toggleKeyboard()}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                toggleKeyboard();
+              }
+            }}
+            className="w-full px-4 py-4 flex items-center justify-between gap-4 hover:bg-[var(--bg-hover-row)] transition-colors cursor-pointer select-none"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                  keyboardActive
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-core)] border border-[var(--accent-border)]'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                }`}
+              >
+                <KeyboardIcon className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[14px] font-semibold text-[var(--text-primary)] truncate">
+                  Type on {targetName} with this device&apos;s keyboard
+                </p>
+                <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                  {keyboardActive
+                    ? isMobile
+                      ? `Keyboard open — typing directly onto ${targetName}`
+                      : `Active — every keystroke streams directly to ${targetName}`
+                    : isMobile
+                      ? `Toggle on to open your keyboard and type straight into ${targetName}`
+                      : `Toggle on to type straight into ${targetName} with zero preview box`}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={keyboardActive}
+              aria-label={`Toggle keyboard to type on ${targetName}`}
+              disabled={peerLocked}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleKeyboard();
+              }}
+              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
+                keyboardActive
+                  ? 'bg-[var(--accent-strong)]'
+                  : 'bg-[var(--bg-subtle)] border border-[var(--border-hairline)]'
+              } ${peerLocked ? 'opacity-45 cursor-not-allowed' : ''}`}
+            >
+              <span
+                className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white transition-transform duration-150 ${
+                  keyboardActive ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Direct Unicode / Arabic Letter Mode Toggle */}
+          <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+                <Languages className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                  Always type this keyboard&apos;s letters
+                </p>
+                <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                  Direct Unicode stream for Arabic (العربية), French accents &amp; emojis without switching PC layout
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={directUnicode}
+              aria-label="Always type this keyboard letters"
+              onClick={() => setDirectUnicode((v) => !v)}
+              className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
+                directUnicode
+                  ? 'bg-[var(--accent-strong)]'
+                  : 'bg-[var(--bg-subtle)] border border-[var(--border-hairline)]'
               }`}
             >
-              {isMobile ? (
+              <span
+                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform duration-150 ${
+                  directUnicode ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Section: Right Now Status Card */}
+      <div className="space-y-2">
+        <p className="text-[12px] font-medium text-[var(--text-secondary)] px-1">Right now</p>
+
+        <div className="rounded-[16px] surface-card px-4 py-3.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                peerLocked
+                  ? 'bg-amber-500/15 text-amber-400'
+                  : keyboardActive
+                    ? 'bg-emerald-500/15 text-emerald-400'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+              }`}
+            >
+              {peerLocked ? (
+                <Lock className="w-4 h-4" />
+              ) : isMobile ? (
                 <Laptop className="w-4 h-4" />
               ) : (
                 <Smartphone className="w-4 h-4" />
@@ -409,169 +545,169 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             </div>
             <div className="min-w-0">
               <p className="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
-                Type on {targetLabel}
-              </p>
-              <p className="text-[11px] text-[var(--text-muted)] truncate">
                 {peerLocked
-                  ? `${remoteActorLabel} is typing right now`
-                  : remoteConnected
-                    ? `Live · syncs every keypress to ${targetLabel}`
-                    : `Pair ${targetLabel} to stream live`}
+                  ? `${remoteActorLabel} is typing`
+                  : keyboardActive
+                    ? `Typing directly on ${targetName}`
+                    : 'Keyboard standby'}
+              </p>
+              <p className="text-[11.5px] text-[var(--text-muted)] truncate flex items-center gap-1.5">
+                <span
+                  className={`inline-block w-1.5 h-1.5 rounded-full ${
+                    keyboardActive
+                      ? keystrokePulse
+                        ? 'bg-[var(--accent-core)]'
+                        : 'bg-emerald-400'
+                      : remoteConnected
+                        ? 'bg-emerald-400/70'
+                        : 'bg-[var(--text-muted)]'
+                  }`}
+                />
+                <span>
+                  {!remoteConnected
+                    ? `Waiting for ${targetName}`
+                    : session.pingMs != null
+                      ? `Connected · ${session.pingMs} ms`
+                      : `Connected to ${targetName}`}
+                </span>
               </p>
             </div>
           </div>
 
-          {hasDraft && !peerLocked && (
+          {peerLocked ? (
             <button
               type="button"
-              onClick={handleClear}
-              aria-label="Clear typing box"
-              className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-muted)] shrink-0"
+              onClick={handleTakeControl}
+              className="px-3 py-1.5 rounded-lg bg-[var(--accent-strong)] hover:brightness-110 text-white text-[12px] font-medium shrink-0 cursor-pointer transition-all"
             >
-              <Eraser className="w-3.5 h-3.5" />
+              Take Control
             </button>
-          )}
-        </div>
-
-        {/* Uncontrolled visible typing input — never fights Android Arabic/French IME composition spans */}
-        <div className="relative">
-          <textarea
-            ref={inputRef}
-            data-remote-keyboard-pad="true"
-            data-gramm="false"
-            dir="auto"
-            defaultValue=""
-            inputMode={isMobile && !mobileKbUnlocked ? 'none' : 'text'}
-            disabled={peerLocked}
-            onPointerDown={() => {
-              if (isMobile && !mobileKbUnlocked && inputRef.current) {
-                inputRef.current.inputMode = 'text';
-                setMobileKbUnlocked(true);
-              }
-            }}
-            onTouchStart={() => {
-              if (isMobile && !mobileKbUnlocked && inputRef.current) {
-                inputRef.current.inputMode = 'text';
-                setMobileKbUnlocked(true);
-              }
-            }}
-            onCompositionStart={() => {
-              isComposingRef.current = true;
-            }}
-            onCompositionEnd={(e) => {
-              isComposingRef.current = false;
-              syncLiveDiff(e.currentTarget.value, e.currentTarget);
-            }}
-            onChange={(e) => {
-              syncLiveDiff(e.currentTarget.value, e.currentTarget);
-            }}
-            onBeforeInput={handleBeforeInput}
-            onKeyDown={handleKeyDown}
-            onFocus={() => {
-              setFocused(true);
-              // Only broadcast active typing lock once desktop focuses or user actually tapped mobile box
-              if (!isMobile || mobileKbUnlocked) {
-                session.sendKeyboardFocus(true);
-              }
-            }}
-            onBlur={() => {
-              setFocused(false);
-              isComposingRef.current = false;
-              if (isMobile) setMobileKbUnlocked(false);
-              session.sendKeyboardFocus(false);
-            }}
-            autoCapitalize="off"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            enterKeyHint="done"
-            rows={4}
-            aria-label={`Type on ${targetLabel}`}
-            placeholder={
-              isMobile
-                ? 'Tap here and type on your PC...'
-                : 'Type here — every keystroke appears live on your Phone...'
-            }
-            className={`w-full min-h-[112px] max-h-[200px] rounded-[14px] bg-[var(--bg-input)] border border-[var(--border-hairline)] focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 px-3.5 py-3 text-[15px] sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none resize-none leading-relaxed select-text transition-colors ${
-              peerLocked ? 'opacity-40 pointer-events-none' : ''
-            }`}
-          />
-
-          {peerLocked && (
-            <div className="absolute inset-0 rounded-[14px] bg-black/35 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2.5 px-4 text-center">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                <Lock className="w-3.5 h-3.5 text-[#FF9442]" />
-                <span>{remoteActorLabel} is typing...</span>
-              </div>
-              <button
-                type="button"
-                onClick={handleTakeControl}
-                className="h-8 px-3.5 rounded-xl bg-[#EA580C] hover:bg-[#F97316] text-white text-[11.5px] font-semibold active:scale-95 transition-all cursor-pointer"
-              >
-                Take Control
-              </button>
-            </div>
+          ) : (
+            <span
+              className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium shrink-0 border ${
+                keyboardActive
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-core)] border-[var(--accent-border)]'
+                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+              }`}
+            >
+              {keyboardActive ? `On ${targetName}` : isMobile ? 'On Phone' : 'On PC'}
+            </span>
           )}
         </div>
       </div>
 
-      {/* Single Compact Navigation + Backspace Row */}
-      <div className="rounded-[16px] surface-card p-2.5 overflow-hidden select-none">
-        <div className="grid grid-cols-5 gap-1.5">
+      {/* Compact Special Keys & Navigation Bar (onPointerDown preventDefault keeps mobile keyboard open!) */}
+      <div className="rounded-[16px] surface-card p-3 space-y-2 select-none">
+        <div className="grid grid-cols-4 gap-1.5">
+          <button
+            type="button"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'key', key: 'Escape' })}
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+          >
+            Esc
+          </button>
+          <button
+            type="button"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'key', key: 'Tab' })}
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+          >
+            Tab
+          </button>
+          <button
+            type="button"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'key', key: 'Enter' })}
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+          >
+            <CornerDownLeft className="w-3.5 h-3.5" />
+            <span>Enter</span>
+          </button>
+          <button
+            type="button"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'backspace', deleteCount: 1 })}
+            aria-label="Backspace"
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[var(--text-primary)] flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+          >
+            <Delete className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
           <button
             type="button"
             aria-label="Arrow Left"
-            onClick={() => emitKey({ action: 'key', key: 'ArrowLeft' })}
-            className="min-h-[42px] h-[42px] rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'key', key: 'ArrowLeft' })}
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <button
             type="button"
             aria-label="Arrow Up"
-            onClick={() => emitKey({ action: 'key', key: 'ArrowUp' })}
-            className="min-h-[42px] h-[42px] rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'key', key: 'ArrowUp' })}
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             <ArrowUp className="w-4 h-4" />
           </button>
           <button
             type="button"
             aria-label="Arrow Down"
-            onClick={() => emitKey({ action: 'key', key: 'ArrowDown' })}
-            className="min-h-[42px] h-[42px] rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'key', key: 'ArrowDown' })}
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             <ArrowDown className="w-4 h-4" />
           </button>
           <button
             type="button"
             aria-label="Arrow Right"
-            onClick={() => emitKey({ action: 'key', key: 'ArrowRight' })}
-            className="min-h-[42px] h-[42px] rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'key', key: 'ArrowRight' })}
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             <ArrowRight className="w-4 h-4" />
           </button>
           <button
             type="button"
-            aria-label="Backspace"
-            onClick={() => {
-              emitKey({ action: 'backspace', deleteCount: 1 });
-              const chars = Array.from(prevValueRef.current);
-              chars.pop();
-              const next = chars.join('');
-              prevValueRef.current = next;
-              setHasDraft(next.length > 0);
-              if (inputRef.current) {
-                inputRef.current.value = next;
-              }
-            }}
-            className="min-h-[42px] h-[42px] rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-transform"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'combo', key: 'select_all' })}
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
-            <Delete className="w-4 h-4" />
+            All
+          </button>
+          <button
+            type="button"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'combo', key: 'copy' })}
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+          >
+            Copy
+          </button>
+          <button
+            type="button"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'combo', key: 'paste' })}
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+          >
+            Paste
+          </button>
+          <button
+            type="button"
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => sendSpecialKey({ action: 'combo', key: 'undo' })}
+            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+          >
+            Undo
           </button>
         </div>
       </div>
 
-      {/* Seamless 1-time Accessibility trigger on Android + Collapsible Android 13-15 Restricted Settings guide */}
+      {/* Seamless 1-time Accessibility trigger on Android + Collapsible Restricted Settings guide */}
       {isMobile && a11yAvailable && !a11yEnabled && (
         <div className="rounded-[16px] surface-card px-3.5 py-3 space-y-2.5 border border-[var(--border-hairline)]">
           <button
@@ -634,31 +770,24 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         </div>
       )}
 
-      {/* Always-available non-restricted IME option whenever Accessibility isn't enabled yet */}
       {isMobile && !a11yEnabled && imeStatus.available && !imeStatus.selected && (
         <div className="rounded-[14px] surface-card px-3.5 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <Settings2 className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
             <span className="text-[11.5px] text-[var(--text-muted)] truncate">
               {imeStatus.enabled
-                ? 'Quick alternative: switch to AD Rusty Keyboard (no restricted setting)'
-                : 'Quick alternative: enable AD Rusty Keyboard (no restricted setting)'}
+                ? 'Quick alternative: switch to AD Rusty Keyboard'
+                : 'Quick alternative: enable AD Rusty Keyboard'}
             </span>
           </div>
           <button
             type="button"
             onClick={imeStatus.enabled ? showAndroidKeyboardPicker : openAndroidKeyboardSettings}
-            className="shrink-0 text-[11.5px] font-semibold text-[var(--text-primary)] hover:text-[#EA580C] transition-colors"
+            className="shrink-0 text-[11.5px] font-semibold text-[var(--accent-core)] hover:underline cursor-pointer"
           >
             {imeStatus.enabled ? 'Switch' : 'Enable'}
           </button>
         </div>
-      )}
-
-      {!isMobile && (
-        <p className="text-[11px] text-[var(--text-muted)] text-center px-2">
-          Enable <span className="text-[var(--text-secondary)] font-medium">AD Rusty Remote Control</span> once in Android Accessibility to type into WhatsApp, Chrome &amp; all phone apps automatically.
-        </p>
       )}
     </div>
   );
