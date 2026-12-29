@@ -5,6 +5,12 @@ const ENV_META = (import.meta as unknown as { env?: Record<string, string | unde
 export const APP_VERSION = (ENV_META.VITE_APP_VERSION || '1.2.0').replace(/^v/i, '');
 export const APP_BUILD_SHA = (ENV_META.VITE_BUILD_SHA || '').slice(0, 7);
 
+export function isLiteAppVariant(): boolean {
+  if (ENV_META.VITE_APP_VARIANT === 'lite') return true;
+  if (typeof document !== 'undefined' && document.title === 'AD Lite') return true;
+  return false;
+}
+
 const AUTO_CHECK_STORAGE_KEY = 'ad_rusty_auto_update_check_v1';
 const DISMISSED_VERSION_KEY = 'ad_rusty_dismissed_update_v1';
 export const DEFAULT_GITHUB_REPO = 'abdelghani-dari/AD-Rusty';
@@ -307,26 +313,36 @@ export function useAppUpdater(
         html_url?: string;
         assets?: Array<{ name?: string; browser_download_url?: string }>;
       };
+      const isLite = isLiteAppVariant();
       const latest = String(data.tag_name || currentVersion).replace(/^v/i, '');
       let windowsExeUrl = `https://github.com/${repo}/releases/latest/download/AD-Rusty-Setup.exe`;
-      let androidApkUrl = `https://github.com/${repo}/releases/latest/download/AD-Rusty.apk`;
+      let androidApkUrl = `https://github.com/${repo}/releases/latest/download/${isLite ? 'AD-Lite.apk' : 'AD-Rusty.apk'}`;
+      let foundLiteApk = false;
       let webZipUrl: string | undefined;
       for (const asset of data.assets || []) {
         const lower = (asset.name || '').toLowerCase();
         if (lower.endsWith('.exe') && asset.browser_download_url) {
           windowsExeUrl = asset.browser_download_url;
         } else if (lower.endsWith('.apk') && asset.browser_download_url) {
-          androidApkUrl = asset.browser_download_url;
+          if (isLite) {
+            if (lower.includes('lite')) {
+              androidApkUrl = asset.browser_download_url;
+              foundLiteApk = true;
+            }
+          } else if (!lower.includes('lite')) {
+            androidApkUrl = asset.browser_download_url;
+          }
         } else if (lower.endsWith('.zip') && lower.includes('web') && asset.browser_download_url) {
           webZipUrl = asset.browser_download_url;
         }
       }
-      const needsApk = isAndroidNative && needsNativeApkUpgrade();
+      const needsApk = !isLite && isAndroidNative && needsNativeApkUpgrade();
       const versionAhead = compareSemver(latest, currentVersion) > 0;
+      const liteHasRelease = !isLite || foundLiteApk;
       const result: UpdateCheckInfo = {
         currentVersion,
         latestVersion: latest,
-        updateAvailable: versionAhead || needsApk,
+        updateAvailable: liteHasRelease && (versionAhead || needsApk),
         needsNativeApk: needsApk,
         requiresFullInstall: versionAhead || needsApk,
         releaseNotes: String(data.body || '').slice(0, 1600),
@@ -513,7 +529,7 @@ export function useAppUpdater(
   const downloadFullInstaller = useCallback(() => {
     const fallbackUrl =
       selfRole === 'mobile'
-        ? `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest/download/AD-Rusty.apk`
+        ? `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest/download/${isLiteAppVariant() ? 'AD-Lite.apk' : 'AD-Rusty.apk'}`
         : `https://github.com/${DEFAULT_GITHUB_REPO}/releases/latest/download/AD-Rusty-Setup.exe`;
     const url =
       selfRole === 'mobile'

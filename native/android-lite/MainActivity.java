@@ -1,10 +1,16 @@
 package com.adrusty.lite;
 
+import android.content.ClipData;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,11 +23,16 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 
+import androidx.core.content.FileProvider;
+
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -223,6 +234,197 @@ public class MainActivity extends BridgeActivity {
         public void setVideoFullscreenMode(final boolean enabled) {
             runOnUiThread(() -> applyImmersiveFullscreen(enabled));
         }
+
+        @JavascriptInterface
+        public boolean canRequestPackageInstalls() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                return getPackageManager().canRequestPackageInstalls();
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void openInstallUnknownAppsSettings() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runOnUiThread(() -> {
+                    try {
+                        Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                        intent.setData(Uri.parse("package:" + getPackageName()));
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Exception e) {
+                        notifyWebUpdateProgress("error", 0, "Could not open install settings", e.getMessage());
+                    }
+                });
+            }
+        }
+
+        @JavascriptInterface
+        public void downloadAndInstallUpdate(final String apkUrl) {
+            if (apkUrl == null || !(apkUrl.startsWith("https://github.com/abdelghani-dari/AD-Rusty/")
+                    || apkUrl.startsWith("https://objects.githubusercontent.com/")
+                    || apkUrl.startsWith("https://release-assets.githubusercontent.com/"))) {
+                notifyWebUpdateProgress("error", 0, "Invalid update link", "Untrusted APK update URL");
+                return;
+            }
+
+            if (!canRequestPackageInstalls()) {
+                notifyWebUpdateProgress("permission_required", 0, "Allow install permission to update in place", null);
+                openInstallUnknownAppsSettings();
+                return;
+            }
+
+            new Thread(() -> {
+                HttpURLConnection conn = null;
+                File updatesDir = new File(getCacheDir(), "updates");
+                File apkFile = new File(updatesDir, "AD-Lite-Update.apk");
+                try {
+                    notifyWebUpdateProgress("downloading", 2, "Connecting to release server...", null);
+                    String currentUrl = apkUrl;
+                    int finalCode = -1;
+                    for (int hop = 0; hop < 8; hop++) {
+                        URL url = new URL(currentUrl);
+                        conn = (HttpURLConnection) url.openConnection();
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(12000);
+                        conn.setReadTimeout(20000);
+                        conn.setRequestProperty("User-Agent", "AD-Lite-Android/1.2");
+                        conn.setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream, */*");
+                        finalCode = conn.getResponseCode();
+                        if (finalCode == HttpURLConnection.HTTP_MOVED_PERM
+                                || finalCode == HttpURLConnection.HTTP_MOVED_TEMP
+                                || finalCode == HttpURLConnection.HTTP_SEE_OTHER
+                                || finalCode == 307 || finalCode == 308) {
+                            String nextLoc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            conn = null;
+                            if (nextLoc == null || nextLoc.isEmpty()) break;
+                            currentUrl = new URL(url, nextLoc).toString();
+                            continue;
+                        }
+                        break;
+                    }
+
+                    if (conn == null || finalCode < 200 || finalCode >= 300) {
+                        notifyWebUpdateProgress("error", 0, "Download failed", "Release file could not be downloaded (HTTP " + finalCode + ")");
+                        return;
+                    }
+
+                    String ct = conn.getContentType() != null ? conn.getContentType().toLowerCase(Locale.ROOT) : "";
+                    if (ct.contains("text/html") || ct.contains("application/json")) {
+                        notifyWebUpdateProgress("error", 0, "Update unavailable", "Release server returned an invalid file");
+                        return;
+                    }
+
+                    long total = -1L;
+                    try {
+                        String cl = conn.getHeaderField("Content-Length");
+                        if (cl != null && !cl.isEmpty()) {
+                            total = Long.parseLong(cl.trim());
+                        }
+                    } catch (Exception ignored) {
+                        total = -1L;
+                    }
+                    if (!updatesDir.exists()) updatesDir.mkdirs();
+                    if (apkFile.exists()) apkFile.delete();
+
+                    long downloaded = 0L;
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream out = new FileOutputStream(apkFile)) {
+                        byte[] buf = new byte[16384];
+                        long lastNotify = 0;
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                            downloaded += n;
+                            long nowMs = System.currentTimeMillis();
+                            if (nowMs - lastNotify >= 120) {
+                                lastNotify = nowMs;
+                                int pct = total > 0
+                                    ? (int) Math.min(97, (downloaded * 97) / total)
+                                    : (int) Math.min(94, downloaded / 65536);
+                                notifyWebUpdateProgress("downloading", Math.max(2, pct), "Downloading AD Lite update...", null);
+                            }
+                        }
+                        out.flush();
+                    }
+
+                    if (downloaded < 100_000L || (total > 0 && downloaded < total)) {
+                        apkFile.delete();
+                        notifyWebUpdateProgress("error", 0, "Incomplete download", "Connection dropped before the APK finished downloading");
+                        return;
+                    }
+
+                    byte[] magic = new byte[4];
+                    int magicRead;
+                    try (FileInputStream fis = new FileInputStream(apkFile)) {
+                        magicRead = fis.read(magic);
+                    }
+                    if (magicRead < 4
+                            || magic[0] != 0x50 || magic[1] != 0x4B
+                            || (magic[2] != 0x03 && magic[2] != 0x05)
+                            || (magic[3] != 0x04 && magic[3] != 0x06)) {
+                        apkFile.delete();
+                        notifyWebUpdateProgress("error", 0, "Corrupt update file", "Downloaded package failed verification");
+                        return;
+                    }
+
+                    Uri apkUri = FileProvider.getUriForFile(
+                        MainActivity.this,
+                        getPackageName() + ".fileprovider",
+                        apkFile
+                    );
+                    Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                    installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                    installIntent.setClipData(ClipData.newUri(getContentResolver(), "AD Lite Update", apkUri));
+                    installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    try {
+                        List<ResolveInfo> resolvers = getPackageManager().queryIntentActivities(installIntent, PackageManager.MATCH_DEFAULT_ONLY);
+                        for (ResolveInfo info : resolvers) {
+                            if (info.activityInfo != null && info.activityInfo.packageName != null) {
+                                grantUriPermission(info.activityInfo.packageName, apkUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+
+                    notifyWebUpdateProgress("installing", 100, "Opening Android installer...", null);
+                    runOnUiThread(() -> {
+                        try {
+                            startActivity(installIntent);
+                        } catch (Exception launchErr) {
+                            notifyWebUpdateProgress("error", 0, "Could not launch installer", launchErr.getMessage());
+                        }
+                    });
+                } catch (Exception e) {
+                    if (apkFile.exists()) apkFile.delete();
+                    notifyWebUpdateProgress("error", 0, "Update failed", e.getMessage() != null ? e.getMessage() : "Download error");
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }).start();
+        }
+    }
+
+    private static String escapeJsString(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r");
+    }
+
+    private void notifyWebUpdateProgress(String status, int percent, String message, String error) {
+        final String js = "window.dispatchEvent(new CustomEvent('ad-rusty-update-progress',{detail:{"
+            + "\"status\":\"" + escapeJsString(status) + "\","
+            + "\"percent\":" + percent + ","
+            + "\"message\":\"" + escapeJsString(message) + "\","
+            + "\"error\":" + (error == null ? "null" : "\"" + escapeJsString(error) + "\"")
+            + "}}));";
+        runOnUiThread(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(js, null);
+            }
+        });
     }
 
     /**

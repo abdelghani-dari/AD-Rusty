@@ -264,6 +264,7 @@ jobs:
           mkdir -p android/app/src/main/res/xml android/app/src/main/res/drawable android/app/src/main/java/com/adrusty/lite
           cp native/android-lite/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp native/android/network_security_config.xml android/app/src/main/res/xml/network_security_config.xml
+          cp native/android/file_paths.xml android/app/src/main/res/xml/file_paths.xml
           cp native/assets-lite/tv_banner.png android/app/src/main/res/drawable/tv_banner.png
           cp native/android-lite/MainActivity.java android/app/src/main/java/com/adrusty/lite/MainActivity.java
           cp native/android-lite/proguard-rules.pro android/app/proguard-rules.pro

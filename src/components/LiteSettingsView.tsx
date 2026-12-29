@@ -2,9 +2,10 @@ import React from 'react';
 import { Palette, Snowflake, Smartphone } from 'lucide-react';
 import { APP_THEMES, useAppPreferences } from '../hooks/useAppPreferences';
 import { isNativeCapacitorApp } from '../hooks/useBackStack';
+import { useAppUpdater } from '../lib/appVersion';
 import { BrandLogo } from './BrandLogo';
 import { LiquidSwitch } from './LiquidSwitch';
-import { OrangeCheckCircle } from './CustomIcons';
+import { ArcSpinner, OrangeCheckCircle } from './CustomIcons';
 
 interface LiteSettingsViewProps {
   isHandset: boolean;
@@ -46,6 +47,12 @@ export const LiteSettingsView: React.FC<LiteSettingsViewProps> = ({ isHandset })
   const currentThemeMeta = APP_THEMES.find((t) => t.id === appTheme) || APP_THEMES[0];
   const appVersion = readLiteVersion();
   const showStatusBarOption = isHandset || isNativeCapacitorApp();
+  const updater = useAppUpdater({ autoCheck: true, checkIntervalMs: 30 * 60 * 1000 });
+  const isBusy =
+    updater.phase === 'checking' ||
+    updater.phase === 'downloading' ||
+    updater.phase === 'installing';
+  const hasUpdate = Boolean(updater.info?.updateAvailable);
 
   return (
     <div className="w-full max-w-xl mx-auto space-y-4 pb-8">
@@ -233,17 +240,59 @@ export const LiteSettingsView: React.FC<LiteSettingsViewProps> = ({ isHandset })
         </section>
       )}
 
-      {/* Compact About */}
-      <section className="surface-card rounded-[18px] p-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <BrandLogo size={32} />
-          <div className="min-w-0">
-            <p className="font-display text-[14px] font-semibold text-[var(--text-primary)] leading-tight">
-              AD Lite
-            </p>
-            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-              Live TV &amp; Sports · v{appVersion}
-            </p>
+      {/* AD Lite Version & Updates */}
+      <section className="surface-card rounded-[18px] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <BrandLogo size={32} />
+            <div className="min-w-0">
+              <p className="font-display text-[14px] font-semibold text-[var(--text-primary)] leading-tight">
+                AD Lite <span className="text-[11.5px] font-normal text-[var(--text-muted)]">v{appVersion}</span>
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
+                {updater.phase === 'checking'
+                  ? 'Checking AD Lite releases...'
+                  : updater.phase === 'downloading'
+                    ? `Downloading AD Lite · ${updater.progress}%`
+                    : updater.phase === 'installing'
+                      ? 'Opening Android installer...'
+                      : updater.phase === 'error'
+                        ? updater.errorMessage || 'Update check failed'
+                        : hasUpdate && updater.info?.latestVersion
+                          ? `AD Lite v${updater.info.latestVersion} available`
+                          : 'Up to date'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void updater.checkForUpdates()}
+              className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+            >
+              {updater.phase === 'checking' ? <ArcSpinner size={14} /> : null}
+              <span>{updater.phase === 'checking' ? 'Checking' : 'Check'}</span>
+            </button>
+
+            {hasUpdate && (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void updater.installLatestUpdate()}
+                className="btn-primary-rust h-9 px-3.5 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-60"
+              >
+                {updater.phase === 'downloading' || updater.phase === 'installing' ? (
+                  <>
+                    <ArcSpinner size={14} />
+                    <span>{updater.progress}%</span>
+                  </>
+                ) : (
+                  <span>Update</span>
+                )}
+              </button>
+            )}
           </div>
         </div>
       </section>
