@@ -680,10 +680,40 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000);
 
+// Fast 3s dead-peer watchdog: evicts silent/half-open sockets (~10s silence) so closed apps show offline immediately
+const PEER_STALE_TIMEOUT_MS = 10_000;
+setInterval(() => {
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    let removedAny = false;
+    for (const [cid, client] of Array.from(room.clients.entries())) {
+      const lastSeen = client.peer.lastSeenAt || client.peer.connectedAt || now;
+      if (now - lastSeen > PEER_STALE_TIMEOUT_MS) {
+        room.clients.delete(cid);
+        removedAny = true;
+        try {
+          client.ws.terminate();
+        } catch {
+          try {
+            client.ws.close(4000, 'Heartbeat timeout');
+          } catch {
+            // Ignore
+          }
+        }
+      }
+    }
+    if (removedAny) {
+      syncRoomPeers(room);
+      broadcast(room, { type: 'room:peers', peers: room.state.peers });
+    }
+  }
+}, 3_000);
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
+  app.use(express.text({ type: 'text/plain', limit: '64kb' }));
 
   // Allow Capacitor Android APK (http/https://localhost) and local LAN clients to call pairing APIs
   app.use('/api', (req, res, next) => {
@@ -780,6 +810,54 @@ async function startServer() {
       peerCount: room.clients.size,
       requirePin: room.state.security.requirePin,
     });
+  });
+
+  // Instant peer-offline beacon (called when app closes from background/tab or switches to another device)
+  app.post('/api/rooms/:roomId/peer-offline', (req, res) => {
+    const roomId = String(req.params.roomId || '').toUpperCase();
+    let bodyObj: Record<string, unknown> = {};
+    if (typeof req.body === 'string') {
+      try {
+        bodyObj = JSON.parse(req.body) as Record<string, unknown>;
+      } catch {
+        bodyObj = {};
+      }
+    } else if (req.body && typeof req.body === 'object') {
+      bodyObj = req.body as Record<string, unknown>;
+    }
+    const token = String(bodyObj.token || req.query.token || '');
+    const role = String(bodyObj.role || '');
+    const uid = String(bodyObj.uid || '').trim().toLowerCase();
+    const unlink = Boolean(bodyObj.unlink);
+    const room = rooms.get(roomId);
+    if (!room || !safeTokenCompare(room.token, token)) {
+      res.status(200).json({ ok: false });
+      return;
+    }
+
+    let removed = 0;
+    for (const [cid, client] of Array.from(room.clients.entries())) {
+      const uidMatch = Boolean(uid && client.peer.deviceUid && client.peer.deviceUid.toLowerCase() === uid);
+      const roleMatch = !uid && Boolean(role && client.peer.role === role);
+      if (uidMatch || roleMatch) {
+        room.clients.delete(cid);
+        removed += 1;
+        try {
+          client.ws.close(unlink ? 4011 : 1001, unlink ? 'Switched to another device' : 'App closed');
+        } catch {
+          try {
+            client.ws.terminate();
+          } catch {
+            // Ignore
+          }
+        }
+      }
+    }
+    if (removed > 0) {
+      syncRoomPeers(room);
+      broadcast(room, { type: 'room:peers', peers: room.state.peers });
+    }
+    res.json({ ok: true, removed });
   });
 
   // Rate-limited 6-digit PIN verification issuing a room-lifetime grant token
@@ -3219,6 +3297,29 @@ async function startServer() {
       connectedAt: now,
       lastSeenAt: now,
     };
+
+    // Deterministic takeover: evict any previous stale socket for the same deviceUid or same mobile slot
+    for (const [existingId, existingClient] of Array.from(room.clients.entries())) {
+      const sameUid = Boolean(
+        rawUid && existingClient.peer.deviceUid && existingClient.peer.deviceUid.toLowerCase() === rawUid
+      );
+      const replaceMobile = role === 'mobile' && existingClient.peer.role === 'mobile';
+      if (sameUid || replaceMobile) {
+        room.clients.delete(existingId);
+        try {
+          existingClient.ws.close(
+            sameUid ? 1000 : 4011,
+            sameUid ? 'Superseded by fresh reconnect' : 'Replaced by new device connection'
+          );
+        } catch {
+          try {
+            existingClient.ws.terminate();
+          } catch {
+            // Ignore
+          }
+        }
+      }
+    }
 
     const clientRecord: ConnectedClient = { ws, peer };
     room.clients.set(clientId, clientRecord);

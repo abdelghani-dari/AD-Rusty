@@ -234,11 +234,12 @@ export function useAppUpdater(
         ? repoOverride.trim()
         : DEFAULT_GITHUB_REPO;
 
+    const isLite = isLiteAppVariant();
     const androidBridge = getAndroidBridge();
     const isAndroidNative = Boolean(androidBridge?.downloadAndInstallUpdate);
 
-    // 1. Prefer local server / built-in Rust host endpoint when checking default repo on PC/web
-    if (!isAndroidNative && repo === DEFAULT_GITHUB_REPO) {
+    // 1. Prefer local server / built-in Rust host endpoint when checking default repo on PC/web (never for AD Lite)
+    if (!isLite && !isAndroidNative && repo === DEFAULT_GITHUB_REPO) {
       try {
         const res = await fetch('/api/updates/check');
         if (res.ok) {
@@ -332,7 +333,7 @@ export function useAppUpdater(
           } else if (!lower.includes('lite')) {
             androidApkUrl = asset.browser_download_url;
           }
-        } else if (lower.endsWith('.zip') && lower.includes('web') && asset.browser_download_url) {
+        } else if (!isLite && lower.endsWith('.zip') && lower.includes('web') && asset.browser_download_url) {
           webZipUrl = asset.browser_download_url;
         }
       }
@@ -391,11 +392,12 @@ export function useAppUpdater(
     const targetInfo = info || (await checkForUpdates());
     if (!targetInfo) return;
 
+    const isLite = isLiteAppVariant();
     const androidBridge = getAndroidBridge();
     if (selfRole === 'mobile' && androidBridge) {
-      const mustUpgradeApk = needsNativeApkUpgrade() || Boolean(targetInfo.needsNativeApk);
-      // Use lightweight instant in-place OTA update when no native Android binary upgrade is required
-      if (!mustUpgradeApk && targetInfo.webZipUrl && androidBridge.downloadAndApplyLiveUpdate) {
+      const mustUpgradeApk = isLite || needsNativeApkUpgrade() || Boolean(targetInfo.needsNativeApk);
+      // Use lightweight instant in-place OTA update when no native Android binary upgrade is required (full app only)
+      if (!isLite && !mustUpgradeApk && targetInfo.webZipUrl && androidBridge.downloadAndApplyLiveUpdate) {
         setPhase('downloading');
         setPercent(4);
         setStatusMessage('Downloading lightweight live update...');
@@ -407,11 +409,11 @@ export function useAppUpdater(
         androidBridge.downloadAndApplyLiveUpdate(targetInfo.webZipUrl, targetInfo.latestVersion);
         return;
       }
-      // Full in-place native APK install when native code/proxy needs upgrading or no OTA bundle exists
+      // Full in-place native APK install (AD Lite ALWAYS installs AD-Lite.apk directly)
       if (androidBridge.downloadAndInstallUpdate && targetInfo.androidApkUrl) {
         setPhase('downloading');
         setPercent(2);
-        setStatusMessage('Downloading Android update...');
+        setStatusMessage(isLite ? 'Downloading AD Lite update...' : 'Downloading Android update...');
         setErrorMessage(null);
         armStallWatchdog(
           45_000,
@@ -577,9 +579,10 @@ const AppUpdaterContext = createContext<AppUpdaterApi | null>(null);
 
 export const AppUpdaterProvider: React.FC<{
   selfRole: 'pc' | 'mobile';
+  disabled?: boolean;
   children: React.ReactNode;
-}> = ({ selfRole, children }) => {
-  const updater = useAppUpdater(selfRole);
+}> = ({ selfRole, disabled = false, children }) => {
+  const updater = useAppUpdater(selfRole, disabled);
   return React.createElement(AppUpdaterContext.Provider, { value: updater }, children);
 };
 

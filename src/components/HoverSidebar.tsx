@@ -74,6 +74,7 @@ interface HoverSidebarProps {
   onSelectTab: (tab: WorkspaceTabId) => void;
   remotePeer?: RoomPeer;
   badges?: TabBadgeMap;
+  hiddenTabs?: WorkspaceTabId[];
   canInstallPwa?: boolean;
   onInstallPwa?: () => void;
 }
@@ -83,11 +84,15 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   onSelectTab,
   remotePeer,
   badges,
+  hiddenTabs,
   canInstallPwa,
   onInstallPwa,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const isSettingsActive = activeTab === 'settings';
+  const visibleTabs = hiddenTabs?.length
+    ? WORKSPACE_TABS.filter((tab) => !hiddenTabs.includes(tab.id))
+    : WORKSPACE_TABS;
 
   return (
     <div
@@ -147,7 +152,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
 
         {/* Top-aligned Workspace Navigation — zero background pill on active item, icon-only orange gradient */}
         <nav className="pt-2.5 pb-1.5 px-2.5 space-y-1 overflow-y-auto overflow-x-hidden no-scrollbar">
-          {WORKSPACE_TABS.map((tab) => {
+          {visibleTabs.map((tab) => {
             const Icon = tab.id === 'connect' && remotePeer ? Home : tab.icon;
             const isActive = activeTab === tab.id;
             const badge = badges?.[tab.id];

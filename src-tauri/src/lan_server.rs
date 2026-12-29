@@ -206,6 +206,8 @@ struct ConnectedClient {
     tx: mpsc::UnboundedSender<Message>,
     peer: Value,
     role: String,
+    device_uid: String,
+    last_seen_at: u64,
     public_jwk: Option<Value>,
 }
 
@@ -945,6 +947,71 @@ async fn api_verify_room(
     .into_response()
 }
 
+async fn api_peer_offline(
+    State(state): State<Arc<AppState>>,
+    Path(room_id): Path<String>,
+    body: String,
+) -> Response {
+    let upper = room_id.to_ascii_uppercase();
+    let parsed: Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
+    let provided = parsed.get("token").and_then(|v| v.as_str()).unwrap_or("");
+    let role = parsed.get("role").and_then(|v| v.as_str()).unwrap_or("");
+    let uid = parsed
+        .get("uid")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let unlink = parsed
+        .get("unlink")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let mut removed = 0usize;
+    if let Ok(mut guard) = state.rooms.write() {
+        if let Some(room) = guard.get_mut(&upper) {
+            if !safe_eq(&room.token, provided) {
+                return Json(json!({ "ok": false })).into_response();
+            }
+            let matching_ids: Vec<String> = room
+                .clients
+                .iter()
+                .filter(|(_, c)| {
+                    let uid_match = !uid.is_empty() && !c.device_uid.is_empty() && c.device_uid == uid;
+                    let role_match = uid.is_empty() && !role.is_empty() && c.role == role;
+                    uid_match || role_match
+                })
+                .map(|(cid, _)| cid.clone())
+                .collect();
+            for cid in matching_ids {
+                if let Some(old_client) = room.clients.remove(&cid) {
+                    removed += 1;
+                    let _ = old_client.tx.send(Message::Close(Some(
+                        axum::extract::ws::CloseFrame {
+                            code: if unlink { 4011 } else { 1001 },
+                            reason: if unlink {
+                                "Switched to another device".into()
+                            } else {
+                                "App closed".into()
+                            },
+                        },
+                    )));
+                }
+            }
+            if removed > 0 {
+                sync_room_peers(room);
+                let peers_msg = json!({
+                    "type": "room:peers",
+                    "peers": room.state.get("peers").cloned().unwrap_or_else(|| json!([]))
+                });
+                broadcast_room(room, &peers_msg, None);
+            }
+        }
+    }
+
+    Json(json!({ "ok": true, "removed": removed })).into_response()
+}
+
 #[derive(Deserialize)]
 struct VerifyPinBody {
     #[serde(rename = "roomId")]
@@ -1414,6 +1481,33 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                         "connectedAt": now,
                         "lastSeenAt": now
                     });
+                    let evict_ids: Vec<(String, bool)> = room
+                        .clients
+                        .iter()
+                        .filter_map(|(oid, oc)| {
+                            let same_uid = !peer_uid.is_empty() && oc.device_uid == peer_uid;
+                            let replace_mobile = role == "mobile" && oc.role == "mobile";
+                            if same_uid || replace_mobile {
+                                Some((oid.clone(), same_uid))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    for (oid, same_uid) in evict_ids {
+                        if let Some(old_client) = room.clients.remove(&oid) {
+                            let _ = old_client.tx.send(Message::Close(Some(
+                                axum::extract::ws::CloseFrame {
+                                    code: if same_uid { 1000 } else { 4011 },
+                                    reason: if same_uid {
+                                        "Superseded by fresh reconnect".into()
+                                    } else {
+                                        "Replaced by new device connection".into()
+                                    },
+                                },
+                            )));
+                        }
+                    }
                     let existing_keys: Vec<Value> = room
                         .clients
                         .iter()
@@ -1434,6 +1528,8 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                             tx: tx.clone(),
                             peer,
                             role: role.clone(),
+                            device_uid: peer_uid.clone(),
+                            last_seen_at: now,
                             public_jwk: None,
                         },
                     );
@@ -1470,6 +1566,33 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                     "connectedAt": now,
                     "lastSeenAt": now
                 });
+                let evict_ids: Vec<(String, bool)> = room
+                    .clients
+                    .iter()
+                    .filter_map(|(oid, oc)| {
+                        let same_uid = !peer_uid.is_empty() && oc.device_uid == peer_uid;
+                        let replace_mobile = role == "mobile" && oc.role == "mobile";
+                        if same_uid || replace_mobile {
+                            Some((oid.clone(), same_uid))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                for (oid, same_uid) in evict_ids {
+                    if let Some(old_client) = room.clients.remove(&oid) {
+                        let _ = old_client.tx.send(Message::Close(Some(
+                            axum::extract::ws::CloseFrame {
+                                code: if same_uid { 1000 } else { 4011 },
+                                reason: if same_uid {
+                                    "Superseded by fresh reconnect".into()
+                                } else {
+                                    "Replaced by new device connection".into()
+                                },
+                            },
+                        )));
+                    }
+                }
                 let existing_keys: Vec<Value> = room
                     .clients
                     .iter()
@@ -1490,6 +1613,8 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                         tx: tx.clone(),
                         peer,
                         role: role.clone(),
+                        device_uid: peer_uid.clone(),
+                        last_seen_at: now,
                         public_jwk: None,
                     },
                 );
@@ -1656,11 +1781,29 @@ fn handle_ws_message(
     explicit_disconnect: &mut bool,
 ) -> bool {
     if msg_type == "ping" {
+        if let Ok(mut guard) = state.rooms.write() {
+            if let Some(room) = guard.get_mut(room_id) {
+                let ts = now_ms();
+                room.last_activity_at = ts;
+                if let Some(client) = room.clients.get_mut(client_id) {
+                    client.last_seen_at = ts;
+                }
+            }
+        }
         let pong = json!({ "type": "pong", "ts": now_ms() });
         if let Ok(s) = serde_json::to_string(&pong) {
             let _ = tx.send(Message::Text(s));
         }
         return false;
+    }
+
+    if let Ok(mut guard) = state.rooms.write() {
+        if let Some(room) = guard.get_mut(room_id) {
+            let ts = now_ms();
+            if let Some(client) = room.clients.get_mut(client_id) {
+                client.last_seen_at = ts;
+            }
+        }
     }
 
     let Ok(mut guard) = state.rooms.write() else {
@@ -6653,6 +6796,7 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         .route("/api/network/speedtest/upload", post(api_network_speedtest_upload))
         .route("/api/rooms", post(api_create_room))
         .route("/api/rooms/:room_id/verify", get(api_verify_room))
+        .route("/api/rooms/:room_id/peer-offline", post(api_peer_offline))
         .route("/api/rooms/verify-pin", post(api_verify_pin))
         .route("/api/rooms/join-code", post(api_join_code))
         .route("/api/releases/info", get(api_releases_info))
@@ -7427,6 +7571,44 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         .route("/api/koora/native-players", get(api_koora_native_players))
         .route("/api/koora/open-vlc", post(api_koora_open_vlc))
         .layer(koora_cors);
+
+    let reaper_state = Arc::clone(&state);
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(3));
+        loop {
+            interval.tick().await;
+            let now = now_ms();
+            if let Ok(mut guard) = reaper_state.rooms.write() {
+                for room in guard.values_mut() {
+                    let stale_ids: Vec<String> = room
+                        .clients
+                        .iter()
+                        .filter(|(_, c)| now.saturating_sub(c.last_seen_at) > 10_000)
+                        .map(|(cid, _)| cid.clone())
+                        .collect();
+                    if stale_ids.is_empty() {
+                        continue;
+                    }
+                    for cid in stale_ids {
+                        if let Some(old_client) = room.clients.remove(&cid) {
+                            let _ = old_client.tx.send(Message::Close(Some(
+                                axum::extract::ws::CloseFrame {
+                                    code: 4000,
+                                    reason: "Heartbeat timeout".into(),
+                                },
+                            )));
+                        }
+                    }
+                    sync_room_peers(room);
+                    let peers_msg = json!({
+                        "type": "room:peers",
+                        "peers": room.state.get("peers").cloned().unwrap_or_else(|| json!([]))
+                    });
+                    broadcast_room(room, &peers_msg, None);
+                }
+            }
+        }
+    });
 
     let app = app.merge(media_routes).merge(koora_routes).with_state(state);
 

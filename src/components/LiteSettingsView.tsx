@@ -2,7 +2,7 @@ import React from 'react';
 import { Palette, Snowflake, Smartphone } from 'lucide-react';
 import { APP_THEMES, useAppPreferences } from '../hooks/useAppPreferences';
 import { isNativeCapacitorApp } from '../hooks/useBackStack';
-import { useAppUpdater } from '../lib/appVersion';
+import { useSharedUpdater } from '../lib/appVersion';
 import { BrandLogo } from './BrandLogo';
 import { LiquidSwitch } from './LiquidSwitch';
 import { ArcSpinner, OrangeCheckCircle } from './CustomIcons';
@@ -46,8 +46,9 @@ export const LiteSettingsView: React.FC<LiteSettingsViewProps> = ({ isHandset })
 
   const currentThemeMeta = APP_THEMES.find((t) => t.id === appTheme) || APP_THEMES[0];
   const appVersion = readLiteVersion();
-  const showStatusBarOption = isHandset || isNativeCapacitorApp();
-  const updater = useAppUpdater({ autoCheck: true, checkIntervalMs: 30 * 60 * 1000 });
+  const isNativeAndroid = isNativeCapacitorApp();
+  const showStatusBarOption = isHandset || isNativeAndroid;
+  const updater = useSharedUpdater('mobile');
   const isBusy =
     updater.phase === 'checking' ||
     updater.phase === 'downloading' ||
@@ -240,7 +241,7 @@ export const LiteSettingsView: React.FC<LiteSettingsViewProps> = ({ isHandset })
         </section>
       )}
 
-      {/* AD Lite Version & Updates */}
+      {/* AD Lite Version & Direct 1-Tap Self-Updater */}
       <section className="surface-card rounded-[18px] p-4 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -253,48 +254,73 @@ export const LiteSettingsView: React.FC<LiteSettingsViewProps> = ({ isHandset })
                 {updater.phase === 'checking'
                   ? 'Checking AD Lite releases...'
                   : updater.phase === 'downloading'
-                    ? `Downloading AD Lite · ${updater.progress}%`
+                    ? `Downloading AD Lite · ${updater.percent}%`
                     : updater.phase === 'installing'
                       ? 'Opening Android installer...'
-                      : updater.phase === 'error'
-                        ? updater.errorMessage || 'Update check failed'
-                        : hasUpdate && updater.info?.latestVersion
-                          ? `AD Lite v${updater.info.latestVersion} available`
-                          : 'Up to date'}
+                      : updater.phase === 'permission_required'
+                        ? 'Allow install permission, then tap Update'
+                        : updater.phase === 'error'
+                          ? updater.errorMessage || 'Update check failed'
+                          : hasUpdate && updater.info?.latestVersion
+                            ? `AD Lite v${updater.info.latestVersion} available`
+                            : 'Up to date'}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => void updater.checkForUpdates()}
-              className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-            >
-              {updater.phase === 'checking' ? <ArcSpinner size={14} /> : null}
-              <span>{updater.phase === 'checking' ? 'Checking' : 'Check'}</span>
-            </button>
+            {isNativeAndroid && (
+              <>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void updater.checkForUpdates()}
+                  className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                >
+                  {updater.phase === 'checking' ? <ArcSpinner size={14} /> : null}
+                  <span>{updater.phase === 'checking' ? 'Checking' : 'Check'}</span>
+                </button>
 
-            {hasUpdate && (
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => void updater.installLatestUpdate()}
-                className="btn-primary-rust h-9 px-3.5 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-60"
-              >
-                {updater.phase === 'downloading' || updater.phase === 'installing' ? (
-                  <>
-                    <ArcSpinner size={14} />
-                    <span>{updater.progress}%</span>
-                  </>
-                ) : (
-                  <span>Update</span>
+                {hasUpdate && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void updater.installUpdateNow()}
+                    className="btn-primary-rust h-9 px-3.5 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    {updater.phase === 'downloading' || updater.phase === 'installing' ? (
+                      <>
+                        <ArcSpinner size={14} />
+                        <span>{updater.percent}%</span>
+                      </>
+                    ) : (
+                      <span>Update</span>
+                    )}
+                  </button>
                 )}
-              </button>
+              </>
             )}
           </div>
         </div>
+
+        {updater.phase === 'permission_required' && (
+          <p className="text-[11px] text-amber-400">
+            Enable &ldquo;Allow from this source&rdquo; for AD Lite in Android settings, then return and tap Update again.
+          </p>
+        )}
+
+        {updater.phase === 'error' && updater.errorMessage && hasUpdate && (
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border-hairline)]">
+            <p className="text-[11px] text-red-400 truncate">{updater.errorMessage}</p>
+            <button
+              type="button"
+              onClick={updater.downloadFullInstaller}
+              className="text-[11px] font-semibold text-[#FF9442] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Download APK
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );

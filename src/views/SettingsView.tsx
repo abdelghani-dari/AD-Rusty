@@ -56,7 +56,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { RustButton } from '../components/RustButton';
 import { LiquidSwitch } from '../components/LiquidSwitch';
 import { LoadingButtonLabel, OrangeCheckCircle, RefreshArcIcon } from '../components/CustomIcons';
-import { useBackHandler } from '../hooks/useBackStack';
+import { isNativeCapacitorApp, useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet } from '../components/ActionSheet';
 import { ViewportModal } from '../components/ViewportModal';
 import { DisconnectConfirmDialog } from '../components/DisconnectConfirmDialog';
@@ -65,6 +65,7 @@ interface SettingsViewProps {
   /** Optional so Settings works fully offline / before scanning a QR code */
   session?: RustySessionApi;
   selfRole: PeerRole;
+  isNativeApp?: boolean;
   pwa: {
     isInstallable: boolean;
     isInstalled: boolean;
@@ -145,10 +146,25 @@ const AccordionSection: React.FC<AccordionSectionProps> = ({
 export const SettingsView: React.FC<SettingsViewProps> = ({
   session,
   selfRole,
+  isNativeApp,
   pwa,
   onReplayWalkthrough,
   onOpenConnectQr,
 }) => {
+  const detectedNativeDesktop =
+    typeof window !== 'undefined' &&
+    ('__TAURI_INTERNALS__' in window ||
+      '__TAURI__' in window ||
+      (() => {
+        try {
+          return sessionStorage.getItem('ad_rusty_native_desktop_v1') === '1';
+        } catch {
+          return false;
+        }
+      })());
+  const isNativeDesktopApp = selfRole === 'pc' && (isNativeApp ?? detectedNativeDesktop);
+  const isNativeMobileApp = selfRole === 'mobile' && (isNativeApp ?? isNativeCapacitorApp());
+  const showNativeUpdates = isNativeDesktopApp || isNativeMobileApp;
   const {
     appTheme,
     setAppTheme,
@@ -1250,17 +1266,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </span>
             </div>
             <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
-              {isUpdating
-                ? updater.statusMessage || `Installing v${updater.info?.latestVersion || 'latest'}...`
-                : updater.needsNativeApk
-                  ? 'Full Android package update required'
-                  : updater.info?.updateAvailable
-                    ? updater.requiresFullInstall
-                      ? `Full update v${updater.info.latestVersion} ready`
-                      : `Update v${updater.info.latestVersion} available`
-                    : updater.lastCheckedAt
-                      ? 'Up to date'
-                      : 'Direct LAN companion'}
+              {!showNativeUpdates
+                ? 'Web companion'
+                : isUpdating
+                  ? updater.statusMessage || `Installing v${updater.info?.latestVersion || 'latest'}...`
+                  : updater.needsNativeApk
+                    ? 'Full Android package update required'
+                    : updater.info?.updateAvailable
+                      ? updater.requiresFullInstall
+                        ? `Full update v${updater.info.latestVersion} ready`
+                        : `Update v${updater.info.latestVersion} available`
+                      : updater.lastCheckedAt
+                        ? 'Up to date'
+                        : 'Direct LAN companion'}
             </p>
           </div>
 
@@ -1276,74 +1294,76 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Compass className="w-4 h-4" />
               </button>
             )}
-            {isUpdating ? (
-              <div className="flex items-center gap-2.5 pl-2">
-                <div className="text-right min-w-0">
-                  <p className="text-[11px] font-semibold text-[var(--text-primary)] leading-tight">
-                    {updater.phase === 'installing'
-                      ? 'Installing...'
-                      : updater.phase === 'applied'
-                        ? 'Restarting...'
-                        : 'Updating...'}
-                  </p>
-                  <p className="text-[10px] text-[var(--text-muted)] tabular-nums leading-tight">
-                    v{updater.info?.latestVersion || 'latest'}
-                  </p>
+            {showNativeUpdates && (
+              isUpdating ? (
+                <div className="flex items-center gap-2.5 pl-2">
+                  <div className="text-right min-w-0">
+                    <p className="text-[11px] font-semibold text-[var(--text-primary)] leading-tight">
+                      {updater.phase === 'installing'
+                        ? 'Installing...'
+                        : updater.phase === 'applied'
+                          ? 'Restarting...'
+                          : 'Updating...'}
+                    </p>
+                    <p className="text-[10px] text-[var(--text-muted)] tabular-nums leading-tight">
+                      v{updater.info?.latestVersion || 'latest'}
+                    </p>
+                  </div>
+                  <div className="relative w-10 h-10 shrink-0 flex items-center justify-center">
+                    <svg viewBox="0 0 40 40" className="w-10 h-10 -rotate-90">
+                      <circle
+                        cx="20"
+                        cy="20"
+                        r="16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeOpacity="0.12"
+                        strokeWidth="3.8"
+                      />
+                      <circle
+                        cx="20"
+                        cy="20"
+                        r="16"
+                        fill="none"
+                        stroke="#EA580C"
+                        strokeWidth="3.8"
+                        strokeLinecap="round"
+                        strokeDasharray={100.53}
+                        strokeDashoffset={100.53 * (1 - Math.max(4, updater.percent) / 100)}
+                        style={{ transition: 'stroke-dashoffset 180ms ease-out' }}
+                      />
+                    </svg>
+                    <span className="absolute font-mono text-[9.5px] font-bold tabular-nums text-[#FF9442]">
+                      {updater.percent}%
+                    </span>
+                  </div>
                 </div>
-                <div className="relative w-10 h-10 shrink-0 flex items-center justify-center">
-                  <svg viewBox="0 0 40 40" className="w-10 h-10 -rotate-90">
-                    <circle
-                      cx="20"
-                      cy="20"
-                      r="16"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeOpacity="0.12"
-                      strokeWidth="3.8"
-                    />
-                    <circle
-                      cx="20"
-                      cy="20"
-                      r="16"
-                      fill="none"
-                      stroke="#EA580C"
-                      strokeWidth="3.8"
-                      strokeLinecap="round"
-                      strokeDasharray={100.53}
-                      strokeDashoffset={100.53 * (1 - Math.max(4, updater.percent) / 100)}
-                      style={{ transition: 'stroke-dashoffset 180ms ease-out' }}
-                    />
-                  </svg>
-                  <span className="absolute font-mono text-[9.5px] font-bold tabular-nums text-[#FF9442]">
-                    {updater.percent}%
-                  </span>
-                </div>
-              </div>
-            ) : updater.info?.updateAvailable ? (
-              <RustButton
-                variant="primary"
-                size="sm"
-                onClick={() => void updater.installUpdateNow()}
-              >
-                <Download className="w-3.5 h-3.5" />
-                Update v{updater.info.latestVersion}
-              </RustButton>
-            ) : (
-              <RustButton
-                variant="secondary"
-                size="sm"
-                disabled={updater.phase === 'checking'}
-                onClick={() => void updater.checkForUpdates()}
-              >
-                <LoadingButtonLabel loading={updater.phase === 'checking'} spinnerSize={14}>
-                  Check
-                </LoadingButtonLabel>
-              </RustButton>
+              ) : updater.info?.updateAvailable ? (
+                <RustButton
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void updater.installUpdateNow()}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Update v{updater.info.latestVersion}
+                </RustButton>
+              ) : (
+                <RustButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={updater.phase === 'checking'}
+                  onClick={() => void updater.checkForUpdates()}
+                >
+                  <LoadingButtonLabel loading={updater.phase === 'checking'} spinnerSize={14}>
+                    Check
+                  </LoadingButtonLabel>
+                </RustButton>
+              )
             )}
           </div>
         </div>
 
-        {updater.info?.updateAvailable && updater.requiresFullInstall && !isUpdating && (
+        {showNativeUpdates && updater.info?.updateAvailable && updater.requiresFullInstall && !isUpdating && (
           <div className="rounded-xl bg-[var(--bg-subtle)]/80 px-3 py-2 flex items-center justify-between gap-2.5">
             <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
               Includes native stream &amp; engine updates — installs the full package in place. If an older version blocks updating, download the full installer.
@@ -1358,13 +1378,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {updater.phase === 'permission_required' && (
+        {showNativeUpdates && updater.phase === 'permission_required' && (
           <p className="text-[11px] text-amber-400">
             Allow installing updates in Android settings, then tap Update again.
           </p>
         )}
 
-        {updater.errorMessage && (
+        {showNativeUpdates && updater.errorMessage && (
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] text-red-400">{updater.errorMessage}</p>
             {updater.info?.updateAvailable && (
@@ -1379,16 +1399,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
-          <span className="text-[12.5px] text-[var(--text-secondary)]">Auto-check updates</span>
-          <ToggleSwitch
-            checked={updater.autoCheck}
-            onChange={updater.setAutoCheck}
-            label="Auto check for app updates"
-          />
-        </div>
+        {showNativeUpdates && (
+          <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
+            <span className="text-[12.5px] text-[var(--text-secondary)]">Auto-check updates</span>
+            <ToggleSwitch
+              checked={updater.autoCheck}
+              onChange={updater.setAutoCheck}
+              label="Auto check for app updates"
+            />
+          </div>
+        )}
 
-        {selfRole === 'pc' && (
+        {isNativeDesktopApp && (
           <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
             <div className="min-w-0">
               <span className="text-[12.5px] text-[var(--text-secondary)] block">Uninstall AD Rusty</span>

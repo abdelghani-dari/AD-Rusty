@@ -230,7 +230,7 @@ const MOBILE_TOOL_STORAGE_KEY = 'ad_rusty_mobile_active_tool_v1';
 const BENTO_GAP_PX = 8;
 
 interface MobileCompanionShellProps {
-  pair: { roomId: string; token: string; serverOrigin?: string } | null;
+  pair: { roomId: string; token: string; serverOrigin?: string; pairNonce?: number } | null;
   initialTool?: MobileToolId | null;
   onPaired: (creds: {
     roomId: string;
@@ -625,7 +625,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
         canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
         onInstallPwa={() => void pwa.install()}
       />
-      {!scannerOpen && !unpairedSettingsOpen && !unpairedKooraOpen && (
+      {isNativeCapacitorApk() && !scannerOpen && !unpairedSettingsOpen && !unpairedKooraOpen && (
         <FloatingUpdateBadge
           updater={updater}
           positionClass="fixed bottom-[78px] right-3.5 z-40"
@@ -652,7 +652,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
 };
 
 interface PairedMobileWorkspaceProps {
-  pair: { roomId: string; token: string; serverOrigin?: string };
+  pair: { roomId: string; token: string; serverOrigin?: string; pairNonce?: number };
   initialTool: MobileToolId | null;
   onOpenScanner: () => void;
   onDisconnect: () => void;
@@ -1229,7 +1229,7 @@ const PairedMobileWorkspaceInner: React.FC<
         }
       />
 
-      {activeTool !== 'drop' && activeTool !== 'mirror' && activeTool !== 'settings' && (
+      {isNativeCapacitorApk() && activeTool !== 'drop' && activeTool !== 'mirror' && activeTool !== 'settings' && (
         <FloatingUpdateBadge
           updater={updater}
           positionClass={

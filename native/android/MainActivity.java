@@ -366,9 +366,35 @@ public class MainActivity extends BridgeActivity {
         try {
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             final String origin = prefs.getString("remote_kb_origin", "");
+            final String roomId = prefs.getString("remote_kb_room", "");
+            final String token = prefs.getString("remote_kb_token", "");
             if (TextUtils.isEmpty(origin)) return;
             final String base = origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
             Thread t = new Thread(() -> {
+                // 1. Immediately mark this phone offline on the paired PC so PC updates right away
+                if (!TextUtils.isEmpty(roomId) && !TextUtils.isEmpty(token)) {
+                    HttpURLConnection offlineConn = null;
+                    try {
+                        offlineConn = (HttpURLConnection) new URL(base + "/api/rooms/" + roomId + "/peer-offline").openConnection();
+                        offlineConn.setRequestMethod("POST");
+                        offlineConn.setDoOutput(true);
+                        offlineConn.setConnectTimeout(1000);
+                        offlineConn.setReadTimeout(1000);
+                        offlineConn.setRequestProperty("Content-Type", "application/json");
+                        String safeToken = token.replace("\\", "\\\\").replace("\"", "\\\"");
+                        String body = "{\"token\":\"" + safeToken + "\",\"role\":\"mobile\"}";
+                        try (java.io.OutputStream os = offlineConn.getOutputStream()) {
+                            os.write(body.getBytes("UTF-8"));
+                        }
+                        offlineConn.getResponseCode();
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (offlineConn != null) {
+                            try { offlineConn.disconnect(); } catch (Throwable ignored) {}
+                        }
+                    }
+                }
+                // 2. Restore any cut Wi-Fi devices cleanly
                 HttpURLConnection conn = null;
                 try {
                     conn = (HttpURLConnection) new URL(base + "/api/network/restore-all").openConnection();

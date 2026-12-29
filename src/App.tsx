@@ -79,6 +79,7 @@ const VALID_TABS: WorkspaceTabId[] = [
 const DESKTOP_VALID_TABS: WorkspaceTabId[] = VALID_TABS.filter(
   (t) => t !== 'touchpad' && t !== 'processes'
 );
+const WEB_HIDDEN_SIDEBAR_TABS: WorkspaceTabId[] = ['otp', 'lock'];
 
 const NATIVE_DESKTOP_SESSION_KEY = 'ad_rusty_native_desktop_v1';
 
@@ -291,6 +292,7 @@ function AppRoot() {
     token: string;
     serverOrigin?: string;
     initialTool: MobileToolId | null;
+    pairNonce?: number;
   } | null>(() => {
     if (launch.roomId && launch.token) {
       const initialTool: MobileToolId | null =
@@ -352,6 +354,30 @@ function AppRoot() {
     const initialTool: MobileToolId | null =
       creds.tab && creds.tab !== 'connect' ? creds.tab : null;
     const cleanOrigin = sanitizeServerOrigin(creds.serverOrigin) || undefined;
+    // If switching to a different PC/device, immediately notify the old device so it disconnects cleanly
+    if (
+      mobilePair &&
+      (mobilePair.roomId.toUpperCase() !== creds.roomId.toUpperCase() ||
+        (mobilePair.serverOrigin || '') !== (cleanOrigin || ''))
+    ) {
+      const oldBase = mobilePair.serverOrigin || '';
+      const oldEndpoint = `${oldBase}/api/rooms/${encodeURIComponent(mobilePair.roomId)}/peer-offline`;
+      const payload = JSON.stringify({ token: mobilePair.token, role: 'mobile', unlink: true });
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+          navigator.sendBeacon(oldEndpoint, new Blob([payload], { type: 'text/plain;charset=UTF-8' }));
+        } else {
+          void fetch(oldEndpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+            body: payload,
+            keepalive: true,
+          }).catch(() => {});
+        }
+      } catch {
+        // Ignore old-device unlink network error (old device may already be offline)
+      }
+    }
     const record = cleanOrigin
       ? { roomId: creds.roomId, token: creds.token, serverOrigin: cleanOrigin }
       : { roomId: creds.roomId, token: creds.token };
@@ -366,6 +392,7 @@ function AppRoot() {
       token: creds.token,
       serverOrigin: cleanOrigin,
       initialTool,
+      pairNonce: Date.now(),
     });
   };
 
@@ -391,12 +418,19 @@ function AppRoot() {
     void primeStartupPermissions(shouldUseMobileFlow ? 'mobile' : 'pc');
   }, [shouldUseMobileFlow, showPublicLanding]);
 
+  const allowedDesktopTabs = isNativeDesktop
+    ? DESKTOP_VALID_TABS
+    : DESKTOP_VALID_TABS.filter((t) => !WEB_HIDDEN_SIDEBAR_TABS.includes(t));
+
+  const savedDesktopTab = readSavedDesktopTab();
   const initialDesktopTab: WorkspaceTabId =
-    launch.tab && DESKTOP_VALID_TABS.includes(launch.tab)
+    launch.tab && allowedDesktopTabs.includes(launch.tab)
       ? launch.tab
       : launch.directDashboard || webDashboardUnlocked
         ? 'koora'
-        : readSavedDesktopTab();
+        : allowedDesktopTabs.includes(savedDesktopTab)
+          ? savedDesktopTab
+          : 'connect';
 
   const memoMobilePair = useMemo(
     () =>
@@ -405,6 +439,7 @@ function AppRoot() {
             roomId: mobilePair.roomId,
             token: mobilePair.token,
             serverOrigin: mobilePair.serverOrigin,
+            pairNonce: mobilePair.pairNonce,
           }
         : null,
     [mobilePair]
@@ -454,7 +489,7 @@ function AppRoot() {
       )}
 
       {shouldUseMobileFlow ? (
-        <AppUpdaterProvider selfRole="mobile">
+        <AppUpdaterProvider selfRole="mobile" disabled={!isNativeMobile}>
           <MobileCompanionShell
             pair={memoMobilePair}
             initialTool={
@@ -472,7 +507,7 @@ function AppRoot() {
           )}
         </AppUpdaterProvider>
       ) : (
-        <AppUpdaterProvider selfRole="pc">
+        <AppUpdaterProvider selfRole="pc" disabled={!isNativeDesktop}>
           <DesktopWorkspace
             initialTab={initialDesktopTab}
             isOnline={isOnline}
@@ -811,15 +846,21 @@ const DesktopWorkspaceInner: React.FC<{
   }, [isNativeDesktop, mirror]);
 
   useEffect(() => {
+    if (!isNativeDesktop && WEB_HIDDEN_SIDEBAR_TABS.includes(activeTab)) {
+      setActiveTabState('koora');
+    }
+  }, [isNativeDesktop, activeTab]);
+
+  useEffect(() => {
     const onTrayNav = (ev: Event) => {
       const tab = (ev as CustomEvent<string>).detail as WorkspaceTabId | undefined;
-      if (tab && DESKTOP_VALID_TABS.includes(tab)) {
+      if (tab && DESKTOP_VALID_TABS.includes(tab) && (isNativeDesktop || !WEB_HIDDEN_SIDEBAR_TABS.includes(tab))) {
         setActiveTab(tab);
       }
     };
     window.addEventListener('ad-rusty-tray-nav', onTrayNav);
     return () => window.removeEventListener('ad-rusty-tray-nav', onTrayNav);
-  }, []);
+  }, [isNativeDesktop]);
 
   const peers = session.state?.peers ?? [];
   const remotePeer =
@@ -882,6 +923,7 @@ const DesktopWorkspaceInner: React.FC<{
         onSelectTab={setActiveTab}
         remotePeer={remotePeer}
         badges={badges}
+        hiddenTabs={isNativeDesktop ? undefined : WEB_HIDDEN_SIDEBAR_TABS}
         canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
         onInstallPwa={() => void pwa.install()}
       />
@@ -1106,7 +1148,7 @@ const DesktopWorkspaceInner: React.FC<{
               )}
               {activeTab === 'clipboard' && <ClipboardView session={session} selfRole="pc" />}
               {activeTab === 'handoff' && <HandoffView session={session} selfRole="pc" />}
-              {activeTab === 'otp' && <OtpMirrorView session={session} selfRole="pc" />}
+              {activeTab === 'otp' && isNativeDesktop && <OtpMirrorView session={session} selfRole="pc" />}
               {activeTab === 'keyboard' && <KeyboardView session={session} selfRole="pc" />}
               {activeTab === 'audio' && <AudioMixerView session={session} selfRole="pc" />}
               {activeTab === 'apps' && (
@@ -1127,11 +1169,12 @@ const DesktopWorkspaceInner: React.FC<{
                 />
               )}
               {activeTab === 'network' && <NetworkMonitorView session={session} />}
-              {activeTab === 'lock' && <ProximityLockView session={session} selfRole="pc" />}
+              {activeTab === 'lock' && isNativeDesktop && <ProximityLockView session={session} selfRole="pc" />}
               {activeTab === 'settings' && (
                 <SettingsView
                   session={session}
                   selfRole="pc"
+                  isNativeApp={isNativeDesktop}
                   pwa={pwa}
                   onReplayWalkthrough={onReplayWalkthrough}
                   onOpenConnectQr={openConnectQr}
@@ -1143,8 +1186,8 @@ const DesktopWorkspaceInner: React.FC<{
         )}
       </div>
 
-      {/* Quiet Floating In-App Update Button when a newer GitHub Release exists (hidden inside Settings) */}
-      {activeTab !== 'settings' && (
+      {/* Quiet Floating In-App Update Button strictly inside Native Desktop app (hidden in plain web browser & Settings) */}
+      {isNativeDesktop && activeTab !== 'settings' && (
         <FloatingUpdateBadge updater={updater} positionClass="fixed bottom-6 right-6 z-40" />
       )}
 

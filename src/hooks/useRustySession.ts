@@ -386,6 +386,8 @@ export interface StoredRoomCreds {
   initialPin?: string;
   serverOrigin?: string;
   lanOrigin?: string;
+  /** Monotonic nonce bumped on every QR scan so re-scanning the same room reconnects immediately */
+  pairNonce?: number;
 }
 
 export type ConnectionPhase =
@@ -838,7 +840,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           setPinGrant((prev) => prev || existingGrant);
         }
         setErrorMsg('');
-        setPhase((prev) => (prev === 'error' || prev === 'disconnected' ? 'initializing' : prev));
+        setPhase('initializing');
 
         // Non-blocking background verify ONLY to pick up lanOrigin (never delays WS connect)
         void fetch(
@@ -893,7 +895,16 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     return () => {
       cancelled = true;
     };
-  }, [role, initialCreds?.roomId, initialCreds?.token, apiBase, createFreshRoom, refreshHostInfo]);
+  }, [
+    role,
+    initialCreds?.roomId,
+    initialCreds?.token,
+    initialCreds?.serverOrigin,
+    initialCreds?.pairNonce,
+    apiBase,
+    createFreshRoom,
+    refreshHostInfo,
+  ]);
 
   const sendRaw = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current;
@@ -936,6 +947,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     let triggerConnect: (() => void) | null = null;
     let reconnectAttempt = 0;
     let lastWsActivityAt = Date.now();
+    let connectStartedAt = 0;
+    let connectTimeoutTimer: number | null = null;
     ecdhKeyRef.current = null;
     roomKeyRef.current = null;
     setE2eeMode('room');
@@ -964,6 +977,20 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
       function connect() {
         if (disposed) return;
+        if (connectTimeoutTimer) {
+          window.clearTimeout(connectTimeoutTimer);
+          connectTimeoutTimer = null;
+        }
+        // Abort any previous hanging/stale socket before opening a fresh one
+        const prevSock = wsRef.current;
+        if (prevSock && prevSock.readyState !== WebSocket.CLOSED) {
+          wsRef.current = null;
+          try {
+            prevSock.close(1000, 'Reconnecting');
+          } catch {
+            // Ignore
+          }
+        }
         let wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         let wsHost = window.location.host;
         if (apiBase) {
@@ -985,11 +1012,28 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         });
         if (pinGrant) params.set('pinGrant', pinGrant);
         const wsUrl = `${wsProto}//${wsHost}/ws?${params.toString()}`;
+        connectStartedAt = Date.now();
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 
+        // Fast 4.5s connect timeout so dead LAN IPs never stall in CONNECTING for 60s
+        connectTimeoutTimer = window.setTimeout(() => {
+          if (disposed || wsRef.current !== ws) return;
+          if (ws.readyState === WebSocket.CONNECTING) {
+            try {
+              ws.close(4000, 'Connect timeout');
+            } catch {
+              // Ignore
+            }
+          }
+        }, 4_500);
+
         ws.addEventListener('open', () => {
-          if (disposed) return;
+          if (disposed || wsRef.current !== ws) return;
+          if (connectTimeoutTimer) {
+            window.clearTimeout(connectTimeoutTimer);
+            connectTimeoutTimer = null;
+          }
           reconnectAttempt = 0;
           lastWsActivityAt = Date.now();
           setPhase('connected');
@@ -1798,6 +1842,11 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
         ws.addEventListener('close', (ev) => {
           if (disposed) return;
+          if (wsRef.current !== ws && wsRef.current !== null) return;
+          if (connectTimeoutTimer) {
+            window.clearTimeout(connectTimeoutTimer);
+            connectTimeoutTimer = null;
+          }
           if (wsRef.current === ws) {
             wsRef.current = null;
           }
@@ -1805,6 +1854,15 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
             clearSavedPinGrant(roomId);
             setPinGrant('');
             setPhase('pin_required');
+            return;
+          }
+          if (ev.code === 4011) {
+            manualDisconnectedRef.current = true;
+            setPhase('disconnected');
+            setState((prev) =>
+              prev ? { ...prev, peers: prev.peers.filter((p) => p.role === role) } : prev
+            );
+            pushToast('Disconnected', 'Replaced by another device connection', 'warning');
             return;
           }
           if (ev.code === 4010 || manualDisconnectedRef.current) {
@@ -1821,7 +1879,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
             return;
           }
           setPhase('reconnecting');
-          const backoffDelays = [250, 600, 1200, 2000];
+          const backoffDelays = [180, 450, 900, 1500];
           const delayMs = backoffDelays[Math.min(reconnectAttempt, backoffDelays.length - 1)];
           reconnectAttempt += 1;
           reconnectTimerRef.current = window.setTimeout(connect, delayMs);
@@ -1834,6 +1892,30 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
     setupCryptoAndConnect();
 
+    const sendOfflineBeacon = () => {
+      const endpoint = `${apiBase}/api/rooms/${encodeURIComponent(roomId)}/peer-offline`;
+      const payload = JSON.stringify({ token, role, uid: deviceUid });
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+          const blob = new Blob([payload], { type: 'text/plain;charset=UTF-8' });
+          navigator.sendBeacon(endpoint, blob);
+          return;
+        }
+      } catch {
+        // Fallback below
+      }
+      try {
+        void fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          body: payload,
+          keepalive: true,
+        }).catch(() => {});
+      } catch {
+        // Ignore
+      }
+    };
+
     const handlePageHide = () => {
       if (securityRef.current.disconnectOnExit && wsRef.current?.readyState === WebSocket.OPEN) {
         try {
@@ -1841,6 +1923,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         } catch {
           // Ignore
         }
+      }
+      // Always notify relay immediately when app/tab closes so paired peer sees offline right away
+      sendOfflineBeacon();
+      try {
+        wsRef.current?.close(1001, 'Page closing');
+      } catch {
+        // Ignore
       }
     };
     const handleVisibilityOrOnline = () => {
@@ -1880,7 +1969,12 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
             }
           })();
         }
-      } else if (!manualDisconnectedRef.current && (!cur || cur.readyState === WebSocket.CLOSED)) {
+      } else if (
+        !manualDisconnectedRef.current &&
+        (!cur ||
+          cur.readyState === WebSocket.CLOSED ||
+          (cur.readyState === WebSocket.CONNECTING && Date.now() - connectStartedAt > 2_500))
+      ) {
         if (reconnectTimerRef.current) {
           window.clearTimeout(reconnectTimerRef.current);
           reconnectTimerRef.current = null;
@@ -1890,15 +1984,16 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       }
     };
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
     window.addEventListener('online', handleVisibilityOrOnline);
     window.addEventListener('focus', handleVisibilityOrOnline);
     document.addEventListener('visibilitychange', handleVisibilityOrOnline);
 
-    // Fast 4s heartbeat + 9s dead-peer watchdog so backgrounded/stopped peers drop back to QR cleanly
+    // Fast 3s heartbeat + 8.5s dead-peer watchdog so background-closed peers drop offline quickly
     const pingInterval = window.setInterval(() => {
       const cur = wsRef.current;
       if (!cur || cur.readyState !== WebSocket.OPEN) return;
-      if (Date.now() - lastWsActivityAt > 9_000) {
+      if (Date.now() - lastWsActivityAt > 8_500) {
         try {
           cur.close(4000, 'Heartbeat timeout');
         } catch {
@@ -1911,15 +2006,17 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       } catch {
         // Ignore
       }
-    }, 4_000);
+    }, 3_000);
 
     return () => {
       disposed = true;
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
       window.removeEventListener('online', handleVisibilityOrOnline);
       window.removeEventListener('focus', handleVisibilityOrOnline);
       document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
       window.clearInterval(pingInterval);
+      if (connectTimeoutTimer) window.clearTimeout(connectTimeoutTimer);
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       wsRef.current?.close();
       wsRef.current = null;
@@ -1934,6 +2031,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     deviceName,
     deviceBrand,
     identityReady,
+    initialCreds?.pairNonce,
     phase === 'pin_required',
     phase === 'disconnected',
     createFreshRoom,

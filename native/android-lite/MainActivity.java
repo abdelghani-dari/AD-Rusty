@@ -275,6 +275,11 @@ public class MainActivity extends BridgeActivity {
                 notifyWebUpdateProgress("error", 0, "Invalid update link", "Untrusted APK update URL");
                 return;
             }
+            String lowerUrl = apkUrl.toLowerCase(Locale.ROOT);
+            if (!lowerUrl.contains("lite") || !lowerUrl.contains(".apk")) {
+                notifyWebUpdateProgress("error", 0, "Invalid AD Lite package", "Updater strictly allows AD Lite APK releases only");
+                return;
+            }
 
             if (!canRequestPackageInstalls()) {
                 notifyWebUpdateProgress("permission_required", 0, "Allow install permission to update in place", null);
@@ -307,7 +312,12 @@ public class MainActivity extends BridgeActivity {
                             conn.disconnect();
                             conn = null;
                             if (nextLoc == null || nextLoc.isEmpty()) break;
-                            currentUrl = new URL(url, nextLoc).toString();
+                            String resolvedNext = new URL(url, nextLoc).toString();
+                            if (!resolvedNext.startsWith("https://")) {
+                                notifyWebUpdateProgress("error", 0, "Blocked insecure redirect", "Update server redirected to non-HTTPS URL");
+                                return;
+                            }
+                            currentUrl = resolvedNext;
                             continue;
                         }
                         break;
@@ -374,6 +384,20 @@ public class MainActivity extends BridgeActivity {
                             || (magic[3] != 0x04 && magic[3] != 0x06)) {
                         apkFile.delete();
                         notifyWebUpdateProgress("error", 0, "Corrupt update file", "Downloaded package failed verification");
+                        return;
+                    }
+
+                    // Strictly verify the downloaded APK matches AD Lite's package ID (com.adrusty.lite)
+                    try {
+                        PackageInfo archiveInfo = getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+                        if (archiveInfo == null || archiveInfo.packageName == null || !getPackageName().equals(archiveInfo.packageName)) {
+                            apkFile.delete();
+                            notifyWebUpdateProgress("error", 0, "Wrong app package", "Downloaded APK does not match AD Lite");
+                            return;
+                        }
+                    } catch (Throwable verifyErr) {
+                        apkFile.delete();
+                        notifyWebUpdateProgress("error", 0, "Package verification failed", "Could not verify AD Lite APK");
                         return;
                     }
 

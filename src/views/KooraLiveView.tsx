@@ -3143,6 +3143,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const liveMirrorCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastMirroredMediaTimeRef = useRef<number>(-1);
   const stallAnchorTimeRef = useRef<number | null>(null);
+  // Samsung Tizen OS / LG WebOS / Smart TV browsers render hardware-decoded <video> on a dedicated
+  // AVPlay punch-through plane behind the browser compositor. Calling ctx.drawImage(video) or painting
+  // opaque bg-black / opacity-transition layers on <video> blanks the video plane while audio keeps playing.
+  const isSmartTvBrowser = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return /\b(Tizen|SMART-TV|SmartTV|SamsungBrowser.*TV|Web0S|WebOS|NetCast|VIDAA|HbbTV|Viera|BRAVIA)\b/i.test(
+      ua
+    );
+  }, []);
   const [diagModalOpen, setDiagModalOpen] = useState(false);
   const pullContentRef = useRef<HTMLDivElement | null>(null);
   const pullBadgeRef = useRef<HTMLDivElement | null>(null);
@@ -4668,6 +4678,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   // Uses live <video> if its decoded frame is fresh, otherwise falls back to the continuous ~120ms GPU mirror
   // so it NEVER falls back to an older frame from 10s earlier when MSE drains and readyState drops below 2.
   const captureFrozenFrame = useCallback((force = false) => {
+    // Smart TV browsers (Samsung Tizen / WebOS) use a zero-copy hardware video plane:
+    // NEVER call ctx.drawImage(video) on them or the hardware video layer blanks out.
+    if (isSmartTvBrowser) {
+      setIsBufferingOverFrame(true);
+      return false;
+    }
     const video = videoRef.current;
     const canvas = frozenFrameCanvasRef.current;
     if (!canvas) return false;
@@ -4719,7 +4735,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     }
     return false;
-  }, []);
+  }, [isSmartTvBrowser]);
 
   // Attach VLC-grade MPEG-TS / HLS Light / local H.264 transcode / native video stream only when stage is active
   useEffect(() => {
@@ -4837,9 +4853,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     // Continuous low-cost GPU live frame mirror (~120ms cadence) so when a stream stalls/drops,
     // the frozen frame is guaranteed to match the EXACT last played frame (never a 10s-old frame).
+    // Disabled on Smart TV browsers (Samsung Tizen / WebOS) to keep hardware AVPlay zero-copy intact.
     let lastMirrorWallMs = 0;
     const mirrorCurrentVideoFrame = () => {
-      if (cancelled || !video || video.paused || video.readyState < 2) return;
+      if (isSmartTvBrowser || cancelled || !video || video.paused || video.readyState < 2) return;
       if (video.videoWidth <= 0 || video.videoHeight <= 0) return;
       const cur = video.currentTime;
       if (!Number.isFinite(cur) || cur <= lastMirroredMediaTimeRef.current + 0.02) return;
@@ -4870,15 +4887,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       requestVideoFrameCallback?: (cb: () => void) => number;
       cancelVideoFrameCallback?: (handle: number) => void;
     };
-    if (typeof videoWithRvfc.requestVideoFrameCallback === 'function') {
-      const pumpMirror = () => {
-        if (cancelled) return;
-        mirrorCurrentVideoFrame();
-        mirrorRvfcHandle = videoWithRvfc.requestVideoFrameCallback!(pumpMirror);
-      };
-      mirrorRvfcHandle = videoWithRvfc.requestVideoFrameCallback(pumpMirror);
-    } else {
-      mirrorIntervalTimer = window.setInterval(mirrorCurrentVideoFrame, 160);
+    if (!isSmartTvBrowser) {
+      if (typeof videoWithRvfc.requestVideoFrameCallback === 'function') {
+        const pumpMirror = () => {
+          if (cancelled) return;
+          mirrorCurrentVideoFrame();
+          mirrorRvfcHandle = videoWithRvfc.requestVideoFrameCallback!(pumpMirror);
+        };
+        mirrorRvfcHandle = videoWithRvfc.requestVideoFrameCallback(pumpMirror);
+      } else {
+        mirrorIntervalTimer = window.setInterval(mirrorCurrentVideoFrame, 160);
+      }
     }
 
     const parsedActiveServer = splitStreamUrlWithHeaders(activeServer.url);
@@ -7517,8 +7536,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               onMouseLeave={handleStageMouseLeave}
               className={
                 effectiveFullscreen
-                  ? 'fixed inset-0 z-[200] w-screen h-dvh rounded-none border-0 overflow-hidden bg-black cursor-pointer'
-                  : 'relative w-full aspect-video shrink-0 rounded-[18px] sm:rounded-[20px] overflow-hidden bg-[#06070B] border border-[var(--border-hairline)] shadow-[0_18px_48px_rgba(0,0,0,0.45)] cursor-pointer'
+                  ? `fixed inset-0 z-[200] w-screen h-dvh rounded-none border-0 overflow-hidden cursor-pointer ${
+                      isSmartTvBrowser && hasVideoFrame ? 'bg-transparent' : 'bg-black'
+                    }`
+                  : `relative w-full aspect-video shrink-0 rounded-[18px] sm:rounded-[20px] overflow-hidden border border-[var(--border-hairline)] shadow-[0_18px_48px_rgba(0,0,0,0.45)] cursor-pointer ${
+                      isSmartTvBrowser && hasVideoFrame ? 'bg-transparent' : 'bg-[#06070B]'
+                    }`
               }
             >
               {/* Subtle broadcast pattern + Stremio-style sweeping opacity wave on channel/match logos while loading (zero spinner) */}
@@ -7599,30 +7622,40 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 <div aria-hidden="true" className="koora-stream-frozen-ice" />
               )}
 
-              {/* Backing frozen-frame canvas: keeps the exact last decoded frame painted during stalls/reconnects (zero black flash) */}
-              <canvas
-                ref={frozenFrameCanvasRef}
-                aria-hidden="true"
-                className={`pointer-events-none absolute inset-0 w-full h-full object-contain bg-black transition-opacity duration-150 ${
-                  hasFrozenFrame && !hasVideoFrame ? 'opacity-100' : 'opacity-0'
-                }`}
-              />
+              {/* Backing frozen-frame canvas: keeps the exact last decoded frame painted during stalls/reconnects (omitted on Smart TV browsers to preserve hardware video punch-through) */}
+              {!isSmartTvBrowser && (
+                <canvas
+                  ref={frozenFrameCanvasRef}
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-0 w-full h-full object-contain bg-black transition-opacity duration-150 ${
+                    hasFrozenFrame && !hasVideoFrame ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+              )}
 
               {activeServer?.kind === 'hls' && (
-                <div ref={videoHostRef} className="absolute inset-0 w-full h-full">
+                <div ref={videoHostRef} className="absolute inset-0 w-full h-full bg-transparent">
                   <video
                     ref={videoRef}
                     playsInline
                     autoPlay
-                    poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+                    poster={
+                      isSmartTvBrowser
+                        ? undefined
+                        : 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+                    }
                     onPlay={() => {
                       setSwitchingServerLabel(null);
                       setPlayerState('playing');
                     }}
                     onPause={handleVideoPauseEvent}
-                    className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-150 ${
-                      hasVideoFrame ? 'opacity-100 bg-black' : 'opacity-0'
-                    }`}
+                    className={
+                      isSmartTvBrowser
+                        ? 'absolute inset-0 w-full h-full object-contain bg-transparent opacity-100'
+                        : `absolute inset-0 w-full h-full object-contain bg-transparent transition-opacity duration-150 ${
+                            hasVideoFrame ? 'opacity-100' : 'opacity-0'
+                          }`
+                    }
                   />
                 </div>
               )}
@@ -7635,7 +7668,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 (hasFrozenFrame || hasVideoFrame) &&
                 (isBufferingOverFrame || (hasFrozenFrame && !hasVideoFrame)) && (
                   <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-black/45 backdrop-blur-md border border-white/12 flex items-center justify-center p-2.5 shadow-xl koora-logo-loading-wave">
+                    <div
+                      className={`w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border border-white/12 flex items-center justify-center p-2.5 shadow-xl koora-logo-loading-wave ${
+                        isSmartTvBrowser ? 'bg-black/65' : 'bg-black/45 backdrop-blur-md'
+                      }`}
+                    >
                       {(() => {
                         if (isMatchMode && activeMatch) {
                           return (

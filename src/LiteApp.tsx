@@ -9,7 +9,9 @@ import {
 } from './hooks/useBackStack';
 import { patchKooraSession, type KooraSessionSubTab } from './lib/kooraSession';
 import { streamDiagnostics } from './lib/streamEngine';
+import { AppUpdaterProvider, useSharedUpdater } from './lib/appVersion';
 import { BrandLogo } from './components/BrandLogo';
+import { FloatingUpdateBadge } from './components/FloatingUpdateBadge';
 import { RealisticSnowOverlay } from './components/RealisticSnowOverlay';
 import { StreamDiagnosticsModal } from './components/StreamDiagnosticsModal';
 import { LiteSettingsView } from './components/LiteSettingsView';
@@ -40,6 +42,8 @@ const LiteAppInner: React.FC = () => {
   const [isHandset, setIsHandset] = useState<boolean>(() => detectHandsetLayout());
   const [exitToast, setExitToast] = useState(false);
   const lastBackPressRef = useRef<number>(0);
+  const isNativeAndroid = isNativeCapacitorApp();
+  const updater = useSharedUpdater('mobile');
 
   const streamDiagSnap = useSyncExternalStore(
     streamDiagnostics.subscribe,
@@ -238,6 +242,10 @@ const LiteAppInner: React.FC = () => {
         onClose={() => setStreamDiagOpen(false)}
       />
 
+      {isNativeAndroid && !settingsOpen && !inWatchDetail && (
+        <FloatingUpdateBadge updater={updater} positionClass="fixed bottom-5 right-4 z-40" />
+      )}
+
       {exitToast && (
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full surface-elevated text-xs font-medium shadow-xl whitespace-nowrap animate-backdrop">
           Press back again to exit
@@ -248,9 +256,12 @@ const LiteAppInner: React.FC = () => {
 };
 
 export default function LiteApp() {
+  const isNativeAndroid = isNativeCapacitorApp();
   return (
     <AppPreferencesProvider>
-      <LiteAppInner />
+      <AppUpdaterProvider selfRole="mobile" disabled={!isNativeAndroid}>
+        <LiteAppInner />
+      </AppUpdaterProvider>
     </AppPreferencesProvider>
   );
 }
