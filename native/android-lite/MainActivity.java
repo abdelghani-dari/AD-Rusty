@@ -120,6 +120,16 @@ public class MainActivity extends BridgeActivity {
             ViewGroup decor = (ViewGroup) getWindow().getDecorView();
             fullscreenContainer = new FrameLayout(this);
             fullscreenContainer.setBackgroundColor(Color.BLACK);
+            fullscreenContainer.setFitsSystemWindows(false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
+                fullscreenContainer.setOnApplyWindowInsetsListener((v, insets) -> {
+                    v.setPadding(0, 0, 0, 0);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        return android.view.WindowInsets.CONSUMED;
+                    }
+                    return insets.consumeSystemWindowInsets();
+                });
+            }
             fullscreenContainer.addView(
                     view,
                     new FrameLayout.LayoutParams(
@@ -134,6 +144,7 @@ public class MainActivity extends BridgeActivity {
                             ViewGroup.LayoutParams.MATCH_PARENT
                     )
             );
+            fullscreenContainer.requestApplyInsets();
             applyImmersiveFullscreen(true);
         } catch (Throwable ignored) {}
     }
@@ -160,7 +171,13 @@ public class MainActivity extends BridgeActivity {
             if (enabled) {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    getWindow().setAttributes(lp);
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    getWindow().setDecorFitsSystemWindows(false);
                     WindowInsetsController ctrl = getWindow().getInsetsController();
                     if (ctrl != null) {
                         ctrl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
@@ -185,6 +202,7 @@ public class MainActivity extends BridgeActivity {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    getWindow().setDecorFitsSystemWindows(true);
                     WindowInsetsController ctrl = getWindow().getInsetsController();
                     if (ctrl != null) {
                         ctrl.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());

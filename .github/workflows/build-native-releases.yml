@@ -22,10 +22,52 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       version_code: ${{ steps.ver.outputs.version_code }}
       tag: ${{ steps.ver.outputs.tag }}
+      build_win: ${{ steps.scope.outputs.build_win }}
+      build_android: ${{ steps.scope.outputs.build_android }}
+      build_lite: ${{ steps.scope.outputs.build_lite }}
     env:
       CI: "true"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Detect changed targets
+        id: scope
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" || "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "build_win=true" >> "$GITHUB_OUTPUT"
+            echo "build_android=true" >> "$GITHUB_OUTPUT"
+            echo "build_lite=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "ALL")
+          echo "Changed files:"
+          echo "$CHANGED"
+          WIN=false; AND=false; LITE=false
+          while IFS= read -r f; do
+            [[ -z "$f" ]] && continue
+            case "$f" in
+              ALL|.github/workflows/build-native-releases.yml|package.json|vite.config.ts|index.html)
+                WIN=true; AND=true; LITE=true ;;
+              src-tauri/*)
+                WIN=true ;;
+              native/android/*|native/assets/*|native/capacitor.config.json)
+                AND=true ;;
+              native/android-lite/*|native/assets-lite/*|native/capacitor.lite.config.json|src/LiteApp.tsx|src/components/LiteSettingsView.tsx)
+                LITE=true ;;
+              src/views/KooraLiveView.tsx|src/lib/streamEngine.ts|src/lib/kooraSession.ts|src/lib/appVersion.ts|src/components/StreamDiagnosticsModal.tsx|src/components/RealisticSnowOverlay.tsx|src/hooks/useAppPreferences.tsx|src/hooks/useBackStack.ts|src/index.css)
+                WIN=true; AND=true; LITE=true ;;
+              src/*)
+                WIN=true; AND=true ;;
+            esac
+          done <<< "$CHANGED"
+          if [[ "$WIN" == "false" && "$AND" == "false" && "$LITE" == "false" ]]; then
+            WIN=true; AND=true; LITE=true
+          fi
+          echo "build_win=$WIN" >> "$GITHUB_OUTPUT"
+          echo "build_android=$AND" >> "$GITHUB_OUTPUT"
+          echo "build_lite=$LITE" >> "$GITHUB_OUTPUT"
+          echo "Targets -> win=$WIN android=$AND lite=$LITE"
       - name: Compute monotonic release version
         id: ver
         run: |
@@ -47,6 +89,7 @@ jobs:
           rm -f package-lock.json
           npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
       - name: Build slim production web bundle
+        if: steps.scope.outputs.build_win == 'true' || steps.scope.outputs.build_android == 'true'
         env:
           VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
           VITE_BUILD_SHA: ${{ github.sha }}
@@ -56,6 +99,7 @@ jobs:
           (cd dist && zip -r -9 ../AD-Rusty-web.zip .)
           du -sh dist AD-Rusty-web.zip
       - name: Build AD Lite standalone web bundle
+        if: steps.scope.outputs.build_lite == 'true'
         env:
           VITE_APP_VARIANT: lite
           VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
@@ -65,20 +109,24 @@ jobs:
           rm -rf dist-lite/assets/aistudio
           du -sh dist-lite
       - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.build_win == 'true' || steps.scope.outputs.build_android == 'true'
         with:
           name: web-dist
           path: dist
       - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.build_lite == 'true'
         with:
           name: web-dist-lite
           path: dist-lite
       - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.build_win == 'true' || steps.scope.outputs.build_android == 'true'
         with:
           name: web-bundle-zip
           path: AD-Rusty-web.zip
 
   build-windows-exe:
     needs: [build-web]
+    if: needs.build-web.outputs.build_win == 'true'
     runs-on: windows-latest
     env:
       CI: "true"
@@ -129,6 +177,7 @@ jobs:
 
   build-android-apk:
     needs: [build-web]
+    if: needs.build-web.outputs.build_android == 'true'
     runs-on: ubuntu-latest
     env:
       CI: "true"
@@ -226,6 +275,7 @@ jobs:
 
   build-android-lite-apk:
     needs: [build-web]
+    if: needs.build-web.outputs.build_lite == 'true'
     runs-on: ubuntu-latest
     env:
       CI: "true"
@@ -306,11 +356,28 @@ jobs:
 
   publish-release:
     needs: [build-web, build-windows-exe, build-android-apk, build-android-lite-apk]
+    if: |
+      always() &&
+      needs.build-web.result == 'success' &&
+      (needs.build-windows-exe.result == 'success' || needs.build-windows-exe.result == 'skipped') &&
+      (needs.build-android-apk.result == 'success' || needs.build-android-apk.result == 'skipped') &&
+      (needs.build-android-lite-apk.result == 'success' || needs.build-android-lite-apk.result == 'skipped') &&
+      (needs.build-windows-exe.result == 'success' || needs.build-android-apk.result == 'success' || needs.build-android-lite-apk.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: Carry over unchanged release assets from latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release-files
+          [ -f artifacts/windows-exe/AD-Rusty-Setup.exe ] && cp artifacts/windows-exe/AD-Rusty-Setup.exe release-files/ || gh release download --repo "${GITHUB_REPOSITORY}" --pattern "AD-Rusty-Setup.exe" --dir release-files || true
+          [ -f artifacts/android-apk/AD-Rusty.apk ] && cp artifacts/android-apk/AD-Rusty.apk release-files/ || gh release download --repo "${GITHUB_REPOSITORY}" --pattern "AD-Rusty.apk" --dir release-files || true
+          [ -f artifacts/android-lite-apk/AD-Lite.apk ] && cp artifacts/android-lite-apk/AD-Lite.apk release-files/ || gh release download --repo "${GITHUB_REPOSITORY}" --pattern "AD-Lite.apk" --dir release-files || true
+          [ -f artifacts/web-bundle-zip/AD-Rusty-web.zip ] && cp artifacts/web-bundle-zip/AD-Rusty-web.zip release-files/ || gh release download --repo "${GITHUB_REPOSITORY}" --pattern "AD-Rusty-web.zip" --dir release-files || true
+          ls -lh release-files
       - name: Publish GitHub Release with direct .exe, Full .apk & AD Lite .apk downloads
         uses: softprops/action-gh-release@v2
         with:
@@ -319,7 +386,4 @@ jobs:
           generate_release_notes: true
           make_latest: true
           files: |
-            artifacts/windows-exe/AD-Rusty-Setup.exe
-            artifacts/android-apk/AD-Rusty.apk
-            artifacts/android-lite-apk/AD-Lite.apk
-            artifacts/web-bundle-zip/AD-Rusty-web.zip
+            release-files/*
