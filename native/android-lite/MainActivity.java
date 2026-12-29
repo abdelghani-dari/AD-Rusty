@@ -2,18 +2,23 @@ package com.adrusty.lite;
 
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -41,10 +46,13 @@ import java.util.zip.GZIPInputStream;
 /**
  * Lightweight standalone MainActivity for AD Lite (Koora Live & Sports).
  * Contains zero companion/accessibility/screen-capture/biometric hooks so the APK
- * stays compact, fast, and clean under Google Play Protect.
+ * stays compact, fast, hardened, and clean under Google Play Protect.
  */
 public class MainActivity extends BridgeActivity {
     private LocalKooraProxyServer localKooraProxyServer = null;
+    private View fullscreenCustomView = null;
+    private WebChromeClient.CustomViewCallback fullscreenCustomCallback = null;
+    private FrameLayout fullscreenContainer = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,16 +72,125 @@ public class MainActivity extends BridgeActivity {
                 settings.setMediaPlaybackRequiresUserGesture(false);
                 settings.setDomStorageEnabled(true);
                 settings.setJavaScriptEnabled(true);
+                // Hardened WebView surface: block file/content/geo access not needed for IPTV streaming
+                settings.setAllowFileAccess(false);
+                settings.setAllowContentAccess(false);
+                settings.setGeolocationEnabled(false);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
+                    settings.setAllowFileAccessFromFileURLs(false);
+                    settings.setAllowUniversalAccessFromFileURLs(false);
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                     settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
                 }
                 webView.addJavascriptInterface(new LiteNativeBridge(), "AdRustyAndroid");
+                webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+                    @Override
+                    public void onShowCustomView(View view, WebChromeClient.CustomViewCallback callback) {
+                        runOnUiThread(() -> showNativeFullscreenView(view, callback));
+                    }
+
+                    @Override
+                    public void onHideCustomView() {
+                        runOnUiThread(() -> hideNativeFullscreenView());
+                    }
+                });
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void showNativeFullscreenView(View view, WebChromeClient.CustomViewCallback callback) {
+        try {
+            if (fullscreenCustomView != null) {
+                hideNativeFullscreenView();
+            }
+            fullscreenCustomView = view;
+            fullscreenCustomCallback = callback;
+            ViewGroup decor = (ViewGroup) getWindow().getDecorView();
+            fullscreenContainer = new FrameLayout(this);
+            fullscreenContainer.setBackgroundColor(Color.BLACK);
+            fullscreenContainer.addView(
+                    view,
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+            );
+            decor.addView(
+                    fullscreenContainer,
+                    new ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+            );
+            applyImmersiveFullscreen(true);
+        } catch (Throwable ignored) {}
+    }
+
+    private void hideNativeFullscreenView() {
+        try {
+            if (fullscreenContainer != null) {
+                ViewGroup decor = (ViewGroup) getWindow().getDecorView();
+                decor.removeView(fullscreenContainer);
+                fullscreenContainer.removeAllViews();
+                fullscreenContainer = null;
+            }
+            fullscreenCustomView = null;
+            if (fullscreenCustomCallback != null) {
+                try { fullscreenCustomCallback.onCustomViewHidden(); } catch (Throwable ignored) {}
+                fullscreenCustomCallback = null;
+            }
+            applyImmersiveFullscreen(false);
+        } catch (Throwable ignored) {}
+    }
+
+    private void applyImmersiveFullscreen(boolean enabled) {
+        try {
+            if (enabled) {
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowInsetsController ctrl = getWindow().getInsetsController();
+                    if (ctrl != null) {
+                        ctrl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                        ctrl.setSystemBarsBehavior(
+                                WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        );
+                    }
+                } else {
+                    View decor = getWindow().getDecorView();
+                    if (decor != null) {
+                        decor.setSystemUiVisibility(
+                                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        );
+                    }
+                }
+            } else {
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowInsetsController ctrl = getWindow().getInsetsController();
+                    if (ctrl != null) {
+                        ctrl.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    }
+                } else {
+                    View decor = getWindow().getDecorView();
+                    if (decor != null) {
+                        decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+                    }
+                }
             }
         } catch (Throwable ignored) {}
     }
 
     @Override
     public void onDestroy() {
+        hideNativeFullscreenView();
         if (localKooraProxyServer != null) {
             try {
                 localKooraProxyServer.stop();
@@ -104,49 +221,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void setVideoFullscreenMode(final boolean enabled) {
-            runOnUiThread(() -> {
-                try {
-                    if (enabled) {
-                        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-                        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            WindowInsetsController ctrl = getWindow().getInsetsController();
-                            if (ctrl != null) {
-                                ctrl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                                ctrl.setSystemBarsBehavior(
-                                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                                );
-                            }
-                        } else {
-                            View decor = getWindow().getDecorView();
-                            if (decor != null) {
-                                decor.setSystemUiVisibility(
-                                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                                                | View.SYSTEM_UI_FLAG_FULLSCREEN
-                                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                                );
-                            }
-                        }
-                    } else {
-                        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-                        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            WindowInsetsController ctrl = getWindow().getInsetsController();
-                            if (ctrl != null) {
-                                ctrl.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                            }
-                        } else {
-                            View decor = getWindow().getDecorView();
-                            if (decor != null) {
-                                decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-                            }
-                        }
-                    }
-                } catch (Throwable ignored) {}
-            });
+            runOnUiThread(() -> applyImmersiveFullscreen(enabled));
         }
     }
 
@@ -585,12 +660,35 @@ public class MainActivity extends BridgeActivity {
                 OutputStream os = sock.getOutputStream();
 
                 String reqLine = reader.readLine();
-                if (reqLine == null || reqLine.isEmpty()) return;
+                if (reqLine == null || reqLine.isEmpty() || reqLine.length() > 8192) return;
+                String hostHeader = "";
                 String line;
+                int headerCount = 0;
                 while ((line = reader.readLine()) != null && !line.isEmpty()) {
-                    // Drain request headers
+                    if (++headerCount > 64 || line.length() > 4096) {
+                        writeSimpleResponse(os, 431, "Request Header Fields Too Large", "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
+                        return;
+                    }
+                    int colon = line.indexOf(':');
+                    if (colon > 0) {
+                        String hk = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                        if ("host".equals(hk)) {
+                            hostHeader = line.substring(colon + 1).trim().toLowerCase(Locale.ROOT);
+                        }
+                    }
                 }
                 sock.setSoTimeout(0);
+
+                // Defeat DNS-rebinding attacks: only accept loopback Host headers
+                if (!hostHeader.isEmpty()) {
+                    String hostOnly = hostHeader;
+                    int portColon = hostHeader.lastIndexOf(':');
+                    if (portColon > 0) hostOnly = hostHeader.substring(0, portColon);
+                    if (!"127.0.0.1".equals(hostOnly) && !"localhost".equals(hostOnly)) {
+                        writeSimpleResponse(os, 403, "Forbidden", "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
+                        return;
+                    }
+                }
 
                 String[] parts = reqLine.split(" ");
                 if (parts.length < 2) {
@@ -602,6 +700,10 @@ public class MainActivity extends BridgeActivity {
 
                 if ("OPTIONS".equals(method)) {
                     writeSimpleResponse(os, 204, "No Content", "text/plain", new byte[0]);
+                    return;
+                }
+                if (!"GET".equals(method) && !"HEAD".equals(method)) {
+                    writeSimpleResponse(os, 405, "Method Not Allowed", "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
                     return;
                 }
 

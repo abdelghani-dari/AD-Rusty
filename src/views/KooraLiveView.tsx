@@ -6192,8 +6192,25 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     }
 
     const isMobileLike = !isDesktopViewport || selfRole === 'mobile';
+    const isCapacitorNative =
+      typeof window !== 'undefined' &&
+      Boolean(
+        (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor
+          ?.isNativePlatform?.()
+      );
+
     if (isMobileLike) {
       setMobileLandscapeFullscreen(true);
+    }
+
+    // Inside native Android Capacitor WebView on mobile, full-viewport pseudoFullscreen paired
+    // with native immersive landscape mode guarantees true edge-to-edge playback with all
+    // custom Koora controls intact and zero WebView fullscreen layout collapse.
+    if (isMobileLike && isCapacitorNative) {
+      setPseudoFullscreen(true);
+      setControlsVisible(true);
+      scheduleHideControls(2000);
+      return;
     }
 
     try {
@@ -6211,7 +6228,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         setPseudoFullscreen(true);
       }
     }
-  }, [effectiveFullscreen, exitFullscreenNow, isDesktopViewport, selfRole, setMobileLandscapeFullscreen]);
+  }, [
+    effectiveFullscreen,
+    exitFullscreenNow,
+    isDesktopViewport,
+    scheduleHideControls,
+    selfRole,
+    setMobileLandscapeFullscreen,
+  ]);
 
   const getVideoLiveBounds = useCallback((video: HTMLVideoElement): { start: number; end: number } | null => {
     if (video.seekable && video.seekable.length > 0) {
@@ -7472,8 +7496,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             desktopOnly
             className={
               isDesktopViewport
-                ? `lg:col-span-8 lg:h-full ${shouldAnimateStageRef.current ? 'koora-stage-enter' : ''}`
-                : 'w-full koora-mobile-detail-enter'
+                ? `lg:col-span-8 lg:h-full ${
+                    !effectiveFullscreen && shouldAnimateStageRef.current ? 'koora-stage-enter' : ''
+                  }`
+                : effectiveFullscreen
+                  ? 'w-full'
+                  : 'w-full koora-mobile-detail-enter'
             }
             viewportClassName="flex flex-col gap-3.5 lg:pb-6"
             containOverscroll
@@ -7489,7 +7517,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               onMouseLeave={handleStageMouseLeave}
               className={
                 pseudoFullscreen
-                  ? 'fixed inset-0 z-[120] w-screen h-dvh rounded-none overflow-hidden bg-black cursor-pointer'
+                  ? 'fixed inset-0 z-[200] w-screen h-dvh rounded-none border-0 overflow-hidden bg-black cursor-pointer'
                   : `relative w-full aspect-video shrink-0 ${
                       effectiveFullscreen ? 'rounded-none' : 'rounded-[18px] sm:rounded-[20px]'
                     } overflow-hidden bg-[#06070B] border border-[var(--border-hairline)] shadow-[0_18px_48px_rgba(0,0,0,0.45)] cursor-pointer`

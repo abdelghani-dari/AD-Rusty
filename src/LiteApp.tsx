@@ -10,7 +10,6 @@ import {
 import { patchKooraSession, type KooraSessionSubTab } from './lib/kooraSession';
 import { streamDiagnostics } from './lib/streamEngine';
 import { BrandLogo } from './components/BrandLogo';
-import { AmbientGlowBackdrop } from './components/GlassToolCard';
 import { RealisticSnowOverlay } from './components/RealisticSnowOverlay';
 import { StreamDiagnosticsModal } from './components/StreamDiagnosticsModal';
 import { LiteSettingsView } from './components/LiteSettingsView';
@@ -19,9 +18,13 @@ import { KooraLiveView, type KooraMobileDetailState } from './views/KooraLiveVie
 function detectHandsetLayout(): boolean {
   if (typeof window === 'undefined') return true;
   if (window.matchMedia('(max-width: 1023px)').matches) return true;
-  // Phones in landscape inside native Android APK still have coarse touch pointer,
-  // whereas Android TV / Desktop use wide widescreen layout.
-  if (isNativeCapacitorApp() && window.matchMedia('(pointer: coarse)').matches) {
+  // Touch phones in landscape inside native Android APK remain in handset mode,
+  // while Android TV / Desktop use the wide split-screen layout.
+  if (
+    isNativeCapacitorApp() &&
+    (window.matchMedia('(pointer: coarse)').matches ||
+      window.matchMedia('(any-pointer: coarse)').matches)
+  ) {
     return true;
   }
   return false;
@@ -44,10 +47,8 @@ const LiteAppInner: React.FC = () => {
     streamDiagnostics.getSnapshot
   );
 
-  // Keep document title crisp for AD Lite
   useEffect(() => {
     document.title = 'AD Lite';
-    // Reset persisted subTab to channels on fresh launch so any internal reads align
     patchKooraSession({ subTab: 'channels' });
   }, []);
 
@@ -70,10 +71,8 @@ const LiteAppInner: React.FC = () => {
     patchKooraSession({ subTab: next });
   }, []);
 
-  // Back stack: Settings closes back to Koora Live
   useBackHandler(settingsOpen, () => setSettingsOpen(false));
 
-  // Root Back: Matches -> Channels -> double-back to exit native app
   useRootBackHandler(() => {
     if (settingsOpen) {
       setSettingsOpen(false);
@@ -118,14 +117,12 @@ const LiteAppInner: React.FC = () => {
   };
 
   return (
-    <div className="relative h-[100dvh] w-full max-w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col select-none">
-      <AmbientGlowBackdrop />
+    <div className="relative h-[100dvh] w-full max-w-full overflow-hidden app-canvas text-[var(--text-primary)] flex flex-col select-none">
       <RealisticSnowOverlay enabled={snowMode} />
 
-      {/* Compact single-row sticky top header — zero bottom nav, zero QR/Connect clutter */}
-      <header className="relative z-30 shrink-0 mobile-status-safe-top app-header bg-[var(--bg-surface)]/92 backdrop-blur-xl border-b border-[var(--border-hairline)]">
+      {/* Compact single-row header — hidden automatically when video enters fullscreen */}
+      <header className="lite-app-header shrink-0 z-30 mobile-status-safe-top app-header border-b border-[var(--border-hairline)]">
         <div className="h-[52px] px-3 flex items-center justify-between gap-2 max-w-[1600px] mx-auto w-full">
-          {/* Left: Back arrow (Settings / Watch Screen) or clean AD Lite identity */}
           <div className="flex items-center gap-2 min-w-0 flex-1">
             {showBackButton ? (
               <button
@@ -146,7 +143,6 @@ const LiteAppInner: React.FC = () => {
             </h1>
           </div>
 
-          {/* Right: Channels | Matches toggle (Channels first!) + Stream Info + Settings */}
           <div className="flex items-center gap-1 shrink-0">
             {!settingsOpen && !inWatchDetail && (
               <div
@@ -214,9 +210,9 @@ const LiteAppInner: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Content: Keep KooraLiveView mounted when opening Settings so playback & playlist state stay instant */}
+      {/* No z-index stacking context on <main> so fullscreen video overlays cleanly above everything */}
       <main
-        className={`relative z-10 flex-1 min-h-0 w-full max-w-[1600px] mx-auto overflow-hidden flex flex-col ${
+        className={`flex-1 min-h-0 w-full max-w-[1600px] mx-auto overflow-hidden flex flex-col ${
           settingsOpen ? 'hidden' : 'px-2.5 pt-2 pb-0'
         }`}
       >
@@ -232,7 +228,7 @@ const LiteAppInner: React.FC = () => {
       </main>
 
       {settingsOpen && (
-        <main className="relative z-10 flex-1 min-h-0 w-full overflow-y-auto no-scrollbar px-4 py-4">
+        <main className="flex-1 min-h-0 w-full overflow-y-auto no-scrollbar px-4 py-4">
           <LiteSettingsView isHandset={isHandset} />
         </main>
       )}

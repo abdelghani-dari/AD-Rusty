@@ -1580,9 +1580,10 @@ html[data-snow-frost-mode="on"] .koora-stream-frozen-ice::after {
   );
 }
 
-/* Fullscreen video cleanliness: hide all falling snow, corner frost, snow caps, and frozen-ice overlays while fullscreen */
+/* Fullscreen video cleanliness: hide all falling snow, corner frost, snow caps, frozen-ice overlays, and Lite header while fullscreen */
 html[data-koora-fullscreen="true"] [data-snow-overlay="true"],
 html[data-koora-fullscreen="true"] .koora-stream-frozen-ice,
+html[data-koora-fullscreen="true"] .lite-app-header,
 html[data-koora-fullscreen="true"] [data-koora-stage="true"]::before,
 html[data-koora-fullscreen="true"] [data-koora-stage="true"]::after,
 [data-koora-stage="true"]:fullscreen::before,
@@ -1591,6 +1592,25 @@ html[data-koora-fullscreen="true"] [data-koora-stage="true"]::after,
 [data-koora-stage="true"]:-webkit-full-screen::after {
   display: none !important;
   opacity: 0 !important;
+}
+
+/* Prevent ancestor transform/will-change from trapping fixed fullscreen video inside a collapsed container */
+html[data-koora-fullscreen="true"] .koora-mobile-detail-enter,
+html[data-koora-fullscreen="true"] .koora-stage-enter {
+  animation: none !important;
+  transform: none !important;
+  will-change: auto !important;
+}
+
+[data-koora-stage="true"]:fullscreen,
+[data-koora-stage="true"]:-webkit-full-screen {
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  background: #000 !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

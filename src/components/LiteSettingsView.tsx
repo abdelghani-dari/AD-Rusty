@@ -1,7 +1,6 @@
 import React from 'react';
 import { Palette, Snowflake, Smartphone } from 'lucide-react';
 import { APP_THEMES, useAppPreferences } from '../hooks/useAppPreferences';
-import { getInstalledAppVersion } from '../lib/appVersion';
 import { isNativeCapacitorApp } from '../hooks/useBackStack';
 import { BrandLogo } from './BrandLogo';
 import { LiquidSwitch } from './LiquidSwitch';
@@ -9,6 +8,21 @@ import { OrangeCheckCircle } from './CustomIcons';
 
 interface LiteSettingsViewProps {
   isHandset: boolean;
+}
+
+function readLiteVersion(): string {
+  if (typeof window !== 'undefined') {
+    const bridge = (window as unknown as { AdRustyAndroid?: { getAppVersion?: () => string } })
+      .AdRustyAndroid;
+    try {
+      const nativeVer = bridge?.getAppVersion?.();
+      if (nativeVer && nativeVer.trim()) return nativeVer.trim().replace(/^v/i, '');
+    } catch {
+      // Fallback to build version
+    }
+  }
+  const envMeta = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
+  return (envMeta.VITE_APP_VERSION || '1.2.0').replace(/^v/i, '');
 }
 
 export const LiteSettingsView: React.FC<LiteSettingsViewProps> = ({ isHandset }) => {
@@ -30,7 +44,7 @@ export const LiteSettingsView: React.FC<LiteSettingsViewProps> = ({ isHandset })
   } = useAppPreferences();
 
   const currentThemeMeta = APP_THEMES.find((t) => t.id === appTheme) || APP_THEMES[0];
-  const appVersion = getInstalledAppVersion();
+  const appVersion = readLiteVersion();
   const showStatusBarOption = isHandset || isNativeCapacitorApp();
 
   return (
