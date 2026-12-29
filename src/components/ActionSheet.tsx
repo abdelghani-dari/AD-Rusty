@@ -401,6 +401,7 @@ interface SheetOptionRowProps {
   solidDanger?: boolean;
   active?: boolean;
   showChevron?: boolean;
+  disabled?: boolean;
   onClick?: () => void;
   href?: string;
   download?: string;
@@ -408,7 +409,7 @@ interface SheetOptionRowProps {
 
 /**
  * Clean spacious 54px+ touch menu row:
- * - Selected state uses subtle theme-adaptive luminance + glow-free orange checkmark badge.
+ * - Selected state uses subtle theme-adaptive luminance + glow-free accent checkmark badge.
  * - Danger menu items use clean neutral row surface with subtle red icon & label.
  */
 export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
@@ -420,15 +421,18 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
   solidDanger = false,
   active = false,
   showChevron = false,
+  disabled = false,
   onClick,
   href,
   download,
 }) => {
-  const baseClasses = `relative overflow-hidden w-full min-h-[54px] px-3.5 py-2.5 rounded-[15px] flex items-center justify-between gap-3.5 text-left transition-transform duration-100 active:scale-[0.985] ${
+  const baseClasses = `relative overflow-hidden w-full min-h-[54px] px-3.5 py-2.5 rounded-[15px] flex items-center justify-between gap-3.5 text-left transition-transform duration-100 ${
+    disabled ? 'opacity-50 cursor-not-allowed' : 'active:scale-[0.985]'
+  } ${
     solidDanger
       ? 'bg-[#DC2626] hover:bg-[#EF4444] text-white'
       : active
-        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-[var(--border-hairline)]'
+        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
         : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-[var(--text-primary)]'
   }`;
 
@@ -482,7 +486,7 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
   }
 
   return (
-    <button type="button" onClick={onClick} data-snow-frost="row" className={baseClasses}>
+    <button type="button" disabled={disabled} onClick={disabled ? undefined : onClick} data-snow-frost="row" className={baseClasses}>
       {content}
     </button>
   );

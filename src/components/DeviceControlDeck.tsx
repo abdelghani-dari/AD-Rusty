@@ -25,6 +25,8 @@ import {
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { RoomPeer } from '../types/rusty';
 import { APP_VERSION } from '../lib/appVersion';
+import { useAppPreferences } from '../hooks/useAppPreferences';
+import { FluentIcon, PhoneIllustration } from './FluentIllustrations';
 
 interface DeviceControlDeckProps {
   mode: 'desktop' | 'mobile';
@@ -64,13 +66,13 @@ const BatteryGlyph: React.FC<{ percent: number | null; charging: boolean }> = ({
   return (
     <div className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] tabular-nums">
       <div className="relative flex items-center">
-        <div className="w-[34px] h-[17px] rounded-[5px] border border-[var(--border-subtle)] p-[2px] bg-[var(--bg-subtle)] flex items-center">
+        <div className="w-[34px] h-[16px] rounded-[5px] p-[2px] bg-white/[0.08] flex items-center">
           <div
-            className={`h-full rounded-[2.5px] transition-all duration-300 ${fillColor}`}
+            className={`h-full rounded-[3px] transition-all duration-300 ${fillColor}`}
             style={{ width: `${safe === null ? 0 : Math.max(10, safe)}%` }}
           />
         </div>
-        <div className="w-[2.5px] h-[7px] rounded-r-sm bg-[var(--border-subtle)] ml-[1.5px]" />
+        <div className="w-[2.5px] h-[6px] rounded-r-sm bg-white/[0.16] ml-[1.5px]" />
       </div>
       <span className="text-[var(--text-primary)] font-semibold">
         {safe === null ? '—' : `${safe}%`}
@@ -92,6 +94,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   onOpenMirror,
   onDisconnect,
 }) => {
+  const { illustrationMode } = useAppPreferences();
   const telemetry = session.peerTelemetry;
   const pingMs = session.pingMs ?? telemetry?.pingMs ?? null;
   const targetRole: 'mobile' | 'pc' = mode === 'desktop' ? 'mobile' : 'pc';
@@ -181,16 +184,17 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
       <section className="rounded-[18px] surface-card p-3.5 mb-3 space-y-3">
         <div className="flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
-              <Laptop className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
+              {illustrationMode ? (
+                <FluentIcon id="mirror" size={22} />
+              ) : (
+                <Laptop className="w-5 h-5" />
+              )}
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                  {deviceName}
-                </p>
-              </div>
+              <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                {deviceName}
+              </p>
               <p className="text-[11px] text-[var(--text-muted)] tabular-nums truncate">
                 Connected{pingMs !== null ? ` · ${pingMs} ms` : ''}
                 {batteryPercent !== null ? ` · ${batteryPercent}%` : ''}
@@ -204,33 +208,33 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => session.sendDeviceControl('lock_device', { targetRole: 'pc' })}
+              aria-label="Lock PC"
+              className="w-8 h-8 rounded-lg bg-white/[0.05] text-[var(--text-secondary)] flex items-center justify-center"
+            >
+              <Lock className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() =>
                 session.sendDeviceControl(ringing ? 'stop_ring' : 'ring_device', {
                   targetRole: 'pc',
                 })
               }
               aria-label={ringing ? 'Stop ringing PC' : 'Ring PC'}
-              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 border transition-colors ${
+              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
                 ringing
-                  ? 'bg-amber-500/18 text-amber-300 border-amber-400/35'
-                  : 'bg-[var(--bg-subtle)] text-[var(--text-primary)] border-[var(--border-hairline)]'
+                  ? 'bg-amber-500/20 text-amber-300'
+                  : 'btn-primary-rust text-white'
               }`}
             >
               <Bell className="w-3.5 h-3.5" />
               <span>{ringing ? 'Stop' : 'Ring'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => session.sendDeviceControl('lock_device', { targetRole: 'pc' })}
-              aria-label="Lock PC"
-              className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] flex items-center justify-center"
-            >
-              <Lock className="w-3.5 h-3.5" />
-            </button>
           </div>
         </div>
 
-        {/* Bidirectional Live PC Volume Slider */}
+        {/* Bidirectional Live PC Volume Slider (compact horizontal on mobile) */}
         <div className="flex items-center gap-2.5">
           <button
             type="button"
@@ -238,13 +242,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             aria-label={pcMuted ? 'Unmute PC' : 'Mute PC'}
             className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
               pcMuted
-                ? 'bg-red-500/15 text-red-400 border border-red-400/30'
-                : 'bg-[var(--bg-subtle)] text-[var(--accent-core)] border border-[var(--border-hairline)]'
+                ? 'bg-red-500/15 text-red-400'
+                : 'bg-white/[0.05] text-[var(--accent-core)]'
             }`}
           >
             {pcMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
-          <div className="flex-1 min-w-0">
+          <div className="flex-1 min-w-0 max-w-[220px]">
             <div className="flex items-center justify-between text-[11px] mb-1">
               <span className="text-[var(--text-muted)] font-medium">PC Volume</span>
               <span className="text-[var(--text-primary)] font-semibold tabular-nums">
@@ -270,10 +274,10 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
         {pcBrightness !== null && (
           <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-lg bg-white/[0.05] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
               <Sun className="w-4 h-4" />
             </span>
-            <div className="flex-1 min-w-0">
+            <div className="flex-1 min-w-0 max-w-[220px]">
               <div className="flex items-center justify-between text-[11px] mb-1">
                 <span className="text-[var(--text-muted)] font-medium">PC Brightness</span>
                 <span className="text-[var(--text-primary)] font-semibold tabular-nums">
@@ -301,21 +305,16 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
     );
   }
 
-  // Desktop Hero Device Status Card + Remote Controls & Bidirectional Volumes
+  // Desktop Hero Device Status Card + Remote Controls & Vertical Volume Sliders
   return (
     <div className="space-y-4">
-      {/* TwinDesk-style Hero Connected Phone Card */}
-      <section className="rounded-[20px] surface-card p-5 sm:p-6">
+      {/* Minimalist Borderless Hero Connected Phone Card */}
+      <section className="rounded-[20px] bg-white/[0.025] p-5 sm:p-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          {/* Left: Phone Graphic + Identity + Battery + Primary Actions */}
+          {/* Left: Phone Illustration + Identity + Battery + Actions (Primary on RIGHT) */}
           <div className="flex items-center gap-5 min-w-0">
-            <div
-              aria-hidden="true"
-              className="hidden sm:flex w-[74px] h-[126px] rounded-[16px] border-[3px] border-white/75 p-[3px] shrink-0 bg-[#0b1018] shadow-inner"
-            >
-              <div className="w-full h-full rounded-[11px] bg-gradient-to-br from-[#38bdf8] via-[#4f46e5] to-[#7c3aed] flex flex-col justify-end items-center pb-2 relative overflow-hidden">
-                <div className="w-6 h-[3px] rounded-full bg-white/85" />
-              </div>
+            <div className="hidden sm:flex shrink-0 items-center justify-center">
+              <PhoneIllustration connected size={84} />
             </div>
 
             <div className="min-w-0 space-y-2.5">
@@ -325,25 +324,34 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                   <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)] truncate">
                     {deviceName}
                   </h2>
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
                 </div>
                 <p className="text-xs sm:text-[13px] text-[var(--text-muted)] tabular-nums mt-0.5">
-                  Connected, {linkLabel}
-                  {pingMs !== null ? `, ${pingMs} ms` : ''}
+                  {linkLabel}
+                  {pingMs !== null ? ` · ${pingMs} ms` : ''}
                 </p>
               </div>
 
               <BatteryGlyph percent={batteryPercent} charging={charging} />
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                {onOpenMirror && (
+                <button
+                  type="button"
+                  onClick={() => session.refreshDeviceTelemetry()}
+                  title="Refresh device info"
+                  aria-label="Refresh device info"
+                  className="w-9 h-9 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+
+                {onDisconnect && (
                   <button
                     type="button"
-                    onClick={onOpenMirror}
-                    className="h-9 px-3.5 rounded-xl bg-[var(--accent-soft)] hover:brightness-110 text-[var(--accent-core)] border border-[var(--accent-border)] text-xs font-semibold inline-flex items-center gap-2 transition-all cursor-pointer"
+                    onClick={onDisconnect}
+                    className="h-9 px-3.5 rounded-xl bg-white/[0.05] hover:bg-red-500/15 hover:text-red-400 text-[var(--text-secondary)] text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
                   >
-                    <MonitorSmartphone className="w-3.5 h-3.5" />
-                    Show screen
+                    <Unlink2 className="w-3.5 h-3.5" />
+                    Disconnect
                   </button>
                 )}
 
@@ -354,55 +362,45 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                       targetRole: 'mobile',
                     })
                   }
-                  className={`h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 border transition-all cursor-pointer ${
+                  className={`h-9 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer ${
                     ringing
-                      ? 'bg-amber-500/18 text-amber-300 border-amber-400/35'
-                      : 'bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-primary)] border-[var(--border-hairline)]'
+                      ? 'bg-amber-500/20 text-amber-300'
+                      : 'bg-white/[0.05] hover:bg-white/[0.09] text-[var(--text-primary)]'
                   }`}
                 >
                   <Bell className="w-3.5 h-3.5" />
                   {ringing ? 'Stop ring' : 'Ring'}
                 </button>
 
-                {onDisconnect && (
+                {onOpenMirror && (
                   <button
                     type="button"
-                    onClick={onDisconnect}
-                    className="h-9 px-3.5 rounded-xl bg-[var(--bg-subtle)] hover:bg-red-500/15 hover:text-red-400 hover:border-red-400/30 text-[var(--text-secondary)] border border-[var(--border-hairline)] text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+                    onClick={onOpenMirror}
+                    className="btn-primary-rust h-9 px-4 rounded-xl text-white text-xs font-semibold inline-flex items-center gap-2 transition-all cursor-pointer"
                   >
-                    <Unlink2 className="w-3.5 h-3.5" />
-                    Disconnect
+                    <MonitorSmartphone className="w-3.5 h-3.5" />
+                    Show screen
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => session.refreshDeviceTelemetry()}
-                  title="Refresh device info"
-                  aria-label="Refresh device info"
-                  className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                </button>
               </div>
             </div>
           </div>
 
           {/* Right: Clean Unboxed Key-Value Telemetry Specs */}
-          <div className="lg:min-w-[270px] lg:pl-6 lg:border-l border-[var(--border-hairline)] grid grid-cols-2 lg:grid-cols-1 gap-x-6 gap-y-2.5 text-xs">
+          <div className="lg:min-w-[260px] lg:pl-6 lg:border-l border-white/[0.05] grid grid-cols-2 lg:grid-cols-1 gap-x-6 gap-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <HardDrive className="w-3.5 h-3.5 text-amber-400/85" />
+                <HardDrive className="w-3.5 h-3.5 text-amber-400/80" />
                 Storage
               </span>
-              <div className="text-right min-w-[108px]">
-                <span className="font-semibold text-[var(--text-primary)] tabular-nums">
+              <div className="text-right min-w-[104px]">
+                <span className="font-medium text-[var(--text-primary)] tabular-nums">
                   {storageUsed !== null && storageTotal !== null
                     ? `${storageUsed} of ${storageTotal} GB`
                     : '—'}
                 </span>
                 {storagePct !== null && (
-                  <div className="h-[3px] w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden mt-1">
+                  <div className="h-[3px] w-full rounded-full bg-white/[0.08] overflow-hidden mt-1">
                     <div
                       className="h-full rounded-full bg-[var(--accent-core)] transition-all duration-300"
                       style={{ width: `${storagePct}%` }}
@@ -414,20 +412,20 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <Wifi className="w-3.5 h-3.5 text-sky-400/85" />
+                <Wifi className="w-3.5 h-3.5 text-sky-400/80" />
                 Network
               </span>
-              <span className="font-semibold text-[var(--text-primary)] truncate max-w-[150px]">
+              <span className="font-medium text-[var(--text-primary)] truncate max-w-[150px]">
                 {networkLabel}
               </span>
             </div>
 
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <Signal className="w-3.5 h-3.5 text-emerald-400/85" />
+                <Signal className="w-3.5 h-3.5 text-emerald-400/80" />
                 Signal
               </span>
-              <span className="font-semibold text-[var(--text-primary)]">{signalQuality}</span>
+              <span className="font-medium text-[var(--text-primary)]">{signalQuality}</span>
             </div>
 
             <div className="flex items-center justify-between gap-4">
@@ -435,15 +433,15 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                 <Link2 className="w-3.5 h-3.5 text-[var(--accent-core)]" />
                 Link
               </span>
-              <span className="font-semibold text-[var(--text-primary)]">{linkLabel}</span>
+              <span className="font-medium text-[var(--text-primary)]">{linkLabel}</span>
             </div>
 
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <Smartphone className="w-3.5 h-3.5 text-indigo-400/85" />
+                <Smartphone className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-80" />
                 AD Rusty
               </span>
-              <span className="font-semibold text-[var(--text-primary)] tabular-nums">
+              <span className="font-medium text-[var(--text-primary)] tabular-nums">
                 {peerVersion}
               </span>
             </div>
@@ -451,12 +449,12 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
         </div>
       </section>
 
-      {/* Quick Phone Controls + Real-Time Bidirectional Volume Sliders */}
+      {/* Quick Phone Controls + Real-Time Bidirectional Vertical Volume Sliders */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Quick Toggles: Torch, DND, Ringer Mode */}
-        <div className="lg:col-span-5 rounded-[20px] surface-card p-5 flex flex-col justify-between gap-4">
+        <div className="lg:col-span-5 rounded-[20px] bg-white/[0.025] p-5 flex flex-col justify-between gap-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <h3 className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Quick Actions
             </h3>
             <span className="text-[11px] text-[var(--text-muted)]">Live sync</span>
@@ -471,17 +469,17 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                   enabled: !torchOn,
                 })
               }
-              className={`h-14 px-3.5 rounded-2xl border flex items-center gap-3 text-left transition-colors cursor-pointer ${
+              className={`h-14 px-3.5 rounded-2xl flex items-center gap-3 text-left transition-colors cursor-pointer ${
                 torchOn
-                  ? 'bg-amber-500/16 border-amber-400/40 text-amber-200'
-                  : 'bg-[var(--bg-subtle)] hover:brightness-110 border-[var(--border-hairline)] text-[var(--text-primary)]'
+                  ? 'bg-amber-500/18 text-amber-200'
+                  : 'bg-white/[0.04] hover:bg-white/[0.07] text-[var(--text-primary)]'
               }`}
             >
               <span
                 className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                   torchOn
                     ? 'bg-amber-400/20 text-amber-300'
-                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                    : 'bg-white/[0.05] text-[var(--text-secondary)]'
                 }`}
               >
                 <Flashlight className="w-4 h-4" />
@@ -500,17 +498,17 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                   enabled: !dndOn,
                 })
               }
-              className={`h-14 px-3.5 rounded-2xl border flex items-center gap-3 text-left transition-colors cursor-pointer ${
+              className={`h-14 px-3.5 rounded-2xl flex items-center gap-3 text-left transition-colors cursor-pointer ${
                 dndOn
-                  ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-core)]'
-                  : 'bg-[var(--bg-subtle)] hover:brightness-110 border-[var(--border-hairline)] text-[var(--text-primary)]'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
+                  : 'bg-white/[0.04] hover:bg-white/[0.07] text-[var(--text-primary)]'
               }`}
             >
               <span
                 className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                   dndOn
                     ? 'bg-[var(--accent-core)]/20 text-[var(--accent-core)]'
-                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                    : 'bg-white/[0.05] text-[var(--text-secondary)]'
                 }`}
               >
                 <Moon className="w-4 h-4" />
@@ -525,7 +523,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           {/* 3-Segment Ringer Selector */}
           <div>
             <p className="text-[11px] font-medium text-[var(--text-muted)] mb-2">Ringer mode</p>
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.04]">
               {(
                 [
                   { id: 'normal', label: 'Ring', Icon: Bell },
@@ -546,7 +544,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                     }
                     className={`h-8 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent-core)] border border-[var(--accent-border)]'
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -559,49 +557,61 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           </div>
         </div>
 
-        {/* Real-Time Bidirectional Volume Sliders */}
-        <div className="lg:col-span-7 rounded-[20px] surface-card p-5 space-y-3">
+        {/* Real-Time Bidirectional Vertical Volume Sliders (matching Audio Mixer aesthetic) */}
+        <div className="lg:col-span-7 rounded-[20px] bg-white/[0.025] p-5 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <h3 className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Phone Volumes
             </h3>
             <span className="text-[11px] text-[var(--text-muted)]">
-              Updates live with hardware keys
+              Synced with hardware keys
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3">
+          <div className="grid grid-cols-4 gap-3 pt-1">
             {PHONE_VOLUME_ROWS.map(({ channel, label, icon: Icon }) => {
               const val = getVolumeValue(channel);
               return (
                 <div
                   key={channel}
-                  className="rounded-xl bg-[var(--bg-subtle)]/70 border border-[var(--border-hairline)] px-3.5 py-2.5"
+                  className="rounded-2xl bg-white/[0.035] px-2.5 py-3 flex flex-col items-center justify-between gap-2.5"
                 >
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-primary)]">
-                      <Icon className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                  <span className="text-[11px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                    {val}%
+                  </span>
+                  <div className="relative h-[108px] w-8 flex items-center justify-center">
+                    <div className="relative w-[6px] h-full rounded-full bg-white/[0.09] overflow-hidden">
+                      <div
+                        className="absolute inset-x-0 bottom-0 rounded-full bg-[var(--accent-core)] transition-[height] duration-100"
+                        style={{ height: `${val}%` }}
+                      />
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={val}
+                      aria-label={`${label} volume`}
+                      onPointerDown={() => setDraggingChannel(channel)}
+                      onPointerUp={() => {
+                        emitVolume(channel, draftValues[channel] ?? val, true);
+                        setDraggingChannel(null);
+                      }}
+                      onBlur={() => setDraggingChannel(null)}
+                      onChange={(e) => emitVolume(channel, Number(e.target.value))}
+                      className="absolute w-[108px] h-8 -rotate-90 opacity-0 cursor-pointer"
+                    />
+                    <div
+                      className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-md transition-[bottom] duration-100"
+                      style={{ bottom: `calc(${val}% - 7px)` }}
+                    />
+                  </div>
+                  <div className="flex flex-col items-center gap-1 min-w-0">
+                    <Icon className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                    <span className="text-[10.5px] font-medium text-[var(--text-muted)] truncate max-w-full">
                       {label}
                     </span>
-                    <span className="text-xs font-semibold text-[var(--text-secondary)] tabular-nums">
-                      {val}%
-                    </span>
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={val}
-                    aria-label={`${label} volume`}
-                    onPointerDown={() => setDraggingChannel(channel)}
-                    onPointerUp={() => {
-                      emitVolume(channel, draftValues[channel] ?? val, true);
-                      setDraggingChannel(null);
-                    }}
-                    onBlur={() => setDraggingChannel(null)}
-                    onChange={(e) => emitVolume(channel, Number(e.target.value))}
-                    className="w-full h-1.5 accent-[var(--accent-core)] cursor-pointer"
-                  />
                 </div>
               );
             })}

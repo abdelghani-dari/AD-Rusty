@@ -31,13 +31,13 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
   return (
     <div
       data-snow-frost="btn"
-      className={`${positionClass} flex items-center gap-1 rounded-full surface-elevated border border-[var(--border-hairline)] p-1 pl-1.5 shadow-xl animate-backdrop select-none overflow-hidden`}
+      className={`${positionClass} flex items-center gap-1 rounded-full surface-elevated p-1 pl-1.5 shadow-xl animate-backdrop select-none overflow-hidden`}
     >
       <button
         type="button"
         disabled={isBusy}
         onClick={() => void updater.installUpdateNow()}
-        className="h-8 px-3 rounded-full bg-[#EA580C] hover:bg-[#FF7A33] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-95 whitespace-nowrap active:scale-[0.97]"
+        className="btn-primary-rust h-8 px-3 rounded-full text-white text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-95 whitespace-nowrap active:scale-[0.97]"
       >
         {isBusy ? (
           <>

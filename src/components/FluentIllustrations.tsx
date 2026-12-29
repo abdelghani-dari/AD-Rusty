@@ -84,10 +84,6 @@ export const PhoneIllustration: React.FC<{
       />
       {/* Home indicator bar */}
       <rect x="13.3" y="24.6" width="5.4" height="1.35" rx="0.675" fill="#FFFFFF" fillOpacity={connected ? '0.88' : '0.45'} />
-      {/* Subtle connected status dot */}
-      {connected && (
-        <circle cx="24" cy="6.5" r="3.2" fill="#34D399" />
-      )}
     </svg>
   );
 };
@@ -102,18 +98,18 @@ export const FluentIcon: React.FC<FluentIconProps> = ({ id, size = 20, className
       return (
         <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-a`} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-              <stop stopColor="#FDBA74" />
-              <stop offset="1" stopColor="#EA580C" />
+            <linearGradient id={`${uid}-roof`} x1="2.5" y1="3" x2="21.5" y2="13" gradientUnits="userSpaceOnUse">
+              <stop style={{ stopColor: 'var(--accent-grad-from, #8ea5e6)' }} />
+              <stop offset="1" style={{ stopColor: 'var(--accent-btn-top, #5064a1)' }} />
             </linearGradient>
-            <linearGradient id={`${uid}-b`} x1="6" y1="11" x2="18" y2="21" gradientUnits="userSpaceOnUse">
-              <stop stopColor="#FED7AA" stopOpacity="0.92" />
-              <stop offset="1" stopColor="#F97316" stopOpacity="0.86" />
+            <linearGradient id={`${uid}-body`} x1="5" y1="9" x2="19" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#E2E8F0" stopOpacity="0.95" />
+              <stop offset="1" stopColor="#94A3B8" stopOpacity="0.86" />
             </linearGradient>
           </defs>
-          <path d="M12 3.2L3.5 10.6V20a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5v-9.4L12 3.2Z" fill={`url(#${uid}-a)`} />
-          <path d="M9.4 21.5v-5.6a2.6 2.6 0 0 1 5.2 0v5.6H9.4Z" fill="#FFF7ED" fillOpacity="0.88" />
-          <path d="M3 11.4l9-7.9 9 7.9" stroke="#FFFFFF" strokeOpacity="0.45" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M5 10.6V19.2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8.6L12 4.4 5 10.6Z" fill={`url(#${uid}-body)`} />
+          <path d="M9.6 21.2v-5.1a2.4 2.4 0 0 1 4.8 0v5.1H9.6Z" fill="#1E293B" fillOpacity="0.72" />
+          <path d="M2.8 11.4 12 3.3l9.2 8.1a1.1 1.1 0 0 1-1.45 1.65L12 6.2l-7.75 6.85A1.1 1.1 0 0 1 2.8 11.4Z" fill={`url(#${uid}-roof)`} />
         </svg>
       );
 
@@ -121,15 +117,26 @@ export const FluentIcon: React.FC<FluentIconProps> = ({ id, size = 20, className
       return (
         <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-a`} x1="2" y1="4" x2="22" y2="20" gradientUnits="userSpaceOnUse">
+            <linearGradient id={`${uid}-tv`} x1="2" y1="3.5" x2="22" y2="18.5" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#475569" />
+              <stop offset="1" stopColor="#1E293B" />
+            </linearGradient>
+            <linearGradient id={`${uid}-pitch`} x1="3.5" y1="5" x2="20.5" y2="17" gradientUnits="userSpaceOnUse">
               <stop stopColor="#34D399" />
               <stop offset="1" stopColor="#059669" />
             </linearGradient>
           </defs>
-          <rect x="2.5" y="4.5" width="19" height="13.2" rx="3" fill={`url(#${uid}-a)`} />
-          <rect x="7" y="19.2" width="10" height="2" rx="1" fill="#6EE7B7" fillOpacity="0.7" />
-          <circle cx="12" cy="11.1" r="4.1" fill="#FFFFFF" fillOpacity="0.9" />
-          <path d="M10.7 9.1l3.6 2-3.6 2v-4Z" fill="#059669" />
+          {/* Minimalist TV bezel */}
+          <rect x="2" y="4" width="20" height="14" rx="3.4" fill={`url(#${uid}-tv)`} />
+          {/* Vivid green pitch */}
+          <rect x="3.8" y="5.7" width="16.4" height="10.6" rx="2.1" fill={`url(#${uid}-pitch)`} />
+          {/* Pitch center line */}
+          <line x1="12" y1="5.7" x2="12" y2="16.3" stroke="#ECFDF5" strokeOpacity="0.4" strokeWidth="0.9" />
+          {/* TV stand */}
+          <rect x="7.5" y="19.3" width="9" height="1.9" rx="0.95" fill="#94A3B8" fillOpacity="0.72" />
+          {/* Minimalist football */}
+          <circle cx="12" cy="11" r="3.4" fill="#F8FAFC" />
+          <polygon points="12,9.2 13.4,10.2 12.9,11.9 11.1,11.9 10.6,10.2" fill="#0F172A" />
         </svg>
       );
 
@@ -173,18 +180,20 @@ export const FluentIcon: React.FC<FluentIconProps> = ({ id, size = 20, className
       return (
         <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-a`} x1="3" y1="3" x2="20" y2="19" gradientUnits="userSpaceOnUse">
-              <stop stopColor="#818CF8" />
-              <stop offset="1" stopColor="#4F46E5" />
+            <linearGradient id={`${uid}-a`} x1="2" y1="4" x2="18" y2="17" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#94A3B8" />
+              <stop offset="1" stopColor="#475569" />
             </linearGradient>
-            <linearGradient id={`${uid}-b`} x1="12" y1="8" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-              <stop stopColor="#67E8F9" />
-              <stop offset="1" stopColor="#0284C7" />
+            <linearGradient id={`${uid}-b`} x1="12" y1="7.5" x2="21.5" y2="21" gradientUnits="userSpaceOnUse">
+              <stop style={{ stopColor: 'var(--accent-grad-from, #8ea5e6)' }} />
+              <stop offset="1" style={{ stopColor: 'var(--accent-btn-bottom, #384778)' }} />
             </linearGradient>
           </defs>
-          <rect x="2.5" y="4" width="14.5" height="12" rx="2.8" fill={`url(#${uid}-a)`} />
-          <rect x="13" y="8" width="8.5" height="13.5" rx="2.3" fill={`url(#${uid}-b)`} />
-          <path d="M17.2 12v4.8M15.3 13.8l1.9-1.9 1.9 1.9" stroke="#FFFFFF" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          <rect x="2.2" y="4.2" width="15" height="11.6" rx="2.6" fill={`url(#${uid}-a)`} />
+          <rect x="4" y="6" width="11.4" height="8" rx="1.4" fill="#0F172A" fillOpacity="0.35" />
+          <rect x="6.5" y="17.2" width="6.4" height="1.5" rx="0.75" fill="#64748B" fillOpacity="0.8" />
+          <rect x="13" y="8" width="8.8" height="13.4" rx="2.4" fill={`url(#${uid}-b)`} />
+          <rect x="15.8" y="19" width="3.2" height="1" rx="0.5" fill="#FFFFFF" fillOpacity="0.72" />
         </svg>
       );
 
@@ -278,14 +287,14 @@ export const FluentIcon: React.FC<FluentIconProps> = ({ id, size = 20, className
       return (
         <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-a`} x1="3" y1="4" x2="21" y2="20" gradientUnits="userSpaceOnUse">
-              <stop stopColor="#93C5FD" />
-              <stop offset="1" stopColor="#3B82F6" />
+            <linearGradient id={`${uid}-a`} x1="4" y1="2.5" x2="20" y2="21.5" gradientUnits="userSpaceOnUse">
+              <stop style={{ stopColor: 'var(--accent-grad-from, #8ea5e6)' }} />
+              <stop offset="1" style={{ stopColor: 'var(--accent-btn-bottom, #384778)' }} />
             </linearGradient>
           </defs>
-          <circle cx="8.5" cy="12" r="5.2" fill={`url(#${uid}-a)`} />
-          <circle cx="8.5" cy="12" r="1.9" fill="#EFF6FF" />
-          <path d="M13.2 11h7.6v2.6h-2v2h-2.4v-2h-3.2V11Z" fill="#BFDBFE" />
+          <path d="M12 2.4 4.2 5.6v5.7c0 5 3.3 8.9 7.8 10.3 4.5-1.4 7.8-5.3 7.8-10.3V5.6L12 2.4Z" fill={`url(#${uid}-a)`} />
+          <circle cx="12" cy="10.2" r="2.1" fill="#F8FAFC" />
+          <rect x="11.1" y="11.6" width="1.8" height="3.6" rx="0.9" fill="#F8FAFC" />
         </svg>
       );
 
@@ -340,17 +349,17 @@ export const FluentIcon: React.FC<FluentIconProps> = ({ id, size = 20, className
       return (
         <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-a`} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+            <linearGradient id={`${uid}-a`} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
               <stop stopColor="#CBD5E1" />
               <stop offset="1" stopColor="#64748B" />
             </linearGradient>
           </defs>
           <path
-            d="M12 2.8l1.6 2.1 2.6-.3.9 2.5 2.4 1.1-.6 2.6 1.5 2.2-1.8 2-.1 2.6-2.5.8-1.4 2.2-2.6-.7-2.6.7-1.4-2.2-2.5-.8-.1-2.6-1.8-2 1.5-2.2-.6-2.6 2.4-1.1.9-2.5 2.6.3L12 2.8Z"
+            d="M12 1.8l1.9 2.3 2.9-.4 1 2.8 2.7 1.2-.7 2.9 1.7 2.4-2 2.2-.1 2.9-2.8.9-1.6 2.5-3-.8-3 .8-1.6-2.5-2.8-.9-.1-2.9-2-2.2 1.7-2.4-.7-2.9 2.7-1.2 1-2.8 2.9.4L12 1.8Z"
             fill={`url(#${uid}-a)`}
           />
-          <circle cx="12" cy="12.2" r="3.4" fill="#1E293B" fillOpacity="0.55" />
-          <circle cx="12" cy="12.2" r="2.2" fill="#E2E8F0" fillOpacity="0.9" />
+          <circle cx="12" cy="12" r="3.9" fill="#0F172A" fillOpacity="0.58" />
+          <circle cx="12" cy="12" r="2.3" fill="#E2E8F0" fillOpacity="0.92" />
         </svg>
       );
 

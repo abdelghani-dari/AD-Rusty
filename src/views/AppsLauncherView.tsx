@@ -30,12 +30,15 @@ import {
   RotateCcw,
   Rows3,
   Search,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { DesktopAppItem, PeerRole } from '../types/rusty';
 import { DesktopAppIcon } from '../components/DesktopAppIcon';
 import { RustButton } from '../components/RustButton';
+import { LiquidSwitch } from '../components/LiquidSwitch';
+import { ViewportModal } from '../components/ViewportModal';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { ArcSpinner, ModernMenuIcon, RefreshArcIcon } from '../components/CustomIcons';
 
@@ -51,13 +54,6 @@ type AppsLayoutMode = 'grid' | 'list';
 
 const APPS_LAYOUT_KEY = 'ad_rusty_apps_layout_v1';
 const APPS_ORDER_KEY = 'ad_rusty_apps_order_v1';
-
-/** Single unified low-opacity geometric dot pattern & cohesive subtle surface tint for every app card */
-const UNIFIED_CARD_PATTERN_STYLE: React.CSSProperties = {
-  backgroundImage:
-    'radial-gradient(circle at 12% 14%, rgba(255, 255, 255, 0.035), transparent 58%), radial-gradient(rgba(255, 255, 255, 0.048) 1px, transparent 1px)',
-  backgroundSize: '100% 100%, 16px 16px',
-};
 
 function readSavedLayout(): AppsLayoutMode {
   try {
@@ -82,8 +78,9 @@ interface SortableGridCardProps {
   app: DesktopAppItem;
   isOpening: boolean;
   reorderMode: boolean;
+  isDesktop: boolean;
   onActivate: (app: DesktopAppItem) => void;
-  onContextMenu: (app: DesktopAppItem, e: React.MouseEvent) => void;
+  onContextMenu: (app: DesktopAppItem, e: React.MouseEvent<HTMLButtonElement>) => void;
   onLongPressStart: (app: DesktopAppItem, e: React.PointerEvent) => void;
   onLongPressMove: (e: React.PointerEvent) => void;
   onLongPressCancel: () => void;
@@ -93,6 +90,7 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
   app,
   isOpening,
   reorderMode,
+  isDesktop,
   onActivate,
   onContextMenu,
   onLongPressStart,
@@ -127,15 +125,14 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
         onPointerUp={onLongPressCancel}
         onPointerLeave={onLongPressCancel}
         onPointerCancel={onLongPressCancel}
-        className={`surface-card relative w-full h-[122px] rounded-[18px] p-4 flex flex-col items-start justify-between text-left hover:bg-[var(--bg-subtle)]/75 active:scale-[0.985] transition-all overflow-hidden ${
-          reorderMode ? 'touch-none cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+        className={`relative w-full h-[118px] rounded-[18px] p-4 flex flex-col items-start justify-between text-left active:scale-[0.985] transition-all overflow-hidden ${
+          isDesktop
+            ? 'bg-transparent hover:bg-white/[0.035]'
+            : 'bg-white/[0.03] hover:bg-white/[0.055]'
+        } ${
+          reorderMode ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-white/[0.08]' : 'cursor-pointer'
         }`}
       >
-        <span
-          aria-hidden="true"
-          style={UNIFIED_CARD_PATTERN_STYLE}
-          className="pointer-events-none absolute inset-0 rounded-[18px] opacity-80 group-hover:opacity-100 transition-opacity duration-200"
-        />
         <div className="relative z-10 w-full flex items-center justify-between h-10">
           {isOpening ? (
             <ArcSpinner size={26} className="text-[var(--text-primary)]" />
@@ -144,7 +141,7 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
               executable={app.executable}
               name={app.name}
               iconDataUrl={app.iconDataUrl}
-              size={38}
+              size={40}
               isRunning={app.isRunning}
             />
           )}
@@ -155,25 +152,14 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
         </div>
       </button>
 
-      {/* Drag handle — always visible in reorder mode, subtle hover on desktop */}
-      <button
-        type="button"
-        data-drag-handle="true"
-        {...(!reorderMode ? { ...attributes, ...listeners } : {})}
-        onPointerDownCapture={(e) => {
-          e.stopPropagation();
-          onLongPressCancel();
-        }}
-        onClick={(e) => e.stopPropagation()}
-        aria-label={`Drag to reorder ${app.name}`}
-        className={`absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-lg hover:bg-white/[0.08] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] touch-none cursor-grab active:cursor-grabbing transition-opacity ${
-          reorderMode
-            ? 'opacity-100 bg-black/30 pointer-events-none'
-            : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
-        }`}
-      >
-        <GripVertical className="w-3.5 h-3.5" />
-      </button>
+      {reorderMode && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-lg bg-black/35 flex items-center justify-center text-[var(--text-primary)]"
+        >
+          <GripVertical className="w-3.5 h-3.5" />
+        </span>
+      )}
     </div>
   );
 };
@@ -182,8 +168,9 @@ interface SortableListRowProps {
   app: DesktopAppItem;
   isOpening: boolean;
   reorderMode: boolean;
+  isDesktop: boolean;
   onActivate: (app: DesktopAppItem) => void;
-  onContextMenu: (app: DesktopAppItem, e: React.MouseEvent) => void;
+  onContextMenu: (app: DesktopAppItem, e: React.MouseEvent<HTMLElement>) => void;
   onLongPressStart: (app: DesktopAppItem, e: React.PointerEvent) => void;
   onLongPressMove: (e: React.PointerEvent) => void;
   onLongPressCancel: () => void;
@@ -193,6 +180,7 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
   app,
   isOpening,
   reorderMode,
+  isDesktop,
   onActivate,
   onContextMenu,
   onLongPressStart,
@@ -222,10 +210,12 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
       onPointerLeave={onLongPressCancel}
       onPointerCancel={onLongPressCancel}
       {...(reorderMode ? { ...attributes, ...listeners } : {})}
-      className={`px-3.5 py-3 flex items-center justify-between gap-3 transition-colors ${
+      className={`px-3.5 py-2.5 flex items-center justify-between gap-3 rounded-[14px] transition-colors ${
         reorderMode
-          ? 'touch-none cursor-grab active:cursor-grabbing'
-          : 'hover:bg-[var(--bg-subtle)]/50'
+          ? 'touch-none cursor-grab active:cursor-grabbing bg-white/[0.03]'
+          : isDesktop
+            ? 'hover:bg-white/[0.035]'
+            : 'bg-white/[0.025] hover:bg-white/[0.05]'
       }`}
     >
       <button
@@ -233,7 +223,7 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
         onClick={() => onActivate(app)}
         className="flex-1 min-w-0 text-left flex items-center gap-3.5 cursor-pointer"
       >
-        <div className="w-10 h-10 rounded-xl bg-[var(--bg-subtle)]/65 flex items-center justify-center shrink-0">
+        <div className="w-10 h-10 flex items-center justify-center shrink-0">
           {isOpening ? (
             <ArcSpinner size={20} className="text-[var(--text-primary)]" />
           ) : (
@@ -241,7 +231,7 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
               executable={app.executable}
               name={app.name}
               iconDataUrl={app.iconDataUrl}
-              size={28}
+              size={30}
               isRunning={app.isRunning}
             />
           )}
@@ -252,22 +242,14 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
         </div>
       </button>
 
-      <button
-        type="button"
-        data-drag-handle="true"
-        {...(!reorderMode ? { ...attributes, ...listeners } : {})}
-        onPointerDownCapture={(e) => {
-          e.stopPropagation();
-          onLongPressCancel();
-        }}
-        onClick={(e) => e.stopPropagation()}
-        aria-label={`Drag to reorder ${app.name}`}
-        className={`w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] touch-none cursor-grab active:cursor-grabbing shrink-0 ${
-          reorderMode ? 'pointer-events-none text-[var(--text-primary)]' : ''
-        }`}
-      >
-        <GripVertical className="w-4 h-4" />
-      </button>
+      {reorderMode && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] shrink-0"
+        >
+          <GripVertical className="w-4 h-4" />
+        </span>
+      )}
     </div>
   );
 };
@@ -295,6 +277,10 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     null
   );
   const [contextApp, setContextApp] = useState<DesktopAppItem | null>(null);
+  const [uninstallTarget, setUninstallTarget] = useState<DesktopAppItem | null>(null);
+  const [removeLeftovers, setRemoveLeftovers] = useState(false);
+  const [uninstalling, setUninstalling] = useState(false);
+  const [listWidth, setListWidth] = useState<number>(0);
   const [desktopMenu, setDesktopMenu] = useState<{
     app: DesktopAppItem;
     x: number;
@@ -307,6 +293,9 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   const isDraggingRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const isDesktop = selfRole === 'pc';
+  const canRemoteUninstall = isDesktop || Boolean(session.state?.allowRemoteUninstall);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -425,6 +414,9 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     cancelLongPress();
     setContextApp(null);
     setDesktopMenu(null);
+    if (listContainerRef.current) {
+      setListWidth(listContainerRef.current.getBoundingClientRect().width);
+    }
     setActiveDragId(String(event.active.id));
     if (navigator.vibrate) navigator.vibrate(10);
   };
@@ -496,18 +488,46 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     }
   };
 
-  const handleContextMenuApp = (app: DesktopAppItem, e: React.MouseEvent) => {
+  const handleContextMenuApp = (app: DesktopAppItem, e: React.MouseEvent<HTMLElement>) => {
     e.preventDefault();
     cancelLongPress();
-    if (selfRole === 'pc') {
-      const menuW = 224;
-      const menuH = app.isRunning ? 200 : 120;
-      const x = Math.max(12, Math.min(window.innerWidth - menuW - 12, e.clientX));
-      const y = Math.max(12, Math.min(window.innerHeight - menuH - 12, e.clientY));
+    if (isDesktop) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const menuW = 232;
+      const menuH = app.isRunning ? 240 : 168;
+      const preferredX = Math.min(rect.right - 20, e.clientX);
+      const preferredY = rect.bottom + 6;
+      const x = Math.max(12, Math.min(window.innerWidth - menuW - 12, preferredX));
+      const y =
+        preferredY + menuH > window.innerHeight - 12
+          ? Math.max(12, rect.top - menuH - 6)
+          : Math.max(12, preferredY);
       setDesktopMenu({ app, x, y });
     } else {
       setContextApp(app);
     }
+  };
+
+  const openUninstallConfirm = (app: DesktopAppItem) => {
+    setDesktopMenu(null);
+    setContextApp(null);
+    setRemoveLeftovers(false);
+    setUninstallTarget(app);
+  };
+
+  const confirmUninstall = () => {
+    if (!uninstallTarget) return;
+    setUninstalling(true);
+    session.uninstallApp(
+      uninstallTarget.id,
+      uninstallTarget.name,
+      uninstallTarget.executable,
+      removeLeftovers
+    );
+    window.setTimeout(() => {
+      setUninstalling(false);
+      setUninstallTarget(null);
+    }, 450);
   };
 
   const handleStreamWindow = (app: DesktopAppItem) => {
@@ -552,7 +572,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search installed PC apps..."
-            className="w-full h-11 pl-10 pr-4 rounded-xl surface-card text-sm placeholder:text-[var(--text-muted)] focus:outline-none"
+            className="w-full h-11 pl-10 pr-4 rounded-xl bg-white/[0.04] hover:bg-white/[0.055] focus:bg-white/[0.06] text-sm placeholder:text-[var(--text-muted)] focus:outline-none transition-colors"
           />
         </div>
 
@@ -562,13 +582,13 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             onClick={() => setOptionsMenuOpen((v) => !v)}
             aria-label="Apps menu"
             aria-expanded={optionsMenuOpen}
-            className="h-11 w-11 rounded-xl surface-card hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            className="h-11 w-11 rounded-xl bg-white/[0.04] hover:bg-white/[0.075] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             <ModernMenuIcon className="w-[18px] h-[18px]" />
           </button>
 
-          {selfRole === 'pc' && optionsMenuOpen && (
-            <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-56 rounded-[15px] desktop-popover p-1.5 animate-popover">
+          {isDesktop && optionsMenuOpen && (
+            <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-64 rounded-[15px] desktop-popover p-1.5 animate-popover">
               <button
                 type="button"
                 onClick={() => {
@@ -621,6 +641,19 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                 <span>Add Custom App</span>
               </button>
 
+              <div className="my-1 border-t border-white/[0.06]" />
+
+              <div className="w-full px-3 py-2 rounded-[10px] flex items-center justify-between gap-2.5">
+                <span className="text-[11.5px] font-medium text-[var(--text-secondary)] leading-snug">
+                  Allow phone to uninstall PC apps
+                </span>
+                <LiquidSwitch
+                  checked={Boolean(session.state?.allowRemoteUninstall)}
+                  onChange={(next) => session.setAllowRemoteUninstall(next)}
+                  label="Allow phone to uninstall PC apps"
+                />
+              </div>
+
               {customOrder.length > 0 && (
                 <button
                   type="button"
@@ -662,7 +695,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
       )}
 
       {query.trim().length > 0 ? (
-        <div className="rounded-[18px] surface-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+        <div className="rounded-[18px] space-y-0.5 overflow-hidden">
           {searchResults.map((app) => {
             const isOpening = openingId === app.id;
             return (
@@ -707,7 +740,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                     aria-label={app.pinned ? `Unpin ${app.name}` : `Pin ${app.name}`}
                     className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
                       app.pinned
-                        ? 'text-[#EA580C]'
+                        ? 'text-[var(--accent-core)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -724,109 +757,111 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
           )}
         </div>
       ) : (
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragStart={handleDragStart}
-          onDragEnd={handleDragEnd}
-          onDragCancel={() => {
-            isDraggingRef.current = false;
-            setActiveDragId(null);
-          }}
-        >
-          <SortableContext
-            items={pinnedIds}
-            strategy={layoutMode === 'list' ? verticalListSortingStrategy : rectSortingStrategy}
+        <div ref={listContainerRef} className="overflow-x-hidden">
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+            onDragCancel={() => {
+              isDraggingRef.current = false;
+              setActiveDragId(null);
+            }}
           >
-            {layoutMode === 'list' ? (
-              <div className="rounded-[18px] surface-card divide-y divide-[var(--border-hairline)] overflow-hidden">
-                {pinned.map((app) => (
-                  <SortableAppListRow
-                    key={app.id}
-                    app={app}
-                    isOpening={openingId === app.id}
-                    reorderMode={reorderMode}
-                    onActivate={handleActivateApp}
-                    onContextMenu={handleContextMenuApp}
-                    onLongPressStart={handleLongPressStart}
-                    onLongPressMove={handleLongPressMove}
-                    onLongPressCancel={cancelLongPress}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                {pinned.map((app) => (
-                  <SortableAppGridCard
-                    key={app.id}
-                    app={app}
-                    isOpening={openingId === app.id}
-                    reorderMode={reorderMode}
-                    onActivate={handleActivateApp}
-                    onContextMenu={handleContextMenuApp}
-                    onLongPressStart={handleLongPressStart}
-                    onLongPressMove={handleLongPressMove}
-                    onLongPressCancel={cancelLongPress}
-                  />
-                ))}
-              </div>
-            )}
-          </SortableContext>
+            <SortableContext
+              items={pinnedIds}
+              strategy={layoutMode === 'list' ? verticalListSortingStrategy : rectSortingStrategy}
+            >
+              {layoutMode === 'list' ? (
+                <div className="space-y-1 overflow-x-hidden">
+                  {pinned.map((app) => (
+                    <SortableAppListRow
+                      key={app.id}
+                      app={app}
+                      isOpening={openingId === app.id}
+                      reorderMode={reorderMode}
+                      isDesktop={isDesktop}
+                      onActivate={handleActivateApp}
+                      onContextMenu={handleContextMenuApp}
+                      onLongPressStart={handleLongPressStart}
+                      onLongPressMove={handleLongPressMove}
+                      onLongPressCancel={cancelLongPress}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                  {pinned.map((app) => (
+                    <SortableAppGridCard
+                      key={app.id}
+                      app={app}
+                      isOpening={openingId === app.id}
+                      reorderMode={reorderMode}
+                      isDesktop={isDesktop}
+                      onActivate={handleActivateApp}
+                      onContextMenu={handleContextMenuApp}
+                      onLongPressStart={handleLongPressStart}
+                      onLongPressMove={handleLongPressMove}
+                      onLongPressCancel={cancelLongPress}
+                    />
+                  ))}
+                </div>
+              )}
+            </SortableContext>
 
-          <DragOverlay adjustScale={false} dropAnimation={{ duration: 180, easing: 'ease-out' }}>
-            {activeDragApp ? (
-              layoutMode === 'list' ? (
-                <div className="px-3.5 py-3 rounded-2xl surface-elevated shadow-2xl flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-[var(--bg-subtle)]/65 flex items-center justify-center shrink-0">
+            <DragOverlay adjustScale={false} dropAnimation={{ duration: 180, easing: 'ease-out' }}>
+              {activeDragApp ? (
+                layoutMode === 'list' ? (
+                  <div
+                    style={listWidth ? { width: listWidth, maxWidth: '100%' } : undefined}
+                    className="px-3.5 py-2.5 rounded-[14px] surface-elevated shadow-2xl flex items-center justify-between gap-3 box-border"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-10 h-10 flex items-center justify-center shrink-0">
+                        <DesktopAppIcon
+                          executable={activeDragApp.executable}
+                          name={activeDragApp.name}
+                          iconDataUrl={activeDragApp.iconDataUrl}
+                          size={30}
+                          isRunning={activeDragApp.isRunning}
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate text-[var(--text-primary)]">
+                          {activeDragApp.name}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)] truncate">
+                          {activeDragApp.executable}
+                        </p>
+                      </div>
+                    </div>
+                    <GripVertical className="w-4 h-4 text-[var(--text-primary)] shrink-0" />
+                  </div>
+                ) : (
+                  <div className="relative h-[118px] rounded-[18px] surface-elevated p-4 flex flex-col items-start justify-between shadow-2xl scale-[1.03] overflow-hidden">
+                    <div className="relative z-10 h-10 flex items-center">
                       <DesktopAppIcon
                         executable={activeDragApp.executable}
                         name={activeDragApp.name}
                         iconDataUrl={activeDragApp.iconDataUrl}
-                        size={28}
+                        size={40}
                         isRunning={activeDragApp.isRunning}
                       />
                     </div>
-                    <div className="min-w-0">
+                    <div className="relative z-10 w-full min-w-0">
                       <p className="text-sm font-medium truncate text-[var(--text-primary)]">
                         {activeDragApp.name}
                       </p>
-                      <p className="text-[11px] text-[var(--text-muted)] truncate">
+                      <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
                         {activeDragApp.executable}
                       </p>
                     </div>
                   </div>
-                  <GripVertical className="w-4 h-4 text-[var(--text-primary)] shrink-0" />
-                </div>
-              ) : (
-                <div className="relative h-[122px] rounded-[18px] surface-elevated p-4 flex flex-col items-start justify-between shadow-2xl scale-[1.03] overflow-hidden">
-                  <span
-                    aria-hidden="true"
-                    style={UNIFIED_CARD_PATTERN_STYLE}
-                    className="pointer-events-none absolute inset-0 rounded-[18px]"
-                  />
-                  <div className="relative z-10 h-10 flex items-center">
-                    <DesktopAppIcon
-                      executable={activeDragApp.executable}
-                      name={activeDragApp.name}
-                      iconDataUrl={activeDragApp.iconDataUrl}
-                      size={38}
-                      isRunning={activeDragApp.isRunning}
-                    />
-                  </div>
-                  <div className="relative z-10 w-full min-w-0">
-                    <p className="text-sm font-medium truncate text-[var(--text-primary)]">
-                      {activeDragApp.name}
-                    </p>
-                    <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                      {activeDragApp.executable}
-                    </p>
-                  </div>
-                </div>
-              )
-            ) : null}
-          </DragOverlay>
-        </DndContext>
+                )
+              ) : null}
+            </DragOverlay>
+          </DndContext>
+        </div>
       )}
 
       {/* Desktop Right-Click Popover Menu */}
@@ -842,7 +877,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               onClick={() => handleStreamWindow(desktopMenu.app)}
               className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
             >
-              <AppWindow className="w-4 h-4 text-[#EA580C]" />
+              <AppWindow className="w-4 h-4 text-[var(--accent-core)]" />
               <span>View &amp; Control Window</span>
             </button>
           )}
@@ -886,6 +921,15 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               <span>Close App</span>
             </button>
           )}
+          <div className="my-1 border-t border-white/[0.06]" />
+          <button
+            type="button"
+            onClick={() => openUninstallConfirm(desktopMenu.app)}
+            className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/12 text-xs font-medium text-red-400 flex items-center gap-2.5 transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>Uninstall App</span>
+          </button>
         </div>
       )}
 
@@ -953,7 +997,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
           <div className="space-y-2">
             {contextApp.isRunning && (
               <SheetOptionRow
-                icon={<AppWindow className="w-[18px] h-[18px] text-[#EA580C]" />}
+                icon={<AppWindow className="w-[18px] h-[18px] text-[var(--accent-core)]" />}
                 label="View & Control Window"
                 showChevron
                 onClick={() => handleStreamWindow(contextApp)}
@@ -982,6 +1026,14 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                 setContextApp(null);
               }}
             />
+            <SheetOptionRow
+              icon={<ArrowUpDown className="w-[18px] h-[18px]" />}
+              label={reorderMode ? 'Finish Reordering' : 'Reorder Apps'}
+              onClick={() => {
+                setReorderMode((v) => !v);
+                setContextApp(null);
+              }}
+            />
             {activeMenuProc && (
               <SheetOptionRow
                 icon={<XCircle className="w-[18px] h-[18px]" />}
@@ -993,9 +1045,112 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                 }}
               />
             )}
+            <SheetOptionRow
+              icon={<Trash2 className="w-[18px] h-[18px]" />}
+              label="Uninstall App"
+              description={canRemoteUninstall ? undefined : 'Enable in PC Apps menu'}
+              danger={canRemoteUninstall}
+              disabled={!canRemoteUninstall}
+              onClick={() => {
+                if (!canRemoteUninstall) return;
+                openUninstallConfirm(contextApp);
+              }}
+            />
           </div>
         )}
       </ActionSheet>
+
+      {/* Uninstall Confirmation (Modal on Desktop, Bottom Sheet on Mobile) */}
+      {isDesktop ? (
+        <ViewportModal
+          open={Boolean(uninstallTarget)}
+          onClose={() => !uninstalling && setUninstallTarget(null)}
+          title={uninstallTarget ? `Uninstall ${uninstallTarget.name}?` : 'Uninstall App'}
+          maxWidthClass="max-w-sm"
+        >
+          {uninstallTarget && (
+            <div className="space-y-4">
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                This runs the app&apos;s uninstaller directly on your PC.
+              </p>
+              <label className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-white/[0.04] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={removeLeftovers}
+                  onChange={(e) => setRemoveLeftovers(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent-core)] rounded cursor-pointer"
+                />
+                <span className="text-xs text-[var(--text-primary)]">
+                  Also remove leftover app files
+                </span>
+              </label>
+              <div className="flex items-center justify-end gap-2">
+                <RustButton
+                  variant="ghost"
+                  size="sm"
+                  disabled={uninstalling}
+                  onClick={() => setUninstallTarget(null)}
+                >
+                  Cancel
+                </RustButton>
+                <RustButton
+                  variant="danger"
+                  size="sm"
+                  disabled={uninstalling}
+                  onClick={confirmUninstall}
+                >
+                  {uninstalling && <ArcSpinner size={13} className="mr-1.5" />}
+                  Uninstall
+                </RustButton>
+              </div>
+            </div>
+          )}
+        </ViewportModal>
+      ) : (
+        <ActionSheet
+          open={Boolean(uninstallTarget)}
+          onClose={() => !uninstalling && setUninstallTarget(null)}
+          title={uninstallTarget ? `Uninstall ${uninstallTarget.name}?` : 'Uninstall App'}
+        >
+          {uninstallTarget && (
+            <div className="space-y-4">
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                This runs the app&apos;s uninstaller directly on your PC.
+              </p>
+              <label className="flex items-center gap-2.5 px-3 py-3 rounded-xl bg-white/[0.04] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={removeLeftovers}
+                  onChange={(e) => setRemoveLeftovers(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--accent-core)] rounded"
+                />
+                <span className="text-xs text-[var(--text-primary)]">
+                  Also remove leftover app files
+                </span>
+              </label>
+              <div className="flex items-center justify-end gap-2">
+                <RustButton
+                  variant="ghost"
+                  size="md"
+                  disabled={uninstalling}
+                  onClick={() => setUninstallTarget(null)}
+                >
+                  Cancel
+                </RustButton>
+                <RustButton
+                  variant="danger"
+                  size="md"
+                  disabled={uninstalling}
+                  onClick={confirmUninstall}
+                >
+                  {uninstalling && <ArcSpinner size={14} className="mr-1.5" />}
+                  Uninstall
+                </RustButton>
+              </div>
+            </div>
+          )}
+        </ActionSheet>
+      )}
 
       {/* Add Custom App Sheet */}
       <ActionSheet open={addOpen} onClose={() => setAddOpen(false)} title="Add Custom App">

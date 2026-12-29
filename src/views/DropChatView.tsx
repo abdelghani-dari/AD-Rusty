@@ -269,7 +269,7 @@ const CircularProgressRing: React.FC<{ percent: number; size?: number }> = ({
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke="#EA580C"
+          stroke="var(--accent-core)"
           strokeWidth={stroke}
           strokeLinecap="round"
           strokeDasharray={circumference}
@@ -376,7 +376,7 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
   const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
   return parts.map((part, i) =>
     part.toLowerCase() === clean.toLowerCase() ? (
-      <mark key={i} className="bg-[#EA580C]/55 text-white rounded px-0.5">
+      <mark key={i} className="bg-[color-mix(in_srgb,var(--accent-core)_55%,transparent)] text-white rounded px-0.5">
         {part}
       </mark>
     ) : (
@@ -1557,7 +1557,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                   className={`group relative flex items-center gap-2 rounded-lg px-0.5 transition-colors no-mobile-select ${
                     entry.isFirstInGroup ? 'mt-2' : ''
                   } ${isMine ? 'justify-end' : 'justify-start'} ${
-                    isSelected || isSearchHit ? 'bg-[#EA580C]/16' : ''
+                    isSelected || isSearchHit ? 'bg-[color-mix(in_srgb,var(--accent-core)_16%,transparent)]' : ''
                   }`}
                 >
                   {/* WhatsApp-style emerging Reply indicator when dragging left-to-right */}
@@ -1570,7 +1570,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                       }}
                       className={`pointer-events-none absolute left-1.5 z-0 w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
                         swipeProgress >= 1
-                          ? 'bg-[#EA580C] text-white'
+                          ? 'bg-[var(--accent-core)] text-white'
                           : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                       }`}
                     >
@@ -1893,7 +1893,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       {/* Drag-and-drop overlay */}
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-20 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-white">
-          <Paperclip className="w-7 h-7 text-[#EA580C]" />
+          <Paperclip className="w-7 h-7 text-[var(--accent-core)]" />
           <p className="text-sm font-medium">Drop files to send</p>
         </div>
       )}
@@ -2224,7 +2224,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               <Star
                 className={`w-4 h-4 ${
                   desktopPopover.msg.starred
-                    ? 'fill-[#EA580C] text-[#EA580C]'
+                    ? 'fill-[var(--accent-core)] text-[var(--accent-core)]'
                     : 'text-[var(--text-secondary)]'
                 }`}
               />
@@ -2402,7 +2402,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               icon={
                 <Star
                   className={`w-[18px] h-[18px] ${
-                    contextMsg.starred ? 'fill-[#EA580C] text-[#EA580C]' : ''
+                    contextMsg.starred ? 'fill-[var(--accent-core)] text-[var(--accent-core)]' : ''
                   }`}
                 />
               }
@@ -2596,7 +2596,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                   <span
                     className={`w-7 h-3.5 ${shape.mineRadius} ${
                       shape.showTail ? 'rounded-tr-none' : ''
-                    } ${active ? 'bg-[#EA580C]' : 'bg-zinc-500/45'}`}
+                    } ${active ? 'bg-[var(--accent-core)]' : 'bg-zinc-500/45'}`}
                   />
                   <span className="text-[10.5px] font-medium leading-none">{shape.label}</span>
                 </button>
@@ -2775,7 +2775,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 {lightboxDownloadState === 'saving' ? (
                   <ArcSpinner size={14} />
                 ) : lightboxDownloadState === 'saved' ? (
-                  <Check className="w-3.5 h-3.5 text-[#FF9442]" strokeWidth={2.6} />
+                  <Check className="w-3.5 h-3.5 text-[var(--accent-soft)]" strokeWidth={2.6} />
                 ) : (
                   <Download className="w-3.5 h-3.5" />
                 )}

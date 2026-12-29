@@ -2817,6 +2817,107 @@ fn handle_ws_message(
                 }
             });
         }
+        "apps:set_remote_uninstall" => {
+            if role == "pc" {
+                let allowed = msg.get("allowed").and_then(|v| v.as_bool()).unwrap_or(false);
+                if let Some(obj) = room.state.as_object_mut() {
+                    obj.insert("allowRemoteUninstall".to_string(), json!(allowed));
+                }
+                broadcast_room(
+                    room,
+                    &json!({ "type": "apps:remote_uninstall_updated", "allowed": allowed }),
+                    None,
+                );
+            }
+        }
+        "app:uninstall" => {
+            let allowed_remote = room
+                .state
+                .get("allowRemoteUninstall")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let name = msg
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("App")
+                .trim()
+                .to_string();
+            let exe = msg
+                .get("executable")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let app_id = msg
+                .get("appId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let remove_leftovers = msg
+                .get("removeLeftovers")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+
+            if role != "pc" && !allowed_remote {
+                broadcast_room(
+                    room,
+                    &json!({
+                        "type": "app:uninstalled",
+                        "ok": false,
+                        "appId": app_id,
+                        "name": name,
+                        "detail": "Remote uninstall is disabled on PC",
+                        "actor": role
+                    }),
+                    None,
+                );
+            } else {
+                let st_clone = state.clone();
+                let actor_owned = role.to_string();
+                let room_id_owned = room.id.clone();
+                std::thread::spawn(move || {
+                    let result = windows_host::uninstall_installed_app(&name, &exe, remove_leftovers);
+                    let ok = result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let detail = result
+                        .get("detail")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Uninstaller finished")
+                        .to_string();
+                    let scanned = if ok {
+                        windows_host::scan_installed_apps()
+                    } else {
+                        Vec::new()
+                    };
+                    if ok && !scanned.is_empty() {
+                        if let Ok(mut cache) = st_clone.installed_apps_cache.write() {
+                            *cache = scanned.clone();
+                        }
+                    }
+                    if let Ok(mut rooms_guard) = st_clone.rooms.write() {
+                        if let Some(r) = rooms_guard.get_mut(&room_id_owned) {
+                            if ok && !scanned.is_empty() {
+                                merge_installed_apps_into_room(r, &scanned);
+                            }
+                            let apps = r.state.get("apps").cloned().unwrap_or_else(|| json!([]));
+                            broadcast_room(
+                                r,
+                                &json!({
+                                    "type": "app:uninstalled",
+                                    "ok": ok,
+                                    "appId": app_id,
+                                    "name": name,
+                                    "removeLeftovers": remove_leftovers,
+                                    "detail": detail,
+                                    "actor": actor_owned,
+                                    "apps": apps
+                                }),
+                                None,
+                            );
+                        }
+                    }
+                });
+            }
+        }
         "app:focus" => {
             let target = msg
                 .get("executable")

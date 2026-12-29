@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { AppWindow, CheckSquare, Info, Minus, MonitorSmartphone, MoreVertical, Play, QrCode, Radio, Search, Square, Tv, WifiOff, X } from 'lucide-react';
+import { AppWindow, CheckSquare, Command, Info, Minus, MonitorSmartphone, MoreVertical, Play, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
 import { ArcSpinner, RefreshArcIcon } from './components/CustomIcons';
 import { patchKooraSession, readKooraSession } from './lib/kooraSession';
 import { streamDiagnostics } from './lib/streamEngine';
@@ -182,7 +182,7 @@ class AppErrorBoundary extends React.Component<
             {this.state.error.message || String(this.state.error)}
           </pre>
           {this.state.statusText && (
-            <p className="text-xs text-[#FF9442]">{this.state.statusText}</p>
+            <p className="text-xs text-[var(--accent-core)]">{this.state.statusText}</p>
           )}
           <div className="flex flex-wrap gap-2.5 pt-1">
             <button
@@ -218,7 +218,7 @@ class AppErrorBoundary extends React.Component<
                   this.setState({ updating: false });
                 }
               }}
-              className="h-9 px-4 rounded-xl bg-[#EA580C] hover:bg-[#FF7A33] text-xs font-semibold text-white transition-colors disabled:opacity-60"
+              className="btn-primary-rust h-9 px-4 rounded-xl text-xs font-semibold text-white transition-colors disabled:opacity-60"
             >
               {this.state.updating ? 'Updating...' : 'Update to Latest'}
             </button>
@@ -513,7 +513,7 @@ function AppRoot() {
             onReplayWalkthrough={() => setReplayTutorial(true)}
           />
           {!isOnline && (
-            <div className="fixed bottom-20 left-4 z-50 flex items-center gap-2 rounded-xl bg-[#EA580C] px-3 py-1.5 text-xs font-medium text-white shadow-lg">
+            <div className="btn-primary-rust fixed bottom-20 left-4 z-50 flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-medium text-white shadow-lg">
               <WifiOff className="w-3.5 h-3.5" />
               Offline
             </div>
@@ -977,7 +977,10 @@ const DesktopWorkspaceInner: React.FC<{
 
       {/* Framed Height-Matched Desktop Workspace Box (Header + Internal Scroll Pane — zero frost on content container) */}
       <div
-        className="relative z-10 flex-1 min-w-0 h-full rounded-[24px] desktop-workspace-box overflow-hidden flex flex-col"
+        data-no-frost-cards={activeTab === 'apps' ? 'true' : undefined}
+        className={`relative z-10 flex-1 min-w-0 h-full rounded-[24px] overflow-hidden flex flex-col ${
+          activeTab === 'apps' ? 'bg-transparent' : 'desktop-workspace-box'
+        }`}
       >
         {isFullBleedMessages ? (
           <div key="desk-drop" className="relative flex-1 min-h-0 min-w-0 flex flex-col section-transition">
@@ -989,9 +992,9 @@ const DesktopWorkspaceInner: React.FC<{
           </div>
         ) : (
           <>
-            {/* Locked Non-Scrolling Header Inside Framed Box (Header-Only Frost + Draggable on Native Desktop) */}
+            {/* Locked Non-Scrolling Header Inside Framed Box (Header-Only Frost except desktop Apps) */}
             <header
-              data-snow-frost="header"
+              data-snow-frost={activeTab === 'apps' ? undefined : 'header'}
               onMouseDown={(e) => {
                 if (!isNativeDesktop || e.button !== 0) return;
                 if ((e.target as HTMLElement).closest('button, a, input')) return;
@@ -1004,11 +1007,31 @@ const DesktopWorkspaceInner: React.FC<{
               }}
               className={`shrink-0 z-30 h-[54px] pl-6 ${
                 isNativeDesktop ? 'pr-[132px]' : 'pr-6'
-              } app-header rounded-b-[18px] flex items-center justify-between gap-4`}
+              } ${
+                activeTab === 'apps'
+                  ? 'bg-transparent'
+                  : 'app-header rounded-b-[18px]'
+              } flex items-center justify-between gap-4`}
             >
-              <h1 className="font-display text-[15px] font-semibold tracking-tight truncate">
-                {ALL_TAB_LABELS[activeTab]}
-              </h1>
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="font-display text-[15px] font-semibold tracking-tight truncate">
+                  {ALL_TAB_LABELS[activeTab]}
+                </h1>
+                {activeTab === 'koora' && (
+                  <button
+                    type="button"
+                    onClick={() => setStreamDiagOpen(true)}
+                    aria-label="Stream error & info"
+                    title="Stream Error & Info"
+                    className="relative w-7 h-7 rounded-lg hover:bg-white/[0.06] text-[var(--text-muted)] hover:text-[var(--text-primary)] opacity-70 hover:opacity-100 flex items-center justify-center transition-all cursor-pointer shrink-0"
+                  >
+                    <Info className="w-[15px] h-[15px]" />
+                    {streamDiagSnap.lastError && (
+                      <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[var(--bg-surface)]" />
+                    )}
+                  </button>
+                )}
+              </div>
 
             <div className="flex items-center gap-2">
               {mirror.active && activeTab !== 'mirror' && (
@@ -1017,7 +1040,7 @@ const DesktopWorkspaceInner: React.FC<{
                   onClick={() => setActiveTab('mirror')}
                   title="Open live mirror"
                   aria-label="Open live mirror"
-                  className="w-9 h-9 rounded-xl hover:bg-[var(--bg-subtle)] text-[#EA580C] flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-9 h-9 rounded-xl hover:bg-[var(--bg-subtle)] text-[var(--accent-core)] flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <MonitorSmartphone className="w-[18px] h-[18px]" strokeWidth={2.2} />
                 </button>
@@ -1029,7 +1052,7 @@ const DesktopWorkspaceInner: React.FC<{
                   onClick={() => setActiveTab('pip')}
                   title="Open Video PiP"
                   aria-label="Open Video PiP"
-                  className="w-9 h-9 rounded-xl hover:bg-[var(--bg-subtle)] text-[#EA580C] flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-9 h-9 rounded-xl hover:bg-[var(--bg-subtle)] text-[var(--accent-core)] flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Tv className="w-[18px] h-[18px]" strokeWidth={2.2} />
                 </button>
@@ -1043,7 +1066,7 @@ const DesktopWorkspaceInner: React.FC<{
                     aria-label={remoteFiles.gallerySelectMode ? 'Cancel selection' : 'Select multiple'}
                     className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
                       remoteFiles.gallerySelectMode
-                        ? 'bg-[var(--text-primary)]/[0.16] text-[#FF9442]'
+                        ? 'bg-[var(--text-primary)]/[0.16] text-[var(--accent-core)]'
                         : 'btn-specular'
                     }`}
                   >
@@ -1083,30 +1106,13 @@ const DesktopWorkspaceInner: React.FC<{
                 type="button"
                 data-snow-frost="tab"
                 onClick={() => setCommandPaletteOpen(true)}
-                title="Search pages & commands (Ctrl+K)"
+                title="Search pages & commands (⌘K / Ctrl+K)"
                 aria-label="Search commands"
-                className="hidden sm:inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl tab-tray-specular text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+                className="hidden sm:inline-flex items-center gap-1 h-9 px-2.5 rounded-xl bg-white/[0.045] hover:bg-white/[0.08] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
               >
-                <Search className="w-3.5 h-3.5" />
-                <span className="text-[10.5px] font-medium text-[var(--text-muted)] tracking-tight">
-                  Ctrl K
-                </span>
+                <Command className="w-3.5 h-3.5" />
+                <span className="text-[11px] font-medium tracking-tight">K</span>
               </button>
-
-              {activeTab === 'koora' && (
-                <button
-                  type="button"
-                  onClick={() => setStreamDiagOpen(true)}
-                  aria-label="Stream error & info"
-                  title="Stream Error & Info"
-                  className="relative btn-specular w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer"
-                >
-                  <Info className="w-[17px] h-[17px]" />
-                  {streamDiagSnap.lastError && (
-                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[var(--bg-surface)]" />
-                  )}
-                </button>
-              )}
 
               {activeTab === 'koora' && (
                 <div
@@ -1179,7 +1185,7 @@ const DesktopWorkspaceInner: React.FC<{
                 <React.Suspense
                   fallback={
                     <div className="flex-1 flex items-center justify-center py-20">
-                      <ArcSpinner size={24} className="text-[#EA580C]" />
+                      <ArcSpinner size={24} className="text-[var(--accent-core)]" />
                     </div>
                   }
                 >
@@ -1262,7 +1268,7 @@ const DesktopWorkspaceInner: React.FC<{
       {/* Floating Desktop Prompt when Phone requests PC Screen Share (Accept / Decline from ANY tab) */}
       {mirror.incomingScreenRequest && (
         <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated border border-[var(--border-hairline)] px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
-          <span className="w-9 h-9 rounded-xl bg-[#EA580C]/16 text-[#FF9442] flex items-center justify-center shrink-0">
+          <span className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
             <MonitorSmartphone className="w-4 h-4" />
           </span>
           <div className="min-w-0 flex-1">
@@ -1331,7 +1337,7 @@ const DesktopWorkspaceInner: React.FC<{
       {/* Floating Desktop Prompt when Phone requests Video PiP from another tab */}
       {pipRequestBanner && activeTab !== 'pip' && !windowStreamReq && (
         <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated border border-[var(--border-hairline)] px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
-          <span className="w-9 h-9 rounded-xl bg-[#EA580C]/16 text-[#EA580C] flex items-center justify-center shrink-0">
+          <span className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
             <Tv className="w-4 h-4" />
           </span>
           <div className="min-w-0 flex-1">
@@ -1420,7 +1426,7 @@ const DesktopWorkspaceInner: React.FC<{
                   t.tone === 'warning'
                     ? 'text-red-400'
                     : t.tone === 'accent'
-                      ? 'text-[#EA580C]'
+                      ? 'text-[var(--accent-core)]'
                       : ''
                 }`}
               >
@@ -1435,7 +1441,7 @@ const DesktopWorkspaceInner: React.FC<{
       )}
 
       {!isOnline && (
-        <div className="fixed bottom-5 left-24 z-50 flex items-center gap-2 rounded-xl bg-[#EA580C] px-3.5 py-2 text-xs font-medium text-white shadow-lg">
+        <div className="btn-primary-rust fixed bottom-5 left-24 z-50 flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium text-white shadow-lg">
           <WifiOff className="w-3.5 h-3.5" />
           Offline
         </div>

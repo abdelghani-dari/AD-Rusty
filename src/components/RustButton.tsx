@@ -35,7 +35,7 @@ export const RustButton: React.FC<RustButtonProps> = ({
     <button
       type={type}
       data-snow-frost={variant === 'danger' ? 'danger' : undefined}
-      className={`inline-flex items-center justify-center gap-2 whitespace-nowrap overflow-hidden max-w-full shrink-0 select-none active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C]/70 ${sizeClass} ${variantClass} ${
+      className={`inline-flex items-center justify-center gap-2 whitespace-nowrap overflow-hidden max-w-full shrink-0 select-none active:scale-[0.98] disabled:opacity-40 disabled:pointer-events-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-core)]/60 ${sizeClass} ${variantClass} ${
         fullWidth ? 'w-full' : ''
       } ${className}`}
       {...props}

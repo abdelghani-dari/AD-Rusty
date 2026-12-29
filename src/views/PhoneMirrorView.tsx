@@ -33,6 +33,8 @@ import {
   openAndroidAccessibilitySettings,
   openAndroidAppInfoSettings,
 } from '../lib/nativePermissions';
+import { useAppPreferences } from '../hooks/useAppPreferences';
+import { FluentIcon } from '../components/FluentIllustrations';
 
 interface PhoneMirrorViewProps {
   session: RustySessionApi;
@@ -73,6 +75,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     sendNav,
   } = useMirrorStream();
 
+  const { illustrationMode } = useAppPreferences();
   const [floating, setFloating] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
@@ -408,7 +411,9 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
         onTouchStart={handleStageTouchStart}
         onTouchMove={handleStageTouchMove}
         onTouchEnd={handleStageTouchEnd}
-        className="relative flex-1 min-h-0 w-full rounded-[20px] surface-card overflow-hidden flex items-center justify-center cursor-pointer bg-[#0B0C10] touch-none"
+        className={`relative flex-1 min-h-0 w-full rounded-[20px] overflow-hidden flex items-center justify-center cursor-pointer touch-none ${
+          active ? 'bg-[#0B0C10]' : 'bg-transparent'
+        }`}
       >
         <div
           style={{
@@ -508,23 +513,27 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
               </p>
             </div>
             <div className="flex items-center justify-center gap-2.5">
-              <RustButton variant="primary" size="md" onClick={() => void acceptPeerScreenRequest()}>
-                Accept &amp; Share
-              </RustButton>
               <RustButton variant="secondary" size="md" onClick={declinePeerScreenRequest}>
                 Decline
+              </RustButton>
+              <RustButton variant="primary" size="md" onClick={() => void acceptPeerScreenRequest()}>
+                Accept &amp; Share
               </RustButton>
             </div>
           </div>
         )}
 
-        {/* Perfectly Centered Empty State — 2 Clean Minimalist Buttons */}
+        {/* Perfectly Centered Empty State — 2 Clean Minimalist Buttons (Primary on RIGHT) */}
         {!active && !incomingScreenRequest && (
           <div
             onClick={(e) => e.stopPropagation()}
             className="relative z-10 w-full flex flex-col items-center justify-center gap-5 px-6 py-8 text-center"
           >
-            <MonitorSmartphone className="w-9 h-9 text-zinc-400" strokeWidth={1.6} />
+            {illustrationMode ? (
+              <FluentIcon id="mirror" size={44} />
+            ) : (
+              <MonitorSmartphone className="w-10 h-10 text-zinc-400" strokeWidth={1.6} />
+            )}
             <div className="space-y-1 max-w-sm">
               <p className="text-sm font-semibold text-zinc-100">
                 {selfRole === 'pc' ? 'PC & Phone Screen Mirror' : 'Phone & PC Screen Mirror'}
@@ -534,10 +543,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
               </p>
             </div>
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 w-full max-w-xs sm:max-w-none">
-              <RustButton variant="primary" size="md" onClick={() => void startScreenShare()}>
-                <Radio className="w-4 h-4" />
-                {selfRole === 'pc' ? 'Share PC Screen' : 'Share Phone Screen'}
-              </RustButton>
               <RustButton
                 variant="secondary"
                 size="md"
@@ -549,6 +554,10 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                   : selfRole === 'pc'
                     ? 'Request Phone Screen'
                     : 'Request PC Screen'}
+              </RustButton>
+              <RustButton variant="primary" size="md" onClick={() => void startScreenShare()}>
+                <Radio className="w-4 h-4" />
+                {selfRole === 'pc' ? 'Share PC Screen' : 'Share Phone Screen'}
               </RustButton>
             </div>
           </div>
@@ -572,7 +581,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
               className="w-full h-9 px-2.5 rounded-xl hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center justify-between cursor-pointer"
             >
               <span className="flex items-center gap-2">
-                {muted ? <VolumeX className="w-3.5 h-3.5 text-[#EA580C]" /> : <Volume2 className="w-3.5 h-3.5" />}
+                {muted ? <VolumeX className="w-3.5 h-3.5 text-[var(--accent-core)]" /> : <Volume2 className="w-3.5 h-3.5" />}
                 {muted ? 'Unmute Audio' : 'Mute Audio'}
               </span>
               <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
@@ -646,7 +655,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 <MousePointerClick className="w-3.5 h-3.5" />
                 Touch Control
               </span>
-              <span className="text-[11px] text-[#EA580C]">
+              <span className="text-[11px] text-[var(--accent-core)]">
                 {interactiveControl ? 'On' : 'Off'}
               </span>
             </button>
@@ -860,7 +869,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                   onClick={() => setInteractiveControl((v) => !v)}
                   aria-label={interactiveControl ? 'Control mode' : 'View mode'}
                   className={`w-9 h-9 rounded-full backdrop-blur-md flex items-center justify-center bg-white/15 hover:bg-white/25 ${
-                    interactiveControl ? 'text-[#FF853D]' : 'text-white'
+                    interactiveControl ? 'text-[var(--accent-core)]' : 'text-white'
                   }`}
                 >
                   <MousePointerClick className="w-4 h-4" />
@@ -892,7 +901,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 onClick={() => setMuted((m) => !m)}
                 aria-label={muted ? 'Unmute' : 'Mute'}
                 className={`w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md flex items-center justify-center ${
-                  muted ? 'text-[#FF853D]' : 'text-white'
+                  muted ? 'text-[var(--accent-core)]' : 'text-white'
                 }`}
               >
                 {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}

@@ -34,6 +34,8 @@ import { ViewportModal } from '../components/ViewportModal';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner, OrangeCheckCircle } from '../components/CustomIcons';
 import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
+import { useAppPreferences } from '../hooks/useAppPreferences';
+import { FluentIcon } from '../components/FluentIllustrations';
 
 interface GalleryViewProps {
   session: RustySessionApi;
@@ -113,14 +115,14 @@ function highlightCodeLine(line: string, isJson: boolean): React.ReactNode {
       if (/^"/.test(rest)) {
         valNode = <span className="text-amber-300">{rest}</span>;
       } else if (/^(true|false|null)/.test(rest)) {
-        valNode = <span className="text-orange-400 font-semibold">{rest}</span>;
+        valNode = <span className="text-[var(--accent-core)] font-semibold">{rest}</span>;
       } else if (/^-?\d/.test(rest)) {
         valNode = <span className="text-sky-400">{rest}</span>;
       }
       return (
         <>
           {indent}
-          <span className="text-orange-300">{keyToken}</span>
+          <span className="text-[var(--accent-core)] opacity-90">{keyToken}</span>
           <span className="text-zinc-500">{colon}</span>
           {valNode}
         </>
@@ -185,7 +187,7 @@ const SquareDownloadButton: React.FC<{
                 cy="18"
                 r="15.5"
                 fill="none"
-                stroke="#EA580C"
+                stroke="var(--accent-core)"
                 strokeWidth="2.5"
                 strokeLinecap="round"
                 pathLength={100}
@@ -216,7 +218,7 @@ const SquareDownloadButton: React.FC<{
                 rx="9"
                 ry="9"
                 fill="none"
-                stroke="#EA580C"
+                stroke="var(--accent-core)"
                 strokeWidth="2.3"
                 strokeLinecap="round"
                 pathLength={100}
@@ -231,13 +233,13 @@ const SquareDownloadButton: React.FC<{
       {isDownloading ? (
         <span
           className={`text-[8.5px] font-bold tabular-nums leading-none ${
-            isGrid ? 'text-white' : 'text-[#FF9442]'
+            isGrid ? 'text-white' : 'text-[var(--accent-core)]'
           }`}
         >
           {pct}%
         </span>
       ) : saved ? (
-        <Check className={`${isGrid ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[#FF9442]`} strokeWidth={2.7} />
+        <Check className={`${isGrid ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[var(--accent-core)]`} strokeWidth={2.7} />
       ) : (
         <Download className={isGrid ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
       )}
@@ -279,6 +281,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
     requestRemoteFile,
   } = useRemoteFiles();
 
+  const { illustrationMode } = useAppPreferences();
   const isMobile = selfRole === 'mobile';
 
   const [scopeTab, setScopeTab] = useState<'remote' | 'shared'>('remote');
@@ -748,7 +751,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
               className="h-8 px-3 rounded-[10px] bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5"
             >
               {textCopied ? (
-                <Check className="w-3.5 h-3.5 text-[#FF9442]" />
+                <Check className="w-3.5 h-3.5 text-[var(--accent-core)]" />
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
@@ -795,9 +798,9 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
             }`}
           >
             {peerRole === 'pc' ? (
-              <Laptop className={`w-3.5 h-3.5 ${scopeTab === 'remote' ? 'text-[#EA580C]' : ''}`} />
+              <Laptop className={`w-3.5 h-3.5 ${scopeTab === 'remote' ? 'text-[var(--accent-core)]' : ''}`} />
             ) : (
-              <Smartphone className={`w-3.5 h-3.5 ${scopeTab === 'remote' ? 'text-[#EA580C]' : ''}`} />
+              <Smartphone className={`w-3.5 h-3.5 ${scopeTab === 'remote' ? 'text-[var(--accent-core)]' : ''}`} />
             )}
             {peerLabel} Files
           </button>
@@ -810,7 +813,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <FolderOpen className={`w-3.5 h-3.5 ${scopeTab === 'shared' ? 'text-[#EA580C]' : ''}`} />
+            <FolderOpen className={`w-3.5 h-3.5 ${scopeTab === 'shared' ? 'text-[var(--accent-core)]' : ''}`} />
             Shared by Me
           </button>
         </div>
@@ -826,7 +829,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Folder className={`w-3.5 h-3.5 ${viewFilter === 'all' ? 'text-[#EA580C]' : ''}`} />
+              <Folder className={`w-3.5 h-3.5 ${viewFilter === 'all' ? 'text-[var(--accent-core)]' : ''}`} />
               All Files
             </button>
             <button
@@ -839,7 +842,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
               }`}
             >
               <Images
-                className={`w-3.5 h-3.5 ${viewFilter === 'gallery' ? 'text-[#EA580C]' : ''}`}
+                className={`w-3.5 h-3.5 ${viewFilter === 'gallery' ? 'text-[var(--accent-core)]' : ''}`}
               />
               Gallery
             </button>
@@ -850,10 +853,12 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
       {/* TAB 1: Remote Peer Explorer */}
       {scopeTab === 'remote' ? (
         remoteAccessStatus !== 'granted' ? (
-          <div className="surface-card rounded-[22px] p-7 sm:p-10 flex flex-col items-center text-center gap-4">
-            <div className="w-14 h-14 rounded-[18px] bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-primary)]">
+          <div className="min-h-[52vh] px-6 py-12 flex flex-col items-center justify-center text-center gap-4">
+            <div className="w-14 h-14 rounded-[18px] bg-white/[0.04] flex items-center justify-center text-[var(--text-primary)]">
               {remoteAccessStatus === 'requesting' ? (
                 <ArcSpinner size={24} className="opacity-65" />
+              ) : illustrationMode ? (
+                <FluentIcon id="gallery" size={32} />
               ) : (
                 <FolderOpen className="w-6 h-6" />
               )}
@@ -878,6 +883,15 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
 
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
               <RustButton
+                variant="secondary"
+                size="md"
+                onClick={() => void pickLocalFolder()}
+              >
+                <FolderPlus className="w-4 h-4" />
+                Share My {selfLabel} Folder
+              </RustButton>
+
+              <RustButton
                 variant="primary"
                 size="md"
                 onClick={requestRemoteAccess}
@@ -891,15 +905,6 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 {remoteAccessStatus === 'requesting'
                   ? 'Waiting'
                   : `Request ${peerLabel} Access`}
-              </RustButton>
-
-              <RustButton
-                variant="secondary"
-                size="md"
-                onClick={() => void pickLocalFolder()}
-              >
-                <FolderPlus className="w-4 h-4" />
-                Share My {selfLabel} Folder
               </RustButton>
             </div>
           </div>
@@ -983,7 +988,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                         onClick={() => openEntry(entry)}
                         className="group relative aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3 flex flex-col items-center justify-center gap-2 text-center hover:bg-[var(--bg-subtle)]"
                       >
-                        <span className="w-11 h-11 rounded-[13px] bg-[#EA580C]/15 text-[#EA580C] flex items-center justify-center">
+                        <span className="w-11 h-11 rounded-[13px] bg-[color-mix(in_srgb,var(--accent-core)_15%,transparent)] text-[var(--accent-core)] flex items-center justify-center">
                           <Folder className="w-5 h-5" />
                         </span>
                         <p className="text-xs font-medium text-[var(--text-primary)] truncate max-w-full">
@@ -1001,7 +1006,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                       onPointerUp={cancelLongPress}
                       onPointerCancel={cancelLongPress}
                       className={`group relative aspect-square rounded-[16px] overflow-hidden bg-[var(--bg-surface)] ${
-                        isSelected ? 'ring-2 ring-[#EA580C]' : ''
+                        isSelected ? 'ring-2 ring-[var(--accent-core)]' : ''
                       }`}
                     >
                       <button
@@ -1022,7 +1027,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                             ) : entry.mediaKind === 'image' ? (
                               <ImageIcon className="w-6 h-6 opacity-60 animate-pulse" />
                             ) : isCode ? (
-                              <FileCode2 className="w-6 h-6 text-[#FF9442]/80" />
+                              <FileCode2 className="w-6 h-6 text-[var(--accent-soft)]/80" />
                             ) : entry.mediaKind === 'audio' ? (
                               <FileAudio className="w-6 h-6 opacity-70" />
                             ) : (
@@ -1109,7 +1114,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                         )}
 
                         {entry.kind === 'directory' ? (
-                          <span className="w-10 h-10 rounded-[11px] bg-[#EA580C]/15 text-[#EA580C] flex items-center justify-center shrink-0">
+                          <span className="w-10 h-10 rounded-[11px] bg-[color-mix(in_srgb,var(--accent-core)_15%,transparent)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
                             <Folder className="w-4.5 h-4.5" />
                           </span>
                         ) : thumb ? (
@@ -1134,7 +1139,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                             ) : entry.mediaKind === 'audio' ? (
                               <FileAudio className="w-4.5 h-4.5" />
                             ) : isCode ? (
-                              <FileText className="w-4.5 h-4.5 text-[#FF9442]" />
+                              <FileText className="w-4.5 h-4.5 text-[var(--accent-soft)]" />
                             ) : (
                               <FileIcon className="w-4.5 h-4.5" />
                             )}
@@ -1177,7 +1182,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
           <div
             className={`w-14 h-14 rounded-[18px] flex items-center justify-center ${
               sharedRootName
-                ? 'bg-[#EA580C]/16 text-[#EA580C]'
+                ? 'bg-[color-mix(in_srgb,var(--accent-core)_16%,transparent)] text-[var(--accent-core)]'
                 : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
             }`}
           >
@@ -1222,13 +1227,13 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
             <div className="flex-1 min-w-0 space-y-1.5">
               <div className="flex items-center justify-between text-xs font-semibold">
                 <span>Downloading to AD-Rusty</span>
-                <span className="text-[#FF9442] tabular-nums">
+                <span className="text-[var(--accent-soft)] tabular-nums">
                   {bulkCompleted} / {bulkTotal}
                 </span>
               </div>
               <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#C2410C] to-[#FB923C] transition-[width] duration-200"
+                  className="h-full rounded-full bg-gradient-to-r from-[var(--accent-btn-bottom)] to-[var(--accent-grad-from)] transition-[width] duration-200"
                   style={{ width: `${Math.max(8, Math.round((bulkCompleted / bulkTotal) * 100))}%` }}
                 />
               </div>
@@ -1326,7 +1331,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                   {Math.min(99, Math.max(8, Math.round(lightboxDownloadPct ?? 24)))}%
                 </span>
               ) : lightboxIsSaved ? (
-                <Check className="w-3.5 h-3.5 text-[#FF9442]" strokeWidth={2.7} />
+                <Check className="w-3.5 h-3.5 text-[var(--accent-soft)]" strokeWidth={2.7} />
               ) : (
                 <Download className="w-3.5 h-3.5" />
               )}
@@ -1470,7 +1475,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                       : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <Icon className={`w-[18px] h-[18px] ${active ? 'text-[#EA580C]' : ''}`} />
+                  <Icon className={`w-[18px] h-[18px] ${active ? 'text-[var(--accent-core)]' : ''}`} />
                   <span>{label}</span>
                 </button>
               );

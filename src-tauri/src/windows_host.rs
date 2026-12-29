@@ -2088,6 +2088,119 @@ Write-Output "$gpu|$net|$ssh"
             .spawn();
     }
 
+    pub fn uninstall_installed_app(name: &str, executable: &str, remove_leftovers: bool) -> Value {
+        let trimmed_name = name.trim();
+        let trimmed_exe = executable.trim();
+        let exe_stem = trimmed_exe
+            .rsplit(|c| c == '\\' || c == '/')
+            .next()
+            .unwrap_or(trimmed_exe)
+            .trim_end_matches(".exe")
+            .trim_end_matches(".EXE")
+            .trim()
+            .to_string();
+
+        if trimmed_name.is_empty() && exe_stem.is_empty() {
+            return json!({ "ok": false, "detail": "Invalid app identifier" });
+        }
+
+        // Escape single quotes for PowerShell safely
+        let ps_name = trimmed_name.replace('\'', "''");
+        let ps_exe = exe_stem.replace('\'', "''");
+        let ps_remove = if remove_leftovers { "$true" } else { "$false" };
+
+        let script = format!(
+            r#"$ErrorActionPreference = 'SilentlyContinue'
+$targetName = '{ps_name}'
+$targetExe = '{ps_exe}'
+$removeLeft = {ps_remove}
+$regPaths = @(
+  'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+$match = $null
+foreach ($rp in $regPaths) {{
+  $items = Get-ItemProperty $rp
+  foreach ($it in $items) {{
+    $dn = [string]$it.DisplayName
+    if ([string]::IsNullOrWhiteSpace($dn)) {{ continue }}
+    if ($dn -like '*AD Rusty*') {{ continue }}
+    if (($targetName -and $dn -eq $targetName) -or ($targetName -and $dn -like "*$targetName*") -or ($targetExe -and $it.DisplayIcon -like "*$targetExe*")) {{
+      $match = $it
+      break
+    }}
+  }}
+  if ($match) {{ break }}
+}}
+if (-not $match) {{
+  Write-Output 'NOT_FOUND'
+  exit 0
+}}
+$uninst = [string]$match.QuietUninstallString
+if ([string]::IsNullOrWhiteSpace($uninst)) {{ $uninst = [string]$match.UninstallString }}
+if ([string]::IsNullOrWhiteSpace($uninst)) {{
+  Write-Output 'NO_UNINSTALLER'
+  exit 0
+}}
+if ($uninst -match 'msiexec' -and $uninst -match '(\{{[0-9A-Fa-f-]+\}})') {{
+  $code = $Matches[1]
+  Start-Process -FilePath 'msiexec.exe' -ArgumentList "/x $code /qn /norestart" -Wait
+}} else {{
+  Start-Process -FilePath 'cmd.exe' -ArgumentList "/c $uninst" -WindowStyle Hidden
+}}
+$removedCount = 0
+if ($removeLeft -and $targetName.Length -ge 4) {{
+  $safe = $targetName -replace '[^a-zA-Z0-9\s\-_]', ''
+  $publisher = ([string]$match.Publisher) -replace '[^a-zA-Z0-9\s\-_]', ''
+  $roots = @($env:APPDATA, $env:LOCALAPPDATA, $env:PROGRAMDATA) | Where-Object {{ $_ -and (Test-Path $_) }}
+  foreach ($root in $roots) {{
+    foreach ($candidate in @($safe, $publisher)) {{
+      if ($candidate.Length -lt 4) {{ continue }}
+      if ($candidate -match '^(Microsoft|Windows|System|Google|Common|Programs|AD.?Rusty)$') {{ continue }}
+      $dir = Join-Path $root $candidate
+      if (Test-Path $dir) {{
+        Remove-Item -LiteralPath $dir -Recurse -Force
+        $removedCount++
+      }}
+    }}
+  }}
+}}
+Write-Output "OK:$removedCount"
+"#
+        );
+
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+
+        match output {
+            Ok(out) => {
+                let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if text.starts_with("OK:") {
+                    let count = text.trim_start_matches("OK:").parse::<u32>().unwrap_or(0);
+                    json!({
+                        "ok": true,
+                        "leftoversRemoved": count,
+                        "detail": if count > 0 {
+                            format!("Uninstaller started · cleaned {count} leftover folder(s)")
+                        } else {
+                            "Uninstaller started directly".to_string()
+                        }
+                    })
+                } else if text == "NOT_FOUND" {
+                    json!({ "ok": false, "detail": "No registered uninstaller found for this app" })
+                } else if text == "NO_UNINSTALLER" {
+                    json!({ "ok": false, "detail": "App entry does not provide an uninstaller" })
+                } else {
+                    json!({ "ok": false, "detail": "Could not run app uninstaller" })
+                }
+            }
+            Err(_) => json!({ "ok": false, "detail": "Failed to launch uninstaller process" }),
+        }
+    }
+
     pub fn launch_scrcpy() -> bool {
         if Command::new("scrcpy")
             .args(["--stay-awake"])
@@ -5532,6 +5645,9 @@ mod win {
         json!({ "cpuPercent": 0, "gpuPercent": 0, "ramPercent": 0, "netKbps": 0, "sshConnections": 0 })
     }
     pub fn kill_process(_pid: u64) {}
+    pub fn uninstall_installed_app(_name: &str, _executable: &str, _remove_leftovers: bool) -> Value {
+        json!({ "ok": false, "detail": "App uninstall is only available on Windows desktop" })
+    }
     pub fn launch_scrcpy() -> bool {
         false
     }
@@ -5687,7 +5803,7 @@ pub use win::{
     set_master_volume, set_mic_mute, set_startup_tray_enabled, setup_pc_unlock_helper,
     spawn_h264_transcode_stream, start_wasapi_loopback_relay, stop_pc_ring_chime,
     stop_wasapi_loopback_relay, trigger_pc_unlock, try_acquire_single_instance,
-    uninstall_desktop_app, web_ota_dir, write_clipboard_text,
+    uninstall_desktop_app, uninstall_installed_app, web_ota_dir, write_clipboard_text,
 };
 
 fn execute_keyboard_payload_sync(

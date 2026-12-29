@@ -886,7 +886,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   {internetOn ? (
-                    <Wifi className="w-4 h-4 text-[#FF9442] shrink-0" />
+                    <Wifi className="w-4 h-4 text-[var(--accent-soft)] shrink-0" />
                   ) : (
                     <WifiOff className="w-4 h-4 text-red-400 shrink-0" />
                   )}
@@ -914,7 +914,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                       ? 'text-red-400'
                       : draftSpeedPct >= 100
                         ? 'text-[var(--text-primary)]'
-                        : 'text-[#FF9442]'
+                        : 'text-[var(--accent-soft)]'
                   }`}
                 >
                   {!internetOn
@@ -988,7 +988,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         )}
 
         {needsNpcapHint && (
-          <div className="rounded-xl bg-[#EA580C]/12 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[11.5px]">
+          <div className="rounded-xl bg-[color-mix(in_srgb,var(--accent-core)_12%,transparent)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[11.5px]">
             <div className="min-w-0 flex-1">
               <p className="font-medium text-[var(--text-primary)] leading-snug">
                 {engineInstallState.message || 'Wi-Fi Cut Engine needs Npcap driver on PC'}
@@ -1011,7 +1011,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                 type="button"
                 disabled={engineInstallState.status === 'installing'}
                 onClick={() => void triggerEngineInstall()}
-                className="shrink-0 h-8 px-3 rounded-lg bg-[#EA580C] hover:bg-[#FF7A33] text-white text-[11px] font-semibold flex items-center justify-center transition-colors disabled:opacity-80"
+                className="shrink-0 h-8 px-3 rounded-lg btn-primary-rust text-white text-[11px] font-semibold flex items-center justify-center transition-colors disabled:opacity-80"
               >
                 <LoadingButtonLabel
                   loading={engineInstallState.status === 'installing'}
@@ -1031,7 +1031,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
             placeholder={getDeviceDisplayName(selectedDevice)}
-            className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+            className="w-full h-10 px-3 rounded-xl bg-[var(--bg-input)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] transition-colors"
           />
         </div>
 
@@ -1063,7 +1063,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
             className="w-full h-10 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer"
           >
             <ShieldCheck
-              className={`w-4 h-4 ${draftTrusted ? 'text-emerald-400' : 'text-[#FF9442]'}`}
+              className={`w-4 h-4 ${draftTrusted ? 'text-emerald-400' : 'text-[var(--accent-soft)]'}`}
             />
             {draftTrusted ? 'Trusted Device (Tap to Untrust)' : 'Mark as Trusted'}
           </button>
@@ -1119,7 +1119,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         <div className="grid grid-cols-2 gap-4 text-center pb-3 border-b border-white/[0.04]">
           <div className="space-y-0.5">
             <div className="flex items-center justify-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--text-secondary)]">
-              <ArrowDown className="w-3.5 h-3.5 text-[#FF9442]" />
+              <ArrowDown className="w-3.5 h-3.5 text-[var(--accent-soft)]" />
               Download <span className="opacity-55">Mbps</span>
             </div>
             <p className="font-display text-2xl font-bold tabular-nums">
@@ -1128,7 +1128,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
           </div>
           <div className="space-y-0.5">
             <div className="flex items-center justify-center gap-1.5 text-[11px] font-semibold tracking-wider uppercase text-[var(--text-secondary)]">
-              <ArrowUp className="w-3.5 h-3.5 text-[#EA580C]" />
+              <ArrowUp className="w-3.5 h-3.5 text-[var(--accent-core)]" />
               Upload <span className="opacity-55">Mbps</span>
             </div>
             <p className="font-display text-2xl font-bold tabular-nums">
@@ -1144,11 +1144,11 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
             {pingIdle ?? '—'}
           </span>
           <span className="flex items-center gap-1.5 tabular-nums">
-            <ArrowDown className="w-3 h-3 text-[#FF9442]" />
+            <ArrowDown className="w-3 h-3 text-[var(--accent-soft)]" />
             {pingDown ?? '—'}
           </span>
           <span className="flex items-center gap-1.5 tabular-nums">
-            <ArrowUp className="w-3 h-3 text-[#EA580C]" />
+            <ArrowUp className="w-3 h-3 text-[var(--accent-core)]" />
             {pingUp ?? '—'}
           </span>
         </div>
@@ -1170,9 +1170,9 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                     x2={130 + Math.cos(headRad) * 102}
                     y2={125 + Math.sin(headRad) * 102}
                   >
-                    <stop offset="0%" stopColor="#7C2D12" />
-                    <stop offset="46%" stopColor="#EA580C" />
-                    <stop offset="100%" stopColor="#FDBA74" />
+                    <stop offset="0%" style={{ stopColor: 'var(--accent-btn-bottom)' }} />
+                    <stop offset="46%" style={{ stopColor: 'var(--accent-core)' }} />
+                    <stop offset="100%" style={{ stopColor: 'var(--accent-soft)' }} />
                   </linearGradient>
                 );
               })()}
@@ -1184,8 +1184,8 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                 x2="130"
                 y2="50"
               >
-                <stop offset="0%" stopColor="#C2410C" />
-                <stop offset="100%" stopColor="#FDBA74" />
+                <stop offset="0%" style={{ stopColor: 'var(--accent-btn-bottom)' }} />
+                <stop offset="100%" style={{ stopColor: 'var(--accent-soft)' }} />
               </linearGradient>
             </defs>
 
@@ -1274,7 +1274,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                 cx="130"
                 cy="125"
                 r="6.5"
-                fill={speedPhase === 'idle' ? 'currentColor' : '#C2410C'}
+                fill={speedPhase === 'idle' ? 'currentColor' : 'var(--accent-core)'}
               />
             </g>
 
@@ -1392,7 +1392,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                           ? 'bg-red-500/14 text-red-400'
                           : trusted
                             ? 'bg-emerald-500/12 text-emerald-400'
-                            : 'bg-[#EA580C]/14 text-[#FF9442]'
+                            : 'bg-[color-mix(in_srgb,var(--accent-core)_14%,transparent)] text-[var(--accent-soft)]'
                       }`}
                     >
                       <Icon className="w-4 h-4" />
@@ -1402,7 +1402,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                       {(isCut || isLimited) && (
                         <p
                           className={`text-[10.5px] font-medium ${
-                            isCut ? 'text-red-400' : 'text-[#FF9442]'
+                            isCut ? 'text-red-400' : 'text-[var(--accent-soft)]'
                           }`}
                         >
                           {isCut ? 'Internet Cut' : `Limited · ${ctrl.speedLimitPercent}%`}
@@ -1423,7 +1423,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                         className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
                           trusted
                             ? 'text-emerald-400 hover:bg-emerald-500/10'
-                            : 'text-[#FF9442] hover:bg-[#EA580C]/12'
+                            : 'text-[var(--accent-soft)] hover:bg-[color-mix(in_srgb,var(--accent-core)_12%,transparent)]'
                         }`}
                       >
                         {trusted ? (
@@ -1487,7 +1487,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
             snowModalId="network-info"
             title={
               <>
-                <Globe className="w-4 h-4 text-[#FF9442]" />
+                <Globe className="w-4 h-4 text-[var(--accent-soft)]" />
                 <span>Network Details</span>
               </>
             }

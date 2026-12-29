@@ -565,7 +565,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
           <React.Suspense
             fallback={
               <div className="flex items-center justify-center py-20">
-                <ArcSpinner size={24} className="text-[#EA580C]" />
+                <ArcSpinner size={24} className="text-[var(--accent-core)]" />
               </div>
             }
           >
@@ -1150,7 +1150,7 @@ const PairedMobileWorkspaceInner: React.FC<
                       aria-label={remoteFiles.gallerySelectMode ? 'Cancel selection' : 'Select multiple'}
                       className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors shrink-0 ${
                         remoteFiles.gallerySelectMode
-                          ? 'bg-[var(--text-primary)]/[0.16] text-[#FF9442]'
+                          ? 'bg-[var(--text-primary)]/[0.16] text-[var(--accent-soft)]'
                           : 'hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                       }`}
                     >
@@ -1180,7 +1180,7 @@ const PairedMobileWorkspaceInner: React.FC<
                     type="button"
                     onClick={() => setActiveTool('mirror', true)}
                     aria-label="Open live mirror"
-                    className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[#EA580C] flex items-center justify-center transition-colors shrink-0"
+                    className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--accent-core)] flex items-center justify-center transition-colors shrink-0"
                   >
                     <MonitorSmartphone className="w-5 h-5" strokeWidth={2.2} />
                   </button>
@@ -1294,8 +1294,8 @@ const PairedMobileWorkspaceInner: React.FC<
       )}
       {mirror.incomingScreenRequest && activeTool !== 'mirror' && (
         <div className="fixed top-3 inset-x-3 z-50 mobile-status-safe-top">
-          <div className="mx-auto max-w-md rounded-2xl surface-elevated border border-[var(--border-subtle)] px-3.5 py-2.5 shadow-2xl flex items-center gap-3 animate-backdrop">
-            <span className="w-9 h-9 rounded-xl bg-[#EA580C]/16 text-[#FF9442] flex items-center justify-center shrink-0">
+          <div className="mx-auto max-w-md rounded-2xl surface-elevated px-3.5 py-2.5 shadow-2xl flex items-center gap-3 animate-backdrop">
+            <span className="w-9 h-9 rounded-xl bg-[color-mix(in_srgb,var(--accent-core)_16%,transparent)] text-[var(--accent-soft)] flex items-center justify-center shrink-0">
               <MonitorSmartphone className="w-4 h-4" />
             </span>
             <div className="min-w-0 flex-1">
@@ -1431,7 +1431,7 @@ const ActiveToolBody: React.FC<{
         <React.Suspense
           fallback={
             <div className="flex items-center justify-center py-20">
-              <ArcSpinner size={24} className="text-[#EA580C]" />
+              <ArcSpinner size={24} className="text-[var(--accent-core)]" />
             </div>
           }
         >
@@ -2383,7 +2383,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   setEditMode(false);
                   setSelectedEditId(null);
                 }}
-                className="h-8 px-3.5 rounded-full bg-[#EA580C] text-xs font-semibold text-white flex items-center gap-1.5 active:scale-95 transition-transform"
+                className="h-8 px-3.5 rounded-full btn-primary-rust text-xs font-semibold text-white flex items-center gap-1.5 active:scale-95 transition-transform"
               >
                 <Check className="w-3.5 h-3.5" />
                 Done
@@ -2425,7 +2425,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   type="button"
                   onClick={() => onSelectTool('mirror')}
                   aria-label="Open live mirror"
-                  className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[#EA580C] flex items-center justify-center transition-colors active:scale-95"
+                  className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--accent-core)] flex items-center justify-center transition-colors active:scale-95"
                 >
                   <MonitorSmartphone className="w-[20px] h-[20px]" strokeWidth={2.2} />
                 </button>
@@ -2514,7 +2514,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                       gridColumn: `${activeTile.col + 1} / span ${activeTile.colSpan}`,
                       gridRow: `${activeTile.row + 1} / span ${activeTile.rowSpan}`,
                     }}
-                    className="pointer-events-none rounded-[18px] border border-dashed border-[#EA580C]/45 bg-[#EA580C]/[0.06] z-[5]"
+                    className="pointer-events-none rounded-[18px] border border-dashed border-[var(--accent-core)]/45 bg-[color-mix(in_srgb,var(--accent-core)_6%,transparent)] z-[5]"
                   />
                 );
               })()}
@@ -2527,7 +2527,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                   gridColumn: `${liveResize.targetCol + 1} / span ${liveResize.targetColSpan}`,
                   gridRow: `${liveResize.targetRow + 1} / span ${liveResize.targetRowSpan}`,
                 }}
-                className="pointer-events-none rounded-[18px] border border-dashed border-[#EA580C]/55 bg-[#EA580C]/[0.06] z-[5]"
+                className="pointer-events-none rounded-[18px] border border-dashed border-[var(--accent-core)]/55 bg-[color-mix(in_srgb,var(--accent-core)_6%,transparent)] z-[5]"
               />
             )}
 
@@ -2708,10 +2708,10 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
             href={androidApkUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="mt-2 mb-1 w-full rounded-[15px] glass-bento-card bg-gradient-to-r from-[#EA580C]/16 via-white/[0.04] to-white/[0.02] px-3.5 py-3 flex items-center justify-between gap-3 active:scale-[0.985] transition-transform"
+            className="mt-2 mb-1 w-full rounded-[15px] glass-bento-card bg-gradient-to-r from-[color-mix(in_srgb,var(--accent-core)_16%,transparent)] via-white/[0.04] to-white/[0.02] px-3.5 py-3 flex items-center justify-between gap-3 active:scale-[0.985] transition-transform"
           >
             <div className="flex items-center gap-3 min-w-0">
-              <span className="w-9 h-9 rounded-[11px] bg-white/[0.09] text-[#FB923C] flex items-center justify-center shrink-0">
+              <span className="w-9 h-9 rounded-[11px] bg-white/[0.09] text-[var(--accent-soft)] flex items-center justify-center shrink-0">
                 <Download className="w-[17px] h-[17px]" strokeWidth={2} />
               </span>
               <div className="min-w-0">
@@ -2861,7 +2861,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                       : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <Icon className={`w-[20px] h-[20px] transition-colors ${active ? 'text-[#EA580C]' : ''}`} />
+                  <Icon className={`w-[20px] h-[20px] transition-colors ${active ? 'text-[var(--accent-core)]' : ''}`} />
                   <span>{label}</span>
                 </button>
               );

@@ -1673,6 +1673,22 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 break;
               }
 
+              case 'apps:remote_uninstall_updated': {
+                const allowed = Boolean(msg.allowed);
+                setState((prev) => (prev ? { ...prev, allowRemoteUninstall: allowed } : prev));
+                break;
+              }
+
+              case 'app:uninstalled': {
+                setState((prev) => (prev ? { ...prev, apps: msg.apps || prev.apps } : prev));
+                pushToast(
+                  msg.ok === false ? `Could not uninstall ${msg.name}` : `Uninstalling ${msg.name}`,
+                  msg.detail || (msg.removeLeftovers ? 'Removing app and leftover files' : 'Running uninstaller'),
+                  msg.ok === false ? 'warning' : 'neutral'
+                );
+                break;
+              }
+
               case 'app:launched': {
                 setState((prev) => (prev ? { ...prev, apps: msg.apps || prev.apps } : prev));
                 pushToast(`Launched ${msg.name}`, msg.executable, 'accent');
@@ -2821,6 +2837,27 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     sendRaw({ type: 'apps:refresh' });
   }, [sendRaw]);
 
+  const setAllowRemoteUninstall = useCallback(
+    (allowed: boolean) => {
+      setState((prev) => (prev ? { ...prev, allowRemoteUninstall: allowed } : prev));
+      sendRaw({ type: 'apps:set_remote_uninstall', allowed });
+    },
+    [sendRaw]
+  );
+
+  const uninstallApp = useCallback(
+    (appId: string, name: string, executable: string, removeLeftovers: boolean) => {
+      sendRaw({
+        type: 'app:uninstall',
+        appId,
+        name,
+        executable,
+        removeLeftovers,
+      });
+    },
+    [sendRaw]
+  );
+
   const killProcess = useCallback(
     (pid: number) => {
       sendRaw({ type: 'process:kill', pid });
@@ -3733,6 +3770,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     focusDesktopApp,
     requestAppWindowStream,
     refreshNativeApps,
+    setAllowRemoteUninstall,
+    uninstallApp,
     killProcess,
     addMacro,
     deleteMacro,

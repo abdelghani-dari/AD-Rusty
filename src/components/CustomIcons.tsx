@@ -113,8 +113,9 @@ export const TabCountBadge: React.FC<{
       aria-label={`${label} unread`}
       style={{
         boxShadow: `0 0 0 2px ${ring}`,
+        background: 'linear-gradient(180deg, var(--accent-btn-top) 0%, var(--accent-btn-bottom) 100%)',
       }}
-      className={`pointer-events-none absolute -top-1.5 -right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-gradient-to-tr from-[#C2410C] via-[#EA580C] to-[#FF8E47] text-white text-[9.5px] font-bold font-mono leading-none inline-flex items-center justify-center tracking-tight z-20 ${className}`}
+      className={`pointer-events-none absolute -top-1.5 -right-2 min-w-[18px] h-[18px] px-1 rounded-full text-white text-[9.5px] font-bold font-mono leading-none inline-flex items-center justify-center tracking-tight z-20 ${className}`}
     >
       {label}
     </span>
@@ -122,7 +123,7 @@ export const TabCountBadge: React.FC<{
 };
 
 /**
- * Floating gradient orange activity dot with crisp background cutout ring for top-right of icons.
+ * Floating accent activity dot with crisp background cutout ring for top-right of icons.
  */
 export const TabDotBadge: React.FC<{
   show?: boolean;
@@ -137,14 +138,15 @@ export const TabDotBadge: React.FC<{
       aria-hidden="true"
       style={{
         boxShadow: `0 0 0 2.2px ${ring}`,
+        background: 'linear-gradient(180deg, var(--accent-grad-from) 0%, var(--accent-btn-bottom) 100%)',
       }}
-      className={`pointer-events-none absolute -top-0.5 -right-0.5 w-[9px] h-[9px] rounded-full bg-gradient-to-tr from-[#C2410C] via-[#EA580C] to-[#FF8E47] z-20 ${className}`}
+      className={`pointer-events-none absolute -top-0.5 -right-0.5 w-[9px] h-[9px] rounded-full z-20 ${className}`}
     />
   );
 };
 
 /**
- * Crisp orange circle with white checkmark for active/selected cards and multi-select items.
+ * Crisp accent circle with white checkmark for active/selected cards and multi-select items.
  */
 export const OrangeCheckCircle: React.FC<{
   checked: boolean;
@@ -157,14 +159,15 @@ export const OrangeCheckCircle: React.FC<{
     return (
       <span
         aria-hidden="true"
-        className={`${dims} rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] shrink-0 inline-flex items-center justify-center transition-colors ${className}`}
+        className={`${dims} rounded-full bg-[var(--bg-subtle)] shrink-0 inline-flex items-center justify-center transition-colors ${className}`}
       />
     );
   }
   return (
     <span
       aria-hidden="true"
-      className={`${dims} rounded-full bg-[#EA580C] text-white shrink-0 inline-flex items-center justify-center animate-check-pop ${className}`}
+      style={{ background: 'linear-gradient(180deg, var(--accent-btn-top) 0%, var(--accent-btn-bottom) 100%)' }}
+      className={`${dims} rounded-full text-white shrink-0 inline-flex items-center justify-center animate-check-pop ${className}`}
     >
       <Check className={iconDims} strokeWidth={3} />
     </span>

@@ -53,9 +53,9 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
     >
       <defs>
         <linearGradient id={gradA} x1="16" y1="14" x2="42" y2="88" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FF9442" />
-          <stop offset="50%" stopColor="#EA580C" />
-          <stop offset="100%" stopColor="#9A3412" />
+          <stop offset="0%" style={{ stopColor: 'var(--accent-grad-from, #8ea5e6)' }} />
+          <stop offset="55%" style={{ stopColor: 'var(--accent-btn-top, #5064a1)' }} />
+          <stop offset="100%" style={{ stopColor: 'var(--accent-btn-bottom, #384778)' }} />
         </linearGradient>
         <linearGradient id={gradD} x1="48" y1="14" x2="90" y2="86" gradientUnits="userSpaceOnUse">
           <stop
@@ -105,7 +105,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       <g className="pointer-events-none">
         <circle cx="19" cy="4" r="2.6" fill="#FFFFFF" className="animate-logo-snow-1" />
         <circle cx="78" cy="6" r="2.8" fill="#FFFFFF" className="animate-logo-snow-2" />
-        <circle cx="51" cy="2" r="2.3" fill="#FF9442" className="animate-logo-snow-3" />
+        <circle cx="51" cy="2" r="2.3" style={{ fill: 'var(--accent-grad-from, #8ea5e6)' }} className="animate-logo-snow-3" />
         <circle cx="34" cy="9" r="2.0" fill="#FFFFFF" className="animate-logo-snow-4" />
       </g>
 
@@ -118,9 +118,9 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
               cx="50"
               cy="46"
               r={p.r}
-              fill={i % 3 === 0 ? '#FF9442' : '#FFFFFF'}
               style={
                 {
+                  fill: i % 3 === 0 ? 'var(--accent-grad-from, #8ea5e6)' : '#FFFFFF',
                   '--sx': p.dx,
                   '--sy': p.dy,
                 } as React.CSSProperties

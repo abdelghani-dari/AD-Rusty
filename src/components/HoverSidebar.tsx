@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BatteryCharging,
   ChevronDown,
@@ -149,6 +149,8 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   const { illustrationMode } = useAppPreferences();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadGroupOpenState);
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+  const groupRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const isSettingsActive = activeTab === 'settings';
   const hiddenSet = new Set<WorkspaceTabId>(hiddenTabs || []);
 
@@ -167,11 +169,31 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
 
   const toggleGroup = (groupId: string) => {
     setOpenGroups((prev) => {
-      const next = { ...prev, [groupId]: !prev[groupId] };
+      const willOpen = prev[groupId] === false;
+      const next = { ...prev, [groupId]: willOpen };
       try {
         localStorage.setItem(SIDEBAR_GROUPS_STORAGE_KEY, JSON.stringify(next));
       } catch {
         // Ignore
+      }
+      if (willOpen) {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            const navEl = navRef.current;
+            const grpEl = groupRefs.current[groupId];
+            if (!navEl || !grpEl) return;
+            const navRect = navEl.getBoundingClientRect();
+            const grpRect = grpEl.getBoundingClientRect();
+            if (grpRect.bottom > navRect.bottom) {
+              const delta = grpRect.bottom - navRect.bottom + 12;
+              const maxScroll = Math.max(0, grpRect.top - navRect.top - 8);
+              navEl.scrollBy({
+                top: Math.min(delta, maxScroll > 0 ? Math.max(delta, maxScroll) : delta),
+                behavior: 'smooth',
+              });
+            }
+          });
+        });
       }
       return next;
     });
@@ -204,23 +226,23 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           if (groupId) setHoveredGroupId((prev) => (prev === groupId ? null : prev));
         }}
         aria-current={isActive ? 'page' : undefined}
-        className={`group w-full ${groupId ? 'h-[36px]' : 'h-[38px]'} rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors duration-150 cursor-pointer ${
+        className={`group w-full ${groupId ? 'h-[37px]' : 'h-[39px]'} rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors duration-150 cursor-pointer ${
           isActive
-            ? 'text-white'
-            : 'text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.035]'
+            ? 'bg-white/[0.06] text-white'
+            : 'text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.032]'
         }`}
       >
-        <span className="relative w-5 h-5 flex items-center justify-center shrink-0 overflow-visible">
+        <span className="relative w-[22px] h-[22px] flex items-center justify-center shrink-0 overflow-visible">
           {illustrationMode ? (
             <FluentIcon
               id={(tab.id === 'connect' && remotePeer ? 'home' : tab.id) as FluentIconId}
-              size={19}
-              className={`transition-transform duration-150 ${isActive ? 'scale-105 opacity-100' : 'opacity-85 group-hover:opacity-100'}`}
+              size={21}
+              className={`transition-transform duration-150 ${isActive ? 'scale-105 opacity-100' : 'opacity-90 group-hover:opacity-100'}`}
             />
           ) : (
             <Icon
-              stroke={isActive ? 'url(#ad-active-icon-gradient)' : undefined}
-              className="w-[18px] h-[18px] transition-colors duration-150"
+              stroke={isActive ? 'url(#ad-active-icon-gradient)' : 'currentColor'}
+              className="w-[19px] h-[19px] transition-colors duration-150"
             />
           )}
           {badgeCount > 0 ? (
@@ -307,7 +329,10 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           <div className="mx-3 h-px bg-white/[0.05] shrink-0" />
 
           {/* Navigation: Pinned Top Favorites + 3 Collapsible Chevron Groups */}
-          <nav className="flex-1 pt-2 pb-2 px-2.5 space-y-2 overflow-y-auto overflow-x-hidden no-scrollbar">
+          <nav
+            ref={navRef}
+            className="flex-1 pt-2 pb-2 pl-2.5 pr-1.5 space-y-2 overflow-y-auto overflow-x-hidden overlay-hover-scroll"
+          >
             {/* Pinned Top Favorites */}
             <div className="space-y-0.5">
               {pinnedTabs.map((tab) => renderTabButton(tab))}
@@ -325,7 +350,13 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
               const isGroupHovered = hoveredGroupId === group.id;
 
               return (
-                <div key={group.id} className="pt-1.5 border-t border-white/[0.045]">
+                <div
+                  key={group.id}
+                  ref={(el) => {
+                    groupRefs.current[group.id] = el;
+                  }}
+                  className="pt-1.5 border-t border-white/[0.04]"
+                >
                   <button
                     type="button"
                     onClick={() => toggleGroup(group.id)}
@@ -366,13 +397,13 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
             <button
               type="button"
               onClick={onInstallPwa}
-              className="w-full h-[36px] rounded-xl flex items-center px-3 gap-3 text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.035] outline-none focus:outline-none transition-colors cursor-pointer"
+              className="w-full h-[37px] rounded-xl flex items-center px-3 gap-3 text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.032] outline-none focus:outline-none transition-colors cursor-pointer"
             >
-              <span className="w-5 h-5 flex items-center justify-center shrink-0">
+              <span className="w-[22px] h-[22px] flex items-center justify-center shrink-0">
                 {illustrationMode ? (
-                  <FluentIcon id="download" size={19} />
+                  <FluentIcon id="download" size={21} />
                 ) : (
-                  <Download className="w-[18px] h-[18px]" />
+                  <Download className="w-[19px] h-[19px]" stroke="currentColor" />
                 )}
               </span>
               <span className="text-[13px] font-medium whitespace-nowrap">Install App</span>
@@ -383,23 +414,23 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
             type="button"
             onClick={() => onSelectTab('settings')}
             aria-current={isSettingsActive ? 'page' : undefined}
-            className={`group w-full h-[38px] rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors cursor-pointer ${
+            className={`group w-full h-[39px] rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors cursor-pointer ${
               isSettingsActive
-                ? 'text-white'
-                : 'text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.035]'
+                ? 'bg-white/[0.06] text-white'
+                : 'text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.032]'
             }`}
           >
-            <span className="relative w-5 h-5 flex items-center justify-center shrink-0 overflow-visible">
+            <span className="relative w-[22px] h-[22px] flex items-center justify-center shrink-0 overflow-visible">
               {illustrationMode ? (
                 <FluentIcon
                   id="settings"
-                  size={19}
-                  className={`transition-transform duration-150 ${isSettingsActive ? 'scale-105 opacity-100' : 'opacity-85 group-hover:opacity-100'}`}
+                  size={21}
+                  className={`transition-transform duration-150 ${isSettingsActive ? 'scale-105 opacity-100' : 'opacity-90 group-hover:opacity-100'}`}
                 />
               ) : (
                 <Settings
-                  stroke={isSettingsActive ? 'url(#ad-active-icon-gradient)' : undefined}
-                  className="w-[18px] h-[18px]"
+                  stroke={isSettingsActive ? 'url(#ad-active-icon-gradient)' : 'currentColor'}
+                  className="w-[19px] h-[19px]"
                 />
               )}
               {badges?.settings === true && <TabDotBadge show ringColor="#0F1622" />}

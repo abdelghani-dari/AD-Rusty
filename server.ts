@@ -2627,6 +2627,87 @@ async function startServer() {
     return false;
   };
 
+  // Multi-source broadcast resolver (ESPN + TheSportsDB + LiveSoccerTV HTML metadata) with 15-min TTL cache
+  const broadcastLookupCache = new Map<string, { fetchedAt: number; channels: string[] }>();
+  const BROADCAST_TTL_MS = 15 * 60_000;
+  const BROADCAST_PATTERN =
+    /\b(beIN\s+SPORTS(?:\s+MAX|\s+XTRA|\s+ENGLISH|\s+FRENCH)?\s*\d{0,2}|AD\s+Sports\s*\d{0,2}|Abu\s+Dhabi\s+Sports\s*\d{0,2}|Alkass\s*\d{0,2}|Al\s+Kass\s*\d{0,2}|SSC\s*\d{0,2}|Arryadia|Al\s+Aoula|2M\s+Maroc|TNT\s+Sports\s*\d{0,2}|Sky\s+Sports\s+[A-Za-z0-9 ]{1,16}|Canal\+\s*[A-Za-z0-9 ]{0,12}|DAZN\s*\d{0,2}|Movistar(?:\+|\s+LaLiga|\s+Liga\s+de\s+Campeones)?\s*\d{0,2}|CBS\s+Sports|Paramount\+|USA\s+Network|NBC\s+Sports|Peacock|ESPN\s*\d{0,2}|SuperSport\s*[A-Za-z0-9 ]{0,12})\b/gi;
+
+  const resolveExtraBroadcasters = async (homeName: string, awayName: string): Promise<string[]> => {
+    const key = `${homeName.toLowerCase()}__${awayName.toLowerCase()}`;
+    const cached = broadcastLookupCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt < BROADCAST_TTL_MS) {
+      return cached.channels;
+    }
+    const found: string[] = [];
+    const seen = new Set<string>();
+    const pushChannel = (raw: string) => {
+      const cleaned = raw.replace(/\s+/g, ' ').trim();
+      if (!cleaned || cleaned.length > 40) return;
+      const k = cleaned.toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      found.push(cleaned);
+    };
+
+    // Source 1: TheSportsDB free event lookup (strTVStation)
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3200);
+      const q = encodeURIComponent(`${homeName} vs ${awayName}`);
+      const r = await fetch(`https://www.thesportsdb.com/api/v1/json/3/searchevents.php?e=${q}`, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json', 'User-Agent': 'AD-Rusty/1.2' },
+      });
+      clearTimeout(timer);
+      if (r.ok) {
+        const data = (await r.json()) as {
+          event?: Array<{ strTVStation?: string | null; strEvent?: string | null }>;
+        };
+        const list = Array.isArray(data.event) ? data.event : [];
+        for (const item of list.slice(0, 3)) {
+          if (item.strTVStation) {
+            for (const part of String(item.strTVStation).split(/[,;|/]+/)) {
+              pushChannel(part);
+            }
+          }
+        }
+      }
+    } catch {
+      // Soft fallback to next source
+    }
+
+    // Source 2: Defensive LiveSoccerTV search metadata fetch (only when still empty)
+    if (found.length === 0) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3200);
+        const q = encodeURIComponent(`${homeName} ${awayName}`);
+        const r = await fetch(`https://www.livesoccertv.com/search/?q=${q}`, {
+          signal: controller.signal,
+          headers: {
+            Accept: 'text/html',
+            'User-Agent': 'Mozilla/5.0 (compatible; AD-Rusty/1.2)',
+          },
+        });
+        clearTimeout(timer);
+        if (r.ok) {
+          const html = (await r.text()).slice(0, 120_000);
+          const matches = html.match(BROADCAST_PATTERN) || [];
+          for (const m of matches.slice(0, 8)) {
+            pushChannel(m);
+          }
+        }
+      } catch {
+        // Ignore network/bot-block failures gracefully
+      }
+    }
+
+    if (broadcastLookupCache.size > 200) broadcastLookupCache.clear();
+    broadcastLookupCache.set(key, { fetchedAt: Date.now(), channels: found });
+    return found;
+  };
+
   // Live & today's curated important football matches from ESPN public soccer scoreboards (60s per-date server cache)
   const matchesCacheByDate = new Map<string, { fetchedAt: number; payload: unknown }>();
   app.get('/api/koora/matches', async (req, res) => {
@@ -2794,7 +2875,23 @@ async function startServer() {
         return new Date(a.date).getTime() - new Date(b.date).getTime();
       });
 
-      const payload = { ok: true, source: 'espn', date: dateKey, updatedAt: now, matches };
+      // Enrich top live/upcoming matches missing ESPN broadcasts via cached free sources (capped at 6 parallel)
+      const needsEnrich = matches
+        .filter((m) => (m.state === 'in' || m.state === 'pre') && (!m.broadcasts || m.broadcasts.length === 0))
+        .slice(0, 6);
+      if (needsEnrich.length > 0) {
+        await Promise.all(
+          needsEnrich.map(async (m) => {
+            const extra = await resolveExtraBroadcasters(m.home.name, m.away.name);
+            if (extra.length > 0) {
+              m.broadcasts = extra;
+              m.broadcast = extra[0];
+            }
+          })
+        );
+      }
+
+      const payload = { ok: true, source: 'espn+multi', date: dateKey, updatedAt: now, matches };
       if (matchesCacheByDate.size > 10) matchesCacheByDate.clear();
       matchesCacheByDate.set(dateKey, { fetchedAt: now, payload });
       res.json(payload);
@@ -4153,6 +4250,41 @@ async function startServer() {
 
           case 'apps:refresh': {
             broadcast(room, { type: 'apps:refresh', actor: role }, clientId);
+            break;
+          }
+
+          case 'apps:set_remote_uninstall': {
+            if (role !== 'pc') return;
+            const allowed = Boolean(msg.allowed);
+            (room.state as { allowRemoteUninstall?: boolean }).allowRemoteUninstall = allowed;
+            broadcast(room, { type: 'apps:remote_uninstall_updated', allowed });
+            break;
+          }
+
+          case 'app:uninstall': {
+            const stateObj = room.state as { allowRemoteUninstall?: boolean };
+            if (role !== 'pc' && !stateObj.allowRemoteUninstall) {
+              broadcast(room, {
+                type: 'app:uninstalled',
+                ok: false,
+                name: String(msg.name || 'App'),
+                detail: 'Disabled on PC — enable it from the PC Apps menu',
+                actor: role,
+              });
+              return;
+            }
+            const appId = String(msg.appId || '');
+            const name = String(msg.name || '').trim();
+            const executable = String(msg.executable || '').trim();
+            const removeLeftovers = Boolean(msg.removeLeftovers);
+            broadcast(room, {
+              type: 'app:uninstall',
+              appId,
+              name,
+              executable,
+              removeLeftovers,
+              actor: role,
+            });
             break;
           }
 

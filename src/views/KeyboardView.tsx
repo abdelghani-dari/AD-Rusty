@@ -26,6 +26,7 @@ import {
   openAndroidKeyboardSettings,
   showAndroidKeyboardPicker,
 } from '../lib/nativePermissions';
+import { LiquidSwitch } from '../components/LiquidSwitch';
 
 interface KeyboardViewProps {
   session: RustySessionApi;
@@ -418,7 +419,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           Keyboard switching
         </p>
 
-        <div className="rounded-[16px] surface-card overflow-hidden divide-y divide-[var(--border-hairline)]">
+        <div className="rounded-[16px] bg-white/[0.03] overflow-hidden divide-y divide-white/[0.045]">
           {/* Primary Toggle-Only Live Keyboard Row */}
           <div
             onClick={() => toggleKeyboard()}
@@ -430,14 +431,14 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
                 toggleKeyboard();
               }
             }}
-            className="w-full px-4 py-4 flex items-center justify-between gap-4 hover:bg-[var(--bg-hover-row)] transition-colors cursor-pointer select-none"
+            className="w-full px-4 py-4 flex items-center justify-between gap-4 hover:bg-white/[0.03] transition-colors cursor-pointer select-none"
           >
             <div className="flex items-center gap-3 min-w-0">
               <div
                 className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                   keyboardActive
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-core)] border border-[var(--accent-border)]'
-                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
+                    : 'bg-white/[0.05] text-[var(--text-secondary)]'
                 }`}
               >
                 <KeyboardIcon className="w-5 h-5" />
@@ -458,34 +459,20 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
               </div>
             </div>
 
-            <button
-              type="button"
-              role="switch"
-              aria-checked={keyboardActive}
-              aria-label={`Toggle keyboard to type on ${targetName}`}
-              disabled={peerLocked}
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleKeyboard();
-              }}
-              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer ${
-                keyboardActive
-                  ? 'bg-[var(--accent-strong)]'
-                  : 'bg-[var(--bg-subtle)] border border-[var(--border-hairline)]'
-              } ${peerLocked ? 'opacity-45 cursor-not-allowed' : ''}`}
-            >
-              <span
-                className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white transition-transform duration-150 ${
-                  keyboardActive ? 'translate-x-5' : 'translate-x-0'
-                }`}
+            <div onClick={(e) => e.stopPropagation()} className="shrink-0">
+              <LiquidSwitch
+                checked={keyboardActive}
+                disabled={peerLocked}
+                label={`Toggle keyboard to type on ${targetName}`}
+                onChange={(next) => toggleKeyboard(next)}
               />
-            </button>
+            </div>
           </div>
 
           {/* Direct Unicode / Arabic Letter Mode Toggle */}
           <div className="px-4 py-3.5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-white/[0.05] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
                 <Languages className="w-4 h-4" />
               </div>
               <div className="min-w-0">
@@ -498,24 +485,13 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
               </div>
             </div>
 
-            <button
-              type="button"
-              role="switch"
-              aria-checked={directUnicode}
-              aria-label="Always type this keyboard letters"
-              onClick={() => setDirectUnicode((v) => !v)}
-              className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${
-                directUnicode
-                  ? 'bg-[var(--accent-strong)]'
-                  : 'bg-[var(--bg-subtle)] border border-[var(--border-hairline)]'
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform duration-150 ${
-                  directUnicode ? 'translate-x-5' : 'translate-x-0'
-                }`}
+            <div className="shrink-0">
+              <LiquidSwitch
+                checked={directUnicode}
+                label="Always type this keyboard letters"
+                onChange={(next) => setDirectUnicode(next)}
               />
-            </button>
+            </div>
           </div>
         </div>
       </div>
@@ -524,15 +500,15 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
       <div className="space-y-2">
         <p className="text-[12px] font-medium text-[var(--text-secondary)] px-1">Right now</p>
 
-        <div className="rounded-[16px] surface-card px-4 py-3.5 flex items-center justify-between gap-3">
+        <div className="rounded-[16px] bg-white/[0.03] px-4 py-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                 peerLocked
                   ? 'bg-amber-500/15 text-amber-400'
                   : keyboardActive
-                    ? 'bg-emerald-500/15 text-emerald-400'
-                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
+                    : 'bg-white/[0.05] text-[var(--text-secondary)]'
               }`}
             >
               {peerLocked ? (
@@ -551,25 +527,16 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
                     ? `Typing directly on ${targetName}`
                     : 'Keyboard standby'}
               </p>
-              <p className="text-[11.5px] text-[var(--text-muted)] truncate flex items-center gap-1.5">
-                <span
-                  className={`inline-block w-1.5 h-1.5 rounded-full ${
-                    keyboardActive
-                      ? keystrokePulse
-                        ? 'bg-[var(--accent-core)]'
-                        : 'bg-emerald-400'
-                      : remoteConnected
-                        ? 'bg-emerald-400/70'
-                        : 'bg-[var(--text-muted)]'
-                  }`}
-                />
-                <span>
-                  {!remoteConnected
-                    ? `Waiting for ${targetName}`
-                    : session.pingMs != null
-                      ? `Connected · ${session.pingMs} ms`
-                      : `Connected to ${targetName}`}
-                </span>
+              <p
+                className={`text-[11.5px] truncate ${
+                  keystrokePulse ? 'text-[var(--accent-core)]' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {!remoteConnected
+                  ? `Waiting for ${targetName}`
+                  : session.pingMs != null
+                    ? `Connected · ${session.pingMs} ms`
+                    : `Connected to ${targetName}`}
               </p>
             </div>
           </div>
@@ -578,16 +545,16 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             <button
               type="button"
               onClick={handleTakeControl}
-              className="px-3 py-1.5 rounded-lg bg-[var(--accent-strong)] hover:brightness-110 text-white text-[12px] font-medium shrink-0 cursor-pointer transition-all"
+              className="btn-primary-rust px-3 py-1.5 rounded-lg text-white text-[12px] font-medium shrink-0 cursor-pointer transition-all"
             >
               Take Control
             </button>
           ) : (
             <span
-              className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium shrink-0 border ${
+              className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium shrink-0 ${
                 keyboardActive
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent-core)] border-[var(--accent-border)]'
-                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
+                  : 'bg-white/[0.05] text-[var(--text-secondary)]'
               }`}
             >
               {keyboardActive ? `On ${targetName}` : isMobile ? 'On Phone' : 'On PC'}
@@ -597,13 +564,13 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
       </div>
 
       {/* Compact Special Keys & Navigation Bar (onPointerDown preventDefault keeps mobile keyboard open!) */}
-      <div className="rounded-[16px] surface-card p-3 space-y-2 select-none">
+      <div className="rounded-[16px] bg-white/[0.03] p-3 space-y-2 select-none">
         <div className="grid grid-cols-4 gap-1.5">
           <button
             type="button"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'key', key: 'Escape' })}
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] text-[12px] font-medium text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             Esc
           </button>
@@ -611,7 +578,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             type="button"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'key', key: 'Tab' })}
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] text-[12px] font-medium text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             Tab
           </button>
@@ -619,7 +586,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             type="button"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'key', key: 'Enter' })}
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] text-[12px] font-medium text-[var(--text-primary)] flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
           >
             <CornerDownLeft className="w-3.5 h-3.5" />
             <span>Enter</span>
@@ -629,7 +596,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'backspace', deleteCount: 1 })}
             aria-label="Backspace"
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[var(--text-primary)] flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] text-[var(--text-primary)] flex items-center justify-center active:scale-95 transition-all cursor-pointer"
           >
             <Delete className="w-4 h-4" />
           </button>
@@ -641,7 +608,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             aria-label="Arrow Left"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'key', key: 'ArrowLeft' })}
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -650,7 +617,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             aria-label="Arrow Up"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'key', key: 'ArrowUp' })}
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             <ArrowUp className="w-4 h-4" />
           </button>
@@ -659,7 +626,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             aria-label="Arrow Down"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'key', key: 'ArrowDown' })}
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             <ArrowDown className="w-4 h-4" />
           </button>
@@ -668,7 +635,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             aria-label="Arrow Right"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'key', key: 'ArrowRight' })}
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             <ArrowRight className="w-4 h-4" />
           </button>
@@ -676,7 +643,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             type="button"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'combo', key: 'select_all' })}
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             All
           </button>
@@ -684,7 +651,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             type="button"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'combo', key: 'copy' })}
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             Copy
           </button>
@@ -692,7 +659,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             type="button"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'combo', key: 'paste' })}
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             Paste
           </button>
@@ -700,7 +667,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             type="button"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendSpecialKey({ action: 'combo', key: 'undo' })}
-            className="h-10 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            className="h-10 rounded-[10px] bg-white/[0.05] hover:bg-white/[0.09] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
           >
             Undo
           </button>
@@ -709,7 +676,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
 
       {/* Seamless 1-time Accessibility trigger on Android + Collapsible Restricted Settings guide */}
       {isMobile && a11yAvailable && !a11yEnabled && (
-        <div className="rounded-[16px] surface-card px-3.5 py-3 space-y-2.5 border border-[var(--border-hairline)]">
+        <div className="rounded-[16px] bg-white/[0.03] px-3.5 py-3 space-y-2.5">
           <button
             type="button"
             onClick={() => setA11yGuideOpen((v) => !v)}

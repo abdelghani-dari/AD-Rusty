@@ -369,6 +369,7 @@ export interface RoomStateSnapshot {
   otpFeed?: OtpMirrorItem[];
   networkControls?: Record<string, NetworkDeviceControl>;
   deviceTelemetry?: Partial<Record<'pc' | 'mobile', PeerDeviceTelemetry>>;
+  allowRemoteUninstall?: boolean;
 }
 
 export interface ActivityToast {

@@ -1790,7 +1790,7 @@ function extractBroadcasterTokens(rawNames: string[]): Array<{ brand: string; nu
 function findSmartBroadcastChannels(
   match: LiveMatchItem,
   channels: KooraChannel[]
-): { primary: KooraChannel | null; secondary: KooraChannel[] } {
+): { primary: KooraChannel | null; secondary: KooraChannel[]; exactMatched: boolean } {
   const allBroadcasts = Array.from(
     new Set(
       [match.broadcast, ...(Array.isArray(match.broadcasts) ? match.broadcasts : [])]
@@ -1814,6 +1814,8 @@ function findSmartBroadcastChannels(
     picked.push(ch);
   };
 
+  let exactMatched = false;
+
   // 1. Direct custom/imported channel matching the exact fixture teams (highest priority)
   if (homeNorm.length >= 3 && awayNorm.length >= 3) {
     for (const ch of channels) {
@@ -1821,6 +1823,7 @@ function findSmartBroadcastChannels(
       const chNorm = normalizeMatchToken(ch.name);
       if (chNorm.includes(homeNorm) && chNorm.includes(awayNorm)) {
         addChannel(ch);
+        exactMatched = true;
       }
     }
   }
@@ -1868,6 +1871,7 @@ function findSmartBroadcastChannels(
 
     for (const item of scoredBroadcast) {
       addChannel(item.ch);
+      if (item.score >= 92) exactMatched = true;
     }
   }
 
@@ -1885,7 +1889,7 @@ function findSmartBroadcastChannels(
   const alAoula = channels.find((c) => c.id === 'al-aoula' || /al aoula/i.test(c.name));
   const twoM = channels.find((c) => c.id === '2m-maroc' || /\b2m\b/i.test(c.name));
 
-  // 3. Competition & Team-Aware Broadcaster Order (never arbitrary hash guessing)
+  // 3. Competition & Team-Aware Broadcaster Order (only when no verified exact match exists)
   const isMoroccanFixture =
     /\b(botola|morocco|moroccan|raja|wydad|berkane|far rabat|fus rabat|hassania|ittihad tanger|mas fez|olympic safi|kawkab|difaa)\b/i.test(
       combinedText
@@ -1928,86 +1932,68 @@ function findSmartBroadcastChannels(
       addChannel(ad1);
       addChannel(ad2);
       addChannel(findBeinByNum(3));
-      addChannel(findBeinByNum(1));
     } else if (isAfcOrArabFixture) {
       addChannel(ak1);
       addChannel(ak2);
       addChannel(ad1);
-      addChannel(findBeinByNum(1));
     } else if (isEnglishFixture) {
       addChannel(findBeinByNum(1));
-      addChannel(findBeinByNum(2));
-      addChannel(findBeinByNum(3));
     } else if (isSpanishFixture) {
       addChannel(findBeinByNum(3));
-      addChannel(findBeinByNum(1));
     } else if (isFrenchFixture) {
       addChannel(findBeinByNum(4));
-      addChannel(findBeinByNum(2));
     } else if (isGermanFixture) {
       addChannel(findBeinByNum(5));
-      addChannel(findBeinByNum(3));
     } else if (isEuropeanOrCafFixture) {
       addChannel(findBeinByNum(1));
-      addChannel(findBeinByNum(2));
-      addChannel(findBeinByNum(3));
-    }
-  } else {
-    // When we already have an exact broadcaster match, append safe regional backup only if sparse
-    if (picked.length < 2) {
-      if (isMoroccanFixture) addChannel(arryadia);
-      else if (isItalianFixture) addChannel(ad1);
-      else if (isAfcOrArabFixture) addChannel(ak1);
-      else if (isEnglishFixture || isEuropeanOrCafFixture) {
-        addChannel(findBeinByNum(1));
-        addChannel(findBeinByNum(2));
-      }
     }
   }
 
-  // Fallback for Replays & live matches without explicit MENA broadcast tags so streams remain playable
+  // Fallback for Replays & live matches without explicit broadcast tags so streams remain playable
   if (picked.length === 0 && (match.state === 'post' || match.state === 'in')) {
     addChannel(findBeinByNum(1) ?? beinChannels[0]);
     addChannel(ad1);
     addChannel(ak1);
   }
 
-  // 4. Auto-attach custom/imported M3U sports channels (English, French, Spanish, etc.) as extra match servers
-  const customSports = channels.filter((c) => c.isCustom && isSportsChannelCandidate(c) && c.servers.length > 0);
-  if (customSports.length > 0) {
-    const scored = customSports
-      .map((ch) => {
-        const chNorm = normalizeMatchToken(`${ch.name} ${ch.subtitle || ''} ${ch.playlistName || ''}`);
-        let score = 0;
-        if (broadcastNorm && chNorm.includes(broadcastNorm)) score += 100;
-        if (isEnglishFixture && /\b(sky|tnt|bt|premier|epl|nbc|usa|peacock|optus|en|uk)\b/.test(chNorm)) score += 45;
-        if (isSpanishFixture && /\b(movistar|laliga|dazn|espn|gol|es|esp)\b/.test(chNorm)) score += 45;
-        if (isFrenchFixture && /\b(canal|rmc|ligue|dazn|fr|fra)\b/.test(chNorm)) score += 45;
-        if (isItalianFixture && /\b(serie|calcio|dazn|sky sport|it|ita|ad sports)\b/.test(chNorm)) score += 45;
-        if (isGermanFixture && /\b(bundesliga|sky|dazn|de|ger)\b/.test(chNorm)) score += 45;
-        if (isEuropeanOrCafFixture && /\b(champions|ucl|tnt|canal|sky|bein|cbs|movistar)\b/.test(chNorm)) score += 35;
-        if (/\b1\b|\bmain\b|\bevent\b|\bhd\b|\b4k\b/.test(chNorm)) score += 5;
-        return { ch, score };
-      })
-      .sort((a, b) => b.score - a.score);
+  // 4. Only attach extra custom M3U channels when NOT strictly locked to an exact broadcaster number
+  if (!exactMatched) {
+    const customSports = channels.filter((c) => c.isCustom && isSportsChannelCandidate(c) && c.servers.length > 0);
+    if (customSports.length > 0) {
+      const scored = customSports
+        .map((ch) => {
+          const chNorm = normalizeMatchToken(`${ch.name} ${ch.subtitle || ''} ${ch.playlistName || ''}`);
+          let score = 0;
+          if (broadcastNorm && chNorm.includes(broadcastNorm)) score += 100;
+          if (isEnglishFixture && /\b(sky|tnt|bt|premier|epl|nbc|usa|peacock|optus|en|uk)\b/.test(chNorm)) score += 45;
+          if (isSpanishFixture && /\b(movistar|laliga|dazn|espn|gol|es|esp)\b/.test(chNorm)) score += 45;
+          if (isFrenchFixture && /\b(canal|rmc|ligue|dazn|fr|fra)\b/.test(chNorm)) score += 45;
+          if (isItalianFixture && /\b(serie|calcio|dazn|sky sport|it|ita|ad sports)\b/.test(chNorm)) score += 45;
+          if (isGermanFixture && /\b(bundesliga|sky|dazn|de|ger)\b/.test(chNorm)) score += 45;
+          if (isEuropeanOrCafFixture && /\b(champions|ucl|tnt|canal|sky|bein|cbs|movistar)\b/.test(chNorm)) score += 35;
+          if (/\b1\b|\bmain\b|\bevent\b|\bhd\b|\b4k\b/.test(chNorm)) score += 5;
+          return { ch, score };
+        })
+        .sort((a, b) => b.score - a.score);
 
-    // Pick up to 4 diverse custom sports channels (favoring distinct languages/networks)
-    const addedLangs = new Set<string>();
-    let customAdded = 0;
-    for (const item of scored) {
-      if (customAdded >= 4) break;
-      if (seenIds.has(item.ch.id)) continue;
-      const lang = item.ch.languageCode || detectChannelLanguageCode(item.ch.name, item.ch.subtitle, item.ch.playlistName) || '';
-      if (customAdded >= 2 && lang && addedLangs.has(lang) && item.score < 40) continue;
-      addChannel(item.ch);
-      if (lang) addedLangs.add(lang);
-      customAdded += 1;
+      const addedLangs = new Set<string>();
+      let customAdded = 0;
+      for (const item of scored) {
+        if (customAdded >= 4) break;
+        if (seenIds.has(item.ch.id)) continue;
+        const lang = item.ch.languageCode || detectChannelLanguageCode(item.ch.name, item.ch.subtitle, item.ch.playlistName) || '';
+        if (customAdded >= 2 && lang && addedLangs.has(lang) && item.score < 40) continue;
+        addChannel(item.ch);
+        if (lang) addedLangs.add(lang);
+        customAdded += 1;
+      }
     }
   }
 
   return {
     primary: picked[0] ?? null,
     secondary: picked.slice(1),
+    exactMatched,
   };
 }
 
@@ -2016,7 +2002,7 @@ function buildMatchServers(
   channels: KooraChannel[],
   customMatchServers: StreamServer[]
 ): { servers: StreamServer[]; matchedChannel: KooraChannel | null } {
-  const { primary, secondary } = findSmartBroadcastChannels(match, channels);
+  const { primary, secondary, exactMatched } = findSmartBroadcastChannels(match, channels);
   const pool: StreamServer[] = [...customMatchServers];
   const seen = new Set(pool.map((s) => s.url));
 
@@ -2039,11 +2025,26 @@ function buildMatchServers(
   };
 
   if (primary) {
-    appendChannelServers(primary, 4);
+    // When strictly locked to an exact matched channel, keep all working servers from THAT channel
+    appendChannelServers(primary, exactMatched ? 6 : 4);
   }
+  const primaryPairs = primary ? extractBroadcasterTokens([primary.name, ...(primary.matchTokens || [])]) : [];
   for (const extraCh of secondary) {
     if (pool.length >= 10) break;
-    appendChannelServers(extraCh, extraCh.isCustom ? 1 : 2);
+    if (exactMatched && primaryPairs.length > 0) {
+      // Strictly exclude any different channel number of the same broadcaster network
+      const extraPairs = extractBroadcasterTokens([extraCh.name, ...(extraCh.matchTokens || [])]);
+      const conflictsNumber = extraPairs.some((ep) =>
+        primaryPairs.some((pp) => pp.brand === ep.brand && pp.num !== ep.num)
+      );
+      if (conflictsNumber) continue;
+      // Only include exact matching alternate feeds (e.g., same beIN 3 across playlists)
+      const sameFeed = extraPairs.some((ep) =>
+        primaryPairs.some((pp) => pp.brand === ep.brand && pp.num === ep.num)
+      );
+      if (!sameFeed) continue;
+    }
+    appendChannelServers(extraCh, extraCh.isCustom ? 2 : 2);
   }
 
   const servers = pool.slice(0, 10).map((srv, idx) => ({
@@ -2178,7 +2179,7 @@ const MinimalResetIcon: React.FC<{ className?: string; gradientHover?: boolean }
         <defs>
           <linearGradient id={gradId} x1="4" y1="4" x2="20" y2="20" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#FF9A4D" />
-            <stop offset="100%" stopColor="#EA580C" />
+            <stop offset="100%" style={{ stopColor: 'var(--accent-core)' }} />
           </linearGradient>
         </defs>
       )}
@@ -2756,7 +2757,7 @@ const StackedVsMark: React.FC<{ className?: string }> = ({ className = 'w-14 h-1
       <defs>
         <linearGradient id={gradId} x1="12" y1="12" x2="54" y2="96" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#FF9A4D" />
-          <stop offset="100%" stopColor="#EA580C" />
+          <stop offset="100%" style={{ stopColor: 'var(--accent-core)' }} />
         </linearGradient>
         <mask id={maskId}>
           <rect x="0" y="0" width="112" height="122" fill="white" />
@@ -2868,7 +2869,7 @@ const ChannelRowInner: React.FC<{
           {showSelectedBadge && (
             <span
               aria-hidden="true"
-              className="w-4 h-4 rounded-full bg-[#EA580C] text-white inline-flex items-center justify-center shrink-0 animate-check-pop"
+              className="w-4 h-4 rounded-full bg-[var(--accent-core)] text-white inline-flex items-center justify-center shrink-0 animate-check-pop"
             >
               <Check className="w-2.5 h-2.5" strokeWidth={3.2} />
             </span>
@@ -3030,8 +3031,8 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
           : 'cursor-pointer hover:brightness-105 active:scale-[0.995] transition-colors no-mobile-select'
       } focus-visible:outline-none ${
         showSelectedBadge ? 'surface-card-selected' : ''
-      } ${isDragging ? 'border border-dashed border-[#EA580C]/45' : ''} ${
-        touchDraggingThis ? 'shadow-[0_18px_40px_rgba(0,0,0,0.52)] ring-1 ring-[#EA580C]/60 touch-none select-none' : ''
+      } ${isDragging ? 'border border-dashed border-[var(--accent-core)]/45' : ''} ${
+        touchDraggingThis ? 'shadow-[0_18px_40px_rgba(0,0,0,0.52)] ring-1 ring-[var(--accent-core)]/60 touch-none select-none' : ''
       }`}
     >
       <ChannelRowInner
@@ -7848,7 +7849,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                             />
                           );
                         }
-                        return <ArcSpinner size={24} className="text-[#FF7A33]" />;
+                        return <ArcSpinner size={24} className="text-[var(--accent-soft)]" />;
                       })()}
                     </div>
                   </div>
@@ -7888,7 +7889,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     >
                       <MinimalResetIcon
                         gradientHover
-                        className={`w-6 h-6 ${isReloadActive ? 'animate-reload-spin text-[#FF7A33]' : ''}`}
+                        className={`w-6 h-6 ${isReloadActive ? 'animate-reload-spin text-[var(--accent-soft)]' : ''}`}
                       />
                     </button>
                   )}
@@ -7920,7 +7921,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     <MinimalResetIcon
                       gradientHover
                       className={`w-11 h-11 sm:w-12 sm:h-12 ${
-                        isReloadActive ? 'animate-reload-spin text-[#FF7A33]' : ''
+                        isReloadActive ? 'animate-reload-spin text-[var(--accent-soft)]' : ''
                       }`}
                     />
                   </button>
@@ -7994,7 +7995,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                         handleTogglePlay();
                       }}
                       aria-label={playerState === 'playing' ? 'Pause' : 'Play'}
-                      className={`pointer-events-auto w-[56px] h-[56px] sm:w-[62px] sm:h-[62px] rounded-full bg-[#C2410C] hover:bg-[#D94E0B] text-white active:scale-95 flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.42)] transition-all cursor-pointer ${
+                      className={`pointer-events-auto w-[56px] h-[56px] sm:w-[62px] sm:h-[62px] rounded-full btn-primary-rust text-white active:scale-95 flex items-center justify-center shadow-[0_8px_24px_rgba(0,0,0,0.42)] transition-all cursor-pointer ${
                         playerState === 'paused' ? 'opacity-100' : 'opacity-85 hover:opacity-100'
                       }`}
                     >
@@ -8127,7 +8128,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   >
                     {isReplayMode ? (
                       <>
-                        <span className="w-2 h-2 rounded-full bg-[#FF7A33] shadow-[0_0_6px_rgba(255,122,51,0.65)]" />
+                        <span className="w-2 h-2 rounded-full bg-[var(--accent-soft)]" />
                         <span className="text-[11.5px] font-semibold tracking-tight text-white/95">
                           Replay
                         </span>
@@ -8166,7 +8167,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     <MinimalResetIcon
                       gradientHover
                       className={`w-[18px] h-[18px] ${
-                        isReloadActive ? 'animate-reload-spin text-[#FF7A33]' : ''
+                        isReloadActive ? 'animate-reload-spin text-[var(--accent-soft)]' : ''
                       }`}
                     />
                   </button>
@@ -8176,7 +8177,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       onClick={(e) => void handleOpenInNativePlayer(e)}
                       aria-label="Open in VLC"
                       title="Open in VLC (Hardware Decode)"
-                      className="w-9 h-9 text-white/85 hover:text-[#FF7A33] flex items-center justify-center transition-colors cursor-pointer"
+                      className="w-9 h-9 text-white/85 hover:text-[var(--accent-soft)] flex items-center justify-center transition-colors cursor-pointer"
                     >
                       <ExternalLink className="w-[17px] h-[17px]" strokeWidth={2.1} />
                     </button>
@@ -8295,7 +8296,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   .map((g, idx) => (
                     <p key={`hg-${idx}`} className="truncate">
                       <span className="text-[var(--text-secondary)]">{g.scorer}</span>{' '}
-                      <span className="text-[#FF7A33] font-medium">{g.clock}</span>
+                      <span className="text-[var(--accent-soft)] font-medium">{g.clock}</span>
                     </p>
                   ))}
               </div>
@@ -8304,7 +8305,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   .filter((g) => g.homeAway === 'away')
                   .map((g, idx) => (
                     <p key={`ag-${idx}`} className="truncate">
-                      <span className="text-[#FF7A33] font-medium">{g.clock}</span>{' '}
+                      <span className="text-[var(--accent-soft)] font-medium">{g.clock}</span>{' '}
                       <span className="text-[var(--text-secondary)]">{g.scorer}</span>
                     </p>
                   ))}
@@ -8393,7 +8394,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                       className="h-9 min-h-[36px] px-2.5 sm:px-3 rounded-[11px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 sm:gap-2 transition-colors cursor-pointer"
                     >
                       {playerState === 'loading' && activeServer?.kind === 'hls' ? (
-                        <ArcSpinner size={12} className="text-[#FF7A33] shrink-0" />
+                        <ArcSpinner size={12} className="text-[var(--accent-soft)] shrink-0" />
                       ) : (
                         <ServerTriggerDot status={activeServerHealth} />
                       )}
@@ -8493,7 +8494,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   }
                 >
                   {syncingSources ? (
-                    <ArcSpinner size={15} className="text-[#FF7A33]" />
+                    <ArcSpinner size={15} className="text-[var(--accent-soft)]" />
                   ) : isDesktopViewport ? (
                     <MoreVertical className="w-4 h-4" />
                   ) : (
@@ -8697,7 +8698,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                             <div
                               className={`w-full rounded-[16px] surface-card ${
                                 isDesktopBrowseCentered ? 'px-5 py-3.5' : 'px-3.5 py-3'
-                              } flex items-center justify-between gap-3 cursor-grabbing select-none shadow-[0_18px_40px_rgba(0,0,0,0.52)] ring-1 ring-[#EA580C]/55`}
+                              } flex items-center justify-between gap-3 cursor-grabbing select-none shadow-[0_18px_40px_rgba(0,0,0,0.52)] ring-1 ring-[var(--accent-core)]/55`}
                             >
                               <ChannelRowInner
                                 channel={activeCh}
@@ -8744,7 +8745,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   <MinimalResetIcon
                     gradientHover
                     className={`w-[17px] h-[17px] ${
-                      matchesLoading ? 'animate-reload-spin text-[#FF7A33]' : ''
+                      matchesLoading ? 'animate-reload-spin text-[var(--accent-soft)]' : ''
                     }`}
                   />
                 </button>
@@ -8926,7 +8927,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           <span
                             className={`text-[11.5px] font-semibold tabular-nums truncate max-w-full ${
                               isLive
-                                ? 'text-[#FF7A33]'
+                                ? 'text-[var(--accent-soft)]'
                                 : m.state === 'post'
                                   ? 'text-[var(--text-secondary)]'
                                   : 'text-[var(--text-muted)] font-medium opacity-80'
@@ -9090,9 +9091,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   type="button"
                   data-snow-frost="card"
                   onClick={() => m3uFileInputRef.current?.click()}
-                  className="group w-full px-4 py-5 rounded-2xl bg-[#EA580C]/[0.05] hover:bg-[#EA580C]/[0.095] border-2 border-dashed border-white/15 hover:border-[#FF7A33]/75 flex flex-col items-center justify-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all cursor-pointer"
+                  className="group w-full px-4 py-5 rounded-2xl bg-[color-mix(in_srgb,var(--accent-core)_5%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent-core)_10%,transparent)] border-2 border-dashed border-white/15 hover:border-[var(--accent-soft)]/75 flex flex-col items-center justify-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all cursor-pointer"
                 >
-                  <Upload className="w-5 h-5 text-[#FF7A33] transition-transform group-hover:-translate-y-0.5" />
+                  <Upload className="w-5 h-5 text-[var(--accent-soft)] transition-transform group-hover:-translate-y-0.5" />
                   <span className="truncate max-w-full">
                     {m3uFileName || 'Upload .m3u / .m3u8'}
                   </span>
@@ -9370,7 +9371,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   }}
                   className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
-                  <MinimalResetIcon className="w-[15px] h-[15px] text-[#FF7A33] shrink-0" />
+                  <MinimalResetIcon className="w-[15px] h-[15px] text-[var(--accent-soft)] shrink-0" />
                   <span>Reload Stream</span>
                 </button>
               )}
@@ -9448,7 +9449,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               }}
               className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[12.5px] font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
             >
-              <Plus className="w-4 h-4 text-[#FF7A33] shrink-0" />
+              <Plus className="w-4 h-4 text-[var(--accent-soft)] shrink-0" />
               <span>Add Stream / Import M3U</span>
             </button>
 
@@ -9464,7 +9465,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             >
               <MinimalResetIcon
                 className={`w-[15px] h-[15px] text-[var(--text-secondary)] shrink-0 ${
-                  syncingSources ? 'animate-reload-spin text-[#FF7A33]' : ''
+                  syncingSources ? 'animate-reload-spin text-[var(--accent-soft)]' : ''
                 }`}
               />
               <span>Refresh Channels</span>
@@ -9483,7 +9484,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               }}
               className={`w-full h-9 px-2.5 rounded-[9px] text-[12.5px] font-medium flex items-center gap-2.5 transition-colors cursor-pointer ${
                 channelReorderMode
-                  ? 'bg-[#EA580C]/14 text-[#FF7A33]'
+                  ? 'bg-[color-mix(in_srgb,var(--accent-core)_14%,transparent)] text-[var(--accent-soft)]'
                   : 'hover:bg-[var(--bg-subtle)] text-[var(--text-primary)]'
               }`}
             >
@@ -9565,7 +9566,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             }}
             className="relative overflow-hidden w-full min-h-[50px] px-3.5 py-2.5 rounded-[14px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-[13.5px] font-medium text-[var(--text-primary)] flex items-center gap-3 text-left transition-transform active:scale-[0.985] cursor-pointer"
           >
-            <Plus className="w-[18px] h-[18px] text-[#FF7A33] shrink-0" />
+            <Plus className="w-[18px] h-[18px] text-[var(--accent-soft)] shrink-0" />
             <span>Add Stream / Import M3U</span>
           </button>
 
@@ -9581,7 +9582,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           >
             <MinimalResetIcon
               className={`w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0 ${
-                syncingSources ? 'animate-reload-spin text-[#FF7A33]' : ''
+                syncingSources ? 'animate-reload-spin text-[var(--accent-soft)]' : ''
               }`}
             />
             <span>Refresh Channels</span>
@@ -9600,7 +9601,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             }}
             className={`relative overflow-hidden w-full min-h-[50px] px-3.5 py-2.5 rounded-[14px] text-[13.5px] font-medium flex items-center gap-3 text-left transition-transform active:scale-[0.985] cursor-pointer ${
               channelReorderMode
-                ? 'bg-[#EA580C]/15 text-[#FF7A33]'
+                ? 'bg-[color-mix(in_srgb,var(--accent-core)_15%,transparent)] text-[var(--accent-soft)]'
                 : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-[var(--text-primary)]'
             }`}
           >
