@@ -575,6 +575,54 @@ try {
   // Ignore if created concurrently
 }
 
+function getMediaMetaPath(fileId: string): string {
+  return path.resolve(MEDIA_BASE_DIR, `${fileId}.meta.json`);
+}
+
+function loadMediaMetaFromDisk(fileId: string): StoredMediaFile | null {
+  if (!isStrictMediaFileId(fileId)) return null;
+  const metaPath = getMediaMetaPath(fileId);
+  if (!metaPath.startsWith(MEDIA_BASE_DIR + path.sep)) return null;
+  try {
+    const raw = fs.readFileSync(metaPath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<StoredMediaFile>;
+    const binPath = path.resolve(MEDIA_BASE_DIR, `${fileId}.bin`);
+    if (!binPath.startsWith(MEDIA_BASE_DIR + path.sep)) return null;
+    if (!fs.existsSync(binPath)) return null;
+    if (!parsed.roomId || !parsed.name) return null;
+    const stat = fs.statSync(binPath);
+    const entry: StoredMediaFile = {
+      path: binPath,
+      name: sanitizeMediaFileName(String(parsed.name)),
+      mime: normalizeServerMime(String(parsed.mime || 'application/octet-stream')),
+      size: typeof parsed.size === 'number' && parsed.size >= 0 ? parsed.size : stat.size,
+      roomId: String(parsed.roomId).toUpperCase(),
+      createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : Date.now(),
+    };
+    mediaFiles.set(fileId, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+function hydrateMediaFilesFromDisk(): void {
+  try {
+    const entries = fs.readdirSync(MEDIA_BASE_DIR);
+    for (const file of entries) {
+      if (!file.endsWith('.meta.json')) continue;
+      const fileId = file.slice(0, -'.meta.json'.length);
+      if (isStrictMediaFileId(fileId)) {
+        loadMediaMetaFromDisk(fileId);
+      }
+    }
+  } catch {
+    // Ignore on fresh startup
+  }
+}
+
+hydrateMediaFilesFromDisk();
+
 function isStrictMediaFileId(value: string): boolean {
   return /^[a-f0-9]{16,40}$/i.test(value);
 }
@@ -627,6 +675,7 @@ setInterval(() => {
     if (entry.createdAt < mediaCutoff) {
       mediaFiles.delete(fileId);
       fs.promises.unlink(entry.path).catch(() => {});
+      fs.promises.unlink(getMediaMetaPath(fileId)).catch(() => {});
     }
   }
 }, 5 * 60 * 1000);
@@ -2610,14 +2659,28 @@ async function startServer() {
       if (finished) return;
       finished = true;
       room.lastActivityAt = Date.now();
-      mediaFiles.set(fileId, {
+      const storedEntry: StoredMediaFile = {
         path: targetPath,
         name: safeName,
         mime: mimeType,
         size: bytesWritten,
         roomId: room.roomId,
         createdAt: Date.now(),
-      });
+      };
+      mediaFiles.set(fileId, storedEntry);
+      fs.promises
+        .writeFile(
+          getMediaMetaPath(fileId),
+          JSON.stringify({
+            name: storedEntry.name,
+            mime: storedEntry.mime,
+            size: storedEntry.size,
+            roomId: storedEntry.roomId,
+            createdAt: storedEntry.createdAt,
+          }),
+          'utf8'
+        )
+        .catch(() => {});
       res.status(200).json({
         ok: true,
         fileId,
@@ -2644,7 +2707,7 @@ async function startServer() {
       return;
     }
 
-    const entry = mediaFiles.get(fileId);
+    const entry = mediaFiles.get(fileId) || loadMediaMetaFromDisk(fileId);
     if (!entry) {
       res.status(404).json({ ok: false, error: 'Media not found' });
       return;
@@ -2681,8 +2744,11 @@ async function startServer() {
     }
 
     const totalSize = stat.size;
-    const forceDownload = mustForceAttachment(entry.mime, entry.name);
-    const contentType = forceDownload ? 'application/octet-stream' : entry.mime;
+    const explicitDownload = String(req.query.download || '') === '1';
+    const forceDownload = explicitDownload || mustForceAttachment(entry.mime, entry.name);
+    const contentType = mustForceAttachment(entry.mime, entry.name)
+      ? 'application/octet-stream'
+      : entry.mime;
     const encodedName = encodeURIComponent(entry.name);
 
     res.setHeader('X-Content-Type-Options', 'nosniff');

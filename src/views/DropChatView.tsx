@@ -283,26 +283,36 @@ const CircularProgressRing: React.FC<{ percent: number; size?: number }> = ({
   );
 };
 
+const TRANSPARENT_VIDEO_POSTER =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 function computeMediaPreviewBox(
   width?: number,
   height?: number,
   mediaKind?: 'image' | 'video' | 'audio' | 'file'
 ): { width: number; height: number } {
   const maxW = 266;
-  const maxH = 340;
-  const minH = 136;
+  const maxH = mediaKind === 'video' ? 340 : 380;
+  const minW = 148;
+  const minH = 108;
   if (width && height && width > 0 && height > 0) {
     const ratio = width / height;
     let w = maxW;
-    let h = Math.round(w / ratio);
+    let h = w / ratio;
     if (h > maxH) {
       h = maxH;
-    } else if (h < minH) {
+      w = h * ratio;
+    }
+    if (w < minW) {
+      w = minW;
+      h = Math.min(maxH, w / ratio);
+    }
+    if (h < minH) {
       h = minH;
     }
-    return { width: w, height: h };
+    return { width: Math.round(Math.min(maxW, w)), height: Math.round(Math.min(maxH, h)) };
   }
-  return mediaKind === 'video' ? { width: maxW, height: 152 } : { width: maxW, height: 204 };
+  return mediaKind === 'video' ? { width: maxW, height: 152 } : { width: maxW, height: 220 };
 }
 
 const TransferSkeletonCard: React.FC<{
@@ -401,6 +411,7 @@ interface VideoBubbleThumbProps {
   className?: string;
   style?: React.CSSProperties;
   onLoadedMetadata?: (e: React.SyntheticEvent<HTMLVideoElement>) => void;
+  onDimensions?: (width: number, height: number) => void;
 }
 
 const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
@@ -408,12 +419,16 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
   className,
   style,
   onLoadedMetadata,
+  onDimensions,
 }) => {
   const [posterUrl, setPosterUrl] = useState<string>('');
   const playableSrc = useMemo(() => toPlayableMediaUrl(src), [src]);
+  const onDimensionsRef = useRef(onDimensions);
+  onDimensionsRef.current = onDimensions;
 
   useEffect(() => {
     let cancelled = false;
+    setPosterUrl('');
     if (!playableSrc) return;
     const v = document.createElement('video');
     v.muted = true;
@@ -424,6 +439,7 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
     const captureFrame = () => {
       try {
         if (!v.videoWidth || !v.videoHeight) return;
+        onDimensionsRef.current?.(v.videoWidth, v.videoHeight);
         const c = document.createElement('canvas');
         const maxW = 480;
         const scale = Math.min(1, maxW / Math.max(v.videoWidth, v.videoHeight));
@@ -437,11 +453,19 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
           setPosterUrl(url);
         }
       } catch {
-        // Fallback to video posterless
+        // Ignore capture failure
       }
     };
 
+    v.onloadedmetadata = () => {
+      if (v.videoWidth > 0 && v.videoHeight > 0) {
+        onDimensionsRef.current?.(v.videoWidth, v.videoHeight);
+      }
+    };
     v.onloadeddata = () => {
+      if (v.videoWidth > 0 && v.videoHeight > 0) {
+        onDimensionsRef.current?.(v.videoWidth, v.videoHeight);
+      }
       const targetTime =
         Number.isFinite(v.duration) && v.duration > 0.6
           ? Math.min(0.6, v.duration * 0.15)
@@ -465,13 +489,20 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
   }
 
   return (
-    <div style={style} className={`${className || ''} relative bg-zinc-900 overflow-hidden`}>
+    <div style={style} className={`${className || ''} relative bg-[#0B0C10] overflow-hidden`}>
       <video
         src={playableSrc}
+        poster={TRANSPARENT_VIDEO_POSTER}
         playsInline
         muted
         preload="metadata"
-        onLoadedMetadata={onLoadedMetadata}
+        onLoadedMetadata={(e) => {
+          const el = e.currentTarget;
+          if (el.videoWidth > 0 && el.videoHeight > 0) {
+            onDimensionsRef.current?.(el.videoWidth, el.videoHeight);
+          }
+          onLoadedMetadata?.(e);
+        }}
         className="w-full h-full object-cover opacity-0"
       />
     </div>
@@ -533,6 +564,18 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
     name: string;
     isVideo: boolean;
   } | null>(null);
+  const [resolvedMediaDims, setResolvedMediaDims] = useState<
+    Record<string, { width: number; height: number }>
+  >({});
+
+  const recordMediaDimensions = useCallback((msgId: string, w: number, h: number) => {
+    if (!w || !h || w <= 0 || h <= 0) return;
+    setResolvedMediaDims((prev) => {
+      const cur = prev[msgId];
+      if (cur && cur.width === w && cur.height === h) return prev;
+      return { ...prev, [msgId]: { width: w, height: h } };
+    });
+  }, []);
 
   // WhatsApp-style left-to-right swipe-to-reply gesture state
   const [swipeActiveId, setSwipeActiveId] = useState<string | null>(null);
@@ -1370,11 +1413,20 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                   !m.attachment.isVideo &&
                   !m.attachment.isAudio
               );
+              const knownDims = resolvedMediaDims[m.id];
+              const effW =
+                m.attachment?.width && m.attachment.width > 0
+                  ? m.attachment.width
+                  : knownDims?.width;
+              const effH =
+                m.attachment?.height && m.attachment.height > 0
+                  ? m.attachment.height
+                  : knownDims?.height;
               const lockedMediaBox =
                 hasVisualMedia && m.attachment
                   ? computeMediaPreviewBox(
-                      m.attachment.width,
-                      m.attachment.height,
+                      effW,
+                      effH,
                       m.attachment.isVideo ? 'video' : 'image'
                     )
                   : null;
@@ -1490,12 +1542,16 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                                   src={attachmentSrc}
                                   alt={m.attachment.name}
                                   referrerPolicy="no-referrer"
-                                  onLoad={handleInlineMediaLoaded}
+                                  onLoad={(e) => {
+                                    const img = e.currentTarget;
+                                    recordMediaDimensions(m.id, img.naturalWidth, img.naturalHeight);
+                                    handleInlineMediaLoaded();
+                                  }}
                                   style={{
                                     width: '100%',
                                     height: `${lockedMediaBox.height}px`,
                                   }}
-                                  className="block w-full max-w-[266px] sm:max-w-[304px] max-h-[340px] object-cover"
+                                  className="block w-full object-cover"
                                 />
                               </button>
                             ) : (
@@ -1516,11 +1572,12 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                                 <VideoBubbleThumb
                                   src={attachmentSrc}
                                   onLoadedMetadata={handleInlineMediaLoaded}
+                                  onDimensions={(w, h) => recordMediaDimensions(m.id, w, h)}
                                   style={{
                                     width: '100%',
                                     height: `${lockedMediaBox.height}px`,
                                   }}
-                                  className="block w-full max-w-[266px] sm:max-w-[304px] max-h-[340px] object-cover"
+                                  className="block w-full object-cover"
                                 />
                                 <span className="absolute inset-0 flex items-center justify-center bg-black/25">
                                   <span className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center">
@@ -1598,13 +1655,17 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               src={attachmentSrc}
                               alt={m.attachment.name}
                               referrerPolicy="no-referrer"
-                              onLoad={handleInlineMediaLoaded}
+                              onLoad={(e) => {
+                                const img = e.currentTarget;
+                                recordMediaDimensions(m.id, img.naturalWidth, img.naturalHeight);
+                                handleInlineMediaLoaded();
+                              }}
                               style={
                                 lockedMediaBox
                                   ? { width: '100%', height: `${lockedMediaBox.height}px` }
                                   : undefined
                               }
-                              className="block w-full max-w-[290px] max-h-[300px] object-cover"
+                              className="block w-full object-cover"
                             />
                           </button>
                         )}
@@ -1628,12 +1689,13 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                             <VideoBubbleThumb
                               src={attachmentSrc}
                               onLoadedMetadata={handleInlineMediaLoaded}
+                              onDimensions={(w, h) => recordMediaDimensions(m.id, w, h)}
                               style={
                                 lockedMediaBox
                                   ? { width: '100%', height: `${lockedMediaBox.height}px` }
                                   : undefined
                               }
-                              className="block w-full max-w-[290px] max-h-[280px] object-cover"
+                              className="block w-full object-cover"
                             />
                             <span className="absolute inset-0 flex items-center justify-center bg-black/25">
                               <span className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center">

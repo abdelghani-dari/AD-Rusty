@@ -9,9 +9,9 @@ export interface SmartRefreshDecision {
 
 /**
  * Low-overhead luminance fingerprint detector for live streams.
- * Samples a tiny 16x9 downscaled frame every ~4s (never per-frame) so healthy
- * streams experience zero CPU/GPU overhead, while genuine stalls and IPTV ~30s
- * ring-buffer loops are caught automatically and healed silently.
+ * Samples a tiny 16x9 downscaled frame every ~1.5s (never per-frame) so healthy
+ * streams experience zero CPU/GPU overhead, while genuine stalls and IPTV ~12–95s
+ * ring-buffer loops are caught quickly and healed silently before long replays.
  */
 export class FrameLoopDetector {
   private canvas: HTMLCanvasElement | null = null;
@@ -21,10 +21,10 @@ export class FrameLoopDetector {
   private lastPlayTime = -1;
   private sameHashCount = 0;
   private frozenPlayTicks = 0;
-  private readonly maxHistoryMs = 100_000;
-  private readonly minLoopAgeMs = 16_000;
-  private readonly maxLoopAgeMs = 80_000;
-  private readonly sequenceLen = 4;
+  private readonly maxHistoryMs = 110_000;
+  private readonly minLoopAgeMs = 12_000;
+  private readonly maxLoopAgeMs = 95_000;
+  private readonly sequenceLen = 3;
 
   private ensureContext(): CanvasRenderingContext2D | null {
     if (this.ctx) return this.ctx;
@@ -110,9 +110,10 @@ export class FrameLoopDetector {
     const frame = this.sampleFrameHash(video);
 
     // If canvas sampling isn't available (e.g. tainted cross-origin frame), use clock-based stall checks only
+    // At 1.5s sample interval: 3 ticks = ~4.5s gentle bridge resume, 5 ticks = ~7.5s fast reconnect
     if (!frame || frame.meanLuma < 8) {
-      if (this.frozenPlayTicks === 4) return 'frozen_12s';
-      if (this.frozenPlayTicks >= 7) return 'dead_stall';
+      if (this.frozenPlayTicks === 3) return 'frozen_12s';
+      if (this.frozenPlayTicks >= 5) return 'dead_stall';
       return 'healthy';
     }
 
@@ -124,14 +125,14 @@ export class FrameLoopDetector {
     }
     this.lastHash = frame.hash;
 
-    if (this.sameHashCount >= 6 || this.frozenPlayTicks >= 7) {
+    if (this.sameHashCount >= 5 || this.frozenPlayTicks >= 5) {
       return 'dead_stall';
     }
-    if (this.sameHashCount === 4 || this.frozenPlayTicks === 4) {
+    if (this.sameHashCount === 3 || this.frozenPlayTicks === 3) {
       return 'frozen_12s';
     }
 
-    // Record only moving, visually distinct samples into the ~85s loop-detection ring buffer
+    // Record only moving, visually distinct samples into the ~110s loop-detection ring buffer
     if (playAdvancing && !sameAsLast) {
       this.history.push({ ts: now, hash: frame.hash, playTime: curTime });
       const cutoff = now - this.maxHistoryMs;
@@ -188,7 +189,7 @@ export class SmartRefreshController {
   public noteHealthy(now = Date.now()): void {
     if (this.healthySince === 0) {
       this.healthySince = now;
-    } else if (this.attempts > 0 && now - this.healthySince >= 35_000) {
+    } else if (this.attempts > 0 && now - this.healthySince >= 25_000) {
       this.attempts = 0;
     }
   }
@@ -210,7 +211,7 @@ export class SmartRefreshController {
     this.healthySince = 0;
 
     // Never thrash or turn live video into a 2-5s slideshow!
-    const minGuardMs = reason === 'loop_detected' ? 20_000 : 18_000;
+    const minGuardMs = reason === 'loop_detected' ? 14_000 : 12_000;
     if (this.lastRefreshAt > 0 && now - this.lastRefreshAt < minGuardMs) {
       return { action: 'none', reason, attempt: this.attempts, backoffMs: 0 };
     }
@@ -223,12 +224,16 @@ export class SmartRefreshController {
       }
       // Single-server channel: back off calmly instead of hammering upstream
       this.lastRefreshAt = now;
-      return { action: 'smart_refresh', reason, attempt: this.attempts + 1, backoffMs: 18_000 };
+      return { action: 'smart_refresh', reason, attempt: this.attempts + 1, backoffMs: 12_000 };
     }
 
     this.attempts += 1;
     this.lastRefreshAt = now;
-    const backoffMs = this.attempts === 1 ? 4_000 : this.attempts === 2 ? 9_000 : 18_000;
+    const firstBackoff =
+      reason === 'stream_ended' || reason === 'dead_stall' || reason === 'loop_detected'
+        ? 350
+        : 900;
+    const backoffMs = this.attempts === 1 ? firstBackoff : this.attempts === 2 ? 3_500 : 8_000;
     return {
       action: 'smart_refresh',
       reason,

@@ -5790,10 +5790,50 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         mime: Option<String>,
     }
 
+    fn media_meta_path(file_id: &str) -> PathBuf {
+        media_base_dir().join(format!("{}.meta.json", file_id))
+    }
+
+    fn load_media_entry_from_disk(file_id: &str) -> Option<StoredMediaEntry> {
+        if !is_strict_media_id(file_id) {
+            return None;
+        }
+        let meta_path = media_meta_path(file_id);
+        let raw = std::fs::read_to_string(&meta_path).ok()?;
+        let val: Value = serde_json::from_str(&raw).ok()?;
+        let bin_path = media_base_dir().join(format!("{}.bin", file_id));
+        if !bin_path.exists() {
+            return None;
+        }
+        let room_id = val.get("roomId")?.as_str()?.to_ascii_uppercase();
+        let name = sanitize_media_filename(val.get("name")?.as_str()?);
+        let mime = normalize_server_mime(
+            val.get("mime")
+                .and_then(|v| v.as_str())
+                .unwrap_or("application/octet-stream"),
+        );
+        let created_at = val
+            .get("createdAt")
+            .and_then(|v| v.as_u64())
+            .unwrap_or_else(now_ms);
+        let entry = StoredMediaEntry {
+            path: bin_path,
+            name,
+            mime,
+            room_id,
+            created_at,
+        };
+        if let Ok(mut store) = media_store().write() {
+            store.insert(file_id.to_string(), entry.clone());
+        }
+        Some(entry)
+    }
+
     #[derive(Deserialize)]
     struct MediaAuthQuery {
         room: Option<String>,
         token: Option<String>,
+        download: Option<String>,
     }
 
     async fn api_media_upload(
@@ -5971,7 +6011,17 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
             for (k, p) in expired {
                 store.remove(&k);
                 let _ = std::fs::remove_file(p);
+                let _ = std::fs::remove_file(media_meta_path(&k));
             }
+            let sidecar_json = json!({
+                "name": safe_name,
+                "mime": mime_type,
+                "size": bytes_written,
+                "roomId": authorized_room_id,
+                "createdAt": now,
+            })
+            .to_string();
+            let _ = std::fs::write(media_meta_path(&file_id), sidecar_json);
             store.insert(
                 file_id.clone(),
                 StoredMediaEntry {
@@ -6019,16 +6069,7 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         }
 
         let entry = match media_store().read() {
-            Ok(store) => match store.get(&file_id).cloned() {
-                Some(e) => e,
-                None => {
-                    return (
-                        StatusCode::NOT_FOUND,
-                        Json(json!({ "ok": false, "error": "Media not found" })),
-                    )
-                        .into_response();
-                }
-            },
+            Ok(store) => store.get(&file_id).cloned(),
             Err(_) => {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -6036,6 +6077,14 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
                 )
                     .into_response();
             }
+        }
+        .or_else(|| load_media_entry_from_disk(&file_id));
+        let Some(entry) = entry else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "Media not found" })),
+            )
+                .into_response();
         };
 
         let room_id = q
@@ -6098,8 +6147,10 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         };
         let total_size = meta.len();
 
-        let force_download = must_force_attachment(&entry.mime, &entry.name);
-        let content_type = if force_download {
+        let explicit_download = q.download.as_deref() == Some("1");
+        let must_attach = must_force_attachment(&entry.mime, &entry.name);
+        let force_download = explicit_download || must_attach;
+        let content_type = if must_attach {
             "application/octet-stream"
         } else {
             entry.mime.as_str()

@@ -2721,8 +2721,18 @@ const ChannelRowInner: React.FC<{
   showSelectedBadge: boolean;
   deleteMode: boolean;
   reorderMode: boolean;
+  dragHandleAttributes?: React.HTMLAttributes<HTMLSpanElement>;
+  dragHandleListeners?: Record<string, unknown>;
   onStageDelete?: (ch: KooraChannel, e: React.MouseEvent) => void;
-}> = ({ channel, showSelectedBadge, deleteMode, reorderMode, onStageDelete }) => {
+}> = ({
+  channel,
+  showSelectedBadge,
+  deleteMode,
+  reorderMode,
+  dragHandleAttributes,
+  dragHandleListeners,
+  onStageDelete,
+}) => {
   const primarySource = channel.servers[0]?.sourceSiteLabel || 'iptv-org.github.io';
   const serverCountLabel = `${channel.servers.length} ${channel.servers.length === 1 ? 'server' : 'servers'}`;
 
@@ -2751,8 +2761,13 @@ const ChannelRowInner: React.FC<{
         <div className="flex items-center gap-2 shrink-0">
           {reorderMode && (
             <span
-              aria-hidden="true"
-              className="text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] flex items-center justify-center"
+              data-drag-handle="true"
+              aria-label={`Drag to reorder ${channel.name}`}
+              title={`Drag to reorder ${channel.name}`}
+              {...(dragHandleAttributes ?? {})}
+              {...((dragHandleListeners ?? {}) as React.HTMLAttributes<HTMLSpanElement>)}
+              onClick={(e) => e.stopPropagation()}
+              className="text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] flex items-center justify-center p-2 -m-1.5 rounded-lg touch-none cursor-grab active:cursor-grabbing select-none"
             >
               <GripVertical className="w-4 h-4" />
             </span>
@@ -2819,6 +2834,23 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
 
   useEffect(() => clearLongPress, []);
 
+  useEffect(() => {
+    const node = rowElRef.current;
+    if (!node) return;
+    const handleNativeTouchMove = (e: TouchEvent) => {
+      if (!longPressTriggeredRef.current) return;
+      const t = e.touches[0];
+      if (!t) return;
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      onTouchLongPressMove?.(t.clientY);
+    };
+    node.addEventListener('touchmove', handleNativeTouchMove, { passive: false });
+    return () => {
+      node.removeEventListener('touchmove', handleNativeTouchMove);
+    };
+  }, [onTouchLongPressMove]);
+
   const clampedTransform = transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null;
   const style: React.CSSProperties = touchDraggingThis
     ? {
@@ -2842,14 +2874,12 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
       }}
       data-channel-row-id={channel.id}
       style={style}
-      {...(reorderMode ? attributes : {})}
-      {...(reorderMode ? listeners : {})}
       role="button"
       tabIndex={0}
       onTouchStart={(e) => {
         if (reorderMode || !onTouchLongPressStart) return;
         const target = e.target as HTMLElement | null;
-        if (target && target.closest('button')) return;
+        if (target && target.closest('button, [data-drag-handle="true"]')) return;
         const t = e.touches[0];
         if (!t) return;
         longPressTriggeredRef.current = false;
@@ -2864,13 +2894,9 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
         }, 320);
       }}
       onTouchMove={(e) => {
+        if (longPressTriggeredRef.current) return;
         const t = e.touches[0];
         if (!t) return;
-        if (longPressTriggeredRef.current) {
-          if (e.cancelable) e.preventDefault();
-          onTouchLongPressMove?.(t.clientY);
-          return;
-        }
         const s = touchStartPosRef.current;
         if (s && (Math.abs(t.clientX - s.x) > 8 || Math.abs(t.clientY - s.y) > 8)) {
           clearLongPress();
@@ -2907,7 +2933,7 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
         isDesktopBrowseCentered ? 'px-5 py-3.5' : 'px-3.5 py-3'
       } flex items-center justify-between gap-3 ${
         reorderMode
-          ? 'cursor-grab active:cursor-grabbing touch-none select-none'
+          ? 'select-none'
           : 'cursor-pointer hover:brightness-105 active:scale-[0.995] transition-colors no-mobile-select'
       } focus-visible:outline-none ${
         showSelectedBadge ? 'surface-card-selected' : ''
@@ -2920,6 +2946,8 @@ const SortableChannelRow: React.FC<SortableChannelRowProps> = ({
         showSelectedBadge={showSelectedBadge}
         deleteMode={deleteMode}
         reorderMode={reorderMode}
+        dragHandleAttributes={reorderMode ? (attributes as React.HTMLAttributes<HTMLSpanElement>) : undefined}
+        dragHandleListeners={reorderMode ? (listeners as Record<string, unknown>) : undefined}
         onStageDelete={onStageDelete}
       />
     </div>
@@ -3102,6 +3130,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   // Server picker, portaled floating popover, desktop context menu & mobile pull-to-refresh refs/state
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const mobileListScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastPresentedTimeRef = useRef<number>(-1);
+  const lastCapturedTimeRef = useRef<number>(-1);
   const pullContentRef = useRef<HTMLDivElement | null>(null);
   const pullBadgeRef = useRef<HTMLDivElement | null>(null);
   const pullSpinnerRef = useRef<HTMLDivElement | null>(null);
@@ -4621,11 +4652,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   }, [showStage, activeEntityKey, activeServerUrlsKey, apiBase, serverMenuOpen, serverSheetOpen]);
 
   // Capture exact last rendered video frame into a backing canvas right when stalling/stopping/reconnecting
-  const captureFrozenFrame = useCallback(() => {
+  const captureFrozenFrame = useCallback((force = false) => {
     const video = videoRef.current;
     const canvas = frozenFrameCanvasRef.current;
     if (!video || !canvas || video.videoWidth <= 0 || video.videoHeight <= 0 || video.readyState < 2) {
       return false;
+    }
+    const cur = video.currentTime;
+    if (!force && lastCapturedTimeRef.current >= 0 && Math.abs(cur - lastCapturedTimeRef.current) < 0.02) {
+      setIsBufferingOverFrame(true);
+      return true;
     }
     try {
       if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
@@ -4633,6 +4669,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       const ctx = canvas.getContext('2d');
       if (!ctx) return false;
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      lastCapturedTimeRef.current = cur;
       setHasFrozenFrame(true);
       setIsBufferingOverFrame(true);
       return true;
@@ -4648,6 +4685,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     lastStreamEntityKeyRef.current = activeEntityKey;
 
     if (switchedChannel) {
+      lastPresentedTimeRef.current = -1;
+      lastCapturedTimeRef.current = -1;
       setHasFrozenFrame(false);
       setIsBufferingOverFrame(false);
     }
@@ -4769,16 +4808,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       const decision = smartRefresh.decide(reason, hasBackups);
       if (decision.action === 'none') return;
       if (decision.action === 'failover') {
-        captureFrozenFrame();
+        captureFrozenFrame(true);
         failOrAutoAdvance();
         return;
       }
       lastLiveAutoReconnectRef.current = Date.now();
-      captureFrozenFrame();
+      captureFrozenFrame(true);
       if (decision.backoffMs > 0) {
         if (fallbackDelayTimer !== null) window.clearTimeout(fallbackDelayTimer);
         fallbackDelayTimer = window.setTimeout(() => {
           if (!cancelled && !userPausedRef.current) {
+            captureFrozenFrame(true);
             setReloadNonce((n) => n + 1);
           }
         }, decision.backoffMs);
@@ -4900,6 +4940,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       return false;
     };
 
+    const clearFrozenOverlayIfAdvancing = () => {
+      if (video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= 2) {
+        lastPresentedTimeRef.current = video.currentTime;
+        lastCapturedTimeRef.current = -1;
+        setHasVideoFrame(true);
+        setHasFrozenFrame(false);
+        setIsBufferingOverFrame(false);
+      }
+    };
+
     const onFrameReady = () => {
       if (cancelled) return;
       if (video.videoWidth > 0 && video.videoHeight > 0) {
@@ -4908,9 +4958,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         clearTimers();
         markActiveUrlHealth('online');
         setSwitchingServerLabel(null);
-        setHasVideoFrame(true);
-        setHasFrozenFrame(false);
-        setIsBufferingOverFrame(false);
+        clearFrozenOverlayIfAdvancing();
         if (!wasConfirmed && !userPausedRef.current && !volumeOpen) {
           setControlsVisible(false);
         }
@@ -4920,21 +4968,30 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     const onTimeUpdate = () => {
       if (cancelled) return;
-      if (!frameConfirmed && video.currentTime > 0 && video.videoWidth > 0) {
-        frameConfirmed = true;
-        clearTimers();
-        markActiveUrlHealth('online');
-        setSwitchingServerLabel(null);
+      const cur = video.currentTime;
+      const moved =
+        lastPresentedTimeRef.current < 0 || Math.abs(cur - lastPresentedTimeRef.current) >= 0.03;
+      if (moved && video.videoWidth > 0 && video.readyState >= 2) {
+        lastPresentedTimeRef.current = cur;
+        if (!frameConfirmed && cur > 0) {
+          frameConfirmed = true;
+          clearTimers();
+          markActiveUrlHealth('online');
+          setSwitchingServerLabel(null);
+        }
+        lastCapturedTimeRef.current = -1;
         setHasVideoFrame(true);
         setHasFrozenFrame(false);
+        setIsBufferingOverFrame(false);
       }
-      setIsBufferingOverFrame(false);
       syncLiveBufferIndicators();
     };
 
     const onVideoWaiting = () => {
       if (cancelled || !frameConfirmed || userPausedRef.current) return;
-      captureFrozenFrame();
+      if (video.readyState >= 2 && video.videoWidth > 0) {
+        captureFrozenFrame(false);
+      }
       setIsBufferingOverFrame(true);
     };
 
@@ -4989,15 +5046,19 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               hls.recoverMediaError();
               return;
             }
-            // Continue from the exact next unloaded segment first so NO scene is skipped or jumped!
-            // Only jump to live edge (-1) on the final retry if the old segment fell off the server window.
+            // Continue from the exact next unloaded segment on transient drops so NO scene is skipped!
+            // Only jump to live edge (-1) when the server confirms the old segment expired (404 / 410).
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR && frameConfirmed && networkRetries < 3) {
               networkRetries += 1;
+              const httpCode = Number(
+                (data as { response?: { code?: number } }).response?.code || 0
+              );
+              const segmentExpired = httpCode === 404 || httpCode === 410;
               try {
-                if (networkRetries <= 2) {
-                  hls.startLoad();
-                } else {
+                if (segmentExpired) {
                   hls.startLoad(-1);
+                } else {
+                  hls.startLoad();
                 }
               } catch {
                 // Fall through
@@ -5233,10 +5294,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
-    // Quiet Smart Background Refresh monitor (runs every 4s, zero overhead while healthy):
+    // Quiet Smart Background Refresh monitor (runs every 1.5s, zero overhead while healthy):
     // - Completely hands-off while video advances normally & frames stay distinct (ZERO seeks!)
-    // - Catches 12s frozen dead frames (bridges buffer hole / gentle resume first)
-    // - Catches dead stalls AND repeated ~30s IPTV ring-buffer loops via low-cost 16x9 luma hashes
+    // - Catches ~4.5s stalls (bridges buffer hole / gentle resume first without skipping)
+    // - Catches ~7.5s dead stalls AND repeated ~12–95s IPTV ring-buffer loops via 16x9 luma hashes
     // - Triggers clean fresh-socket Smart Background Refresh automatically without manual clicking!
     liveWatchdogTimer = window.setInterval(() => {
       if (cancelled || !frameConfirmed || userPausedRef.current || manualBehindLiveRef.current) {
@@ -5252,7 +5313,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
       if (status === 'frozen_12s') {
         try {
-          captureFrozenFrame();
+          captureFrozenFrame(false);
           bridgeBrokenBufferHole();
           if (hlsRef.current) {
             // Resume from the exact next unloaded segment first so NO seconds are skipped!
@@ -5265,7 +5326,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         return;
       }
       triggerSmartRefresh(status);
-    }, 4000);
+    }, 1500);
 
     video.addEventListener('loadeddata', onFrameReady);
     video.addEventListener('resize', onFrameReady);
@@ -5416,7 +5477,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   useEffect(() => {
     if (isDesktopViewport) return;
     const rootEl = rootRef.current;
-    const scrollEl = (rootEl?.closest('main') as HTMLElement | null) || rootEl;
+    const scrollEl = !showStage
+      ? mobileListScrollRef.current
+      : (rootEl?.closest('main') as HTMLElement | null) || rootEl;
     if (!scrollEl) return;
 
     let startX = 0;
@@ -5577,7 +5640,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       scrollEl.removeEventListener('touchend', onTouchEnd);
       scrollEl.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [isDesktopViewport]);
+  }, [isDesktopViewport, showStage, subTab]);
 
   const handleDesktopContextMenu = (e: React.MouseEvent) => {
     if (!isDesktopViewport) return;
@@ -6814,6 +6877,44 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     setTouchDragOffsetY(0);
   }, []);
 
+  const handleTouchLongPressMoveRef = useRef(handleTouchLongPressMove);
+  handleTouchLongPressMoveRef.current = handleTouchLongPressMove;
+  const handleTouchLongPressEndRef = useRef(handleTouchLongPressEnd);
+  handleTouchLongPressEndRef.current = handleTouchLongPressEnd;
+
+  // Global non-passive scroll lock while an initial long-press drag is active so finger movement ONLY drags the card
+  useEffect(() => {
+    if (!touchDragChannelId) return;
+    const onMove = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!t) return;
+      if (e.cancelable) e.preventDefault();
+      handleTouchLongPressMoveRef.current(t.clientY);
+    };
+    const onEnd = () => {
+      handleTouchLongPressEndRef.current();
+    };
+    const scroller = mobileListScrollRef.current;
+    const prevOverflow = scroller?.style.overflowY ?? '';
+    const prevTouchAction = scroller?.style.touchAction ?? '';
+    if (scroller) {
+      scroller.style.overflowY = 'hidden';
+      scroller.style.touchAction = 'none';
+    }
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onEnd, { passive: true });
+    window.addEventListener('touchcancel', onEnd, { passive: true });
+    return () => {
+      if (scroller) {
+        scroller.style.overflowY = prevOverflow;
+        scroller.style.touchAction = prevTouchAction;
+      }
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('touchend', onEnd);
+      window.removeEventListener('touchcancel', onEnd);
+    };
+  }, [touchDragChannelId]);
+
   const handleSaveChannelEdits = () => {
     let nextCustom = customChannels;
     let customChanged = false;
@@ -6996,12 +7097,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     <div
       ref={rootRef}
       onContextMenu={handleDesktopContextMenu}
-      className="relative w-full max-w-6xl mx-auto pb-8 lg:pb-0 lg:pr-3 lg:flex-1 lg:min-h-0 lg:h-full lg:flex lg:flex-col lg:overflow-y-clip lg:overflow-x-visible select-none"
+      className={`relative w-full max-w-6xl mx-auto select-none ${
+        isDesktopViewport
+          ? 'pb-0 pr-3 flex-1 min-h-0 h-full flex flex-col overflow-y-clip overflow-x-visible'
+          : showStage
+            ? 'h-full min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar pb-8'
+            : 'h-full min-h-0 flex flex-col overflow-hidden pb-0'
+      }`}
     >
       {/* Adaptive Layout:
           - Desktop Browse (no selection yet): centered ~2x-width list, zero player stage
           - Desktop Watch (selected): 12-col split (8 cols Stage + 4 cols Sidebar, one-time FLIP glide)
-          - Mobile Browse (no detail open): full-width Matches/Channels cards, zero player stage
+          - Mobile Browse (no detail open): pinned header + full-width scrollable Matches/Channels cards
           - Mobile Watch (detail open): full-width dedicated Match/Channel Watch & Stats page */}
       <div
         className={
@@ -7009,7 +7116,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             ? 'w-full flex-1 min-h-0 flex justify-center overflow-y-clip overflow-x-visible'
             : isDesktopViewport
               ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch flex-1 min-h-0 overflow-y-clip overflow-x-visible'
-              : 'w-full flex flex-col gap-3.5'
+              : showStage
+                ? 'w-full flex flex-col gap-3.5'
+                : 'w-full flex-1 min-h-0 flex flex-col gap-3 overflow-hidden'
         }
       >
         {/* Stage Column (Rendered ONLY when a Match or Channel is actively selected) */}
@@ -7797,7 +7906,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 ? 'w-full max-w-[760px] mx-auto flex flex-col gap-3 h-full min-h-0 overflow-y-clip overflow-x-visible'
                 : isDesktopViewport
                   ? 'lg:col-span-4 flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-y-clip lg:overflow-x-visible'
-                  : 'w-full flex flex-col gap-3'
+                  : 'w-full flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden'
             }
           >
             {subTab === 'channels' ? (
@@ -7947,7 +8056,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             </div>
 
             {/* Channel Card List (Home-matched pull-to-refresh sits cleanly below Search header, above cards only) */}
-            <div className="relative lg:flex-1 lg:min-h-0 lg:flex lg:flex-col">
+            <div className="relative flex-1 min-h-0 flex flex-col">
               {!isDesktopViewport && (
                 <div
                   ref={pullBadgeRef}
@@ -7967,13 +8076,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               )}
               <div
                 ref={pullContentRef}
-                className="lg:flex-1 lg:min-h-0 lg:flex lg:flex-col will-change-transform"
+                className="flex-1 min-h-0 flex flex-col will-change-transform"
               >
             <OverlayScrollArea
-              desktopOnly
-              disableInertia={channelReorderMode}
-              className="lg:flex-1 lg:min-h-0"
-              viewportClassName="space-y-2 pb-2"
+              scrollRef={mobileListScrollRef}
+              disableInertia={channelReorderMode || Boolean(touchDragChannelId)}
+              disableTopBounce={!isDesktopViewport}
+              className="flex-1 min-h-0"
+              viewportClassName="space-y-2 pb-6 lg:pb-2"
               containOverscroll
             >
               {filteredChannels.length === 0 ? (
@@ -8122,7 +8232,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             </div>
 
             {/* Match Card List (Home-matched pull-to-refresh sits cleanly below Search header, above cards only) */}
-            <div className="relative lg:flex-1 lg:min-h-0 lg:flex lg:flex-col">
+            <div className="relative flex-1 min-h-0 flex flex-col">
               {!isDesktopViewport && (
                 <div
                   ref={pullBadgeRef}
@@ -8142,12 +8252,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               )}
               <div
                 ref={pullContentRef}
-                className="lg:flex-1 lg:min-h-0 lg:flex lg:flex-col will-change-transform"
+                className="flex-1 min-h-0 flex flex-col will-change-transform"
               >
             <OverlayScrollArea
-              desktopOnly
-              className="lg:flex-1 lg:min-h-0"
-              viewportClassName="space-y-2 pb-2"
+              scrollRef={mobileListScrollRef}
+              disableTopBounce={!isDesktopViewport}
+              className="flex-1 min-h-0"
+              viewportClassName="space-y-2 pb-6 lg:pb-2"
               containOverscroll
             >
               {matchFilter === 'replays' ? (

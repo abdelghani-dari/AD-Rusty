@@ -192,7 +192,14 @@ const ElasticMobileMain: React.FC<{
 
   return (
     <main ref={scrollRef} className={className}>
-      <div ref={innerRef} className="w-full min-h-full will-change-transform">
+      <div
+        ref={innerRef}
+        className={
+          enabled
+            ? 'w-full min-h-full will-change-transform'
+            : 'w-full h-full min-h-0 flex flex-col'
+        }
+      >
         {children}
       </div>
     </main>
@@ -525,7 +532,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
           </div>
         </header>
 
-        <main className="flex-1 min-h-0 px-2.5 py-3 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
+        <main className="flex-1 min-h-0 px-2.5 pt-2 pb-0 w-full max-w-full flex flex-col overflow-hidden">
           <React.Suspense
             fallback={
               <div className="flex items-center justify-center py-20">
@@ -1114,8 +1121,10 @@ const PairedMobileWorkspaceInner: React.FC<
 
           <ElasticMobileMain
             enabled={activeTool !== 'koora'}
-            className={`flex-1 min-h-0 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar ${
-              activeTool === 'koora' ? 'px-2.5 py-3' : 'px-4 py-4'
+            className={`flex-1 min-h-0 w-full max-w-full overflow-x-hidden ${
+              activeTool === 'koora'
+                ? 'overflow-hidden flex flex-col px-2.5 pt-2 pb-0'
+                : 'overflow-y-auto no-scrollbar px-4 py-4'
             }`}
           >
             <ActiveToolBody

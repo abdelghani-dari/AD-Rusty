@@ -158,8 +158,13 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     onCloseRef.current();
   }, [capturedVideo]);
 
-  useBackHandler(open && !reviewing && !cropMode && !gallerySheetOpen, handleClose);
-  useBackHandler(open && reviewing && !cropMode, () => {
+  // Proper LIFO breadcrumb Back flow: Crop -> Review -> Gallery -> Camera -> Messages
+  useBackHandler(open, handleClose);
+  useBackHandler(open && gallerySheetOpen, () => {
+    setGallerySheetOpen(false);
+    applyGalleryProgress(0, true);
+  });
+  useBackHandler(open && reviewing, () => {
     if (capturedVideo?.url) URL.revokeObjectURL(capturedVideo.url);
     setCapturedPhoto(null);
     setCapturedVideo(null);
@@ -199,31 +204,34 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     return () => window.clearTimeout(t);
   }, [open]);
 
+  // Single linked motion curve: thumbnail strip lifts up & fades out at the EXACT same rate
+  // the fullscreen gallery page glides up directly underneath it and fades in (zero stuck-in-middle mismatch).
   const applyGalleryProgress = useCallback((progress: number, animate: boolean) => {
     const p = Math.max(0, Math.min(1, progress));
     const sheet = gallerySheetElRef.current;
     const backdrop = galleryBackdropElRef.current;
     const strip = thumbStripElRef.current;
-    const transition = animate ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 190ms ease-out' : 'none';
+    const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
+    const transformTrans = animate ? `transform 210ms ${ease}` : 'none';
+    const fullTrans = animate ? `transform 210ms ${ease}, opacity 210ms ${ease}` : 'none';
+    const offsetVh = (1 - p) * 100;
 
     if (sheet) {
-      sheet.style.transition = transition;
-      const sheetOffsetPct = (1 - p) * 100;
-      sheet.style.transform = `translate3d(0, ${sheetOffsetPct.toFixed(2)}%, 0)`;
-      const sheetOpacity = p <= 0.04 ? 0 : Math.min(1, (p - 0.04) / 0.32);
-      sheet.style.opacity = sheetOpacity.toFixed(3);
+      sheet.style.transition = fullTrans;
+      sheet.style.transform = `translate3d(0, ${offsetVh.toFixed(2)}%, 0)`;
+      sheet.style.opacity = Math.min(1, Math.pow(p, 0.65)).toFixed(3);
     }
     if (backdrop) {
-      backdrop.style.transition = animate ? 'opacity 190ms ease-out' : 'none';
-      backdrop.style.opacity = (p * 0.65).toFixed(3);
+      backdrop.style.transition = animate ? `opacity 210ms ${ease}` : 'none';
+      backdrop.style.opacity = p.toFixed(3);
     }
     if (strip) {
-      strip.style.transition = transition;
-      const liftPx = -p * 110;
-      const stripOpacity = p <= 0.08 ? 1 : Math.max(0, 1 - (p - 0.08) / 0.3);
-      strip.style.transform = `translate3d(0, ${liftPx.toFixed(1)}px, 0)`;
-      strip.style.opacity = stripOpacity.toFixed(3);
+      strip.style.transition = fullTrans;
+      // Moves upward in exact lockstep with the rising gallery page so they feel physically linked!
+      strip.style.transform = `translate3d(0, ${(-p * 100).toFixed(2)}vh, 0)`;
+      strip.style.opacity = Math.max(0, 1 - p * 1.35).toFixed(3);
     }
+    void transformTrans;
   }, []);
 
   useEffect(() => {
@@ -739,24 +747,28 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
   }, [holdRecording, stopVideoRecording]);
 
   const openFullGallerySheet = useCallback(() => {
+    // Animate open IMMEDIATELY on the very first frame — never block tap with synchronous Android bridge read!
     setGallerySheetOpen(true);
-    try {
-      const bridge = getAndroidNativeBridge();
-      const raw =
-        bridge?.getRecentMediaThumbnailsPaged?.(50, 0) ||
-        bridge?.getRecentMediaThumbnails?.(50);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Array<{
-          id: number;
-          name: string;
-          thumbDataUrl: string;
-        }>;
-        if (Array.isArray(parsed)) setAllPhotos(parsed);
+    applyGalleryProgress(1, true);
+    window.setTimeout(() => {
+      try {
+        const bridge = getAndroidNativeBridge();
+        const raw =
+          bridge?.getRecentMediaThumbnailsPaged?.(50, 0) ||
+          bridge?.getRecentMediaThumbnails?.(50);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Array<{
+            id: number;
+            name: string;
+            thumbDataUrl: string;
+          }>;
+          if (Array.isArray(parsed) && parsed.length > 0) setAllPhotos(parsed);
+        }
+      } catch {
+        // Fallback to preloaded photos
       }
-    } catch {
-      // Fallback to recentPhotos
-    }
-  }, []);
+    }, 220);
+  }, [applyGalleryProgress]);
 
   const loadMoreGalleryPhotos = useCallback(() => {
     try {
@@ -1257,7 +1269,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
               }
             }
             if (e.cancelable) e.preventDefault();
-            const span = Math.max(220, window.innerHeight * 0.48);
+            const span = Math.max(260, window.innerHeight * 0.62);
             const p = Math.max(0, Math.min(1, dy / span));
             drag.progress = p;
             applyGalleryProgress(p, false);
@@ -1266,9 +1278,8 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             const drag = galleryDragRef.current;
             galleryDragRef.current = null;
             if (!drag || drag.mode !== 'opening' || !drag.active) return;
-            if (drag.progress > 0.16) {
+            if (drag.progress > 0.14) {
               openFullGallerySheet();
-              applyGalleryProgress(1, true);
             } else {
               applyGalleryProgress(0, true);
             }
@@ -1470,26 +1481,22 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
         </button>
       </div>
 
-      {/* Persistent GPU-accelerated Gallery Bottom Sheet — zero mount lag, exact finger-tracked crossfade under thumbnail row */}
+      {/* Fullscreen Linked Gallery Page (no bottom-sheet handle pill, X button header, 1:1 linked slide & fade with thumbnail strip) */}
       <div
-        className={`fixed inset-0 z-[95] flex items-end justify-center overflow-hidden ${
+        className={`fixed inset-0 z-[95] overflow-hidden ${
           gallerySheetOpen ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
         aria-hidden={!gallerySheetOpen}
       >
         <div
           ref={galleryBackdropElRef}
-          onClick={() => {
-            setGallerySheetOpen(false);
-            applyGalleryProgress(0, true);
-          }}
           style={{ opacity: 0 }}
-          className="absolute inset-0 bg-black will-change-[opacity]"
+          className="absolute inset-0 bg-[#050608] will-change-[opacity]"
         />
         <div
           ref={gallerySheetElRef}
           style={{ transform: 'translate3d(0, 100%, 0)', opacity: 0 }}
-          className="relative z-10 w-full sm:max-w-[520px] h-[88dvh] rounded-t-[24px] app-sheet flex flex-col overflow-hidden will-change-transform select-none pointer-events-auto"
+          className="relative z-10 w-full h-[100dvh] bg-[#080A0F] flex flex-col overflow-hidden will-change-transform select-none pointer-events-auto mobile-status-safe-top"
           onTouchStart={(e) => {
             const t = e.touches[0];
             if (!t) return;
@@ -1519,7 +1526,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
               } else return;
             }
             if (e.cancelable) e.preventDefault();
-            const span = Math.max(240, window.innerHeight * 0.52);
+            const span = Math.max(260, window.innerHeight * 0.62);
             const p = Math.max(0, Math.min(1, 1 - dy / span));
             drag.progress = p;
             applyGalleryProgress(p, false);
@@ -1528,7 +1535,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             const drag = galleryDragRef.current;
             galleryDragRef.current = null;
             if (!drag || drag.mode !== 'closing' || !drag.active) return;
-            if (drag.progress < 0.72) {
+            if (drag.progress < 0.78) {
               setGallerySheetOpen(false);
               applyGalleryProgress(0, true);
             } else {
@@ -1540,11 +1547,8 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             applyGalleryProgress(gallerySheetOpen ? 1 : 0, true);
           }}
         >
-          <div className="pt-2.5 pb-1.5 flex justify-center shrink-0">
-            <span className="w-10 h-1 rounded-full bg-zinc-500/35" />
-          </div>
-          <div className="px-4 pb-2.5 flex items-center justify-between border-b border-[var(--border-hairline)] shrink-0">
-            <div className="flex items-center gap-2">
+          <div className="px-3.5 py-3 flex items-center justify-between border-b border-white/[0.08] shrink-0">
+            <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => {
@@ -1552,11 +1556,11 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
                   applyGalleryProgress(0, true);
                 }}
                 aria-label="Close gallery"
-                className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center cursor-pointer transition-colors"
               >
-                <X className="w-4 h-4" />
+                <X className="w-[18px] h-[18px]" />
               </button>
-              <span className="text-sm font-semibold text-[var(--text-primary)]">Recent Photos</span>
+              <span className="text-[15px] font-semibold text-white">Gallery</span>
             </div>
             <button
               type="button"
@@ -1565,7 +1569,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
                 applyGalleryProgress(0, true);
                 galleryPickRef.current?.click();
               }}
-              className="px-3 py-1.5 rounded-full bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+              className="px-3.5 py-1.5 rounded-full bg-white/[0.1] hover:bg-white/[0.16] text-xs font-medium text-white cursor-pointer transition-colors"
             >
               Browse All
             </button>

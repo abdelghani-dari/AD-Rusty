@@ -157,13 +157,72 @@ export function saveDownloadedDataUrl(
   if (
     dataUrl.startsWith('/api/media/') ||
     dataUrl.startsWith('http://') ||
-    dataUrl.startsWith('https://') ||
-    dataUrl.startsWith('blob:')
+    dataUrl.startsWith('https://')
   ) {
+    const downloadUrl = dataUrl.includes('/api/media/')
+      ? `${dataUrl}${dataUrl.includes('?') ? '&' : '?'}download=1`
+      : dataUrl;
+
+    // Fetch first so the app NEVER navigates to a JSON error page or opens a new in-app screen
+    void fetch(downloadUrl)
+      .then(async (res) => {
+        if (!res.ok) {
+          return;
+        }
+        const blob = await res.blob();
+        const bridge = getAndroidNativeBridge();
+        if (bridge?.saveDownloadedFile && blob.size <= 16 * 1024 * 1024) {
+          const b64 = await new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const raw = String(reader.result || '');
+              const idx = raw.indexOf(',');
+              resolve(idx !== -1 ? raw.slice(idx + 1) : raw);
+            };
+            reader.onerror = () => resolve('');
+            reader.readAsDataURL(blob);
+          });
+          if (b64 && bridge.saveDownloadedFile(fileName, mimeType || blob.type, b64)) {
+            return;
+          }
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = fileName;
+        a.rel = 'noopener noreferrer';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      })
+      .catch(() => {
+        // Fallback only for CORS/opaque network downloads (never navigates current tab)
+        try {
+          const iframe = document.createElement('iframe');
+          iframe.style.display = 'none';
+          iframe.src = downloadUrl;
+          document.body.appendChild(iframe);
+          window.setTimeout(() => {
+            try {
+              document.body.removeChild(iframe);
+            } catch {
+              // Ignore
+            }
+          }, 15_000);
+        } catch {
+          // Ignore
+        }
+      });
+    return true;
+  }
+  if (dataUrl.startsWith('blob:')) {
     const a = document.createElement('a');
     a.href = dataUrl;
     a.download = fileName;
     a.rel = 'noopener noreferrer';
+    a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
