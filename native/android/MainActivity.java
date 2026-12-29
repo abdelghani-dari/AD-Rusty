@@ -2,6 +2,7 @@ package com.adrusty.companion;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -39,9 +40,11 @@ import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.StatFs;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
@@ -3186,6 +3189,198 @@ public class MainActivity extends BridgeActivity {
                     }
                 } catch (Throwable ignored) {}
             });
+        }
+
+        private long[] walkAndroidCacheDir(File dir, int depth, boolean deleteFiles, boolean webViewOnly, boolean excludeWebView) {
+            long bytes = 0L;
+            long files = 0L;
+            if (dir == null || !dir.exists() || depth > 4) {
+                return new long[]{0L, 0L};
+            }
+            try {
+                File[] children = dir.listFiles();
+                if (children == null) return new long[]{0L, 0L};
+                for (File child : children) {
+                    if (child == null) continue;
+                    String name = child.getName().toLowerCase(Locale.US);
+                    if (name.equals("updates") || name.equals("ota_web")) continue;
+                    boolean isWebViewEntry = name.contains("webview") || name.contains("chromium")
+                            || name.contains("http_cache") || name.contains("gpu_cache")
+                            || name.contains("shader") || name.contains("code_cache");
+                    if (depth == 0) {
+                        if (webViewOnly && !isWebViewEntry) continue;
+                        if (excludeWebView && isWebViewEntry) continue;
+                    }
+                    if (child.isDirectory()) {
+                        long[] sub = walkAndroidCacheDir(child, depth + 1, deleteFiles, false, false);
+                        bytes += sub[0];
+                        files += sub[1];
+                        if (deleteFiles) {
+                            try { child.delete(); } catch (Throwable ignored) {}
+                        }
+                    } else if (child.isFile()) {
+                        long len = child.length();
+                        if (deleteFiles) {
+                            if (child.delete()) {
+                                bytes += len;
+                                files += 1L;
+                            }
+                        } else {
+                            bytes += len;
+                            files += 1L;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+            return new long[]{bytes, files};
+        }
+
+        @JavascriptInterface
+        public String scanDeviceBoost() {
+            try {
+                ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                if (am != null) am.getMemoryInfo(mi);
+                long totalMem = Math.max(1L, mi.totalMem);
+                long availMem = Math.max(0L, mi.availMem);
+                long usedMem = Math.max(0L, totalMem - availMem);
+                int ramPct = (int) Math.round((usedMem * 100.0) / totalMem);
+                long ramUsedMb = usedMem / (1024L * 1024L);
+                long ramTotalMb = totalMem / (1024L * 1024L);
+
+                long storageTotal = 0L;
+                long storageFree = 0L;
+                try {
+                    StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+                    storageTotal = stat.getTotalBytes();
+                    storageFree = stat.getAvailableBytes();
+                } catch (Throwable ignored) {}
+
+                File intCache = getCacheDir();
+                File extCache = getExternalCacheDir();
+                File codeCache = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP ? getCodeCacheDir() : null;
+
+                long[] app1 = walkAndroidCacheDir(intCache, 0, false, false, true);
+                long[] app2 = walkAndroidCacheDir(extCache, 0, false, false, false);
+                long appBytes = app1[0] + app2[0];
+                long appFiles = app1[1] + app2[1];
+
+                long[] wv1 = walkAndroidCacheDir(intCache, 0, false, true, false);
+                long[] wv2 = walkAndroidCacheDir(codeCache, 0, false, false, false);
+                long wvBytes = wv1[0] + wv2[0];
+                long wvFiles = wv1[1] + wv2[1];
+
+                return "{"
+                        + "\"platform\":\"android-native\","
+                        + "\"ramPercent\":" + ramPct + ","
+                        + "\"ramUsedMb\":" + ramUsedMb + ","
+                        + "\"ramTotalMb\":" + ramTotalMb + ","
+                        + "\"storageTotalBytes\":" + storageTotal + ","
+                        + "\"storageFreeBytes\":" + storageFree + ","
+                        + "\"categories\":["
+                        + "{\"id\":\"app_cache\",\"bytes\":" + appBytes + ",\"files\":" + appFiles + ",\"available\":true,\"detail\":\"App internal & external temp cache\"},"
+                        + "{\"id\":\"temp_files\",\"bytes\":" + wvBytes + ",\"files\":" + wvFiles + ",\"available\":true,\"detail\":\"WebView HTTP, GPU & code cache\"},"
+                        + "{\"id\":\"ram_network\",\"bytes\":0,\"files\":1,\"available\":true,\"detail\":\"Memory GC release & background cache trim\"}"
+                        + "]"
+                        + "}";
+            } catch (Throwable t) {
+                return "{\"platform\":\"android-native\",\"categories\":[]}";
+            }
+        }
+
+        @JavascriptInterface
+        public String runDeviceBoostClean(String categoriesRaw) {
+            try {
+                String cats = categoriesRaw != null ? categoriesRaw.toLowerCase(Locale.US) : "app_cache,temp_files,ram_network";
+                boolean cleanApp = cats.contains("app_cache");
+                boolean cleanTemp = cats.contains("temp_files");
+                boolean cleanRam = cats.contains("ram_network");
+
+                ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                ActivityManager.MemoryInfo miBefore = new ActivityManager.MemoryInfo();
+                if (am != null) am.getMemoryInfo(miBefore);
+                long totalMem = Math.max(1L, miBefore.totalMem);
+                long usedBefore = Math.max(0L, totalMem - miBefore.availMem);
+                int ramBeforePct = (int) Math.round((usedBefore * 100.0) / totalMem);
+
+                long totalFreed = 0L;
+                long totalRemoved = 0L;
+                long appFreed = 0L;
+                long appRemoved = 0L;
+                long wvFreed = 0L;
+                long wvRemoved = 0L;
+
+                File intCache = getCacheDir();
+                File extCache = getExternalCacheDir();
+                File codeCache = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP ? getCodeCacheDir() : null;
+
+                if (cleanApp) {
+                    long[] r1 = walkAndroidCacheDir(intCache, 0, true, false, true);
+                    long[] r2 = walkAndroidCacheDir(extCache, 0, true, false, false);
+                    appFreed = r1[0] + r2[0];
+                    appRemoved = r1[1] + r2[1];
+                    totalFreed += appFreed;
+                    totalRemoved += appRemoved;
+                }
+
+                if (cleanTemp) {
+                    long[] r1 = walkAndroidCacheDir(intCache, 0, true, true, false);
+                    long[] r2 = walkAndroidCacheDir(codeCache, 0, true, false, false);
+                    wvFreed = r1[0] + r2[0];
+                    wvRemoved = r1[1] + r2[1];
+                    totalFreed += wvFreed;
+                    totalRemoved += wvRemoved;
+                    runOnUiThread(() -> {
+                        try {
+                            if (getBridge() != null && getBridge().getWebView() != null) {
+                                getBridge().getWebView().clearCache(true);
+                            }
+                        } catch (Throwable ignored) {}
+                    });
+                }
+
+                if (cleanRam) {
+                    try {
+                        System.gc();
+                        Runtime.getRuntime().gc();
+                    } catch (Throwable ignored) {}
+                }
+
+                ActivityManager.MemoryInfo miAfter = new ActivityManager.MemoryInfo();
+                if (am != null) am.getMemoryInfo(miAfter);
+                long usedAfter = Math.max(0L, totalMem - miAfter.availMem);
+                int ramAfterPct = (int) Math.round((usedAfter * 100.0) / totalMem);
+                long ramFreedMb = Math.max(0L, (usedBefore - usedAfter) / (1024L * 1024L));
+                long ramUsedMb = usedAfter / (1024L * 1024L);
+                long ramTotalMb = totalMem / (1024L * 1024L);
+
+                long storageFree = 0L;
+                try {
+                    StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+                    storageFree = stat.getAvailableBytes();
+                } catch (Throwable ignored) {}
+
+                return "{"
+                        + "\"ok\":true,"
+                        + "\"platform\":\"android-native\","
+                        + "\"freedBytes\":" + totalFreed + ","
+                        + "\"removedFiles\":" + totalRemoved + ","
+                        + "\"dnsFlushed\":false,"
+                        + "\"ramBeforePercent\":" + ramBeforePct + ","
+                        + "\"ramAfterPercent\":" + ramAfterPct + ","
+                        + "\"ramFreedMb\":" + ramFreedMb + ","
+                        + "\"ramUsedMb\":" + ramUsedMb + ","
+                        + "\"ramTotalMb\":" + ramTotalMb + ","
+                        + "\"storageFreeBytes\":" + storageFree + ","
+                        + "\"results\":["
+                        + "{\"id\":\"app_cache\",\"freedBytes\":" + appFreed + ",\"removedFiles\":" + appRemoved + "},"
+                        + "{\"id\":\"temp_files\",\"freedBytes\":" + wvFreed + ",\"removedFiles\":" + wvRemoved + "},"
+                        + "{\"id\":\"ram_network\",\"freedBytes\":0,\"removedFiles\":" + (cleanRam ? 1 : 0) + ",\"note\":\"Memory reclaimed & WebView trimmed\"}"
+                        + "]"
+                        + "}";
+            } catch (Throwable t) {
+                return "{\"ok\":false,\"platform\":\"android-native\",\"freedBytes\":0,\"removedFiles\":0}";
+            }
         }
     }
 

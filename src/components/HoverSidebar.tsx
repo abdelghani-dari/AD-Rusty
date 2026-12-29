@@ -4,6 +4,7 @@ import {
   Download,
   Fingerprint,
   FolderOpen,
+  Gauge,
   Home,
   Keyboard,
   KeyRound,
@@ -44,6 +45,7 @@ export const WORKSPACE_TABS: NavTabDefinition[] = [
   { id: 'mirror', label: 'Mirror', icon: MonitorSmartphone },
   { id: 'gallery', label: 'Files & Gallery', icon: FolderOpen },
   { id: 'network', label: 'Wi-Fi Monitor', icon: Wifi },
+  { id: 'boost', label: 'Boost & Clean', icon: Gauge },
   { id: 'lock', label: 'Lock', icon: Fingerprint },
 ];
 
@@ -62,6 +64,7 @@ export const ALL_TAB_LABELS: Record<WorkspaceTabId, string> = {
   mirror: 'Mirror',
   gallery: 'Files & Gallery',
   network: 'Wi-Fi Monitor',
+  boost: 'Boost & Clean',
   koora: 'Koora Live',
   lock: 'Lock',
   settings: 'Settings',

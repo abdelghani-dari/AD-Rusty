@@ -322,6 +322,7 @@ export const DEFAULT_BENTO_LAYOUT: BentoTileConfig[] = [
   { id: 'network', col: 6, row: 21, colSpan: 6, rowSpan: 3 },
   { id: 'lock', col: 0, row: 24, colSpan: 6, rowSpan: 3 },
   { id: 'settings', col: 6, row: 24, colSpan: 6, rowSpan: 3 },
+  { id: 'boost', col: 0, row: 27, colSpan: 12, rowSpan: 3 },
 ];
 
 const PREFS_STORAGE_KEY = 'ad_rusty_app_prefs_v3';

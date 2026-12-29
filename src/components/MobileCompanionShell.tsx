@@ -91,6 +91,7 @@ import { GalleryView } from '../views/GalleryView';
 import { ProximityLockView } from '../views/ProximityLockView';
 import { SettingsView } from '../views/SettingsView';
 import { NetworkMonitorView } from '../views/NetworkMonitorView';
+import { DeviceBoostView } from '../views/DeviceBoostView';
 import { HandoffView } from '../views/HandoffView';
 import { OtpMirrorView } from '../views/OtpMirrorView';
 import { KeyboardView } from '../views/KeyboardView';
@@ -256,6 +257,7 @@ const TOOL_TITLES: Record<MobileToolId, string> = {
   mirror: 'Mirror',
   gallery: 'Files & Gallery',
   network: 'Network',
+  boost: 'Boost & Clean',
   koora: 'Koora Live',
   lock: 'Lock',
   settings: 'Settings',
@@ -336,6 +338,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
   const [pendingTool, setPendingTool] = useState<MobileToolId | null>(null);
   const [unpairedSettingsOpen, setUnpairedSettingsOpen] = useState(false);
   const [unpairedKooraOpen, setUnpairedKooraOpen] = useState(() => initialTool === 'koora');
+  const [unpairedBoostOpen, setUnpairedBoostOpen] = useState(() => initialTool === 'boost');
   const [unpairedDiagOpen, setUnpairedDiagOpen] = useState(false);
   const unpairedDiagSnap = useSyncExternalStore(
     streamDiagnostics.subscribe,
@@ -362,11 +365,15 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
     setScannerOpen(false);
   });
 
-  // Hardware Back closes offline Settings or Koora Live screen when unpaired
-  useBackHandler(!pair && (unpairedSettingsOpen || unpairedKooraOpen) && !scannerOpen, () => {
-    setUnpairedSettingsOpen(false);
-    setUnpairedKooraOpen(false);
-  });
+  // Hardware Back closes offline Settings, Koora Live, or Boost & Clean screen when unpaired
+  useBackHandler(
+    !pair && (unpairedSettingsOpen || unpairedKooraOpen || unpairedBoostOpen) && !scannerOpen,
+    () => {
+      setUnpairedSettingsOpen(false);
+      setUnpairedKooraOpen(false);
+      setUnpairedBoostOpen(false);
+    }
+  );
 
   const handleUnpairedRootBack = useCallback(() => {
     const now = Date.now();
@@ -395,6 +402,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
     setScannerOpen(false);
     setUnpairedSettingsOpen(false);
     setUnpairedKooraOpen(false);
+    setUnpairedBoostOpen(false);
     const targetTab =
       creds.tab && creds.tab !== 'connect' ? creds.tab : pendingTool || undefined;
     setPendingTool(null);
@@ -588,6 +596,41 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
     );
   }
 
+  if (unpairedBoostOpen) {
+    return (
+      <div
+        key="tool-boost-unpaired"
+        className="mobile-app-shell flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] relative overflow-hidden animate-page-enter"
+      >
+        <AmbientGlowBackdrop />
+        <header className="relative z-20 shrink-0 mobile-status-spacer pb-2 px-3 bg-[var(--bg-canvas)]/92 backdrop-blur-2xl">
+          <div className="flex items-center justify-between gap-2 h-11">
+            <div className="flex items-center gap-1 min-w-0">
+              <button
+                type="button"
+                onClick={() => setUnpairedBoostOpen(false)}
+                aria-label="Back to Home"
+                className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] active:scale-95 transition-all shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" strokeWidth={2.2} />
+              </button>
+              <span className="font-display text-[17px] font-semibold tracking-tight text-[var(--text-primary)] truncate">
+                Boost &amp; Clean
+              </span>
+            </div>
+          </div>
+        </header>
+
+        <main className="relative z-10 flex-1 overflow-y-auto min-h-0">
+          <DeviceBoostView selfRole="mobile" />
+        </main>
+
+        <RealisticSnowOverlay enabled={snowMode} />
+        <BiometricLockOverlay />
+      </div>
+    );
+  }
+
   const unpairedBadges: MobileBadgeState = {
     messagesCount: 0,
     dots: {
@@ -615,6 +658,10 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
             setUnpairedKooraOpen(true);
             return;
           }
+          if (toolId === 'boost') {
+            setUnpairedBoostOpen(true);
+            return;
+          }
           setPendingTool(toolId);
           setScannerOpen(true);
         }}
@@ -625,7 +672,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
         canInstallPwa={pwa.isInstallable && !pwa.isInstalled}
         onInstallPwa={() => void pwa.install()}
       />
-      {isNativeCapacitorApk() && !scannerOpen && !unpairedSettingsOpen && !unpairedKooraOpen && (
+      {isNativeCapacitorApk() && !scannerOpen && !unpairedSettingsOpen && !unpairedKooraOpen && !unpairedBoostOpen && (
         <FloatingUpdateBadge
           updater={updater}
           positionClass="fixed bottom-[78px] right-3.5 z-40"
@@ -1081,7 +1128,7 @@ const PairedMobileWorkspaceInner: React.FC<
                   </div>
                 )}
 
-                {!connected && activeTool !== 'koora' && activeTool !== 'settings' && (
+                {!connected && activeTool !== 'koora' && activeTool !== 'boost' && activeTool !== 'settings' && (
                   <button
                     type="button"
                     onClick={onOpenScanner}
@@ -1375,6 +1422,8 @@ const ActiveToolBody: React.FC<{
       );
     case 'network':
       return <NetworkMonitorView session={session} />;
+    case 'boost':
+      return <DeviceBoostView session={session} selfRole="mobile" />;
     case 'koora':
       return (
         <React.Suspense

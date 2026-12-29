@@ -4,6 +4,7 @@ import {
   Clipboard,
   Fingerprint,
   FolderOpen,
+  Gauge,
   Keyboard,
   KeyRound,
   LayoutGrid,
@@ -195,12 +196,23 @@ export const TOOL_CARD_SPECS: Record<ToolCardId, ToolCardSpec> = {
     ambientOrb: 'bg-[#EA580C]/22',
     icon: Tv,
   },
+  boost: {
+    id: 'boost',
+    label: 'Boost & Clean',
+    subtitle: 'Deep cache, RAM & speed boost',
+    artwork: '/src/assets/images/art_settings_dials_1797975147031.jpg',
+    artworkPosition: 'object-center',
+    glassGradient: 'from-[#EA580C]/28 via-[#26140D]/76 to-[#0E1016]/95',
+    ambientOrb: 'bg-[#FF7A2F]/26',
+    icon: Gauge,
+  },
 };
 
 export const ORDERED_TOOL_IDS: ToolCardId[] = [
   'drop',
   'mirror',
   'koora',
+  'boost',
   'clipboard',
   'handoff',
   'otp',

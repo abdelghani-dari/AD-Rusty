@@ -3519,6 +3519,407 @@ async fn api_system_metrics(State(state): State<Arc<AppState>>) -> Response {
     Json(latest).into_response()
 }
 
+#[cfg(target_os = "windows")]
+fn boost_system_drive_space() -> (u64, u64) {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lpDirectoryName: *const u16,
+            lpFreeBytesAvailableToCaller: *mut u64,
+            lpTotalNumberOfBytes: *mut u64,
+            lpTotalNumberOfFreeBytes: *mut u64,
+        ) -> i32;
+    }
+    let root: Vec<u16> = "C:\\\0".encode_utf16().collect();
+    let mut avail: u64 = 0;
+    let mut total: u64 = 0;
+    let mut free: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            root.as_ptr(),
+            &mut avail as *mut u64,
+            &mut total as *mut u64,
+            &mut free as *mut u64,
+        )
+    };
+    if ok != 0 {
+        (total, avail)
+    } else {
+        (0, 0)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn boost_system_drive_space() -> (u64, u64) {
+    (0, 0)
+}
+
+#[cfg(target_os = "windows")]
+fn boost_flush_dns_and_trim_ram() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn SetProcessWorkingSetSize(
+            hProcess: isize,
+            dwMinimumWorkingSetSize: usize,
+            dwMaximumWorkingSetSize: usize,
+        ) -> i32;
+    }
+
+    // Safely trim unused working set pages of AD Rusty host process
+    unsafe {
+        let proc = GetCurrentProcess();
+        let _ = SetProcessWorkingSetSize(proc, usize::MAX, usize::MAX);
+    }
+
+    // Flush Windows DNS resolver cache silently
+    std::process::Command::new("ipconfig")
+        .arg("/flushdns")
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn boost_flush_dns_and_trim_ram() -> bool {
+    false
+}
+
+fn boost_walk_dir_safe(
+    dir: &std::path::Path,
+    depth: usize,
+    max_depth: usize,
+    min_age_secs: u64,
+    skip_names: &[&str],
+    delete_files: bool,
+    budget: &mut usize,
+) -> (u64, u64) {
+    if depth > max_depth || *budget == 0 {
+        return (0, 0);
+    }
+    let meta = match std::fs::symlink_metadata(dir) {
+        Ok(m) => m,
+        Err(_) => return (0, 0),
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return (0, 0);
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return (0, 0),
+    };
+
+    let now = SystemTime::now();
+    let min_age = std::time::Duration::from_secs(min_age_secs);
+    let mut total_bytes: u64 = 0;
+    let mut total_files: u64 = 0;
+
+    for entry in entries.flatten() {
+        if *budget == 0 {
+            break;
+        }
+        *budget = budget.saturating_sub(1);
+        let path = entry.path();
+        let file_name = entry.file_name();
+        let name_str = file_name.to_string_lossy();
+        if skip_names
+            .iter()
+            .any(|s| name_str.eq_ignore_ascii_case(s))
+        {
+            continue;
+        }
+        let Ok(st) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if st.file_type().is_symlink() {
+            continue;
+        }
+        if st.is_dir() {
+            let (b, f) = boost_walk_dir_safe(
+                &path,
+                depth + 1,
+                max_depth,
+                min_age_secs,
+                skip_names,
+                delete_files,
+                budget,
+            );
+            total_bytes = total_bytes.saturating_add(b);
+            total_files = total_files.saturating_add(f);
+            if delete_files {
+                let _ = std::fs::remove_dir(&path);
+            }
+        } else if st.is_file() {
+            if min_age_secs > 0 {
+                if let Ok(modified) = st.modified() {
+                    if let Ok(elapsed) = now.duration_since(modified) {
+                        if elapsed < min_age {
+                            continue;
+                        }
+                    }
+                }
+            }
+            let size = st.len();
+            if delete_files {
+                if std::fs::remove_file(&path).is_ok() {
+                    total_bytes = total_bytes.saturating_add(size);
+                    total_files = total_files.saturating_add(1);
+                }
+            } else {
+                total_bytes = total_bytes.saturating_add(size);
+                total_files = total_files.saturating_add(1);
+            }
+        }
+    }
+    (total_bytes, total_files)
+}
+
+fn boost_scan_or_clean_app_cache(delete_files: bool) -> (u64, u64) {
+    let mut total_bytes: u64 = 0;
+    let mut total_files: u64 = 0;
+
+    // 1. AD Rusty media relay temp dir
+    let media_dir = std::env::temp_dir().join("ad-rusty-media");
+    let mut budget = 1500usize;
+    let (mb, mf) = boost_walk_dir_safe(&media_dir, 0, 2, 15, &[], delete_files, &mut budget);
+    total_bytes = total_bytes.saturating_add(mb);
+    total_files = total_files.saturating_add(mf);
+
+    // 2. Old AD Rusty installer/update leftovers directly inside %TEMP%
+    let tmp = std::env::temp_dir();
+    if let Ok(entries) = std::fs::read_dir(&tmp) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let lower = name.to_ascii_lowercase();
+            let is_updater_leftover = lower.starts_with("ad-rusty-setup")
+                || lower.starts_with("ad-rusty-web-")
+                || lower.starts_with("ad-rusty-update")
+                || lower.starts_with("ad-lite-");
+            if !is_updater_leftover {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(st) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if st.file_type().is_symlink() || !st.is_file() {
+                continue;
+            }
+            let size = st.len();
+            if delete_files {
+                if std::fs::remove_file(&path).is_ok() {
+                    total_bytes = total_bytes.saturating_add(size);
+                    total_files = total_files.saturating_add(1);
+                }
+            } else {
+                total_bytes = total_bytes.saturating_add(size);
+                total_files = total_files.saturating_add(1);
+            }
+        }
+    }
+
+    (total_bytes, total_files)
+}
+
+fn boost_scan_or_clean_temp_files(delete_files: bool) -> (u64, u64) {
+    let mut total_bytes: u64 = 0;
+    let mut total_files: u64 = 0;
+    let tmp = std::env::temp_dir();
+    let mut budget = 3500usize;
+    let (b1, f1) = boost_walk_dir_safe(
+        &tmp,
+        0,
+        2,
+        90,
+        &["ad-rusty-media", "ad-rusty-web-ota"],
+        delete_files,
+        &mut budget,
+    );
+    total_bytes = total_bytes.saturating_add(b1);
+    total_files = total_files.saturating_add(f1);
+
+    if let Ok(windir) = std::env::var("WINDIR") {
+        let win_temp = PathBuf::from(windir).join("Temp");
+        if win_temp != tmp {
+            let mut win_budget = 1000usize;
+            let (b2, f2) =
+                boost_walk_dir_safe(&win_temp, 0, 1, 120, &[], delete_files, &mut win_budget);
+            total_bytes = total_bytes.saturating_add(b2);
+            total_files = total_files.saturating_add(f2);
+        }
+    }
+
+    (total_bytes, total_files)
+}
+
+fn boost_scan_or_clean_system_junk(delete_files: bool) -> (u64, u64) {
+    let mut total_bytes: u64 = 0;
+    let mut total_files: u64 = 0;
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        let base = PathBuf::from(local_app_data);
+        let safe_dirs = [
+            base.join("CrashDumps"),
+            base.join("D3DSCache"),
+            base.join("Microsoft").join("Windows").join("INetCache").join("IE"),
+        ];
+        for dir in safe_dirs {
+            let mut budget = 1500usize;
+            let (b, f) = boost_walk_dir_safe(&dir, 0, 2, 60, &[], delete_files, &mut budget);
+            total_bytes = total_bytes.saturating_add(b);
+            total_files = total_files.saturating_add(f);
+        }
+    }
+    (total_bytes, total_files)
+}
+
+async fn api_boost_scan() -> Response {
+    let result = tokio::task::spawn_blocking(|| {
+        let metrics = windows_host::get_system_metrics();
+        let cpu_pct = metrics.get("cpuPercent").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let ram_pct = metrics.get("ramPercent").and_then(|v| v.as_f64()).unwrap_or(0.0).round() as u64;
+        let ram_used_mb = (metrics.get("ramUsedGb").and_then(|v| v.as_f64()).unwrap_or(0.0) * 1024.0).round() as u64;
+        let ram_total_mb = (metrics.get("ramTotalGb").and_then(|v| v.as_f64()).unwrap_or(0.0) * 1024.0).round() as u64;
+        let (storage_total, storage_free) = boost_system_drive_space();
+
+        let (app_bytes, app_files) = boost_scan_or_clean_app_cache(false);
+        let (temp_bytes, temp_files) = boost_scan_or_clean_temp_files(false);
+        let (sys_bytes, sys_files) = boost_scan_or_clean_system_junk(false);
+
+        json!({
+            "platform": "windows-desktop",
+            "cpuPercent": cpu_pct,
+            "ramPercent": ram_pct,
+            "ramUsedMb": ram_used_mb,
+            "ramTotalMb": ram_total_mb,
+            "storageTotalBytes": storage_total,
+            "storageFreeBytes": storage_free,
+            "categories": [
+                {
+                    "id": "app_cache",
+                    "bytes": app_bytes,
+                    "files": app_files,
+                    "available": true,
+                    "detail": "AD Rusty media transfers & old update installers"
+                },
+                {
+                    "id": "temp_files",
+                    "bytes": temp_bytes,
+                    "files": temp_files,
+                    "available": true,
+                    "detail": "Windows %TEMP% & stale temporary files"
+                },
+                {
+                    "id": "system_junk",
+                    "bytes": sys_bytes,
+                    "files": sys_files,
+                    "available": true,
+                    "detail": "Shader cache, crash dumps & IE/Web cache"
+                },
+                {
+                    "id": "ram_network",
+                    "bytes": 0,
+                    "files": 1,
+                    "available": true,
+                    "detail": "DNS resolver cache flush & RAM working-set trim"
+                }
+            ]
+        })
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "platform": "windows-desktop", "categories": [] }));
+
+    Json(result).into_response()
+}
+
+async fn api_boost_clean(Json(body): Json<Value>) -> Response {
+    let selected: HashSet<String> = body
+        .get("categories")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            ["app_cache", "temp_files", "system_junk", "ram_network"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        });
+
+    let result = tokio::task::spawn_blocking(move || {
+        let before = windows_host::get_system_metrics();
+        let ram_before_pct = before.get("ramPercent").and_then(|v| v.as_f64()).unwrap_or(0.0).round() as u64;
+        let ram_before_used_mb =
+            (before.get("ramUsedGb").and_then(|v| v.as_f64()).unwrap_or(0.0) * 1024.0).round() as i64;
+
+        let mut total_freed: u64 = 0;
+        let mut total_removed: u64 = 0;
+        let mut dns_flushed = false;
+        let mut results: Vec<Value> = Vec::new();
+
+        if selected.contains("app_cache") {
+            let (b, f) = boost_scan_or_clean_app_cache(true);
+            total_freed = total_freed.saturating_add(b);
+            total_removed = total_removed.saturating_add(f);
+            results.push(json!({ "id": "app_cache", "freedBytes": b, "removedFiles": f }));
+        }
+        if selected.contains("temp_files") {
+            let (b, f) = boost_scan_or_clean_temp_files(true);
+            total_freed = total_freed.saturating_add(b);
+            total_removed = total_removed.saturating_add(f);
+            results.push(json!({ "id": "temp_files", "freedBytes": b, "removedFiles": f }));
+        }
+        if selected.contains("system_junk") {
+            let (b, f) = boost_scan_or_clean_system_junk(true);
+            total_freed = total_freed.saturating_add(b);
+            total_removed = total_removed.saturating_add(f);
+            results.push(json!({ "id": "system_junk", "freedBytes": b, "removedFiles": f }));
+        }
+        if selected.contains("ram_network") {
+            dns_flushed = boost_flush_dns_and_trim_ram();
+            results.push(json!({
+                "id": "ram_network",
+                "freedBytes": 0,
+                "removedFiles": if dns_flushed { 1 } else { 0 },
+                "note": if dns_flushed { "DNS flushed & memory trimmed" } else { "Memory trimmed" }
+            }));
+        }
+
+        let after = windows_host::get_system_metrics();
+        let ram_after_pct = after.get("ramPercent").and_then(|v| v.as_f64()).unwrap_or(0.0).round() as u64;
+        let ram_after_used_mb =
+            (after.get("ramUsedGb").and_then(|v| v.as_f64()).unwrap_or(0.0) * 1024.0).round() as i64;
+        let ram_total_mb =
+            (after.get("ramTotalGb").and_then(|v| v.as_f64()).unwrap_or(0.0) * 1024.0).round() as u64;
+        let ram_freed_mb = (ram_before_used_mb - ram_after_used_mb).max(0) as u64;
+        let (_storage_total, storage_free) = boost_system_drive_space();
+
+        json!({
+            "ok": true,
+            "platform": "windows-desktop",
+            "freedBytes": total_freed,
+            "removedFiles": total_removed,
+            "dnsFlushed": dns_flushed,
+            "ramBeforePercent": ram_before_pct,
+            "ramAfterPercent": ram_after_pct,
+            "ramFreedMb": ram_freed_mb,
+            "ramUsedMb": ram_after_used_mb.max(0) as u64,
+            "ramTotalMb": ram_total_mb,
+            "storageFreeBytes": storage_free,
+            "results": results
+        })
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "ok": false, "error": "Boost task failed" }));
+
+    Json(result).into_response()
+}
+
 async fn api_network_scan(ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
     let mut result = tokio::task::spawn_blocking(windows_host::scan_wifi_network)
         .await
@@ -6791,6 +7192,8 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         .route("/api/network/install-engine", post(api_network_install_engine))
         .route("/api/network/engine-status", get(api_network_engine_status))
         .route("/api/system/metrics", get(api_system_metrics))
+        .route("/api/boost/scan", get(api_boost_scan))
+        .route("/api/boost/clean", post(api_boost_clean))
         .route("/api/system/startup", get(api_system_startup_get).post(api_system_startup_set))
         .route("/api/network/speedtest/download", get(api_network_speedtest_download))
         .route("/api/network/speedtest/upload", post(api_network_speedtest_upload))

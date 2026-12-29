@@ -4840,6 +4840,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     let frameCheckTimer: number | null = null;
     let fallbackDelayTimer: number | null = null;
     let liveWatchdogTimer: number | null = null;
+    let tvWaitingOverlayTimer: number | null = null;
     let mirrorIntervalTimer: number | null = null;
     let mirrorRvfcHandle: number | null = null;
     let frameConfirmed = false;
@@ -4983,6 +4984,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (liveWatchdogTimer !== null) {
         window.clearInterval(liveWatchdogTimer);
         liveWatchdogTimer = null;
+      }
+      if (tvWaitingOverlayTimer !== null) {
+        window.clearTimeout(tvWaitingOverlayTimer);
+        tvWaitingOverlayTimer = null;
       }
     };
 
@@ -5156,6 +5161,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     };
 
     const restoreContinuityAnchorIfJumped = () => {
+      // Smart TV hardware MSE decoders blink/shake when live playback is seeked backward after a micro-stall
+      if (isSmartTvBrowser) {
+        stallAnchorTimeRef.current = null;
+        return false;
+      }
       const anchor = stallAnchorTimeRef.current;
       if (anchor === null || cancelled || userPausedRef.current || manualBehindLiveRef.current) {
         return false;
@@ -5255,6 +5265,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           setSwitchingServerLabel(null);
         }
         lastCapturedTimeRef.current = -1;
+        if (tvWaitingOverlayTimer !== null) {
+          window.clearTimeout(tvWaitingOverlayTimer);
+          tvWaitingOverlayTimer = null;
+        }
         setHasVideoFrame(true);
         setHasFrozenFrame(false);
         setIsBufferingOverFrame(false);
@@ -5264,6 +5278,19 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
     const onVideoWaiting = () => {
       if (cancelled || !frameConfirmed || userPausedRef.current) return;
+      if (isSmartTvBrowser) {
+        // Debounce waiting indicator on Smart TV browsers so brief <1.8s HLS segment transitions
+        // never mount/unmount overlays over Tizen's hardware video plane (eliminating flicker/blinking).
+        if (tvWaitingOverlayTimer === null) {
+          tvWaitingOverlayTimer = window.setTimeout(() => {
+            tvWaitingOverlayTimer = null;
+            if (!cancelled && !userPausedRef.current && video.readyState < 3) {
+              setIsBufferingOverFrame(true);
+            }
+          }, 1800);
+        }
+        return;
+      }
       if (stallAnchorTimeRef.current === null) {
         const bestTime = Math.max(
           Number.isFinite(video.currentTime) ? video.currentTime : 0,
@@ -5310,6 +5337,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           destroyEngines();
           const hls = new Hls({
             ...getHlsProfileConfig('live-sports'),
+            ...(isSmartTvBrowser
+              ? {
+                  // Calmer live edge + deeper buffer on Smart TV browsers to prevent micro-stutter & decoder resets
+                  lowLatencyMode: false,
+                  liveSyncDurationCount: 4,
+                  liveMaxLatencyDurationCount: 10,
+                  maxBufferLength: 24,
+                  maxMaxBufferLength: 36,
+                  backBufferLength: 10,
+                  nudgeMaxRetry: 8,
+                }
+              : {}),
             enableWorker,
           });
           hlsRef.current = hls;
@@ -5648,7 +5687,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (video.paused || video.ended) {
         return;
       }
-      const status = loopDetector.sample(video);
+      const status = loopDetector.sample(video, Date.now(), isSmartTvBrowser);
       if (status === 'healthy') {
         smartRefresh.noteHealthy();
         return;

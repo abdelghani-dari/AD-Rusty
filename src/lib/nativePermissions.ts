@@ -80,6 +80,8 @@ export interface AndroidNativeBridge {
   getLocalStreamProxyOrigin?: () => string;
   setVideoFullscreenMode?: (enabled: boolean) => void;
   openInExternalPlayer?: (url: string, title?: string) => boolean;
+  scanDeviceBoost?: () => string;
+  runDeviceBoostClean?: (categoriesJson: string) => string;
 }
 
 export const REQUIRED_NATIVE_BRIDGE_VERSION = 3;
@@ -788,5 +790,30 @@ export function setAndroidMirrorQuality(preset: 'smooth' | 'balanced' | 'crisp')
     // Ignore
   }
 }
+
+export function scanAndroidDeviceBoost<T = unknown>(): T | null {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge?.scanDeviceBoost) return null;
+  try {
+    const raw = bridge.scanDeviceBoost();
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function runAndroidDeviceBoostClean<T = unknown>(categories: string[]): T | null {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge?.runDeviceBoostClean) return null;
+  try {
+    const raw = bridge.runDeviceBoostClean(JSON.stringify(categories));
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
 
 

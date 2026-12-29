@@ -96,7 +96,11 @@ export class FrameLoopDetector {
     return true;
   }
 
-  public sample(video: HTMLVideoElement, now = Date.now()): 'healthy' | 'frozen_12s' | 'dead_stall' | 'loop_detected' {
+  public sample(
+    video: HTMLVideoElement,
+    now = Date.now(),
+    skipCanvasSampling = false
+  ): 'healthy' | 'frozen_12s' | 'dead_stall' | 'loop_detected' {
     const curTime = video.currentTime;
     const playAdvancing = this.lastPlayTime < 0 || Math.abs(curTime - this.lastPlayTime) >= 0.04;
 
@@ -106,6 +110,14 @@ export class FrameLoopDetector {
       this.frozenPlayTicks += 1;
     }
     this.lastPlayTime = curTime;
+
+    // On Smart TV browsers (Samsung Tizen / WebOS), NEVER call ctx.drawImage(video) because GPU readback
+    // glitches/blinks the hardware AVPlay punch-through plane; rely purely on playhead progress with calmer thresholds.
+    if (skipCanvasSampling) {
+      if (this.frozenPlayTicks === 5) return 'frozen_12s';
+      if (this.frozenPlayTicks >= 9) return 'dead_stall';
+      return 'healthy';
+    }
 
     const frame = this.sampleFrameHash(video);
 

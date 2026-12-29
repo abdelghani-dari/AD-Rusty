@@ -40,6 +40,7 @@ import { GalleryView } from './views/GalleryView';
 import { ProximityLockView } from './views/ProximityLockView';
 import { SettingsView } from './views/SettingsView';
 import { NetworkMonitorView } from './views/NetworkMonitorView';
+import { DeviceBoostView } from './views/DeviceBoostView';
 import { HandoffView } from './views/HandoffView';
 import { OtpMirrorView } from './views/OtpMirrorView';
 import { KeyboardView } from './views/KeyboardView';
@@ -71,6 +72,7 @@ const VALID_TABS: WorkspaceTabId[] = [
   'mirror',
   'gallery',
   'network',
+  'boost',
   'koora',
   'lock',
   'settings',
@@ -1169,6 +1171,13 @@ const DesktopWorkspaceInner: React.FC<{
                 />
               )}
               {activeTab === 'network' && <NetworkMonitorView session={session} />}
+              {activeTab === 'boost' && (
+                <DeviceBoostView
+                  session={session}
+                  selfRole="pc"
+                  isNativeDesktop={isNativeDesktop}
+                />
+              )}
               {activeTab === 'lock' && isNativeDesktop && <ProximityLockView session={session} selfRole="pc" />}
               {activeTab === 'settings' && (
                 <SettingsView

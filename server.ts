@@ -918,6 +918,150 @@ async function startServer() {
     });
   });
 
+  // Safe device boost & app cache scanner/cleaner (strictly scoped to AD Rusty's temp media cache)
+  const scanServerMediaCache = () => {
+    let bytes = 0;
+    let files = 0;
+    try {
+      const entries = fs.readdirSync(MEDIA_BASE_DIR);
+      for (const name of entries) {
+        const full = path.resolve(MEDIA_BASE_DIR, name);
+        if (!full.startsWith(MEDIA_BASE_DIR + path.sep)) continue;
+        try {
+          const st = fs.lstatSync(full);
+          if (st.isSymbolicLink() || !st.isFile()) continue;
+          bytes += st.size;
+          files += 1;
+        } catch {
+          // Skip transient files
+        }
+      }
+    } catch {
+      // Ignore missing cache dir
+    }
+    return { bytes, files };
+  };
+
+  app.get('/api/boost/scan', (_req, res) => {
+    const mediaStats = scanServerMediaCache();
+    const totalMem = os.totalmem();
+    const freeMem = os.freemem();
+    const usedMem = Math.max(0, totalMem - freeMem);
+    const ramPercent = totalMem > 0 ? Math.round((usedMem / totalMem) * 100) : 0;
+
+    res.json({
+      platform: 'node-server',
+      ramPercent,
+      ramUsedMb: Math.round(usedMem / (1024 * 1024)),
+      ramTotalMb: Math.round(totalMem / (1024 * 1024)),
+      storageTotalBytes: 0,
+      storageFreeBytes: 0,
+      categories: [
+        {
+          id: 'app_cache',
+          bytes: mediaStats.bytes,
+          files: mediaStats.files,
+          available: true,
+          detail: 'Relay media & temporary transfer cache',
+        },
+        {
+          id: 'ram_network',
+          bytes: 0,
+          files: 1,
+          available: true,
+          detail: 'Memory release & active relay buffer flush',
+        },
+      ],
+    });
+  });
+
+  app.post('/api/boost/clean', (req, res) => {
+    const rawCats = Array.isArray(req.body?.categories) ? req.body.categories : ['app_cache', 'ram_network'];
+    const selected = new Set<string>(
+      rawCats.filter((c: unknown): c is string => typeof c === 'string')
+    );
+
+    const totalMemBefore = os.totalmem();
+    const freeMemBefore = os.freemem();
+    const ramBeforePercent =
+      totalMemBefore > 0 ? Math.round(((totalMemBefore - freeMemBefore) / totalMemBefore) * 100) : 0;
+
+    let totalFreedBytes = 0;
+    let totalRemovedFiles = 0;
+    const results: Array<{ id: string; freedBytes: number; removedFiles: number; note?: string }> = [];
+
+    if (selected.has('app_cache')) {
+      let freed = 0;
+      let removed = 0;
+      const now = Date.now();
+      try {
+        const entries = fs.readdirSync(MEDIA_BASE_DIR);
+        for (const name of entries) {
+          const full = path.resolve(MEDIA_BASE_DIR, name);
+          if (!full.startsWith(MEDIA_BASE_DIR + path.sep)) continue;
+          try {
+            const st = fs.lstatSync(full);
+            if (st.isSymbolicLink() || !st.isFile()) continue;
+            // Skip brand-new uploads (< 15s old) so active transfers are never interrupted
+            if (now - st.mtimeMs < 15_000) continue;
+            fs.unlinkSync(full);
+            freed += st.size;
+            removed += 1;
+            const fileId = name.replace(/\.(bin|meta\.json)$/, '');
+            if (fileId) mediaFiles.delete(fileId);
+          } catch {
+            // Skip locked files
+          }
+        }
+      } catch {
+        // Ignore
+      }
+      totalFreedBytes += freed;
+      totalRemovedFiles += removed;
+      results.push({ id: 'app_cache', freedBytes: freed, removedFiles: removed });
+    }
+
+    if (selected.has('ram_network')) {
+      // Prune expired media metadata references
+      const now = Date.now();
+      let pruned = 0;
+      for (const [id, entry] of Array.from(mediaFiles.entries())) {
+        if (now - entry.createdAt > MEDIA_TTL_MS || !fs.existsSync(entry.path)) {
+          mediaFiles.delete(id);
+          pruned += 1;
+        }
+      }
+      results.push({
+        id: 'ram_network',
+        freedBytes: 0,
+        removedFiles: pruned,
+        note: 'Relay buffers flushed',
+      });
+    }
+
+    const totalMemAfter = os.totalmem();
+    const freeMemAfter = os.freemem();
+    const usedMemAfter = Math.max(0, totalMemAfter - freeMemAfter);
+    const ramAfterPercent =
+      totalMemAfter > 0 ? Math.round((usedMemAfter / totalMemAfter) * 100) : ramBeforePercent;
+    const ramFreedMb = Math.max(0, Math.round((freeMemAfter - freeMemBefore) / (1024 * 1024)));
+
+    res.json({
+      ok: true,
+      platform: 'node-server',
+      freedBytes: totalFreedBytes,
+      removedFiles: totalRemovedFiles,
+      dnsFlushed: false,
+      ramBeforePercent,
+      ramAfterPercent,
+      ramFreedMb,
+      ramUsedMb: Math.round(usedMemAfter / (1024 * 1024)),
+      ramTotalMb: Math.round(totalMemAfter / (1024 * 1024)),
+      storageFreeBytes: 0,
+      results,
+    });
+  });
+
   // Native release metadata (pre-linked to abdelghani-dari/AD-Rusty for direct .exe & .apk URLs)
   app.get('/api/releases/info', (_req, res) => {
     const repo = (process.env.GITHUB_RELEASES_REPO || DEFAULT_GITHUB_REPO).trim().replace(/^\/+|\/+$/g, '');
