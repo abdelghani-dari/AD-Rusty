@@ -6,6 +6,9 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const isLiteVariant = process.env.VITE_APP_VARIANT === 'lite';
+  const outDirName = process.env.VITE_OUT_DIR || (isLiteVariant ? 'dist-lite' : 'dist');
+
   return {
     plugins: [
       react(),
@@ -15,10 +18,11 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'AD Rusty — LAN Companion',
-          short_name: 'AD Rusty',
-          description:
-            'Instant zero-cloud LAN bridge linking your Windows PC and Android phone via dark-orange QR codes.',
+          name: isLiteVariant ? 'AD Lite — Live TV & Sports' : 'AD Rusty — LAN Companion',
+          short_name: isLiteVariant ? 'AD Lite' : 'AD Rusty',
+          description: isLiteVariant
+            ? 'Lightweight standalone live Moroccan & sports TV player.'
+            : 'Instant zero-cloud LAN bridge linking your Windows PC and Android phone via dark-orange QR codes.',
           theme_color: '#09090B',
           background_color: '#09090B',
           display: 'standalone',
@@ -55,7 +59,7 @@ export default defineConfig(() => {
           enabled: false,
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
+      // Copies src/assets into active outDir so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
       {
@@ -65,7 +69,7 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
+          const distDir = path.resolve(__dirname, outDirName);
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
@@ -80,6 +84,7 @@ export default defineConfig(() => {
       },
     ],
     build: {
+      outDir: outDirName,
       sourcemap: false,
       target: 'es2020',
       cssCodeSplit: true,

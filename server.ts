@@ -1652,14 +1652,18 @@ async function startServer() {
         res.status(206);
         if (contentRangeHeader) res.setHeader('Content-Range', contentRangeHeader);
       }
-      if (hasFiniteContentLength && contentLengthHeader) {
-        res.setHeader('Content-Length', contentLengthHeader);
-      }
 
+      const isHlsChild = String(req.query.hls || '') === '1';
       const looksLikeHlsSegment =
+        isHlsChild ||
         pathname.includes('fragment') ||
         pathname.includes('chunk') ||
         pathname.includes('seg') ||
+        pathname.includes('seq=') ||
+        pathname.includes('begin=') ||
+        pathname.includes('dur=') ||
+        pathname.includes('/hls') ||
+        pathname.includes('hls_') ||
         queryLower.includes('starttime=');
       const isContinuousLiveTs =
         isTsStream &&

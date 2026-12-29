@@ -2969,6 +2969,8 @@ interface KooraLiveViewProps {
   activeSubTab?: KooraSubTab;
   onChangeSubTab?: (tab: KooraSubTab) => void;
   onMobileDetailStateChange?: (detail: KooraMobileDetailState | null) => void;
+  defaultCategory?: KooraCategory;
+  prioritizeMorocco?: boolean;
 }
 
 export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
@@ -2977,6 +2979,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   activeSubTab: controlledSubTab,
   onChangeSubTab,
   onMobileDetailStateChange,
+  defaultCategory = 'all',
+  prioritizeMorocco = false,
 }) => {
   const initialSession = useMemo(() => readKooraSession(), []);
   const subTab: KooraSubTab = controlledSubTab ?? initialSession.subTab;
@@ -3051,7 +3055,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [replaysLoading, setReplaysLoading] = useState(false);
   const [syncingSources, setSyncingSources] = useState(false);
 
-  const [category, setCategory] = useState<KooraCategory>('all');
+  const [category, setCategory] = useState<KooraCategory>(defaultCategory);
   const [query, setQuery] = useState('');
   const [savedChannelServers, setSavedChannelServers] = useState<Record<string, number>>(() =>
     readSavedChannelServers()
@@ -3840,10 +3844,12 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const playlistTabs = useMemo<
     Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' | 'sports' }>
   >(() => {
-    const tabs: Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' | 'sports' }> = [
-      { id: 'all', label: 'All', deletable: false },
-    ];
-    if (!hiddenPlaylistSet.has('morocco')) {
+    const tabs: Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' | 'sports' }> = [];
+    if (prioritizeMorocco && !hiddenPlaylistSet.has('morocco')) {
+      tabs.push({ id: 'morocco', label: 'Morocco', deletable: true, icon: 'morocco' });
+    }
+    tabs.push({ id: 'all', label: 'All', deletable: false });
+    if (!prioritizeMorocco && !hiddenPlaylistSet.has('morocco')) {
       tabs.push({ id: 'morocco', label: 'Morocco', deletable: true, icon: 'morocco' });
     }
     if (!hiddenPlaylistSet.has('bein')) {
@@ -3869,7 +3875,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       tabs.push({ id: 'my-streams', label: 'My Streams', deletable: true });
     }
     return tabs;
-  }, [customChannels, hiddenPlaylistSet]);
+  }, [customChannels, hiddenPlaylistSet, prioritizeMorocco]);
 
   useEffect(() => {
     if (!playlistTabs.some((t) => t.id === category)) {
@@ -5306,6 +5312,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               networkDetails?: XMLHttpRequest;
               frag?: { url?: string };
               url?: string;
+              error?: Error;
+              reason?: string;
             });
             const httpCode = Number(resp.response?.code || 0);
             let proxyHeaderErr: string | undefined;
@@ -5315,13 +5323,18 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             } catch {
               proxyHeaderErr = undefined;
             }
+            const errSuffix = resp.error?.message
+              ? ` (${resp.error.message})`
+              : resp.reason
+                ? ` (${resp.reason})`
+                : '';
             streamDiagnostics.record({
               level: frameConfirmed ? 'warn' : 'error',
               channelName: activeChannelTitle,
               serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
               engine: enableWorker ? 'hls' : 'hls-inline',
               code: `hls:${String(data.type)}:${String(data.details)}`,
-              detail: `${data.details || 'HLS error'}${!enableWorker ? ' (inline mode)' : ''}`,
+              detail: `${data.details || 'HLS error'}${errSuffix}${!enableWorker ? ' (inline mode)' : ''}`,
               httpStatus: httpCode > 0 ? httpCode : undefined,
               proxyError: proxyHeaderErr,
               url: resp.url || resp.frag?.url || hlsTargetUrl,

@@ -4255,7 +4255,7 @@ async fn validate_public_stream_url(raw: &str) -> Option<url::Url> {
 
 fn encode_proxy_url(abs_url: &str, custom_ua: Option<&str>, custom_referer: Option<&str>) -> String {
     let encoded: String = url::form_urlencoded::byte_serialize(abs_url.as_bytes()).collect();
-    let mut out = format!("/api/koora/proxy?url={encoded}");
+    let mut out = format!("/api/koora/proxy?url={encoded}&hls=1");
     if let Some(ua) = custom_ua.filter(|s| !s.is_empty()) {
         let enc_ua: String = url::form_urlencoded::byte_serialize(ua.as_bytes()).collect();
         out.push_str("&ua=");
@@ -5098,6 +5098,292 @@ async fn open_validated_stream_with_redirects(
     ))
 }
 
+struct BufferedHlsAsset {
+    final_url: url::Url,
+    status: u16,
+    content_type: String,
+    content_range: Option<String>,
+    body: Vec<u8>,
+    transport: &'static str,
+}
+
+async fn fetch_finite_hop_reqwest(
+    client: &reqwest::Client,
+    transport_label: &'static str,
+    target: &url::Url,
+    custom_ua: Option<&str>,
+    custom_referer: Option<&str>,
+    byte_range: Option<&str>,
+) -> Result<(u16, String, Option<String>, Option<String>, Vec<u8>), String> {
+    const MAX_FINITE_BYTES: usize = 24 * 1024 * 1024;
+    let ua = custom_ua
+        .map(|s| s.replace(['\r', '\n'], "").trim().chars().take(240).collect::<String>())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default_koora_ua_for_url(target.as_str()).to_string());
+
+    let path_low = target.path().to_ascii_lowercase();
+    let is_playlist_url = path_low.ends_with(".m3u8") || path_low.ends_with(".m3u");
+    let is_binary_media = !is_playlist_url
+        && (path_low.ends_with(".ts")
+            || path_low.ends_with(".m4s")
+            || path_low.ends_with(".mp4")
+            || path_low.ends_with(".aac")
+            || path_low.ends_with(".key"));
+
+    let mut req = client
+        .get(target.as_str())
+        .header(reqwest::header::USER_AGENT, ua)
+        .header(reqwest::header::ACCEPT, "*/*");
+
+    if is_binary_media {
+        req = req.header(reqwest::header::ACCEPT_ENCODING, "identity");
+    }
+    if let Some(rng) = byte_range {
+        req = req.header(reqwest::header::RANGE, rng);
+    }
+    if let Some(raw_ref) = custom_referer {
+        let ref_clean = raw_ref
+            .replace(['\r', '\n'], "")
+            .trim()
+            .chars()
+            .take(512)
+            .collect::<String>();
+        let ref_lower = ref_clean.to_ascii_lowercase();
+        if !ref_clean.is_empty()
+            && (ref_lower.starts_with("http://") || ref_lower.starts_with("https://"))
+        {
+            req = req.header(reqwest::header::REFERER, ref_clean.as_str());
+            if let Ok(ref_url) = url::Url::parse(&ref_clean) {
+                let origin = ref_url.origin().ascii_serialization();
+                if origin != "null" {
+                    req = req.header(reqwest::header::ORIGIN, origin);
+                }
+            }
+        }
+    }
+
+    let resp = tokio::time::timeout(std::time::Duration::from_secs(11), req.send())
+        .await
+        .map_err(|_| format!("{transport_label}: connect/header timeout (11s)"))?
+        .map_err(|e| format!("{transport_label}: {e}"))?;
+
+    let status_code = resp.status().as_u16();
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let content_length = resp
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok());
+    let content_range = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let location = if (300..400).contains(&status_code) {
+        resp.headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
+    if !(200..300).contains(&status_code) {
+        return Ok((status_code, content_type, content_range, location, Vec::new()));
+    }
+
+    if let Some(cl) = content_length {
+        if cl as usize > MAX_FINITE_BYTES {
+            return Err(format!("{transport_label}: segment exceeds 24 MB cap ({cl} bytes)"));
+        }
+    }
+
+    let bytes = tokio::time::timeout(std::time::Duration::from_secs(16), resp.bytes())
+        .await
+        .map_err(|_| format!("{transport_label}: body read timeout (16s)"))?
+        .map_err(|e| format!("{transport_label}: body read failed ({e})"))?;
+
+    if bytes.len() > MAX_FINITE_BYTES {
+        return Err(format!("{transport_label}: segment body exceeded 24 MB cap"));
+    }
+    if let Some(cl) = content_length {
+        if bytes.len() as u64 != cl {
+            return Err(format!(
+                "{transport_label}: truncated body ({} of {} bytes)",
+                bytes.len(),
+                cl
+            ));
+        }
+    }
+
+    Ok((status_code, content_type, content_range, location, bytes.to_vec()))
+}
+
+async fn fetch_finite_hop_win_schannel(
+    target: &url::Url,
+    custom_ua: Option<&str>,
+    custom_referer: Option<&str>,
+) -> Result<(u16, String, Option<String>, Vec<u8>), String> {
+    const MAX_FINITE_BYTES: usize = 24 * 1024 * 1024;
+    let target_s = target.as_str().to_string();
+    let ua_s = custom_ua.map(|s| s.to_string());
+    let ref_s = custom_referer.map(|s| s.to_string());
+    let mut head = tokio::task::spawn_blocking(move || {
+        windows_host::http_open_stream_hop(&target_s, ua_s.as_deref(), ref_s.as_deref())
+    })
+    .await
+    .map_err(|e| format!("win-schannel: task join error ({e})"))?
+    .map_err(|e| format!("win-schannel: {e}"))?;
+
+    let status = head.status;
+    let ct = head.content_type;
+    let loc = head.location;
+    if !(200..300).contains(&status) {
+        return Ok((status, ct, loc, Vec::new()));
+    }
+    let Some(mut rx) = head.rx.take() else {
+        return Err("win-schannel: empty stream body".to_string());
+    };
+    let mut buf = Vec::new();
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_secs(12), rx.recv()).await {
+            Ok(Some(chunk)) => {
+                if buf.len().saturating_add(chunk.len()) > MAX_FINITE_BYTES {
+                    return Err("win-schannel: segment exceeded 24 MB cap".to_string());
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => return Err("win-schannel: body chunk timeout (12s)".to_string()),
+        }
+    }
+    if let Some(mut h) = head.abort.take() {
+        h.abort();
+    }
+    if buf.is_empty() {
+        return Err("win-schannel: 0-byte response body".to_string());
+    }
+    Ok((status, ct, loc, buf))
+}
+
+/// Full-body 3-tier resilient downloader for finite HLS playlists & segments (.m3u8, .ts, .m4s, .aac, .key).
+/// Because the complete payload is verified BEFORE sending HTTP 200 to WebView2, mid-stream HTTP/2 resets
+/// or Akamai/Redge TCP drops automatically fail over (HTTP/1.1 -> HTTP/2 -> Windows Schannel) and NEVER
+/// trigger ERR_CONTENT_LENGTH_MISMATCH / hls.js fragLoadError (HTTP status 0)!
+async fn fetch_finite_hls_asset_resilient(
+    initial_url: &url::Url,
+    custom_ua: Option<&str>,
+    custom_referer: Option<&str>,
+    byte_range: Option<&str>,
+) -> Result<BufferedHlsAsset, (StatusCode, String, String)> {
+    let mut current_url = initial_url.clone();
+    for _ in 0..6 {
+        let attempt: Result<(u16, String, Option<String>, Option<String>, Vec<u8>, &'static str), String> =
+            match fetch_finite_hop_reqwest(
+                koora_http1_client(),
+                "reqwest-h1",
+                &current_url,
+                custom_ua,
+                custom_referer,
+                byte_range,
+            )
+            .await
+            {
+                Ok(ok) => Ok((ok.0, ok.1, ok.2, ok.3, ok.4, "reqwest-h1")),
+                Err(e1) => match fetch_finite_hop_reqwest(
+                    koora_http_client(),
+                    "reqwest-h2",
+                    &current_url,
+                    custom_ua,
+                    custom_referer,
+                    byte_range,
+                )
+                .await
+                {
+                    Ok(ok) => Ok((ok.0, ok.1, ok.2, ok.3, ok.4, "reqwest-h2")),
+                    Err(e2) => {
+                        let combined = format!("{e1} | {e2}");
+                        if windows_host::is_supported_platform() && byte_range.is_none() {
+                            match fetch_finite_hop_win_schannel(
+                                &current_url,
+                                custom_ua,
+                                custom_referer,
+                            )
+                            .await
+                            {
+                                Ok((st, ct, loc, body)) => {
+                                    Ok((st, ct, None, loc, body, "win-schannel"))
+                                }
+                                Err(e3) => Err(format!("{combined} | {e3}")),
+                            }
+                        } else {
+                            Err(combined)
+                        }
+                    }
+                },
+            };
+
+        let (status, content_type, content_range, location, body, transport) = match attempt {
+            Ok(v) => v,
+            Err(last_err) => {
+                return Err((
+                    StatusCode::BAD_GATEWAY,
+                    "Upstream HLS segment failed across all transports".to_string(),
+                    last_err,
+                ));
+            }
+        };
+
+        if (300..400).contains(&status) {
+            let Some(loc) = location.as_deref() else {
+                return Err((
+                    StatusCode::BAD_GATEWAY,
+                    "Invalid redirect from stream server".to_string(),
+                    format!("HTTP {status} missing Location header"),
+                ));
+            };
+            let Ok(joined) = current_url.join(loc) else {
+                return Err((
+                    StatusCode::BAD_GATEWAY,
+                    "Malformed redirect from stream server".to_string(),
+                    format!("Could not resolve redirect Location: {loc}"),
+                ));
+            };
+            let Some(validated) = validate_public_stream_url(joined.as_str()).await else {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "Blocked redirect target".to_string(),
+                    "Redirect target resolved to private or invalid address".to_string(),
+                ));
+            };
+            current_url = validated;
+            continue;
+        }
+
+        return Ok(BufferedHlsAsset {
+            final_url: current_url,
+            status,
+            content_type,
+            content_range,
+            body,
+            transport,
+        });
+    }
+
+    Err((
+        StatusCode::BAD_GATEWAY,
+        "Too many redirects".to_string(),
+        "Exceeded 6 redirect hops".to_string(),
+    ))
+}
+
 fn proxy_error_response(
     status: StatusCode,
     error: &str,
@@ -5250,6 +5536,130 @@ async fn api_koora_proxy(
             &parsed_host,
             502,
         );
+    }
+
+    let is_hls_child = params.get("hls").map(|s| s == "1").unwrap_or(false);
+    let init_path_low = initial_url.path().to_ascii_lowercase();
+    let init_query_low = initial_url.query().unwrap_or("").to_ascii_lowercase();
+    let is_finite_hls_request = is_hls_child
+        || init_path_low.ends_with(".m3u8")
+        || init_path_low.ends_with(".m3u")
+        || init_path_low.ends_with(".m4s")
+        || init_path_low.ends_with(".aac")
+        || init_path_low.ends_with(".key")
+        || init_path_low.ends_with(".vtt")
+        || init_path_low.contains("fragment")
+        || init_path_low.contains("chunk")
+        || init_path_low.contains("seg")
+        || init_path_low.contains("seq=")
+        || init_path_low.contains("begin=")
+        || init_path_low.contains("dur=")
+        || init_path_low.contains("/hls")
+        || init_path_low.contains("hls_")
+        || init_query_low.contains("starttime=");
+
+    if is_finite_hls_request {
+        let asset = match fetch_finite_hls_asset_resilient(
+            &initial_url,
+            custom_ua.as_deref(),
+            custom_referer.as_deref(),
+            byte_range.as_deref(),
+        )
+        .await
+        {
+            Ok(a) => a,
+            Err((status, err, detail)) => {
+                return proxy_error_response(status, &err, &detail, &parsed_host, status.as_u16());
+            }
+        };
+
+        let active_host = asset.final_url.host_str().unwrap_or(&parsed_host).to_string();
+        if asset.status < 200 || asset.status >= 300 {
+            let code = StatusCode::from_u16(asset.status).unwrap_or(StatusCode::BAD_GATEWAY);
+            return proxy_error_response(
+                code,
+                "Upstream HLS asset unavailable",
+                &format!("Upstream server returned HTTP {} via {}", asset.status, asset.transport),
+                &active_host,
+                asset.status,
+            );
+        }
+
+        let ct_lower = asset.content_type.to_ascii_lowercase();
+        let path_lower = asset.final_url.path().to_ascii_lowercase();
+        let explicitly_binary = path_lower.ends_with(".ts")
+            || path_lower.ends_with(".m4s")
+            || path_lower.ends_with(".mp4")
+            || path_lower.ends_with(".aac")
+            || path_lower.ends_with(".key");
+
+        if !explicitly_binary {
+            if let Ok(text) = std::str::from_utf8(&asset.body) {
+                let cleaned = text.trim_start_matches('\u{feff}');
+                if cleaned.trim_start().starts_with("#EXTM3U") {
+                    let rewritten = rewrite_hls_manifest(
+                        cleaned,
+                        &asset.final_url,
+                        custom_ua.as_deref(),
+                        custom_referer.as_deref(),
+                    );
+                    return Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
+                        .header(header::CACHE_CONTROL, "no-store")
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .header(
+                            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                            "X-Koora-Transport, X-Koora-Proxy-Error",
+                        )
+                        .header("X-Content-Type-Options", "nosniff")
+                        .header("X-Koora-Transport", asset.transport)
+                        .body(axum::body::Body::from(rewritten))
+                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+            }
+        }
+
+        let fallback_ct = if path_lower.ends_with(".ts") || ct_lower.contains("mp2t") {
+            "video/mp2t"
+        } else if path_lower.ends_with(".m4s") || path_lower.ends_with(".mp4") {
+            "video/mp4"
+        } else if path_lower.ends_with(".aac") {
+            "audio/aac"
+        } else if path_lower.ends_with(".key") {
+            "application/octet-stream"
+        } else {
+            "application/octet-stream"
+        };
+        let final_ct = if asset.content_type.is_empty()
+            || (path_lower.ends_with(".ts") && ct_lower.contains("octet-stream"))
+        {
+            fallback_ct.to_string()
+        } else {
+            asset.content_type
+        };
+        let resp_status = if asset.status == 206 {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        };
+        let mut builder = Response::builder()
+            .status(resp_status)
+            .header(header::CONTENT_TYPE, final_ct)
+            .header(header::CACHE_CONTROL, "no-store")
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(
+                header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                "X-Koora-Transport, X-Koora-Proxy-Error, Content-Range, Accept-Ranges",
+            )
+            .header("X-Content-Type-Options", "nosniff")
+            .header("X-Koora-Transport", asset.transport);
+        if let Some(cr) = asset.content_range {
+            builder = builder.header(header::CONTENT_RANGE, cr);
+        }
+        return builder
+            .body(axum::body::Body::from(asset.body))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
     let (current_url, mut opened) = match open_validated_stream_with_redirects(
@@ -5406,9 +5816,15 @@ async fn api_koora_proxy(
     // Continuous live MPEG-TS streams (infinite, no finite Content-Length, not a finite HLS .ts fragment)
     // get seamless proxy-side reconnect + 188-byte PTS continuity stitching so upstream drops NEVER
     // kill the client MediaSource, NEVER replay old buffered seconds, and NEVER jump scenes!
-    let looks_like_hls_segment = path_lower.contains("fragment")
+    let looks_like_hls_segment = is_hls_child
+        || path_lower.contains("fragment")
         || path_lower.contains("chunk")
         || path_lower.contains("seg")
+        || path_lower.contains("seq=")
+        || path_lower.contains("begin=")
+        || path_lower.contains("dur=")
+        || path_lower.contains("/hls")
+        || path_lower.contains("hls_")
         || query_lower.contains("starttime=");
     let is_continuous_live_ts = is_ts_stream
         && opened.content_length.is_none()
@@ -5638,9 +6054,6 @@ async fn api_koora_proxy(
         );
     if let Some(cr) = opened.content_range {
         builder = builder.header(header::CONTENT_RANGE, cr);
-    }
-    if let Some(cl) = opened.content_length {
-        builder = builder.header(header::CONTENT_LENGTH, cl.to_string());
     }
     builder
         .body(axum::body::Body::from_stream(byte_stream))
