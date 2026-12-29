@@ -35,17 +35,17 @@ export const LiquidSwitch: React.FC<LiquidSwitchProps> = ({
       : 'left-[25px]'
     : 'left-[3px]';
 
-  const trackClass = `relative inline-flex ${trackSize} shrink-0 items-center rounded-full select-none outline-none focus:outline-none focus-visible:outline-none ring-0 focus:ring-0 [-webkit-tap-highlight-color:transparent] transition-colors duration-200 ease-out ${
+  const trackClass = `relative inline-flex ${trackSize} shrink-0 items-center rounded-full select-none outline-none focus:outline-none focus-visible:outline-none ring-0 focus:ring-0 [-webkit-tap-highlight-color:transparent] transition-colors duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
     checked
-      ? 'bg-[#B54618]'
-      : 'bg-zinc-500/32'
+      ? 'bg-[var(--accent-switch-bg)]'
+      : 'bg-slate-400/26'
   } ${disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'}`;
 
   const inner = (
     <span
       data-state={checked ? 'on' : 'off'}
       style={{ '--thumb-d': `${thumbD}px` } as React.CSSProperties}
-      className={`liquid-switch-thumb pointer-events-none absolute top-[3px] ${thumbSize} ${thumbPos} rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.28)] transition-[left] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)]`}
+      className={`liquid-switch-thumb pointer-events-none absolute top-[3px] ${thumbSize} ${thumbPos} rounded-full bg-[#F8FAFC] shadow-[0_1px_2px_rgba(0,0,0,0.22)] transition-[left] duration-[240ms] ease-[cubic-bezier(0.34,1.32,0.52,1)]`}
     />
   );
 

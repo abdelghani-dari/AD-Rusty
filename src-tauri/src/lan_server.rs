@@ -6541,8 +6541,7 @@ async fn api_koora_proxy(
                     }
                 }
 
-                let mut stalled_or_eof = false;
-                loop {
+                let stalled_or_eof = loop {
                     match tokio::time::timeout(
                         std::time::Duration::from_secs(7),
                         active_rx.recv(),
@@ -6556,11 +6555,10 @@ async fn api_koora_proxy(
                             }
                         }
                         Ok(None) | Err(_) => {
-                            stalled_or_eof = true;
-                            break;
+                            break true;
                         }
                     }
-                }
+                };
 
                 if out_tx.is_closed() || !stalled_or_eof || reconnects >= 24 {
                     break;

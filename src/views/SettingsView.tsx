@@ -60,6 +60,7 @@ import { isNativeCapacitorApp, useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet } from '../components/ActionSheet';
 import { ViewportModal } from '../components/ViewportModal';
 import { DisconnectConfirmDialog } from '../components/DisconnectConfirmDialog';
+import { FluentIcon } from '../components/FluentIllustrations';
 
 interface SettingsViewProps {
   /** Optional so Settings works fully offline / before scanning a QR code */
@@ -112,14 +113,14 @@ const AccordionSection: React.FC<AccordionSectionProps> = ({
       aria-expanded={open}
       className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-white/[0.02] transition-colors"
     >
-      <div className="flex items-center gap-3 min-w-0">
-        <div
-          className={`w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0 transition-colors bg-[var(--bg-subtle)] ${
-            open ? 'text-[#EA580C]' : 'text-[var(--text-secondary)]'
+      <div className="flex items-center gap-3.5 min-w-0">
+        <span
+          className={`flex items-center justify-center shrink-0 transition-colors ${
+            open ? 'text-[var(--accent-core)]' : 'text-[var(--text-secondary)]'
           }`}
         >
           {icon}
-        </div>
+        </span>
         <div className="min-w-0">
           <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)] leading-tight truncate">
             {title}
@@ -168,6 +169,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const {
     appTheme,
     setAppTheme,
+    accentColor,
+    setAccentColor,
     chatTheme,
     setChatTheme,
     bubbleShape,
@@ -188,6 +191,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSnowShakeEnabled,
     hideCardDescriptions,
     setHideCardDescriptions,
+    dynamicIslandEnabled,
+    setDynamicIslandEnabled,
+    illustrationMode,
+    setIllustrationMode,
+    illustrationScope,
+    setIllustrationScope,
     centerNavAction,
     setCenterNavAction,
     statusBarSpace,
@@ -200,6 +209,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setShowAccessNotifications,
     resetHomeLayout,
   } = useAppPreferences();
+
+  const useAllIllustrations = illustrationMode && illustrationScope === 'all';
 
   const permissions = useAppPermissions();
   const updater = useSharedUpdater(selfRole === 'mobile' ? 'mobile' : 'pc');
@@ -482,10 +493,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         id="appearance"
         open={openCategory === 'appearance'}
         onToggle={handleToggleCategory}
-        icon={<Palette className="w-4 h-4" />}
+        icon={useAllIllustrations ? <FluentIcon id="appearance" size={26} /> : <Palette className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Appearance"
-        summary={`${currentThemeMeta.label} · ${currentChatMeta.label}`}
+        summary={`${currentThemeMeta.label} · ${accentColor === 'blue' ? 'Blue' : 'Orange'} · ${currentChatMeta.label}`}
       >
+        {/* Accent Color Switcher — Blue (default calm TwinDesk) or Orange */}
+        <div className="flex items-center justify-between gap-3 pb-2.5 border-b border-[var(--border-hairline)]">
+          <div>
+            <p className="text-[12.5px] font-medium text-[var(--text-primary)] leading-tight">Accent Color</p>
+            <p className="text-[10.5px] text-[var(--text-muted)] mt-0.5">Buttons, toggles & active icons</p>
+          </div>
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-subtle)]">
+            {([
+              { id: 'blue' as const, label: 'Blue', dot: 'bg-[#3B82F6]' },
+              { id: 'orange' as const, label: 'Orange', dot: 'bg-[#C25E28]' },
+            ]).map((opt) => {
+              const active = accentColor === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setAccentColor(opt.id)}
+                  className={`h-7 px-3 rounded-lg text-[11.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <span className={`w-2.5 h-2.5 rounded-full ${opt.dot}`} />
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* App Theme Cards — clean artwork, NO top-left dot, glow-free animated checkmark */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {APP_THEMES.map((theme) => {
@@ -606,6 +648,62 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onChange={setHideCardDescriptions}
             label="Hide descriptions under home card titles"
           />
+        </div>
+
+        {/* Dynamic Island Desktop Notifications */}
+        <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[12.5px] text-[var(--text-primary)]">Dynamic Island</p>
+            <p className="text-[10.5px] text-[var(--text-muted)]">Top-center glass notifications on desktop</p>
+          </div>
+          <ToggleSwitch
+            checked={dynamicIslandEnabled}
+            onChange={setDynamicIslandEnabled}
+            label="Toggle Dynamic Island desktop notifications"
+          />
+        </div>
+
+        {/* 2.5D Illustration Icons Mode (OFF by default) */}
+        <div className="pt-2.5 border-t border-[var(--border-hairline)] space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[12.5px] text-[var(--text-primary)]">Illustration Icons</p>
+              <p className="text-[10.5px] text-[var(--text-muted)]">Layered 2.5D Fluent icon style</p>
+            </div>
+            <ToggleSwitch
+              checked={illustrationMode}
+              onChange={setIllustrationMode}
+              label="Toggle layered illustration icon mode"
+            />
+          </div>
+
+          {illustrationMode && (
+            <div className="flex items-center justify-between gap-2 pl-3">
+              <span className="text-[11.5px] text-[var(--text-secondary)]">Apply to</span>
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-subtle)]">
+                {([
+                  { id: 'sidebar' as const, label: 'Sidebar only' },
+                  { id: 'all' as const, label: 'Full website' },
+                ]).map((opt) => {
+                  const active = illustrationScope === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setIllustrationScope(opt.id)}
+                      className={`h-7 px-2.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="pt-2.5 border-t border-[var(--border-hairline)] space-y-2.5">
@@ -749,7 +847,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         id="motion"
         open={openCategory === 'motion'}
         onToggle={handleToggleCategory}
-        icon={<Sparkles className="w-4 h-4" />}
+        icon={useAllIllustrations ? <FluentIcon id="motion" size={26} /> : <Sparkles className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Motion"
         summary={animateCards || animateTransitions ? 'Smooth' : 'Reduced'}
       >
@@ -782,7 +880,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         id="permissions"
         open={openCategory === 'permissions'}
         onToggle={handleToggleCategory}
-        icon={<ShieldCheck className="w-4 h-4" />}
+        icon={useAllIllustrations ? <FluentIcon id="permissions" size={26} /> : <ShieldCheck className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Permissions"
         summary={`${grantedPermCount}/${totalPermCount} allowed`}
       >
@@ -863,7 +961,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           id="security"
           open={openCategory === 'security'}
           onToggle={handleToggleCategory}
-          icon={<KeyRound className="w-4 h-4" />}
+          icon={useAllIllustrations ? <FluentIcon id="security" size={26} /> : <KeyRound className="w-[22px] h-[22px]" strokeWidth={1.7} />}
           title="Security & Device"
           summary={
             session
@@ -910,7 +1008,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <p className="text-[11px] font-medium text-[var(--text-muted)]">
                       Ask for fingerprint
                     </p>
-                    <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
+                    <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)]">
                       {(
                         [
                           { id: 'cold_only', label: 'App Closed' },
@@ -929,7 +1027,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             }}
                             className={`h-8 px-2 rounded-lg text-[11px] font-semibold transition-all truncate ${
                               active
-                                ? 'bg-[#EA580C] text-white shadow-xs'
+                                ? 'bg-[var(--accent-core)] text-white shadow-xs'
                                 : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                             }`}
                           >
@@ -976,7 +1074,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onChange={(e) => setNameDraft(e.target.value)}
                 maxLength={36}
                 placeholder="Device name"
-                className="flex-1 min-w-0 h-10 px-3 rounded-[11px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+                className="flex-1 min-w-0 h-10 px-3 rounded-[11px] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] transition-colors"
               />
               <RustButton type="submit" variant="secondary" size="sm">
                 Save
@@ -996,7 +1094,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             {selfRole === 'pc' && (
               <div className="space-y-2.5">
-                <div className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-input)] border border-[var(--border-hairline)] flex items-center justify-between gap-3">
+                <div className="px-3.5 py-2.5 rounded-[12px] bg-[var(--bg-input)] flex items-center justify-between gap-3">
                   <span className="text-base font-mono font-semibold tracking-[0.22em] tabular-nums text-[var(--text-primary)]">
                     {session.localPin ? (showPin ? session.localPin : '••••••') : '—'}
                   </span>
@@ -1040,7 +1138,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     value={pinDraft}
                     onChange={(e) => setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="Custom 6-digit PIN"
-                    className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+                    className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] transition-colors"
                   />
                   <RustButton
                     type="submit"
@@ -1190,7 +1288,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       ? 'Update saved Windows password / PIN'
                       : 'Windows password or PIN (encrypted on PC)'
                   }
-                  className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] focus:border-[var(--text-primary)]/25 transition-colors"
+                  className="flex-1 min-w-0 h-9 px-3 rounded-[11px] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:bg-[var(--bg-active-row)] transition-colors"
                 />
                 <RustButton
                   type="submit"
@@ -1362,21 +1460,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
         </div>
-
-        {showNativeUpdates && updater.info?.updateAvailable && updater.requiresFullInstall && !isUpdating && (
-          <div className="rounded-xl bg-[var(--bg-subtle)]/80 px-3 py-2 flex items-center justify-between gap-2.5">
-            <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
-              Includes native stream &amp; engine updates — installs the full package in place. If an older version blocks updating, download the full installer.
-            </p>
-            <button
-              type="button"
-              onClick={updater.downloadFullInstaller}
-              className="text-[11px] font-semibold text-[#FF9442] hover:text-[#FFAA64] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Installer
-            </button>
-          </div>
-        )}
 
         {showNativeUpdates && updater.phase === 'permission_required' && (
           <p className="text-[11px] text-amber-400">

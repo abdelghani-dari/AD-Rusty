@@ -159,6 +159,7 @@ export interface LiveMatchItem {
   statusDetail: string;
   clock: string;
   broadcast: string;
+  broadcasts?: string[];
   home: LiveMatchTeam;
   away: LiveMatchTeam;
 }
@@ -1740,23 +1741,70 @@ function normalizeMatchToken(str: string): string {
   return (str || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-function hashMatchSlot(seed: string, modulo: number): number {
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) {
-    h = (h * 31 + seed.charCodeAt(i)) | 0;
+function formatLiveStatusLabel(clock?: string, statusDetail?: string): string {
+  const raw = (clock || statusDetail || '').trim();
+  if (!raw) return 'In play';
+  const cleaned = raw
+    .replace(/\bLIVE\b/gi, '')
+    .replace(/[·•|\-–—]+\s*$/g, '')
+    .replace(/^\s*[·•|\-–—]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || 'In play';
+}
+
+const BROADCAST_BRAND_NUM_RE =
+  /\b(be\s*in(?:\s*sports?)?|ad\s*sports?|abu\s*dhabi(?:\s*sports?)?|al\s*kass|sky\s*sports?(?:\s*premier\s*league|\s*football|\s*main\s*event)?|tnt\s*sports?|canal\s*plus|canal|dazn|espn|movistar(?:\s*laliga)?|arryadia|ssc(?:\s*extra)?|rmc\s*sport)\s*(\d{1,2})\b/gi;
+
+function extractBroadcasterTokens(rawNames: string[]): Array<{ brand: string; num: string; norm: string }> {
+  const out: Array<{ brand: string; num: string; norm: string }> = [];
+  const seen = new Set<string>();
+  for (const raw of rawNames) {
+    const norm = normalizeMatchToken(raw);
+    if (norm.length < 2) continue;
+    let m: RegExpExecArray | null;
+    BROADCAST_BRAND_NUM_RE.lastIndex = 0;
+    while ((m = BROADCAST_BRAND_NUM_RE.exec(norm)) !== null) {
+      const bRaw = m[1].replace(/\s+/g, ' ').trim();
+      let brand = bRaw;
+      if (bRaw.startsWith('be in') || bRaw.startsWith('bein')) brand = 'bein';
+      else if (bRaw.startsWith('ad sport') || bRaw.startsWith('abu dhabi')) brand = 'adsports';
+      else if (bRaw.startsWith('al kass') || bRaw.startsWith('alkass')) brand = 'alkass';
+      else if (bRaw.startsWith('sky sport')) brand = 'skysports';
+      else if (bRaw.startsWith('tnt sport')) brand = 'tntsports';
+      else if (bRaw.startsWith('canal')) brand = 'canal';
+      else if (bRaw.startsWith('movistar')) brand = 'movistar';
+      else if (bRaw.startsWith('rmc')) brand = 'rmc';
+      else if (bRaw.startsWith('ssc')) brand = 'ssc';
+      const num = m[2];
+      const key = `${brand}:${num}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({ brand, num, norm });
+      }
+    }
   }
-  return modulo > 0 ? Math.abs(h) % modulo : 0;
+  return out;
 }
 
 function findSmartBroadcastChannels(
   match: LiveMatchItem,
   channels: KooraChannel[]
 ): { primary: KooraChannel | null; secondary: KooraChannel[] } {
-  const broadcastNorm = normalizeMatchToken(match.broadcast);
+  const allBroadcasts = Array.from(
+    new Set(
+      [match.broadcast, ...(Array.isArray(match.broadcasts) ? match.broadcasts : [])]
+        .map((s) => String(s || '').trim())
+        .filter(Boolean)
+    )
+  );
+  const broadcastNorms = allBroadcasts.map(normalizeMatchToken).filter((s) => s.length >= 2);
+  const broadcastNorm = broadcastNorms[0] || '';
+  const broadcastPairs = extractBroadcasterTokens(allBroadcasts);
   const leagueNorm = normalizeMatchToken(match.league);
   const homeNorm = normalizeMatchToken(match.home.name);
   const awayNorm = normalizeMatchToken(match.away.name);
-  const combinedText = `${leagueNorm} ${homeNorm} ${awayNorm} ${broadcastNorm}`;
+  const combinedText = `${leagueNorm} ${homeNorm} ${awayNorm} ${broadcastNorms.join(' ')}`;
 
   const picked: KooraChannel[] = [];
   const seenIds = new Set<string>();
@@ -1766,9 +1814,10 @@ function findSmartBroadcastChannels(
     picked.push(ch);
   };
 
-  // 1. Direct custom/imported channel matching the exact fixture teams (e.g. "Arsenal vs Chelsea")
+  // 1. Direct custom/imported channel matching the exact fixture teams (highest priority)
   if (homeNorm.length >= 3 && awayNorm.length >= 3) {
     for (const ch of channels) {
+      if (ch.servers.length === 0) continue;
       const chNorm = normalizeMatchToken(ch.name);
       if (chNorm.includes(homeNorm) && chNorm.includes(awayNorm)) {
         addChannel(ch);
@@ -1776,29 +1825,58 @@ function findSmartBroadcastChannels(
     }
   }
 
-  // 2. Explicit broadcast string match against official fixture broadcast string
-  if (broadcastNorm.length >= 3) {
-    const prioritized = [
-      ...channels.filter((c) => c.isCustom),
-      ...channels.filter((c) => !c.isCustom && c.category === 'bein'),
-      ...channels.filter((c) => !c.isCustom && c.category === 'sports'),
-      ...channels.filter((c) => !c.isCustom && c.category === 'morocco'),
-    ];
-    for (const ch of prioritized) {
-      const chNorm = normalizeMatchToken(ch.name);
-      const tokens = (ch.matchTokens || []).map(normalizeMatchToken).filter((t) => t.length >= 3);
-      if (
-        (chNorm.length >= 3 && (chNorm === broadcastNorm || chNorm.includes(broadcastNorm) || broadcastNorm.includes(chNorm))) ||
-        tokens.some((tok) => broadcastNorm.includes(tok) || tok.includes(broadcastNorm))
-      ) {
-        addChannel(ch);
-      }
+  // 2. Scored exact broadcaster matching (brand + exact channel number beats brand-only)
+  if (broadcastNorms.length > 0) {
+    const scoredBroadcast = channels
+      .filter((ch) => ch.servers.length > 0)
+      .map((ch) => {
+        const chNorm = normalizeMatchToken(ch.name);
+        const chPairs = extractBroadcasterTokens([ch.name, ...(ch.matchTokens || [])]);
+        const tokens = (ch.matchTokens || []).map(normalizeMatchToken).filter((t) => t.length >= 3);
+        let score = 0;
+
+        // Exact brand + channel number match (e.g. "beIN SPORTS 3" === "beIN 3 HD")
+        for (const bp of broadcastPairs) {
+          if (chPairs.some((cp) => cp.brand === bp.brand && cp.num === bp.num)) {
+            score = Math.max(score, ch.isCustom ? 165 : 155);
+          } else if (chPairs.some((cp) => cp.brand === bp.brand && cp.num !== bp.num)) {
+            // Explicitly penalize matching a different channel number of the same network
+            score = Math.min(score, -10);
+          }
+        }
+
+        if (score === 0) {
+          for (const bNorm of broadcastNorms) {
+            if (bNorm.length < 3) continue;
+            if (chNorm === bNorm) {
+              score = Math.max(score, ch.isCustom ? 140 : 130);
+            } else if (chNorm.includes(bNorm) || bNorm.includes(chNorm)) {
+              // Avoid matching "beIN 1" against "beIN 10" or "beIN 2"
+              const numB = bNorm.match(/\b(\d{1,2})\b/)?.[1];
+              const numC = chNorm.match(/\b(\d{1,2})\b/)?.[1];
+              if (numB && numC && numB !== numC) continue;
+              score = Math.max(score, ch.isCustom ? 98 : 92);
+            } else if (tokens.some((tok) => bNorm === tok || bNorm.includes(tok))) {
+              score = Math.max(score, 85);
+            }
+          }
+        }
+        return { ch, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score);
+
+    for (const item of scoredBroadcast) {
+      addChannel(item.ch);
     }
   }
 
   const beinChannels = channels.filter((c) => !c.isCustom && c.category === 'bein' && c.servers.length > 0);
   const findBeinByNum = (num: number) =>
-    beinChannels.find((c) => new RegExp(`\\b${num}\\b`).test(c.name)) ?? beinChannels[num - 1];
+    beinChannels.find((c) => {
+      const m = normalizeMatchToken(c.name).match(/\b(\d{1,2})\b/);
+      return m ? Number(m[1]) === num : false;
+    }) ?? null;
   const ad1 = channels.find((c) => c.id === 'ad-sports-1' || /ad sports 1|abu dhabi sports 1/i.test(c.name));
   const ad2 = channels.find((c) => c.id === 'ad-sports-2' || /ad sports 2|abu dhabi sports 2/i.test(c.name));
   const ak1 = channels.find((c) => c.id === 'alkass-1' || /alkass 1|al kass 1/i.test(c.name));
@@ -1807,7 +1885,7 @@ function findSmartBroadcastChannels(
   const alAoula = channels.find((c) => c.id === 'al-aoula' || /al aoula/i.test(c.name));
   const twoM = channels.find((c) => c.id === '2m-maroc' || /\b2m\b/i.test(c.name));
 
-  // 3. Competition & Team-Aware Broadcaster Mapping (covers Live AND Replays!)
+  // 3. Competition & Team-Aware Broadcaster Order (never arbitrary hash guessing)
   const isMoroccanFixture =
     /\b(botola|morocco|moroccan|raja|wydad|berkane|far rabat|fus rabat|hassania|ittihad tanger|mas fez|olympic safi|kawkab|difaa)\b/i.test(
       combinedText
@@ -1821,7 +1899,7 @@ function findSmartBroadcastChannels(
       combinedText
     );
   const isEnglishFixture =
-    /\b(premier league|fa cup|efl|carabao|english|arsenal|chelsea|liverpool|manchester|tottenham|newcastle|aston villa|west ham|brighton|everton|fulham|wolves|crystal palace|brentford|nottingham)\b/i.test(
+    /\b(premier league|fa cup|efl|carabao|championship|english|arsenal|chelsea|liverpool|manchester|tottenham|newcastle|aston villa|west ham|brighton|everton|fulham|wolves|crystal palace|brentford|nottingham|leeds|hull)\b/i.test(
       combinedText
     );
   const isSpanishFixture =
@@ -1841,43 +1919,55 @@ function findSmartBroadcastChannels(
       combinedText
     );
 
-  if (isMoroccanFixture) {
-    addChannel(arryadia);
-    addChannel(alAoula);
-    addChannel(twoM);
-  } else if (isItalianFixture) {
-    addChannel(ad1);
-    addChannel(ad2);
-    addChannel(findBeinByNum(3));
-    addChannel(findBeinByNum(1));
-  } else if (isAfcOrArabFixture) {
-    addChannel(ak1);
-    addChannel(ak2);
-    addChannel(ad1);
-    addChannel(findBeinByNum(1));
-  } else if (isEnglishFixture) {
-    const slot = hashMatchSlot(match.id, 2) + 1; // beIN 1 or 2
-    addChannel(findBeinByNum(slot));
-    addChannel(findBeinByNum(slot === 1 ? 2 : 1));
-  } else if (isSpanishFixture) {
-    addChannel(findBeinByNum(3));
-    addChannel(findBeinByNum(1));
-  } else if (isFrenchFixture) {
-    addChannel(findBeinByNum(4));
-    addChannel(findBeinByNum(2));
-  } else if (isGermanFixture) {
-    addChannel(findBeinByNum(5));
-    addChannel(findBeinByNum(3));
-  } else if (isEuropeanOrCafFixture) {
-    const slot = hashMatchSlot(match.id, 3) + 1;
-    addChannel(findBeinByNum(slot));
-    addChannel(findBeinByNum((slot % 3) + 1));
+  if (picked.length === 0) {
+    if (isMoroccanFixture) {
+      addChannel(arryadia);
+      addChannel(alAoula);
+      addChannel(twoM);
+    } else if (isItalianFixture) {
+      addChannel(ad1);
+      addChannel(ad2);
+      addChannel(findBeinByNum(3));
+      addChannel(findBeinByNum(1));
+    } else if (isAfcOrArabFixture) {
+      addChannel(ak1);
+      addChannel(ak2);
+      addChannel(ad1);
+      addChannel(findBeinByNum(1));
+    } else if (isEnglishFixture) {
+      addChannel(findBeinByNum(1));
+      addChannel(findBeinByNum(2));
+      addChannel(findBeinByNum(3));
+    } else if (isSpanishFixture) {
+      addChannel(findBeinByNum(3));
+      addChannel(findBeinByNum(1));
+    } else if (isFrenchFixture) {
+      addChannel(findBeinByNum(4));
+      addChannel(findBeinByNum(2));
+    } else if (isGermanFixture) {
+      addChannel(findBeinByNum(5));
+      addChannel(findBeinByNum(3));
+    } else if (isEuropeanOrCafFixture) {
+      addChannel(findBeinByNum(1));
+      addChannel(findBeinByNum(2));
+      addChannel(findBeinByNum(3));
+    }
+  } else {
+    // When we already have an exact broadcaster match, append safe regional backup only if sparse
+    if (picked.length < 2) {
+      if (isMoroccanFixture) addChannel(arryadia);
+      else if (isItalianFixture) addChannel(ad1);
+      else if (isAfcOrArabFixture) addChannel(ak1);
+      else if (isEnglishFixture || isEuropeanOrCafFixture) {
+        addChannel(findBeinByNum(1));
+        addChannel(findBeinByNum(2));
+      }
+    }
   }
 
-  // Fallback for Replays & live matches without explicit MENA broadcast tags so streams play reliably
+  // Fallback for Replays & live matches without explicit MENA broadcast tags so streams remain playable
   if (picked.length === 0 && (match.state === 'post' || match.state === 'in')) {
-    const slot = hashMatchSlot(match.id, Math.max(1, Math.min(4, beinChannels.length))) + 1;
-    addChannel(findBeinByNum(slot));
+    addChannel(findBeinByNum(1) ?? beinChannels[0]);
     addChannel(ad1);
     addChannel(ak1);
   }
@@ -8136,33 +8226,26 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 </div>
 
                 {/* Center Score + Minute / FT / Local Kickoff */}
-                <div className="flex flex-col items-center justify-center px-2 min-w-[78px]">
-                  <div className="flex items-center gap-1.5">
-                    {activeMatch.state === 'in' && (
-                      <span className="px-1.5 py-[2px] rounded-[4px] bg-red-600 text-white text-[8px] font-bold tracking-wider leading-none">
-                        LIVE
-                      </span>
-                    )}
-                    <span className="text-[17px] sm:text-[19px] font-bold tabular-nums text-[var(--text-primary)] leading-none">
-                      {activeMatch.state === 'pre'
-                        ? formatMatchKickoff(activeMatch.date) || 'VS'
-                        : `${activeMatch.home.score || '0'} - ${activeMatch.away.score || '0'}`}
-                    </span>
-                  </div>
+                <div className="flex flex-col items-center justify-center px-2 min-w-[82px] shrink-0">
+                  <span className="text-[18px] sm:text-[20px] font-bold tracking-tight tabular-nums text-[var(--text-primary)] leading-none whitespace-nowrap">
+                    {activeMatch.state === 'pre'
+                      ? formatMatchKickoff(activeMatch.date) || 'VS'
+                      : `${activeMatch.home.score || '0'} - ${activeMatch.away.score || '0'}`}
+                  </span>
                   <span
-                    className={`mt-1 text-[11px] font-semibold tabular-nums leading-none truncate max-w-[140px] ${
+                    className={`mt-1.5 text-[11px] font-semibold tabular-nums leading-none whitespace-nowrap ${
                       activeMatch.state === 'in'
-                        ? 'text-[#FF7A33]'
+                        ? 'text-[var(--accent-core)]'
                         : 'text-[var(--text-muted)]'
                     }`}
                   >
                     {activeMatch.state === 'in' ? (
-                      activeMatch.clock || activeMatch.statusDetail
+                      formatLiveStatusLabel(activeMatch.clock, activeMatch.statusDetail)
                     ) : activeMatch.state === 'post' ? (
                       <>
                         {activeMatch.statusDetail || 'FT'}
                         {activeServersList.length > 0 && (
-                          <span className="text-[#FF7A33]/85 font-medium"> · Replay</span>
+                          <span className="text-[var(--accent-core)]/90 font-medium"> · Replay</span>
                         )}
                       </>
                     ) : (
@@ -8850,7 +8933,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                             }`}
                           >
                             {isLive
-                              ? m.clock || m.statusDetail
+                              ? formatLiveStatusLabel(m.clock, m.statusDetail)
                               : m.state === 'post'
                                 ? m.statusDetail || 'FT'
                                 : m.league}

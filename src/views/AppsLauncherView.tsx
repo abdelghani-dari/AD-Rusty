@@ -127,7 +127,7 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
         onPointerUp={onLongPressCancel}
         onPointerLeave={onLongPressCancel}
         onPointerCancel={onLongPressCancel}
-        className={`surface-card relative w-full h-28 rounded-[18px] p-4 flex flex-col items-start justify-between text-left border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)]/75 active:scale-[0.985] transition-all overflow-hidden ${
+        className={`surface-card relative w-full h-[122px] rounded-[18px] p-4 flex flex-col items-start justify-between text-left hover:bg-[var(--bg-subtle)]/75 active:scale-[0.985] transition-all overflow-hidden ${
           reorderMode ? 'touch-none cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         }`}
       >
@@ -136,20 +136,21 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
           style={UNIFIED_CARD_PATTERN_STYLE}
           className="pointer-events-none absolute inset-0 rounded-[18px] opacity-80 group-hover:opacity-100 transition-opacity duration-200"
         />
-        <div className="relative z-10 w-full flex items-center justify-between h-8">
+        <div className="relative z-10 w-full flex items-center justify-between h-10">
           {isOpening ? (
-            <ArcSpinner size={24} className="text-[var(--text-primary)]" />
+            <ArcSpinner size={26} className="text-[var(--text-primary)]" />
           ) : (
             <DesktopAppIcon
               executable={app.executable}
               name={app.name}
-              size={28}
+              iconDataUrl={app.iconDataUrl}
+              size={38}
               isRunning={app.isRunning}
             />
           )}
         </div>
         <div className="relative z-10 w-full min-w-0">
-          <p className="text-sm font-medium truncate text-[var(--text-primary)]">{app.name}</p>
+          <p className="text-[13.5px] font-medium truncate text-[var(--text-primary)]">{app.name}</p>
           <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{app.executable}</p>
         </div>
       </button>
@@ -232,14 +233,15 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
         onClick={() => onActivate(app)}
         className="flex-1 min-w-0 text-left flex items-center gap-3.5 cursor-pointer"
       >
-        <div className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-[var(--bg-subtle)]/65 flex items-center justify-center shrink-0">
           {isOpening ? (
             <ArcSpinner size={20} className="text-[var(--text-primary)]" />
           ) : (
             <DesktopAppIcon
               executable={app.executable}
               name={app.name}
-              size={24}
+              iconDataUrl={app.iconDataUrl}
+              size={28}
               isRunning={app.isRunning}
             />
           )}
@@ -377,16 +379,18 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     });
   }, [apps, processes]);
 
+  // Show ALL apps by default (pinned first, then custom saved order, then alphabetical)
   const pinned = useMemo(() => {
-    const base = enrichedApps.filter((a) => a.pinned);
-    const list = base.length > 0 ? base : enrichedApps.slice(0, 12);
-    if (customOrder.length === 0) return list;
     const rank = new Map<string, number>();
     customOrder.forEach((id, idx) => rank.set(id, idx));
-    return [...list].sort((a, b) => {
-      const ra = rank.has(a.id) ? rank.get(a.id)! : 9999;
-      const rb = rank.has(b.id) ? rank.get(b.id)! : 9999;
-      return ra - rb;
+    return [...enrichedApps].sort((a, b) => {
+      if (customOrder.length > 0) {
+        const ra = rank.has(a.id) ? rank.get(a.id)! : 99999;
+        const rb = rank.has(b.id) ? rank.get(b.id)! : 99999;
+        if (ra !== rb) return ra - rb;
+      }
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
     });
   }, [enrichedApps, customOrder]);
 
@@ -548,7 +552,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search installed PC apps..."
-            className="w-full h-11 pl-10 pr-4 rounded-xl surface-card text-sm placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-white/20"
+            className="w-full h-11 pl-10 pr-4 rounded-xl surface-card text-sm placeholder:text-[var(--text-muted)] focus:outline-none"
           />
         </div>
 
@@ -636,14 +640,14 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
       </div>
 
       {reorderMode && (
-        <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[var(--bg-subtle)]">
           <p className="text-xs text-[var(--text-secondary)]">
             Drag any app to rearrange your order
           </p>
           <button
             type="button"
             onClick={() => setReorderMode(false)}
-            className="text-xs font-semibold text-[#EA580C] shrink-0 cursor-pointer"
+            className="text-xs font-semibold text-[var(--accent-core)] shrink-0 cursor-pointer"
           >
             Done
           </button>
@@ -652,7 +656,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
 
       {/* Transient Compact Notice When Clicking an Already-Open App */}
       {alreadyOpenNotice && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full surface-elevated border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-primary)] shadow-2xl whitespace-nowrap animate-backdrop">
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full surface-elevated text-xs font-medium text-[var(--text-primary)] shadow-2xl whitespace-nowrap animate-backdrop">
           {alreadyOpenNotice.name} is already open
         </div>
       )}
@@ -677,14 +681,15 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                   onClick={() => handleActivateApp(app)}
                   className="flex-1 min-w-0 text-left flex items-center gap-3.5"
                 >
-                  <div className="w-8 h-8 flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 flex items-center justify-center shrink-0">
                     {isOpening ? (
                       <ArcSpinner size={22} className="text-[var(--text-primary)]" />
                     ) : (
                       <DesktopAppIcon
                         executable={app.executable}
                         name={app.name}
-                        size={26}
+                        iconDataUrl={app.iconDataUrl}
+                        size={30}
                         isRunning={app.isRunning}
                       />
                     )}
@@ -771,13 +776,14 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
           <DragOverlay adjustScale={false} dropAnimation={{ duration: 180, easing: 'ease-out' }}>
             {activeDragApp ? (
               layoutMode === 'list' ? (
-                <div className="px-3.5 py-3 rounded-2xl surface-elevated border border-white/15 shadow-2xl flex items-center justify-between gap-3">
+                <div className="px-3.5 py-3 rounded-2xl surface-elevated shadow-2xl flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0">
+                    <div className="w-10 h-10 rounded-xl bg-[var(--bg-subtle)]/65 flex items-center justify-center shrink-0">
                       <DesktopAppIcon
                         executable={activeDragApp.executable}
                         name={activeDragApp.name}
-                        size={24}
+                        iconDataUrl={activeDragApp.iconDataUrl}
+                        size={28}
                         isRunning={activeDragApp.isRunning}
                       />
                     </div>
@@ -793,17 +799,18 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                   <GripVertical className="w-4 h-4 text-[var(--text-primary)] shrink-0" />
                 </div>
               ) : (
-                <div className="relative h-28 rounded-[18px] surface-elevated border border-white/15 p-4 flex flex-col items-start justify-between shadow-2xl scale-[1.03] overflow-hidden">
+                <div className="relative h-[122px] rounded-[18px] surface-elevated p-4 flex flex-col items-start justify-between shadow-2xl scale-[1.03] overflow-hidden">
                   <span
                     aria-hidden="true"
                     style={UNIFIED_CARD_PATTERN_STYLE}
                     className="pointer-events-none absolute inset-0 rounded-[18px]"
                   />
-                  <div className="relative z-10 h-8 flex items-center">
+                  <div className="relative z-10 h-10 flex items-center">
                     <DesktopAppIcon
                       executable={activeDragApp.executable}
                       name={activeDragApp.name}
-                      size={28}
+                      iconDataUrl={activeDragApp.iconDataUrl}
+                      size={38}
                       isRunning={activeDragApp.isRunning}
                     />
                   </div>

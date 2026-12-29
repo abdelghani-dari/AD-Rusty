@@ -1702,6 +1702,9 @@ try {{
     pub fn scan_installed_apps() -> Vec<Value> {
         let script = r#"
 $ErrorActionPreference='SilentlyContinue'
+Add-Type -AssemblyName System.Drawing
+$cacheDir = Join-Path $env:LOCALAPPDATA 'AD-Rusty\icon-cache'
+if (-not (Test-Path $cacheDir)) { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null }
 $out = @()
 $seen = @{}
 $shell = New-Object -ComObject WScript.Shell
@@ -1713,18 +1716,44 @@ foreach ($d in $dirs) {
   if (Test-Path $d) {
     Get-ChildItem -Path $d -Recurse -Filter *.lnk | ForEach-Object {
       $name = $_.BaseName
-      if ($name -and $name -notmatch 'Uninstall|Help|Readme|Website|Manual' -and -not $seen.ContainsKey($name.ToLower())) {
+      if ($name -and $name -notmatch 'Uninstall|Help|Readme|Website|Manual|Documentation|Release Notes' -and -not $seen.ContainsKey($name.ToLower())) {
         $lnk = $shell.CreateShortcut($_.FullName)
         $target = $lnk.TargetPath
         if ($target -and $target -match '\.exe$' -and (Test-Path $target)) {
           $seen[$name.ToLower()] = $true
           $exe = Split-Path -Leaf $target
           $cat = 'System'
-          if ($name -match 'Code|Visual|Terminal|Git|Rust|Python|Node|Docker|Studio') { $cat = 'Dev' }
-          elseif ($name -match 'Chrome|Edge|Firefox|Brave|Spotify|VLC|Media|Music') { $cat = 'Media' }
+          if ($name -match 'Code|Visual|Terminal|Git|Rust|Python|Node|Docker|Studio|Cursor|IDE|Postman') { $cat = 'Dev' }
+          elseif ($name -match 'Chrome|Edge|Firefox|Brave|Spotify|VLC|Media|Music|Opera') { $cat = 'Media' }
           elseif ($name -match 'Discord|Slack|Telegram|WhatsApp|Teams|Zoom') { $cat = 'Social' }
           elseif ($name -match 'Steam|Epic|Xbox|Game|Riot|Battle') { $cat = 'Games' }
-          elseif ($name -match 'OBS|Blender|Photoshop|Premiere|Figma|After Effects|Audacity') { $cat = 'Creative' }
+          elseif ($name -match 'OBS|Blender|Photoshop|Premiere|Figma|After Effects|Audacity|Adobe|CapCut') { $cat = 'Creative' }
+          $safeKey = ([Math]::Abs(($target.ToLower()).GetHashCode())).ToString()
+          $cacheFile = Join-Path $cacheDir ($safeKey + '.png')
+          $iconData = ''
+          try {
+            if (Test-Path $cacheFile) {
+              $bytes = [System.IO.File]::ReadAllBytes($cacheFile)
+              if ($bytes.Length -gt 32) {
+                $iconData = 'data:image/png;base64,' + [Convert]::ToBase64String($bytes)
+              }
+            } else {
+              $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($target)
+              if ($ico) {
+                $bmp = $ico.ToBitmap()
+                $ms = New-Object System.IO.MemoryStream
+                $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+                $bytes = $ms.ToArray()
+                $ms.Dispose()
+                $bmp.Dispose()
+                $ico.Dispose()
+                if ($bytes.Length -gt 32 -and $bytes.Length -lt 65536) {
+                  [System.IO.File]::WriteAllBytes($cacheFile, $bytes)
+                  $iconData = 'data:image/png;base64,' + [Convert]::ToBase64String($bytes)
+                }
+              }
+            }
+          } catch {}
           $out += [PSCustomObject]@{
             id = 'win-' + [Math]::Abs($name.GetHashCode())
             name = $name
@@ -1732,14 +1761,16 @@ foreach ($d in $dirs) {
             executable = $exe
             appId = $_.FullName
             publisher = 'Installed on PC'
-            pinned = ($out.Count -lt 8)
+            pinned = $true
+            iconDataUrl = $iconData
           }
         }
       }
     }
   }
 }
-$out | Select-Object -First 85 | ConvertTo-Json -Compress
+$out = $out | Sort-Object name
+$out | Select-Object -First 120 | ConvertTo-Json -Compress
 "#;
         let Some(raw) = run_powershell_silent(script) else {
             return Vec::new();
@@ -4814,11 +4845,13 @@ if ($localIp -and -not $seen.ContainsKey($localIp)) {
         for h in handles {
             let _ = h.join();
         }
-        if let Ok(g) = results.lock() {
-            for (idx, name) in g.iter() {
-                if let Some(obj) = devices.get_mut(*idx).and_then(|v| v.as_object_mut()) {
-                    obj.insert("hostname".to_string(), Value::String(name.clone()));
-                }
+        let found: Vec<(usize, String)> = match results.lock() {
+            Ok(g) => g.clone(),
+            Err(_) => Vec::new(),
+        };
+        for (idx, name) in found {
+            if let Some(obj) = devices.get_mut(idx).and_then(|v| v.as_object_mut()) {
+                obj.insert("hostname".to_string(), Value::String(name));
             }
         }
     }
@@ -5659,7 +5692,7 @@ pub use win::{
 
 fn execute_keyboard_payload_sync(
     payload: &Value,
-    saved_clip_slot: &mut Option<Option<String>>,
+    _saved_clip_slot: &mut Option<Option<String>>,
 ) {
     let dir = payload.get("direction").and_then(|v| v.as_str()).unwrap_or("to-pc");
     if dir != "to-pc" {

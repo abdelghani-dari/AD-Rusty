@@ -54,6 +54,7 @@ import { DisconnectConfirmDialog } from './components/DisconnectConfirmDialog';
 import { FloatingPipWindow } from './components/FloatingPipWindow';
 import { OverlayScrollArea } from './components/OverlayScrollArea';
 import { CommandPalette } from './components/CommandPalette';
+import { DynamicIsland, type DynamicIslandEvent } from './components/DynamicIsland';
 
 const MOBILE_PAIR_STORAGE_KEY = 'ad_rusty_mobile_pair_v1';
 const DESKTOP_TAB_STORAGE_KEY = 'ad_rusty_desktop_active_tab_v1';
@@ -484,6 +485,15 @@ function AppRoot() {
 
   return (
     <>
+      {/* Shared active icon gradient definition for sidebar & mobile bottom menu */}
+      <svg width="0" height="0" aria-hidden="true" className="fixed pointer-events-none">
+        <defs>
+          <linearGradient id="ad-active-icon-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" style={{ stopColor: 'var(--accent-grad-from)' }} />
+            <stop offset="100%" style={{ stopColor: 'var(--accent-grad-to)' }} />
+          </linearGradient>
+        </defs>
+      </svg>
       {(isNativeApp || replayTutorial) && (
         <LaunchOnboarding
           forceWalkthrough={replayTutorial}
@@ -588,6 +598,7 @@ const DesktopWorkspaceInner: React.FC<{
   const updater = useSharedUpdater('pc');
   const {
     snowMode,
+    dynamicIslandEnabled,
     showMessageNotifications,
     showMessagePreviewInNotification,
     showAccessNotifications,
@@ -870,6 +881,18 @@ const DesktopWorkspaceInner: React.FC<{
     session.phase === 'disconnected' ? undefined : peers.find((p) => p.role === 'mobile');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
+  const latestToast = session.toasts.length > 0 ? session.toasts[session.toasts.length - 1] : null;
+  const islandEvent = useMemo<DynamicIslandEvent | null>(() => {
+    if (!latestToast) return null;
+    return {
+      id: latestToast.id,
+      title: latestToast.title,
+      detail: latestToast.detail,
+      tone: latestToast.tone,
+      kind: latestToast.title.toLowerCase().includes('message') ? 'message' : 'app',
+    };
+  }, [latestToast]);
+
   // Global Ctrl+K / Cmd+K Command Palette shortcut
   useEffect(() => {
     const onGlobalKeyDown = (e: KeyboardEvent) => {
@@ -897,6 +920,11 @@ const DesktopWorkspaceInner: React.FC<{
       <AmbientGlowBackdrop />
       <RealisticSnowOverlay enabled={snowMode} />
       <DesktopRemoteCursor session={session} />
+      <DynamicIsland
+        enabled={dynamicIslandEnabled}
+        latestEvent={islandEvent}
+        connectedPeerName={remotePeer?.name}
+      />
 
       {isNativeDesktop && (
         <div
@@ -983,20 +1011,6 @@ const DesktopWorkspaceInner: React.FC<{
               </h1>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setCommandPaletteOpen(true)}
-                title="Search pages & commands (Ctrl+K)"
-                aria-label="Search commands"
-                className="hidden sm:inline-flex items-center gap-2 h-8 px-2.5 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover-row)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-              >
-                <Search className="w-3.5 h-3.5" />
-                <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[var(--text-muted)]">
-                  <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-sans">Ctrl</kbd>
-                  <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-sans">K</kbd>
-                </span>
-              </button>
-
               {mirror.active && activeTab !== 'mirror' && (
                 <button
                   type="button"
@@ -1064,6 +1078,20 @@ const DesktopWorkspaceInner: React.FC<{
                   <MoreVertical className="w-[18px] h-[18px]" />
                 </button>
               )}
+
+              <button
+                type="button"
+                data-snow-frost="tab"
+                onClick={() => setCommandPaletteOpen(true)}
+                title="Search pages & commands (Ctrl+K)"
+                aria-label="Search commands"
+                className="hidden sm:inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl tab-tray-specular text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span className="text-[10.5px] font-medium text-[var(--text-muted)] tracking-tight">
+                  Ctrl K
+                </span>
+              </button>
 
               {activeTab === 'koora' && (
                 <button
@@ -1376,8 +1404,8 @@ const DesktopWorkspaceInner: React.FC<{
       {/* Persistent Draggable & Resizable Custom Floating PiP Window */}
       <FloatingPipWindow onExpandToPip={() => setActiveTab('pip')} />
 
-      {/* Quiet Toast Stack */}
-      {session.toasts.length > 0 && (
+      {/* Quiet Toast Stack (hidden on desktop when Dynamic Island is active) */}
+      {!dynamicIslandEnabled && session.toasts.length > 0 && (
         <div
           aria-live="polite"
           className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"

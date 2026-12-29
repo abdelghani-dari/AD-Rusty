@@ -2,6 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import type { ToolCardId } from '../components/GlassToolCard';
 
 export type AppThemeId = 'obsidian' | 'slate' | 'ember' | 'light';
+export type AccentColorId = 'blue' | 'orange';
+export type IllustrationScope = 'sidebar' | 'all';
 export type ChatThemeId = 'rust' | 'ocean' | 'graphite' | 'violet' | 'forest';
 export type ChatBubbleShapeId = 'tail' | 'pill' | 'soft' | 'sharp';
 export type HomeViewMode = 'bento' | 'grid' | 'list';
@@ -330,6 +332,7 @@ const LEGACY_PREFS_KEYS = ['ad_rusty_app_prefs_v2', 'ad_rusty_app_prefs_v1'];
 
 interface StoredPrefs {
   appTheme: AppThemeId;
+  accentColor: AccentColorId;
   chatTheme: ChatThemeId;
   bubbleShape: ChatBubbleShapeId;
   animateCards: boolean;
@@ -340,6 +343,9 @@ interface StoredPrefs {
   snow3dDepthEnabled: boolean;
   snowShakeEnabled: boolean;
   hideCardDescriptions: boolean;
+  dynamicIslandEnabled: boolean;
+  illustrationMode: boolean;
+  illustrationScope: IllustrationScope;
   statusBarSpace: boolean;
   showMessageNotifications: boolean;
   showMessagePreviewInNotification: boolean;
@@ -610,8 +616,13 @@ function readStoredPrefs(): StoredPrefs {
         }
       }
 
+      const accentColor: AccentColorId = parsed.accentColor === 'orange' ? 'orange' : 'blue';
+      const illustrationScope: IllustrationScope =
+        parsed.illustrationScope === 'all' ? 'all' : 'sidebar';
+
       return {
         appTheme,
+        accentColor,
         chatTheme,
         bubbleShape,
         animateCards: typeof parsed.animateCards === 'boolean' ? parsed.animateCards : true,
@@ -628,6 +639,11 @@ function readStoredPrefs(): StoredPrefs {
           typeof parsed.snowShakeEnabled === 'boolean' ? parsed.snowShakeEnabled : true,
         hideCardDescriptions:
           typeof parsed.hideCardDescriptions === 'boolean' ? parsed.hideCardDescriptions : false,
+        dynamicIslandEnabled:
+          typeof parsed.dynamicIslandEnabled === 'boolean' ? parsed.dynamicIslandEnabled : true,
+        illustrationMode:
+          typeof parsed.illustrationMode === 'boolean' ? parsed.illustrationMode : false,
+        illustrationScope,
         statusBarSpace:
           typeof parsed.statusBarSpace === 'boolean' ? parsed.statusBarSpace : true,
         showMessageNotifications:
@@ -652,6 +668,7 @@ function readStoredPrefs(): StoredPrefs {
   }
   return {
     appTheme: 'slate',
+    accentColor: 'blue',
     chatTheme: 'ocean',
     bubbleShape: 'tail',
     animateCards: true,
@@ -662,6 +679,9 @@ function readStoredPrefs(): StoredPrefs {
     snow3dDepthEnabled: true,
     snowShakeEnabled: true,
     hideCardDescriptions: false,
+    dynamicIslandEnabled: true,
+    illustrationMode: false,
+    illustrationScope: 'sidebar',
     statusBarSpace: true,
     showMessageNotifications: true,
     showMessagePreviewInNotification: true,
@@ -685,6 +705,7 @@ interface AppPreferencesContextValue extends StoredPrefs {
   activeChatTheme: ChatThemeMeta;
   activeBubbleShape: BubbleShapeMeta;
   setAppTheme: (theme: AppThemeId) => void;
+  setAccentColor: (accent: AccentColorId) => void;
   setChatTheme: (theme: ChatThemeId) => void;
   setBubbleShape: (shape: ChatBubbleShapeId) => void;
   setAnimateCards: (enabled: boolean) => void;
@@ -695,6 +716,9 @@ interface AppPreferencesContextValue extends StoredPrefs {
   setSnow3dDepthEnabled: (enabled: boolean) => void;
   setSnowShakeEnabled: (enabled: boolean) => void;
   setHideCardDescriptions: (enabled: boolean) => void;
+  setDynamicIslandEnabled: (enabled: boolean) => void;
+  setIllustrationMode: (enabled: boolean) => void;
+  setIllustrationScope: (scope: IllustrationScope) => void;
   setStatusBarSpace: (enabled: boolean) => void;
   setShowMessageNotifications: (enabled: boolean) => void;
   setShowMessagePreviewInNotification: (enabled: boolean) => void;
@@ -733,6 +757,9 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
     }
     const root = document.documentElement;
     root.dataset.theme = prefs.appTheme;
+    root.dataset.accent = prefs.accentColor;
+    root.dataset.illustrations = prefs.illustrationMode ? 'on' : 'off';
+    root.dataset.illustrationScope = prefs.illustrationScope;
     root.dataset.animateCards = prefs.animateCards ? 'on' : 'off';
     root.dataset.snowMode = prefs.snowMode ? 'on' : 'off';
     root.dataset.animateTransitions = prefs.animateTransitions ? 'on' : 'off';
@@ -791,6 +818,10 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
     setPrefs((prev) => ({ ...prev, appTheme }));
   }, []);
 
+  const setAccentColor = useCallback((accentColor: AccentColorId) => {
+    setPrefs((prev) => ({ ...prev, accentColor }));
+  }, []);
+
   const setChatTheme = useCallback((chatTheme: ChatThemeId) => {
     setPrefs((prev) => ({ ...prev, chatTheme }));
   }, []);
@@ -844,6 +875,18 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
 
   const setHideCardDescriptions = useCallback((hideCardDescriptions: boolean) => {
     setPrefs((prev) => ({ ...prev, hideCardDescriptions }));
+  }, []);
+
+  const setDynamicIslandEnabled = useCallback((dynamicIslandEnabled: boolean) => {
+    setPrefs((prev) => ({ ...prev, dynamicIslandEnabled }));
+  }, []);
+
+  const setIllustrationMode = useCallback((illustrationMode: boolean) => {
+    setPrefs((prev) => ({ ...prev, illustrationMode }));
+  }, []);
+
+  const setIllustrationScope = useCallback((illustrationScope: IllustrationScope) => {
+    setPrefs((prev) => ({ ...prev, illustrationScope }));
   }, []);
 
   const setStatusBarSpace = useCallback((statusBarSpace: boolean) => {
@@ -992,6 +1035,7 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       activeChatTheme,
       activeBubbleShape,
       setAppTheme,
+      setAccentColor,
       setChatTheme,
       setBubbleShape,
       setAnimateCards,
@@ -1002,6 +1046,9 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setSnow3dDepthEnabled,
       setSnowShakeEnabled,
       setHideCardDescriptions,
+      setDynamicIslandEnabled,
+      setIllustrationMode,
+      setIllustrationScope,
       setStatusBarSpace,
       setShowMessageNotifications,
       setShowMessagePreviewInNotification,
@@ -1021,6 +1068,7 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       activeChatTheme,
       activeBubbleShape,
       setAppTheme,
+      setAccentColor,
       setChatTheme,
       setBubbleShape,
       setAnimateCards,
@@ -1031,6 +1079,9 @@ export const AppPreferencesProvider: React.FC<{ children: React.ReactNode }> = (
       setSnow3dDepthEnabled,
       setSnowShakeEnabled,
       setHideCardDescriptions,
+      setDynamicIslandEnabled,
+      setIllustrationMode,
+      setIllustrationScope,
       setStatusBarSpace,
       setShowMessageNotifications,
       setShowMessagePreviewInNotification,

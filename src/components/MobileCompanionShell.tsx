@@ -2741,7 +2741,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           className="group h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <MonitorSmartphone className="w-5 h-5 group-active:fill-white/[0.14]" strokeWidth={1.85} />
+            <MonitorSmartphone className="w-5 h-5" strokeWidth={1.85} />
             <TabDotBadge show={Boolean(badges?.dots.mirror)} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Mirror</span>
@@ -2753,7 +2753,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           className="group h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <Clipboard className="w-5 h-5 group-active:fill-white/[0.14]" strokeWidth={1.85} />
+            <Clipboard className="w-5 h-5" strokeWidth={1.85} />
             <TabDotBadge show={Boolean(badges?.dots.clipboard)} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Clipboard</span>
@@ -2806,7 +2806,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         >
           <span className="relative inline-flex">
             <MessagesChatIcon
-              className="w-5 h-5 [&>path]:group-active:fill-white/[0.14]"
+              className="w-5 h-5"
               fill={(badges?.messagesCount ?? 0) > 0 ? 'rgba(255, 255, 255, 0.12)' : 'none'}
               strokeWidth={1.85}
             />
@@ -2821,7 +2821,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
           className="group h-12 flex flex-col items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors active:scale-95"
         >
           <span className="relative inline-flex">
-            <Settings className="w-5 h-5 group-active:fill-white/[0.14]" strokeWidth={1.85} />
+            <Settings className="w-5 h-5" strokeWidth={1.85} />
             <TabDotBadge show={Boolean(badges?.dots.settings)} />
           </span>
           <span className="text-[9.5px] font-medium opacity-55 leading-none">Settings</span>

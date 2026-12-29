@@ -27,7 +27,9 @@ import android.database.ContentObserver;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.hardware.display.DisplayManager;
@@ -58,6 +60,7 @@ import android.os.StatFs;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -86,6 +89,7 @@ import com.getcapacitor.BridgeWebChromeClient;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -100,10 +104,13 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -3851,6 +3858,123 @@ public class MainActivity extends BridgeActivity {
                 scheduleTelemetryPush();
             } catch (Throwable ignored) {}
             return buildDeviceTelemetryJson();
+        }
+
+        @JavascriptInterface
+        public String getInstalledAppsJson() {
+            try {
+                PackageManager pm = getPackageManager();
+                if (pm == null) return "[]";
+                Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+                mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+                List<ResolveInfo> resolved = pm.queryIntentActivities(mainIntent, 0);
+                if (resolved == null || resolved.isEmpty()) return "[]";
+
+                File cacheDir = new File(getCacheDir(), "app_icons");
+                if (!cacheDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    cacheDir.mkdirs();
+                }
+
+                String selfPkg = getPackageName();
+                Set<String> seenPkgs = new HashSet<>();
+                List<JSONObject> items = new ArrayList<>();
+
+                for (ResolveInfo ri : resolved) {
+                    if (ri == null || ri.activityInfo == null) continue;
+                    String pkg = ri.activityInfo.packageName;
+                    if (TextUtils.isEmpty(pkg) || pkg.equals(selfPkg) || seenPkgs.contains(pkg)) continue;
+                    seenPkgs.add(pkg);
+
+                    CharSequence labelSeq = ri.loadLabel(pm);
+                    String label = labelSeq != null ? labelSeq.toString().trim() : pkg;
+                    if (TextUtils.isEmpty(label)) label = pkg;
+
+                    String iconDataUrl = "";
+                    try {
+                        String safeName = pkg.replaceAll("[^a-zA-Z0-9._-]", "_") + ".png";
+                        File iconFile = new File(cacheDir, safeName);
+                        byte[] pngBytes = null;
+                        if (iconFile.exists() && iconFile.length() > 0 && iconFile.length() < 90_000) {
+                            try (FileInputStream fis = new FileInputStream(iconFile);
+                                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                                byte[] buf = new byte[4096];
+                                int read;
+                                while ((read = fis.read(buf)) != -1) {
+                                    bos.write(buf, 0, read);
+                                }
+                                pngBytes = bos.toByteArray();
+                            }
+                        } else {
+                            Drawable drawable = ri.loadIcon(pm);
+                            if (drawable != null) {
+                                int size = 96;
+                                Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                                Canvas canvas = new Canvas(bmp);
+                                drawable.setBounds(0, 0, size, size);
+                                drawable.draw(canvas);
+                                try (ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                                    bmp.compress(Bitmap.CompressFormat.PNG, 90, bos);
+                                    pngBytes = bos.toByteArray();
+                                }
+                                bmp.recycle();
+                                if (pngBytes != null && pngBytes.length > 0 && pngBytes.length < 90_000) {
+                                    try (FileOutputStream fos = new FileOutputStream(iconFile)) {
+                                        fos.write(pngBytes);
+                                    } catch (Throwable ignored) {}
+                                }
+                            }
+                        }
+                        if (pngBytes != null && pngBytes.length > 0) {
+                            iconDataUrl = "data:image/png;base64," + Base64.encodeToString(pngBytes, Base64.NO_WRAP);
+                        }
+                    } catch (Throwable ignored) {}
+
+                    JSONObject obj = new JSONObject();
+                    obj.put("id", "android-" + pkg);
+                    obj.put("name", label);
+                    obj.put("executable", pkg);
+                    obj.put("appId", pkg);
+                    obj.put("publisher", "Android App");
+                    obj.put("category", "System");
+                    obj.put("pinned", true);
+                    if (!iconDataUrl.isEmpty()) {
+                        obj.put("iconDataUrl", iconDataUrl);
+                    }
+                    items.add(obj);
+                }
+
+                Collections.sort(items, (a, b) -> {
+                    String na = a.optString("name", "").toLowerCase(Locale.ROOT);
+                    String nb = b.optString("name", "").toLowerCase(Locale.ROOT);
+                    return na.compareTo(nb);
+                });
+
+                JSONArray arr = new JSONArray();
+                int limit = Math.min(items.size(), 120);
+                for (int i = 0; i < limit; i++) {
+                    arr.put(items.get(i));
+                }
+                return arr.toString();
+            } catch (Throwable t) {
+                return "[]";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean launchAndroidApp(String packageName) {
+            try {
+                if (TextUtils.isEmpty(packageName)) return false;
+                PackageManager pm = getPackageManager();
+                if (pm == null) return false;
+                Intent launch = pm.getLaunchIntentForPackage(packageName);
+                if (launch == null) return false;
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(launch);
+                return true;
+            } catch (Throwable t) {
+                return false;
+            }
         }
     }
 

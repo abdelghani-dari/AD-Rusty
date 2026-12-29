@@ -3,22 +3,46 @@ import React from 'react';
 interface DesktopAppIconProps {
   executable: string;
   name?: string;
+  iconDataUrl?: string;
   size?: number;
   isRunning?: boolean;
 }
 
 /**
- * Recognizable minimalist vector brand icons styled cleanly in theme-adaptive monochrome + accent.
- * When `isRunning` is true, accent strokes smoothly shift to emerald green (#22C55E) instead of orange.
+ * Displays real extracted Windows/Android app logo images when available (`iconDataUrl`),
+ * with clean minimalist vector brand icons as instant fallback.
  */
 export const DesktopAppIcon: React.FC<DesktopAppIconProps> = ({
   executable,
   name,
+  iconDataUrl,
   size = 28,
   isRunning = false,
 }) => {
+  const [imgFailed, setImgFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [iconDataUrl]);
+
+  if (iconDataUrl && !imgFailed && /^data:image\/(png|jpeg|webp);base64,/i.test(iconDataUrl)) {
+    return (
+      <img
+        src={iconDataUrl}
+        alt={name || executable}
+        width={size}
+        height={size}
+        loading="lazy"
+        decoding="async"
+        onError={() => setImgFailed(true)}
+        style={{ width: size, height: size }}
+        className="rounded-[9px] object-contain shrink-0 select-none pointer-events-none"
+      />
+    );
+  }
+
   const key = `${executable} ${name || ''}`.toLowerCase();
-  const accent = isRunning ? '#22C55E' : '#EA580C';
+  const accent = isRunning ? '#22C55E' : 'var(--accent-core)';
   const base = 'currentColor';
   const cls = 'text-[var(--text-primary)]/85 transition-colors';
 

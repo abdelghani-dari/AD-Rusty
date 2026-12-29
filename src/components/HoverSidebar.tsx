@@ -15,15 +15,16 @@ import {
   PictureInPicture2,
   QrCode,
   Settings,
-  Smartphone,
   Tv,
   Volume2,
   Wifi,
   Zap,
 } from 'lucide-react';
 import type { PeerDeviceTelemetry, RoomPeer, WorkspaceTabId } from '../types/rusty';
+import { useAppPreferences } from '../hooks/useAppPreferences';
 import { BrandLogo } from './BrandLogo';
 import { MessagesChatIcon, TabCountBadge, TabDotBadge } from './CustomIcons';
+import { FluentIcon, PhoneIllustration, type FluentIconId } from './FluentIllustrations';
 
 export interface NavTabDefinition {
   id: WorkspaceTabId;
@@ -145,8 +146,9 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   canInstallPwa,
   onInstallPwa,
 }) => {
-  const [expanded, setExpanded] = useState(false);
+  const { illustrationMode } = useAppPreferences();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadGroupOpenState);
+  const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null);
   const isSettingsActive = activeTab === 'settings';
   const hiddenSet = new Set<WorkspaceTabId>(hiddenTabs || []);
 
@@ -183,7 +185,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   const peerBattery = peerTelemetry?.batteryPercent ?? null;
   const peerCharging = Boolean(peerTelemetry?.charging);
 
-  const renderTabButton = (tab: NavTabDefinition, nested = false) => {
+  const renderTabButton = (tab: NavTabDefinition, groupId?: string) => {
     const Icon = tab.id === 'connect' && remotePeer ? Home : tab.icon;
     const isActive = activeTab === tab.id;
     const badge = badges?.[tab.id];
@@ -195,20 +197,32 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         key={tab.id}
         type="button"
         onClick={() => onSelectTab(tab.id)}
-        title={expanded ? undefined : tab.label}
+        onMouseEnter={() => {
+          if (groupId) setHoveredGroupId(groupId);
+        }}
+        onMouseLeave={() => {
+          if (groupId) setHoveredGroupId((prev) => (prev === groupId ? null : prev));
+        }}
         aria-current={isActive ? 'page' : undefined}
-        className={`group w-full ${nested ? 'h-[38px]' : 'h-[40px]'} rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors duration-150 cursor-pointer ${
+        className={`group w-full ${groupId ? 'h-[36px]' : 'h-[38px]'} rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors duration-150 cursor-pointer ${
           isActive
-            ? 'bg-[var(--accent-soft)] text-white'
-            : 'text-[#8B97AD] hover:text-white hover:bg-white/[0.045]'
+            ? 'text-white'
+            : 'text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.035]'
         }`}
       >
         <span className="relative w-5 h-5 flex items-center justify-center shrink-0 overflow-visible">
-          <Icon
-            className={`w-[18px] h-[18px] transition-colors duration-150 ${
-              isActive ? 'text-[var(--accent-core)]' : 'text-current'
-            }`}
-          />
+          {illustrationMode ? (
+            <FluentIcon
+              id={(tab.id === 'connect' && remotePeer ? 'home' : tab.id) as FluentIconId}
+              size={19}
+              className={`transition-transform duration-150 ${isActive ? 'scale-105 opacity-100' : 'opacity-85 group-hover:opacity-100'}`}
+            />
+          ) : (
+            <Icon
+              stroke={isActive ? 'url(#ad-active-icon-gradient)' : undefined}
+              className="w-[18px] h-[18px] transition-colors duration-150"
+            />
+          )}
           {badgeCount > 0 ? (
             <TabCountBadge count={badgeCount} ringColor="#0F1622" />
           ) : showDot ? (
@@ -216,9 +230,9 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           ) : null}
         </span>
         <span
-          className={`text-[13px] whitespace-nowrap truncate transition-opacity duration-150 ${
-            expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-          } ${isActive ? 'font-semibold text-white' : 'font-medium'}`}
+          className={`text-[13px] font-medium whitespace-nowrap truncate transition-colors duration-150 ${
+            isActive ? 'text-white' : ''
+          }`}
         >
           {tab.label}
         </span>
@@ -227,81 +241,45 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   };
 
   return (
-    <div
-      onMouseEnter={() => setExpanded(true)}
-      onMouseLeave={() => setExpanded(false)}
-      onFocus={() => setExpanded(true)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setExpanded(false);
-        }
-      }}
-      className="relative h-full shrink-0 z-30 hidden md:flex pl-3.5 -ml-3.5"
-    >
+    <div className="relative h-full shrink-0 z-30 hidden md:flex">
       <aside
         data-snow-frost="sidebar"
-        style={{ width: expanded ? 236 : 68 }}
-        className="relative h-full flex flex-col justify-between floating-sidebar rounded-[22px] transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] select-none overflow-hidden"
+        style={{ width: 228 }}
+        className="relative h-full flex flex-col justify-between floating-sidebar rounded-[22px] select-none overflow-hidden"
         aria-label="Workspace Navigation"
       >
         <div className="relative z-10 flex-1 flex flex-col min-h-0">
           {/* Clean Brand Header */}
-          <div className="h-[56px] flex items-center px-[18px] shrink-0">
+          <div className="h-[54px] flex items-center px-[16px] shrink-0">
             <button
               type="button"
               onClick={() => onSelectTab('connect')}
-              className="flex items-center gap-3 min-w-0 outline-none focus:outline-none rounded-xl cursor-pointer"
+              className="flex items-center gap-2.5 min-w-0 outline-none focus:outline-none rounded-xl cursor-pointer"
             >
-              <span className="w-8 h-8 flex items-center justify-center shrink-0">
-                <BrandLogo size={28} forceLight />
+              <span className="w-7 h-7 flex items-center justify-center shrink-0">
+                <BrandLogo size={26} forceLight />
               </span>
-              <span
-                className={`font-display font-bold text-[15px] tracking-tight text-white whitespace-nowrap transition-opacity duration-150 ${
-                  expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                }`}
-              >
+              <span className="font-display font-bold text-[15px] tracking-tight text-white whitespace-nowrap">
                 AD Rusty
               </span>
             </button>
           </div>
 
-          {/* TwinDesk-inspired Connected Device Status Tile */}
+          {/* Borderless Connected Device Tile with Phone Illustration */}
           <div className="px-2.5 pb-2.5 shrink-0">
             <button
               type="button"
               onClick={() => onSelectTab('connect')}
-              title={
-                expanded
-                  ? undefined
-                  : remotePeer
-                    ? `${peerDisplayName} · Connected`
-                    : 'Not paired'
-              }
-              className={`w-full rounded-xl border transition-colors flex items-center gap-2.5 px-2.5 py-2 cursor-pointer text-left ${
+              className={`w-full rounded-xl transition-colors flex items-center gap-2.5 px-2.5 py-2 cursor-pointer text-left ${
                 remotePeer
-                  ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] hover:brightness-110'
-                  : 'bg-white/[0.03] border-white/[0.06] hover:bg-white/[0.05]'
+                  ? 'bg-[var(--accent-soft)] hover:brightness-110'
+                  : 'bg-white/[0.03] hover:bg-white/[0.05]'
               }`}
             >
-              <span className="relative w-6 h-6 rounded-lg bg-white/[0.06] flex items-center justify-center shrink-0">
-                <Smartphone
-                  className={`w-3.5 h-3.5 ${
-                    remotePeer ? 'text-[var(--accent-core)]' : 'text-[#6B768B]'
-                  }`}
-                />
-                <span
-                  className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[#0F1622] ${
-                    remotePeer ? 'bg-emerald-400' : 'bg-[#6B768B]/60'
-                  }`}
-                />
-              </span>
+              <PhoneIllustration connected={Boolean(remotePeer)} size={30} />
 
-              <div
-                className={`min-w-0 flex-1 transition-opacity duration-150 ${
-                  expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                }`}
-              >
-                <p className="text-[12.5px] font-semibold text-white truncate leading-tight">
+              <div className="min-w-0 flex-1">
+                <p className="text-[12.5px] font-medium text-white truncate leading-tight">
                   {remotePeer ? peerDisplayName : 'Not paired'}
                 </p>
                 <p className="text-[10.5px] text-[#8B97AD] truncate flex items-center gap-1 mt-0.5">
@@ -326,16 +304,16 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
             </button>
           </div>
 
-          <div className="mx-3 h-px bg-white/[0.07] shrink-0" />
+          <div className="mx-3 h-px bg-white/[0.05] shrink-0" />
 
           {/* Navigation: Pinned Top Favorites + 3 Collapsible Chevron Groups */}
           <nav className="flex-1 pt-2 pb-2 px-2.5 space-y-2 overflow-y-auto overflow-x-hidden no-scrollbar">
             {/* Pinned Top Favorites */}
             <div className="space-y-0.5">
-              {pinnedTabs.map((tab) => renderTabButton(tab, false))}
+              {pinnedTabs.map((tab) => renderTabButton(tab))}
             </div>
 
-            {/* Collapsible Chevron Groups */}
+            {/* Collapsible Chevron Groups with smart child->header hover coupling */}
             {SIDEBAR_GROUPS.map((group) => {
               const items = group.tabIds
                 .map((id) => tabMap.get(id))
@@ -344,33 +322,36 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
 
               const isOpen = openGroups[group.id] !== false;
               const groupHasBadge = items.some((t) => Boolean(badges?.[t.id]));
+              const isGroupHovered = hoveredGroupId === group.id;
 
               return (
-                <div key={group.id} className="pt-1.5 border-t border-white/[0.06]">
-                  {expanded && (
-                    <button
-                      type="button"
-                      onClick={() => toggleGroup(group.id)}
-                      aria-expanded={isOpen}
-                      className="w-full px-2.5 py-1.5 mb-0.5 flex items-center justify-between text-[11px] font-semibold tracking-wide text-[#738096] hover:text-[#B4C0D4] transition-colors cursor-pointer"
-                    >
-                      <span className="flex items-center gap-1.5 truncate">
-                        <span className="truncate">{group.label}</span>
-                        {!isOpen && groupHasBadge && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-core)] shrink-0" />
-                        )}
-                      </span>
-                      <ChevronDown
-                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
-                          isOpen ? 'rotate-0' : '-rotate-90'
-                        }`}
-                      />
-                    </button>
-                  )}
+                <div key={group.id} className="pt-1.5 border-t border-white/[0.045]">
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.id)}
+                    aria-expanded={isOpen}
+                    className={`w-full px-2.5 py-1.5 mb-0.5 flex items-center justify-between text-[11px] font-medium tracking-wide transition-colors duration-150 cursor-pointer ${
+                      isGroupHovered
+                        ? 'text-white/90'
+                        : 'text-[#6F7C92] hover:text-[#B4C0D4]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      <span className="truncate">{group.label}</span>
+                      {!isOpen && groupHasBadge && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-core)] shrink-0" />
+                      )}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                        isOpen ? 'rotate-0' : '-rotate-90'
+                      }`}
+                    />
+                  </button>
 
-                  {(isOpen || !expanded) && (
+                  {isOpen && (
                     <div className="space-y-0.5">
-                      {items.map((tab) => renderTabButton(tab, true))}
+                      {items.map((tab) => renderTabButton(tab, group.id))}
                     </div>
                   )}
                 </div>
@@ -380,50 +361,53 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
         </div>
 
         {/* Bottom Settings & Install */}
-        <div className="relative z-10 p-2.5 space-y-1 border-t border-white/[0.07] shrink-0">
+        <div className="relative z-10 p-2.5 space-y-1 border-t border-white/[0.05] shrink-0">
           {canInstallPwa && onInstallPwa && (
             <button
               type="button"
               onClick={onInstallPwa}
-              title={expanded ? undefined : 'Install App'}
-              className="w-full h-[38px] rounded-xl flex items-center px-3 gap-3 text-[#8B97AD] hover:text-white hover:bg-white/[0.045] outline-none focus:outline-none transition-colors cursor-pointer"
+              className="w-full h-[36px] rounded-xl flex items-center px-3 gap-3 text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.035] outline-none focus:outline-none transition-colors cursor-pointer"
             >
               <span className="w-5 h-5 flex items-center justify-center shrink-0">
-                <Download className="w-[18px] h-[18px]" />
+                {illustrationMode ? (
+                  <FluentIcon id="download" size={19} />
+                ) : (
+                  <Download className="w-[18px] h-[18px]" />
+                )}
               </span>
-              <span
-                className={`text-[13px] font-medium whitespace-nowrap transition-opacity duration-150 ${
-                  expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                }`}
-              >
-                Install App
-              </span>
+              <span className="text-[13px] font-medium whitespace-nowrap">Install App</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => onSelectTab('settings')}
-            title={expanded ? undefined : 'Settings'}
             aria-current={isSettingsActive ? 'page' : undefined}
-            className={`w-full h-[40px] rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors cursor-pointer ${
+            className={`group w-full h-[38px] rounded-xl flex items-center px-3 gap-3 outline-none focus:outline-none transition-colors cursor-pointer ${
               isSettingsActive
-                ? 'bg-[var(--accent-soft)] text-white'
-                : 'text-[#8B97AD] hover:text-white hover:bg-white/[0.045]'
+                ? 'text-white'
+                : 'text-[#8B97AD] hover:text-white/95 hover:bg-white/[0.035]'
             }`}
           >
             <span className="relative w-5 h-5 flex items-center justify-center shrink-0 overflow-visible">
-              <Settings
-                className={`w-[18px] h-[18px] ${
-                  isSettingsActive ? 'text-[var(--accent-core)]' : 'text-current'
-                }`}
-              />
+              {illustrationMode ? (
+                <FluentIcon
+                  id="settings"
+                  size={19}
+                  className={`transition-transform duration-150 ${isSettingsActive ? 'scale-105 opacity-100' : 'opacity-85 group-hover:opacity-100'}`}
+                />
+              ) : (
+                <Settings
+                  stroke={isSettingsActive ? 'url(#ad-active-icon-gradient)' : undefined}
+                  className="w-[18px] h-[18px]"
+                />
+              )}
               {badges?.settings === true && <TabDotBadge show ringColor="#0F1622" />}
             </span>
             <span
-              className={`text-[13px] whitespace-nowrap transition-opacity duration-150 ${
-                expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'
-              } ${isSettingsActive ? 'font-semibold text-white' : 'font-medium'}`}
+              className={`text-[13px] font-medium whitespace-nowrap ${
+                isSettingsActive ? 'text-white' : ''
+              }`}
             >
               Settings
             </span>

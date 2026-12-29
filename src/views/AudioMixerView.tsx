@@ -463,10 +463,175 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             </div>
           )}
         </section>
+
+        {/* Collapsible Output Devices Accordion — placed under Apps Audio */}
+        <section className="surface-card rounded-2xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => toggleSection('outputs')}
+            className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Speaker className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              <span className="text-xs font-semibold truncate">Output Devices</span>
+            </div>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${
+                sectionOpen.outputs ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {sectionOpen.outputs && (
+            <div className="px-5 pb-4 pt-3 border-t border-[var(--border-hairline)] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex p-0.5 rounded-xl bg-[var(--bg-input)]">
+                  <button
+                    type="button"
+                    onClick={() => setHost('pc')}
+                    className={`h-7 px-3 rounded-lg text-[11px] transition-colors whitespace-nowrap ${
+                      host === 'pc'
+                        ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    PC
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHost('phone')}
+                    className={`h-7 px-3 rounded-lg text-[11px] transition-colors whitespace-nowrap ${
+                      host === 'phone'
+                        ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
+                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Phone
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void scanLocalBrowserDevices(needsLabelPermission)}
+                  aria-label="Rescan audio devices"
+                  className="w-7 h-7 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-secondary)] active:scale-95 transition-all"
+                >
+                  <RefreshArcIcon size={13} spinning={scanningDevices} />
+                </button>
+              </div>
+
+              {needsLabelPermission && host === resolvedRole && (
+                <div className="rounded-xl bg-[var(--bg-subtle)] p-3 flex items-center justify-between gap-3">
+                  <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+                    Allow audio access to display real speaker &amp; headset names.
+                  </p>
+                  <RustButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void scanLocalBrowserDevices(true)}
+                  >
+                    Allow
+                  </RustButton>
+                </div>
+              )}
+
+              {outputs.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)] py-3 text-center">
+                  {host === resolvedRole
+                    ? 'No audio outputs detected yet.'
+                    : `Open Audio on your ${host === 'pc' ? 'PC' : 'Phone'} once to sync devices.`}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {outputs.map((dev) => {
+                    const active = dev.id === activeOut;
+                    return (
+                      <button
+                        key={dev.id}
+                        type="button"
+                        onClick={() => session.selectAudioDevice(host, 'output', dev.id)}
+                        className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center gap-3 transition-colors ${
+                          active
+                            ? 'bg-[var(--text-primary)]/[0.10] text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
+                        }`}
+                      >
+                        <Speaker
+                          className={`w-4 h-4 shrink-0 transition-colors ${
+                            active ? 'text-emerald-400' : 'text-[var(--text-muted)]'
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium truncate">{dev.name}</p>
+                          <p className="text-[10.5px] text-[var(--text-muted)]">{dev.transport}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Collapsible Input Microphones Accordion — placed under Output Devices */}
+        <section className="surface-card rounded-2xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => toggleSection('inputs')}
+            className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Mic className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              <span className="text-xs font-semibold truncate">Input Microphones</span>
+            </div>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${
+                sectionOpen.inputs ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {sectionOpen.inputs && (
+            <div className="px-5 pb-4 pt-1 border-t border-[var(--border-hairline)]">
+              {inputs.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)] py-3 text-center">
+                  {host === resolvedRole
+                    ? 'No microphones detected yet.'
+                    : `Open Audio on your ${host === 'pc' ? 'PC' : 'Phone'} to sync microphones.`}
+                </p>
+              ) : (
+                <div className="space-y-2 pt-1.5">
+                  {inputs.map((dev) => {
+                    const active = dev.id === activeIn;
+                    return (
+                      <button
+                        key={dev.id}
+                        type="button"
+                        onClick={() => session.selectAudioDevice(host, 'input', dev.id)}
+                        className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center gap-3 transition-colors ${
+                          active
+                            ? 'bg-[var(--text-primary)]/[0.10] text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
+                        }`}
+                      >
+                        <Mic
+                          className={`w-4 h-4 shrink-0 transition-colors ${
+                            active ? 'text-emerald-400' : 'text-[var(--text-muted)]'
+                          }`}
+                        />
+                        <p className="text-xs font-medium truncate flex-1">{dev.name}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       </div>
 
-      {/* Right Column: Collapsible Audio Relay + Independent Output & Input Accordions */}
-      <div className="lg:col-span-5 grid grid-cols-1 gap-4">
+      {/* Right Column: Collapsible Audio Relay */}
+      <div className="lg:col-span-5 grid grid-cols-1 gap-4 content-start">
         <section className="surface-card rounded-2xl overflow-hidden">
           <div className="px-5 py-3.5 flex items-center justify-between gap-3">
             <button
@@ -678,171 +843,6 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                         : 'Update Android APK'}
                     </RustButton>
                   )}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* Collapsible Output Devices Accordion — chevron on far right, PC/Phone & Refresh inside */}
-        <section className="surface-card rounded-2xl overflow-hidden">
-          <button
-            type="button"
-            onClick={() => toggleSection('outputs')}
-            className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <Speaker className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
-              <span className="text-xs font-semibold truncate">Output Devices</span>
-            </div>
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${
-                sectionOpen.outputs ? 'rotate-180' : ''
-              }`}
-            />
-          </button>
-
-          {sectionOpen.outputs && (
-            <div className="px-5 pb-4 pt-3 border-t border-[var(--border-hairline)] space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex p-0.5 rounded-xl bg-[var(--bg-input)]">
-                  <button
-                    type="button"
-                    onClick={() => setHost('pc')}
-                    className={`h-7 px-3 rounded-lg text-[11px] transition-colors whitespace-nowrap ${
-                      host === 'pc'
-                        ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
-                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    PC
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setHost('phone')}
-                    className={`h-7 px-3 rounded-lg text-[11px] transition-colors whitespace-nowrap ${
-                      host === 'phone'
-                        ? 'bg-[var(--text-primary)]/[0.13] text-[var(--text-primary)] font-semibold'
-                        : 'text-[var(--text-muted)] font-medium hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    Phone
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void scanLocalBrowserDevices(needsLabelPermission)}
-                  aria-label="Rescan audio devices"
-                  className="w-7 h-7 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 flex items-center justify-center text-[var(--text-secondary)] active:scale-95 transition-all"
-                >
-                  <RefreshArcIcon size={13} spinning={scanningDevices} />
-                </button>
-              </div>
-
-              {needsLabelPermission && host === resolvedRole && (
-                <div className="rounded-xl bg-[var(--bg-subtle)] p-3 flex items-center justify-between gap-3">
-                  <p className="text-[11px] text-[var(--text-muted)] leading-snug">
-                    Allow audio access to display real speaker &amp; headset names.
-                  </p>
-                  <RustButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void scanLocalBrowserDevices(true)}
-                  >
-                    Allow
-                  </RustButton>
-                </div>
-              )}
-
-              {outputs.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)] py-3 text-center">
-                  {host === resolvedRole
-                    ? 'No audio outputs detected yet.'
-                    : `Open Audio on your ${host === 'pc' ? 'PC' : 'Phone'} once to sync devices.`}
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {outputs.map((dev) => {
-                    const active = dev.id === activeOut;
-                    return (
-                      <button
-                        key={dev.id}
-                        type="button"
-                        onClick={() => session.selectAudioDevice(host, 'output', dev.id)}
-                        className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center gap-3 transition-colors ${
-                          active
-                            ? 'bg-[var(--text-primary)]/[0.10] text-[var(--text-primary)]'
-                            : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
-                        }`}
-                      >
-                        <Speaker
-                          className={`w-4 h-4 shrink-0 transition-colors ${
-                            active ? 'text-emerald-400' : 'text-[var(--text-muted)]'
-                          }`}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-medium truncate">{dev.name}</p>
-                          <p className="text-[10.5px] text-[var(--text-muted)]">{dev.transport}</p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* Collapsible Input Microphones Accordion — independent state */}
-        <section className="surface-card rounded-2xl overflow-hidden">
-          <button
-            type="button"
-            onClick={() => toggleSection('inputs')}
-            className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <Mic className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
-              <span className="text-xs font-semibold truncate">Input Microphones</span>
-            </div>
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-200 ${
-                sectionOpen.inputs ? 'rotate-180' : ''
-              }`}
-            />
-          </button>
-
-          {sectionOpen.inputs && (
-            <div className="px-5 pb-4 pt-1 border-t border-[var(--border-hairline)]">
-              {inputs.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)] py-3 text-center">
-                  {host === resolvedRole
-                    ? 'No microphones detected yet.'
-                    : `Open Audio on your ${host === 'pc' ? 'PC' : 'Phone'} to sync microphones.`}
-                </p>
-              ) : (
-                <div className="space-y-2 pt-1.5">
-                  {inputs.map((dev) => {
-                    const active = dev.id === activeIn;
-                    return (
-                      <button
-                        key={dev.id}
-                        type="button"
-                        onClick={() => session.selectAudioDevice(host, 'input', dev.id)}
-                        className={`w-full px-3.5 py-2.5 rounded-xl text-left flex items-center gap-3 transition-colors ${
-                          active
-                            ? 'bg-[var(--text-primary)]/[0.10] text-[var(--text-primary)]'
-                            : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:brightness-110'
-                        }`}
-                      >
-                        <Mic
-                          className={`w-4 h-4 shrink-0 transition-colors ${
-                            active ? 'text-emerald-400' : 'text-[var(--text-muted)]'
-                          }`}
-                        />
-                        <p className="text-xs font-medium truncate flex-1">{dev.name}</p>
-                      </button>
-                    );
-                  })}
                 </div>
               )}
             </div>

@@ -2692,6 +2692,7 @@ async function startServer() {
         statusDetail: string;
         clock: string;
         broadcast: string;
+        broadcasts?: string[];
         home: { name: string; logo: string; score: string };
         away: { name: string; logo: string; score: string };
       }> = [];
@@ -2745,7 +2746,21 @@ async function startServer() {
           const broadcastsArr = Array.isArray(comp?.broadcasts)
             ? (comp.broadcasts as Array<{ names?: string[] }>)
             : [];
-          const broadcastNames = broadcastsArr.flatMap((b) => (Array.isArray(b.names) ? b.names : []));
+          const geoBroadcastsArr = Array.isArray(comp?.geoBroadcasts)
+            ? (comp.geoBroadcasts as Array<{ media?: { shortName?: string; name?: string } }>)
+            : [];
+          const rawBroadcastNames = [
+            ...broadcastsArr.flatMap((b) => (Array.isArray(b.names) ? b.names : [])),
+            ...geoBroadcastsArr.flatMap((g) => {
+              const list: string[] = [];
+              if (typeof g?.media?.shortName === 'string') list.push(g.media.shortName);
+              if (typeof g?.media?.name === 'string') list.push(g.media.name);
+              return list;
+            }),
+          ]
+            .map((n) => String(n || '').trim())
+            .filter(Boolean);
+          const broadcastNames = Array.from(new Set(rawBroadcastNames));
           const stateRaw = String(statusType.state || 'pre');
           const state: 'in' | 'pre' | 'post' =
             stateRaw === 'in' || stateRaw === 'post' ? stateRaw : 'pre';
@@ -2758,6 +2773,7 @@ async function startServer() {
             statusDetail: String(statusType.shortDetail || ''),
             clock: String(statusObj.displayClock || ''),
             broadcast: broadcastNames[0] || '',
+            broadcasts: broadcastNames,
             home: {
               name: homeName,
               logo: String(homeTeam.logo || ''),
@@ -4205,9 +4221,16 @@ async function startServer() {
                   .map((a) => a.name.toLowerCase())
               );
               const allowedCats = ['Creative', 'Dev', 'Media', 'Social', 'Games', 'System'] as const;
-              const synced: DesktopAppItem[] = msg.apps.slice(0, 90).map((a: DesktopAppItem, idx: number) => {
+              const synced: DesktopAppItem[] = msg.apps.slice(0, 120).map((a: DesktopAppItem, idx: number) => {
                 const name = String(a?.name || 'Application').trim().slice(0, 64);
                 const category = allowedCats.includes(a?.category) ? a.category : 'System';
+                const rawIcon = typeof a?.iconDataUrl === 'string' ? a.iconDataUrl : '';
+                const iconDataUrl =
+                  rawIcon.length > 0 &&
+                  rawIcon.length <= 280_000 &&
+                  /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(rawIcon)
+                    ? rawIcon
+                    : undefined;
                 return {
                   id: String(a?.id || `pc-app-${idx}`).slice(0, 48),
                   name,
@@ -4216,6 +4239,7 @@ async function startServer() {
                   appId: typeof a?.appId === 'string' ? a.appId.slice(0, 220) : undefined,
                   publisher: String(a?.publisher || 'Installed on PC').slice(0, 64),
                   pinned: pinnedByKey.size > 0 ? pinnedByKey.has(name.toLowerCase()) || Boolean(a?.pinned) : Boolean(a?.pinned),
+                  iconDataUrl,
                 };
               });
               room.state.apps = synced;

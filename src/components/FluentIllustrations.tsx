@@ -1,0 +1,443 @@
+import React from 'react';
+
+export type FluentIconId =
+  | 'connect'
+  | 'home'
+  | 'koora'
+  | 'drop'
+  | 'keyboard'
+  | 'mirror'
+  | 'audio'
+  | 'apps'
+  | 'pip'
+  | 'gallery'
+  | 'clipboard'
+  | 'handoff'
+  | 'otp'
+  | 'network'
+  | 'boost'
+  | 'lock'
+  | 'settings'
+  | 'appearance'
+  | 'motion'
+  | 'permissions'
+  | 'security'
+  | 'island'
+  | 'download'
+  | 'touchpad'
+  | 'processes';
+
+interface FluentIconProps {
+  id: FluentIconId;
+  size?: number;
+  className?: string;
+}
+
+/**
+ * Crisp 2.5D layered vector illustrations inspired by Windows Fluent & TwinDesk.
+ * Clean dual-shape offset geometry with subtle frosted translucency — zero heavy glow.
+ */
+export const PhoneIllustration: React.FC<{
+  connected?: boolean;
+  size?: number;
+  className?: string;
+}> = ({ connected = false, size = 28, className = '' }) => {
+  const uid = React.useId().replace(/:/g, '');
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      className={`shrink-0 ${className}`}
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={`${uid}-scr`} x1="8" y1="3" x2="24" y2="29" gradientUnits="userSpaceOnUse">
+          {connected ? (
+            <>
+              <stop offset="0%" stopColor="#60A5FA" />
+              <stop offset="55%" stopColor="#6366F1" />
+              <stop offset="100%" stopColor="#A78BFA" />
+            </>
+          ) : (
+            <>
+              <stop offset="0%" stopColor="#475569" />
+              <stop offset="100%" stopColor="#1E293B" />
+            </>
+          )}
+        </linearGradient>
+        <linearGradient id={`${uid}-frame`} x1="6" y1="2" x2="26" y2="30" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#CBD5E1" stopOpacity="0.92" />
+          <stop offset="100%" stopColor="#64748B" stopOpacity="0.72" />
+        </linearGradient>
+      </defs>
+      {/* Subtle outer frame */}
+      <rect x="7.5" y="2.5" width="17" height="27" rx="4.2" fill={`url(#${uid}-frame)`} />
+      {/* Inner glass screen */}
+      <rect x="9.2" y="4.2" width="13.6" height="23.6" rx="2.9" fill={`url(#${uid}-scr)`} />
+      {/* Subtle diagonal sheen */}
+      <path
+        d="M9.2 7.1C9.2 5.5 10.5 4.2 12.1 4.2H18.5L9.2 18.5V7.1Z"
+        fill="#FFFFFF"
+        fillOpacity={connected ? '0.18' : '0.07'}
+      />
+      {/* Home indicator bar */}
+      <rect x="13.3" y="24.6" width="5.4" height="1.35" rx="0.675" fill="#FFFFFF" fillOpacity={connected ? '0.88' : '0.45'} />
+      {/* Subtle connected status dot */}
+      {connected && (
+        <circle cx="24" cy="6.5" r="3.2" fill="#34D399" />
+      )}
+    </svg>
+  );
+};
+
+export const FluentIcon: React.FC<FluentIconProps> = ({ id, size = 20, className = '' }) => {
+  const uid = React.useId().replace(/:/g, '');
+  const s = { width: size, height: size };
+
+  switch (id) {
+    case 'connect':
+    case 'home':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#FDBA74" />
+              <stop offset="1" stopColor="#EA580C" />
+            </linearGradient>
+            <linearGradient id={`${uid}-b`} x1="6" y1="11" x2="18" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#FED7AA" stopOpacity="0.92" />
+              <stop offset="1" stopColor="#F97316" stopOpacity="0.86" />
+            </linearGradient>
+          </defs>
+          <path d="M12 3.2L3.5 10.6V20a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5v-9.4L12 3.2Z" fill={`url(#${uid}-a)`} />
+          <path d="M9.4 21.5v-5.6a2.6 2.6 0 0 1 5.2 0v5.6H9.4Z" fill="#FFF7ED" fillOpacity="0.88" />
+          <path d="M3 11.4l9-7.9 9 7.9" stroke="#FFFFFF" strokeOpacity="0.45" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+
+    case 'koora':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="2" y1="4" x2="22" y2="20" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#34D399" />
+              <stop offset="1" stopColor="#059669" />
+            </linearGradient>
+          </defs>
+          <rect x="2.5" y="4.5" width="19" height="13.2" rx="3" fill={`url(#${uid}-a)`} />
+          <rect x="7" y="19.2" width="10" height="2" rx="1" fill="#6EE7B7" fillOpacity="0.7" />
+          <circle cx="12" cy="11.1" r="4.1" fill="#FFFFFF" fillOpacity="0.9" />
+          <path d="M10.7 9.1l3.6 2-3.6 2v-4Z" fill="#059669" />
+        </svg>
+      );
+
+    case 'drop':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="2" y1="3" x2="22" y2="20" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#60A5FA" />
+              <stop offset="1" stopColor="#2563EB" />
+            </linearGradient>
+          </defs>
+          <path d="M12 3C6.8 3 2.5 6.7 2.5 11.2c0 2.1.9 4 2.5 5.4L4 20.8l4.4-1.8c1.1.3 2.3.5 3.6.5 5.2 0 9.5-3.7 9.5-8.3S17.2 3 12 3Z" fill={`url(#${uid}-a)`} />
+          <circle cx="8.2" cy="11.3" r="1.25" fill="#EFF6FF" />
+          <circle cx="12" cy="11.3" r="1.25" fill="#EFF6FF" />
+          <circle cx="15.8" cy="11.3" r="1.25" fill="#EFF6FF" />
+        </svg>
+      );
+
+    case 'keyboard':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="2" y1="6" x2="22" y2="19" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#94A3B8" />
+              <stop offset="1" stopColor="#475569" />
+            </linearGradient>
+          </defs>
+          <rect x="2.2" y="6" width="19.6" height="12.5" rx="3" fill={`url(#${uid}-a)`} />
+          <rect x="5" y="9" width="2.2" height="2" rx="0.6" fill="#F1F5F9" />
+          <rect x="8.3" y="9" width="2.2" height="2" rx="0.6" fill="#F1F5F9" />
+          <rect x="11.6" y="9" width="2.2" height="2" rx="0.6" fill="#F1F5F9" />
+          <rect x="14.9" y="9" width="4" height="2" rx="0.6" fill="#F1F5F9" />
+          <rect x="5" y="12.5" width="3" height="2" rx="0.6" fill="#CBD5E1" />
+          <rect x="9" y="12.5" width="6.2" height="2.2" rx="0.8" fill="#FFFFFF" />
+          <rect x="16.2" y="12.5" width="2.7" height="2" rx="0.6" fill="#CBD5E1" />
+        </svg>
+      );
+
+    case 'mirror':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="3" y1="3" x2="20" y2="19" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#818CF8" />
+              <stop offset="1" stopColor="#4F46E5" />
+            </linearGradient>
+            <linearGradient id={`${uid}-b`} x1="12" y1="8" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#67E8F9" />
+              <stop offset="1" stopColor="#0284C7" />
+            </linearGradient>
+          </defs>
+          <rect x="2.5" y="4" width="14.5" height="12" rx="2.8" fill={`url(#${uid}-a)`} />
+          <rect x="13" y="8" width="8.5" height="13.5" rx="2.3" fill={`url(#${uid}-b)`} />
+          <path d="M17.2 12v4.8M15.3 13.8l1.9-1.9 1.9 1.9" stroke="#FFFFFF" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+
+    case 'audio':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="3" y1="5" x2="17" y2="19" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#FB7185" />
+              <stop offset="1" stopColor="#E11D48" />
+            </linearGradient>
+          </defs>
+          <path d="M4 9.2h3.4l5.2-4.2a1 1 0 0 1 1.6.8v12.4a1 1 0 0 1-1.6.8l-5.2-4.2H4a1.4 1.4 0 0 1-1.4-1.4v-2.8A1.4 1.4 0 0 1 4 9.2Z" fill={`url(#${uid}-a)`} />
+          <path d="M16.8 9.2a4.2 4.2 0 0 1 0 5.6" stroke="#FDA4AF" strokeWidth="1.9" strokeLinecap="round" />
+          <path d="M19.3 6.8a7.4 7.4 0 0 1 0 10.4" stroke="#FB7185" strokeWidth="1.9" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'apps':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <rect x="3" y="3" width="8.2" height="8.2" rx="2.4" fill="#60A5FA" />
+          <rect x="12.8" y="3" width="8.2" height="8.2" rx="2.4" fill="#3B82F6" fillOpacity="0.72" />
+          <rect x="3" y="12.8" width="8.2" height="8.2" rx="2.4" fill="#818CF8" fillOpacity="0.78" />
+          <rect x="12.8" y="12.8" width="8.2" height="8.2" rx="2.4" fill="#38BDF8" />
+        </svg>
+      );
+
+    case 'pip':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="2" y1="4" x2="22" y2="20" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#C084FC" />
+              <stop offset="1" stopColor="#7C3AED" />
+            </linearGradient>
+          </defs>
+          <rect x="2.5" y="4.5" width="19" height="15" rx="3" fill={`url(#${uid}-a)`} fillOpacity="0.86" />
+          <rect x="11.2" y="11" width="8.6" height="6.6" rx="1.8" fill="#F5F3FF" fillOpacity="0.92" />
+          <path d="M14.4 13l2.6 1.3-2.6 1.3V13Z" fill="#7C3AED" />
+        </svg>
+      );
+
+    case 'gallery':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="3" y1="4" x2="21" y2="20" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#FCD34D" />
+              <stop offset="1" stopColor="#D97706" />
+            </linearGradient>
+          </defs>
+          <path d="M3 6.8A2.8 2.8 0 0 1 5.8 4h4.1l2 2.4h6.3A2.8 2.8 0 0 1 21 9.2v8.2a2.8 2.8 0 0 1-2.8 2.8H5.8A2.8 2.8 0 0 1 3 17.4V6.8Z" fill={`url(#${uid}-a)`} />
+          <path d="M3 10.2h18v7.2a2.8 2.8 0 0 1-2.8 2.8H5.8A2.8 2.8 0 0 1 3 17.4v-7.2Z" fill="#FEF3C7" fillOpacity="0.28" />
+          <circle cx="9" cy="13.2" r="1.5" fill="#FFFFFF" fillOpacity="0.86" />
+          <path d="M6.8 18.2l3.8-3.4 2.8 2.3 2.4-2.1 2.2 3.2H6.8Z" fill="#FFFFFF" fillOpacity="0.72" />
+        </svg>
+      );
+
+    case 'clipboard':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="5" y1="4" x2="19" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#5EEAD4" />
+              <stop offset="1" stopColor="#0D9488" />
+            </linearGradient>
+          </defs>
+          <rect x="4.5" y="4.5" width="15" height="17" rx="2.8" fill={`url(#${uid}-a)`} />
+          <rect x="8.2" y="2.5" width="7.6" height="4" rx="1.5" fill="#CCFBF1" />
+          <rect x="7.8" y="10.2" width="8.4" height="1.8" rx="0.9" fill="#FFFFFF" fillOpacity="0.9" />
+          <rect x="7.8" y="13.6" width="6.2" height="1.8" rx="0.9" fill="#FFFFFF" fillOpacity="0.7" />
+        </svg>
+      );
+
+    case 'handoff':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="4" y1="2" x2="20" y2="22" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#FDE047" />
+              <stop offset="1" stopColor="#F59E0B" />
+            </linearGradient>
+          </defs>
+          <path d="M13.6 2.5L4.8 13.1h6.1L9.6 21.5l9.6-11.2h-6.1l.5-7.8Z" fill={`url(#${uid}-a)`} />
+          <path d="M13.6 2.5L8.2 13.1h2.7L13.6 2.5Z" fill="#FFFFFF" fillOpacity="0.35" />
+        </svg>
+      );
+
+    case 'otp':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="3" y1="4" x2="21" y2="20" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#93C5FD" />
+              <stop offset="1" stopColor="#3B82F6" />
+            </linearGradient>
+          </defs>
+          <circle cx="8.5" cy="12" r="5.2" fill={`url(#${uid}-a)`} />
+          <circle cx="8.5" cy="12" r="1.9" fill="#EFF6FF" />
+          <path d="M13.2 11h7.6v2.6h-2v2h-2.4v-2h-3.2V11Z" fill="#BFDBFE" />
+        </svg>
+      );
+
+    case 'network':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="2" y1="5" x2="22" y2="19" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#38BDF8" />
+              <stop offset="1" stopColor="#0284C7" />
+            </linearGradient>
+          </defs>
+          <path d="M2.6 9.3a14.4 14.4 0 0 1 18.8 0" stroke={`url(#${uid}-a)`} strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M6 12.9a9.5 9.5 0 0 1 12 0" stroke="#7DD3FC" strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M9.4 16.3a4.6 4.6 0 0 1 5.2 0" stroke="#BAE6FD" strokeWidth="2.3" strokeLinecap="round" />
+          <circle cx="12" cy="19.2" r="1.8" fill="#38BDF8" />
+        </svg>
+      );
+
+    case 'boost':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="3" y1="6" x2="21" y2="19" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#34D399" />
+              <stop offset="1" stopColor="#0EA5E9" />
+            </linearGradient>
+          </defs>
+          <path d="M4.2 17.5a8.8 8.8 0 1 1 15.6 0" stroke={`url(#${uid}-a)`} strokeWidth="3.2" strokeLinecap="round" />
+          <circle cx="12" cy="15.8" r="2.2" fill="#F0FDF4" />
+          <path d="M12 15.8l4.1-4.8" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'lock':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="5" y1="9" x2="19" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#A5B4FC" />
+              <stop offset="1" stopColor="#6366F1" />
+            </linearGradient>
+          </defs>
+          <path d="M8.2 10.5V7.8a3.8 3.8 0 1 1 7.6 0v2.7" stroke="#CBD5E1" strokeWidth="2.3" strokeLinecap="round" />
+          <rect x="4.8" y="10" width="14.4" height="11" rx="3.2" fill={`url(#${uid}-a)`} />
+          <circle cx="12" cy="14.8" r="1.6" fill="#FFFFFF" fillOpacity="0.92" />
+          <rect x="11.2" y="15.8" width="1.6" height="2.6" rx="0.8" fill="#FFFFFF" fillOpacity="0.88" />
+        </svg>
+      );
+
+    case 'settings':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#CBD5E1" />
+              <stop offset="1" stopColor="#64748B" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M12 2.8l1.6 2.1 2.6-.3.9 2.5 2.4 1.1-.6 2.6 1.5 2.2-1.8 2-.1 2.6-2.5.8-1.4 2.2-2.6-.7-2.6.7-1.4-2.2-2.5-.8-.1-2.6-1.8-2 1.5-2.2-.6-2.6 2.4-1.1.9-2.5 2.6.3L12 2.8Z"
+            fill={`url(#${uid}-a)`}
+          />
+          <circle cx="12" cy="12.2" r="3.4" fill="#1E293B" fillOpacity="0.55" />
+          <circle cx="12" cy="12.2" r="2.2" fill="#E2E8F0" fillOpacity="0.9" />
+        </svg>
+      );
+
+    case 'appearance':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#60A5FA" />
+              <stop offset="0.5" stopColor="#A78BFA" />
+              <stop offset="1" stopColor="#FB923C" />
+            </linearGradient>
+          </defs>
+          <circle cx="12" cy="12" r="9.2" fill={`url(#${uid}-a)`} />
+          <circle cx="8.6" cy="9.5" r="1.4" fill="#FFFFFF" fillOpacity="0.9" />
+          <circle cx="13.5" cy="8.2" r="1.3" fill="#FFFFFF" fillOpacity="0.85" />
+          <circle cx="15.8" cy="12.4" r="1.3" fill="#FFFFFF" fillOpacity="0.85" />
+          <circle cx="10.2" cy="15.2" r="2" fill="#0F172A" fillOpacity="0.45" />
+        </svg>
+      );
+
+    case 'motion':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="4" y1="3" x2="20" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#C4B5FD" />
+              <stop offset="1" stopColor="#7C3AED" />
+            </linearGradient>
+          </defs>
+          <path d="M12 2.5l2.2 6.8 6.8 2.2-6.8 2.2-2.2 6.8-2.2-6.8-6.8-2.2 6.8-2.2L12 2.5Z" fill={`url(#${uid}-a)`} />
+          <circle cx="18.2" cy="6" r="1.8" fill="#DDD6FE" />
+        </svg>
+      );
+
+    case 'permissions':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="4" y1="2.5" x2="20" y2="21.5" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#34D399" />
+              <stop offset="1" stopColor="#059669" />
+            </linearGradient>
+          </defs>
+          <path d="M12 2.6L4.5 5.8v5.5c0 4.9 3.2 8.7 7.5 10.2 4.3-1.5 7.5-5.3 7.5-10.2V5.8L12 2.6Z" fill={`url(#${uid}-a)`} />
+          <path d="M8.8 12.1l2.2 2.2 4.4-4.4" stroke="#FFFFFF" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+
+    case 'security':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-a`} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#FBBF24" />
+              <stop offset="1" stopColor="#D97706" />
+            </linearGradient>
+          </defs>
+          <circle cx="8.5" cy="12" r="5" fill={`url(#${uid}-a)`} />
+          <circle cx="8.5" cy="12" r="1.8" fill="#FFFBEB" />
+          <path d="M13 11h7.5v2.4h-2v2.2h-2.3v-2.2H13V11Z" fill="#FDE68A" />
+        </svg>
+      );
+
+    case 'island':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <rect x="2" y="7.5" width="20" height="9" rx="4.5" fill="#1E293B" />
+          <circle cx="7.2" cy="12" r="2.2" fill="#60A5FA" />
+          <rect x="11" y="10.8" width="7.2" height="2.4" rx="1.2" fill="#CBD5E1" fillOpacity="0.85" />
+        </svg>
+      );
+
+    case 'download':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <rect x="3" y="14" width="18" height="6.5" rx="2.5" fill="#64748B" fillOpacity="0.7" />
+          <path d="M12 3.5v10m0 0l-4-4m4 4l4-4" stroke="#60A5FA" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+
+    default:
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16" rx="4" fill="#60A5FA" fillOpacity="0.85" />
+          <circle cx="12" cy="12" r="3.2" fill="#FFFFFF" fillOpacity="0.9" />
+        </svg>
+      );
+  }
+};

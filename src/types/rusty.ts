@@ -164,6 +164,7 @@ export interface DesktopAppItem {
   publisher: string;
   pinned: boolean;
   appId?: string;
+  iconDataUrl?: string;
   isRunning?: boolean;
   lastLaunchedAt?: number;
 }
