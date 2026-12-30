@@ -274,6 +274,12 @@ mod win {
             lp_total_number_of_free_bytes: *mut u64,
         ) -> i32;
         fn Beep(dw_freq: u32, dw_duration: u32) -> i32;
+        fn GetCurrentProcess() -> *mut c_void;
+        fn SetProcessWorkingSetSize(
+            h_process: *mut c_void,
+            dw_minimum_working_set_size: usize,
+            dw_maximum_working_set_size: usize,
+        ) -> i32;
     }
 
     #[link(name = "wininet")]
@@ -1909,6 +1915,18 @@ $procs | ConvertTo-Json -Compress
         (((pct * 10.0).round() / 10.0), used_gb, total_gb)
     }
 
+    static LAST_AUX_METRICS_REQUEST_MS: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
+
+    pub fn trim_process_working_set() {
+        unsafe {
+            let h = GetCurrentProcess();
+            if !h.is_null() {
+                let _ = SetProcessWorkingSetSize(h, usize::MAX, usize::MAX);
+            }
+        }
+    }
+
     fn ensure_aux_metrics_sampler() {
         AUX_SAMPLER_STARTED.get_or_init(|| {
             std::thread::spawn(|| {
@@ -1931,28 +1949,35 @@ try {
 Write-Output "$gpu|$net|$ssh"
 "#;
                 loop {
-                    if let Some(raw) = run_powershell_silent(script) {
-                        let parts: Vec<&str> = raw.trim().split('|').collect();
-                        if parts.len() >= 3 {
-                            let gpu = parts[0].trim().parse::<f64>().unwrap_or(0.0).clamp(0.0, 100.0);
-                            let net = parts[1].trim().parse::<f64>().unwrap_or(0.0).max(0.0);
-                            let ssh = parts[2].trim().parse::<u64>().unwrap_or(0);
-                            let cache = AUX_METRICS_CACHE.get_or_init(|| Mutex::new(AuxMetricsCache::default()));
-                            if let Ok(mut g) = cache.lock() {
-                                g.gpu_percent = gpu;
-                                g.net_kbps = net;
-                                g.ssh_connections = ssh;
+                    let last_req = LAST_AUX_METRICS_REQUEST_MS.load(std::sync::atomic::Ordering::Relaxed);
+                    let active = now_epoch_ms().saturating_sub(last_req) <= 12_000;
+                    if active {
+                        if let Some(raw) = run_powershell_silent(script) {
+                            let parts: Vec<&str> = raw.trim().split('|').collect();
+                            if parts.len() >= 3 {
+                                let gpu = parts[0].trim().parse::<f64>().unwrap_or(0.0).clamp(0.0, 100.0);
+                                let net = parts[1].trim().parse::<f64>().unwrap_or(0.0).max(0.0);
+                                let ssh = parts[2].trim().parse::<u64>().unwrap_or(0);
+                                let cache = AUX_METRICS_CACHE.get_or_init(|| Mutex::new(AuxMetricsCache::default()));
+                                if let Ok(mut g) = cache.lock() {
+                                    g.gpu_percent = gpu;
+                                    g.net_kbps = net;
+                                    g.ssh_connections = ssh;
+                                }
                             }
                         }
+                        std::thread::sleep(std::time::Duration::from_millis(4500));
+                    } else {
+                        // Zero PowerShell spawns while user is not viewing System Metrics / Boost!
+                        std::thread::sleep(std::time::Duration::from_millis(2000));
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(2400));
                 }
             });
         });
     }
 
-    pub fn get_system_metrics() -> Value {
-        ensure_aux_metrics_sampler();
+    /// Ultra-lightweight pure Win32 CPU & RAM metrics (zero PowerShell spawn, <0.1ms)
+    pub fn get_system_metrics_light() -> Value {
         let cpu = (sample_cpu_percent_native() * 10.0).round() / 10.0;
         let (ram, ram_used_gb, ram_total_gb) = sample_memory_native();
         let aux = AUX_METRICS_CACHE
@@ -1970,6 +1995,12 @@ Write-Output "$gpu|$net|$ssh"
             "sshConnections": aux.ssh_connections,
             "ts": now_epoch_ms()
         })
+    }
+
+    pub fn get_system_metrics() -> Value {
+        LAST_AUX_METRICS_REQUEST_MS.store(now_epoch_ms(), std::sync::atomic::Ordering::Relaxed);
+        ensure_aux_metrics_sampler();
+        get_system_metrics_light()
     }
 
     static PC_RING_ACTIVE: std::sync::atomic::AtomicBool =
@@ -5912,6 +5943,10 @@ mod win {
     }
     pub fn play_pc_ring_chime() {}
     pub fn stop_pc_ring_chime() {}
+    pub fn trim_process_working_set() {}
+    pub fn get_system_metrics_light() -> Value {
+        get_system_metrics()
+    }
     pub fn get_pc_device_telemetry() -> Value {
         json!({
             "role": "pc",
@@ -5939,7 +5974,7 @@ pub use win::{
     apply_device_network_control, clear_pc_unlock_password, download_and_apply_web_ota,
     download_and_install_update, focus_app_window, get_audio_and_brightness_snapshot,
     get_bluetooth_enabled, get_pc_device_telemetry, get_pc_unlock_status, get_startup_tray_enabled,
-    get_system_metrics, has_local_transcoder, http_open_stream_hop, https_get_string,
+    get_system_metrics, get_system_metrics_light, has_local_transcoder, http_open_stream_hop, https_get_string,
     install_npcap_engine, is_clipboard_watch_suppressed, is_npcap_present, kill_process,
     launch_app, launch_scrcpy, list_running_processes, load_saved_network_controls,
     lock_workstation, mouse_click, mouse_scroll, move_mouse_absolute, move_mouse_relative,
@@ -5950,7 +5985,8 @@ pub use win::{
     set_master_volume, set_mic_mute, set_startup_tray_enabled, set_wifi_enabled,
     setup_pc_unlock_helper,
     spawn_h264_transcode_stream, start_wasapi_loopback_relay, stop_pc_ring_chime,
-    stop_wasapi_loopback_relay, trigger_pc_unlock, try_acquire_single_instance,
+    stop_wasapi_loopback_relay, trigger_pc_unlock, trim_process_working_set,
+    try_acquire_single_instance,
     uninstall_desktop_app, uninstall_installed_app, web_ota_dir, write_clipboard_text,
 };
 

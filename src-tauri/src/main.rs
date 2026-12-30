@@ -33,6 +33,47 @@ fn hide_main_to_tray(app: &tauri::AppHandle) {
         let _ = win.hide();
         let _ = win.set_skip_taskbar(true);
     }
+    windows_host::trim_process_working_set();
+}
+
+fn prune_bloated_webview_cache_async() {
+    std::thread::spawn(|| {
+        let Ok(local_app) = std::env::var("LOCALAPPDATA") else {
+            return;
+        };
+        let cache_dir = std::path::PathBuf::from(local_app)
+            .join("com.adrusty.desktop")
+            .join("EBWebView")
+            .join("Default")
+            .join("Cache");
+        if !cache_dir.exists() {
+            return;
+        }
+        let mut total_bytes: u64 = 0;
+        let mut stack = vec![cache_dir.clone()];
+        let mut files: Vec<std::path::PathBuf> = Vec::new();
+        while let Some(dir) = stack.pop() {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if let Ok(meta) = entry.metadata() {
+                        if meta.is_dir() {
+                            stack.push(path);
+                        } else if meta.is_file() {
+                            total_bytes = total_bytes.saturating_add(meta.len());
+                            files.push(path);
+                        }
+                    }
+                }
+            }
+        }
+        // Only prune if WebView2 HTTP/media cache grew past 35 MB
+        if total_bytes > 35 * 1024 * 1024 {
+            for f in files {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+    });
 }
 
 fn open_and_navigate(app: &tauri::AppHandle, tab: &str) {
@@ -62,6 +103,7 @@ fn main() {
     }
 
     windows_host::run_post_update_self_heal(lan_server::APP_VERSION);
+    prune_bloated_webview_cache_async();
 
     let (port_tx, port_rx) = std::sync::mpsc::channel::<u16>();
     let (win_tx, win_rx) = std::sync::mpsc::channel::<String>();
@@ -105,7 +147,7 @@ fn main() {
                 .decorations(false)
                 .center()
                 .background_color(Color(8, 8, 12, 255))
-                .additional_browser_args("--enable-features=PlatformHEVCDecoderSupport --autoplay-policy=no-user-gesture-required");
+                .additional_browser_args("--enable-features=PlatformHEVCDecoderSupport --autoplay-policy=no-user-gesture-required --disk-cache-size=20971520 --media-cache-size=10485760 --disable-background-networking --disable-component-update");
             if start_in_tray {
                 builder = builder.visible(false).skip_taskbar(true);
             } else {

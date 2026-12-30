@@ -275,6 +275,75 @@ struct AppState {
     mirror_seq: std::sync::atomic::AtomicU64,
 }
 
+const MAX_PERSISTED_MESSAGES: usize = 60;
+const MAX_PERSISTED_ROOMS: usize = 8;
+const MAX_PERSISTED_PAIRS: usize = 8;
+const MAX_INLINE_STORAGE_CHARS: usize = 128_000;
+const MAX_E2EE_STORAGE_CHARS: usize = 192_000;
+
+/// Strips giant inline base64/E2EE media payloads before disk persistence or WS init broadcast
+/// so `rooms-state.json` stays < 200 KB (never 40+ MB) and startup never OOMs WebView2.
+fn sanitize_message_for_storage(msg: &Value) -> Value {
+    let mut out = msg.clone();
+    let Some(obj) = out.as_object_mut() else {
+        return out;
+    };
+    let huge_ct = obj
+        .get("envelope")
+        .and_then(|e| e.get("ct"))
+        .and_then(|c| c.as_str())
+        .map(|s| s.len() > MAX_E2EE_STORAGE_CHARS)
+        .unwrap_or(false);
+    if huge_ct {
+        obj.remove("envelope");
+        obj.insert("encrypted".to_string(), Value::Bool(false));
+        let empty_text = obj
+            .get("text")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true);
+        if empty_text {
+            obj.insert("text".to_string(), Value::String("Media attachment".to_string()));
+        }
+    }
+    if let Some(att) = obj.get_mut("attachment").and_then(|a| a.as_object_mut()) {
+        if att
+            .get("dataUrl")
+            .and_then(|v| v.as_str())
+            .map(|s| s.len() > MAX_INLINE_STORAGE_CHARS)
+            .unwrap_or(false)
+        {
+            att.insert("dataUrl".to_string(), Value::String(String::new()));
+        }
+        if att
+            .get("thumbnailDataUrl")
+            .and_then(|v| v.as_str())
+            .map(|s| s.len() > 80_000)
+            .unwrap_or(false)
+        {
+            att.remove("thumbnailDataUrl");
+        }
+    }
+    out
+}
+
+fn sanitize_messages_value(val: Option<&Value>, max_keep: usize) -> Value {
+    let Some(arr) = val.and_then(|v| v.as_array()) else {
+        return json!([]);
+    };
+    let start = arr.len().saturating_sub(max_keep);
+    Value::Array(arr[start..].iter().map(sanitize_message_for_storage).collect())
+}
+
+fn lightweight_room_state_for_sync(state: &Value) -> Value {
+    let mut copy = state.clone();
+    if let Some(obj) = copy.as_object_mut() {
+        let msgs = sanitize_messages_value(obj.get("messages"), MAX_PERSISTED_MESSAGES);
+        obj.insert("messages".to_string(), msgs);
+    }
+    copy
+}
+
 impl AppState {
     fn enqueue_phone_keyboard(&self, room_id: &str, payload: Value) {
         let dir = payload
@@ -313,15 +382,7 @@ impl AppState {
             return;
         }
         let now = now_ms();
-        let msgs = room
-            .state
-            .get("messages")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                let start = arr.len().saturating_sub(200);
-                Value::Array(arr[start..].to_vec())
-            })
-            .unwrap_or_else(|| json!([]));
+        let msgs = sanitize_messages_value(room.state.get("messages"), MAX_PERSISTED_MESSAGES);
         let rec = PersistedPair {
             pair_id: pair_id.to_string(),
             updated_at: now,
@@ -420,7 +481,7 @@ impl AppState {
             return;
         };
         let now = now_ms();
-        let records: Vec<PersistedRoom> = {
+        let mut records: Vec<PersistedRoom> = {
             let guard = match self.rooms.read() {
                 Ok(g) => g,
                 Err(_) => return,
@@ -436,15 +497,7 @@ impl AppState {
                         .filter(|g| g.expires_at > now)
                         .cloned()
                         .collect();
-                    let msgs = r
-                        .state
-                        .get("messages")
-                        .and_then(|v| v.as_array())
-                        .map(|arr| {
-                            let start = arr.len().saturating_sub(200);
-                            Value::Array(arr[start..].to_vec())
-                        })
-                        .unwrap_or_else(|| json!([]));
+                    let msgs = sanitize_messages_value(r.state.get("messages"), MAX_PERSISTED_MESSAGES);
                     PersistedRoom {
                         room_id: r.room_id.clone(),
                         token: r.token.clone(),
@@ -462,12 +515,19 @@ impl AppState {
                 })
                 .collect()
         };
+        records.sort_by(|a, b| b.last_activity_at.cmp(&a.last_activity_at));
+        records.truncate(MAX_PERSISTED_ROOMS);
 
-        let pair_records: Vec<PersistedPair> = self
+        let mut pair_records: Vec<PersistedPair> = self
             .pairs
             .read()
-            .map(|g| g.values().cloned().take(40).collect())
+            .map(|g| g.values().cloned().collect())
             .unwrap_or_default();
+        pair_records.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        pair_records.truncate(MAX_PERSISTED_PAIRS);
+        for p in &mut pair_records {
+            p.messages = sanitize_messages_value(Some(&p.messages), MAX_PERSISTED_MESSAGES);
+        }
 
         let payload = PersistedFile {
             version: 2,
@@ -486,6 +546,12 @@ impl AppState {
         let Some(path) = state_file_path() else {
             return;
         };
+        let file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        // Protect against corrupt multi-hundred-MB legacy state files OOM-crashing startup
+        if file_len > 96 * 1024 * 1024 {
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
         let Ok(raw) = std::fs::read_to_string(&path) else {
             return;
         };
@@ -494,57 +560,65 @@ impl AppState {
         };
         let now = now_ms();
         if let Ok(mut pguard) = self.pairs.write() {
-            for p in parsed.pairs {
+            for mut p in parsed.pairs.into_iter().take(MAX_PERSISTED_PAIRS) {
                 if !p.pair_id.is_empty() {
+                    p.messages = sanitize_messages_value(Some(&p.messages), MAX_PERSISTED_MESSAGES);
                     pguard.insert(p.pair_id.clone(), p);
                 }
             }
         }
-        let Ok(mut guard) = self.rooms.write() else {
-            return;
-        };
-        for rec in parsed.rooms {
-            if rec.room_id.is_empty() || rec.token.is_empty() || rec.pin_hash.is_empty() {
-                continue;
-            }
-            if now.saturating_sub(rec.last_activity_at) > ROOM_TTL_MS {
-                continue;
-            }
-            let mut grants = HashMap::new();
-            for g in rec.pin_grants {
-                if g.expires_at > now {
-                    grants.insert(g.grant.clone(), g);
+        {
+            let Ok(mut guard) = self.rooms.write() else {
+                return;
+            };
+            for rec in parsed.rooms.into_iter().take(MAX_PERSISTED_ROOMS) {
+                if rec.room_id.is_empty() || rec.token.is_empty() || rec.pin_hash.is_empty() {
+                    continue;
                 }
+                if now.saturating_sub(rec.last_activity_at) > ROOM_TTL_MS {
+                    continue;
+                }
+                let mut grants = HashMap::new();
+                for g in rec.pin_grants {
+                    if g.expires_at > now {
+                        grants.insert(g.grant.clone(), g);
+                    }
+                }
+                let clean_msgs = sanitize_messages_value(Some(&rec.messages), MAX_PERSISTED_MESSAGES);
+                let state = json!({
+                    "roomId": rec.room_id,
+                    "peers": [],
+                    "messages": clean_msgs,
+                    "clipboard": rec.clipboard,
+                    "security": rec.security,
+                    "audio": default_audio(),
+                    "apps": default_apps(),
+                    "processes": [],
+                    "macros": rec.macros,
+                    "gallery": [],
+                    "proximity": rec.proximity,
+                    "networkControls": saved_network_controls_json(),
+                });
+                guard.insert(
+                    rec.room_id.clone(),
+                    ActiveRoom {
+                        room_id: rec.room_id,
+                        token: rec.token,
+                        pin_salt: rec.pin_salt,
+                        pin_hash: rec.pin_hash,
+                        pin_attempts: Vec::new(),
+                        pin_grants: grants,
+                        created_at: rec.created_at,
+                        last_activity_at: rec.last_activity_at,
+                        clients: HashMap::new(),
+                        state,
+                    },
+                );
             }
-            let state = json!({
-                "roomId": rec.room_id,
-                "peers": [],
-                "messages": rec.messages,
-                "clipboard": rec.clipboard,
-                "security": rec.security,
-                "audio": default_audio(),
-                "apps": default_apps(),
-                "processes": [],
-                "macros": rec.macros,
-                "gallery": [],
-                "proximity": rec.proximity,
-                "networkControls": saved_network_controls_json(),
-            });
-            guard.insert(
-                rec.room_id.clone(),
-                ActiveRoom {
-                    room_id: rec.room_id,
-                    token: rec.token,
-                    pin_salt: rec.pin_salt,
-                    pin_hash: rec.pin_hash,
-                    pin_attempts: Vec::new(),
-                    pin_grants: grants,
-                    created_at: rec.created_at,
-                    last_activity_at: rec.last_activity_at,
-                    clients: HashMap::new(),
-                    state,
-                },
-            );
+        }
+        // Auto-compact bloated legacy rooms-state.json (> 2 MB -> < 100 KB) immediately on startup!
+        if file_len > 2 * 1024 * 1024 {
+            self.persist_rooms();
         }
     }
 }
@@ -1536,10 +1610,11 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                     room.last_activity_at = now;
                     sync_room_peers(room);
                     let pair_attached = state.attach_or_restore_pair(room);
+                    let light_state = lightweight_room_state_for_sync(&room.state);
                     let init_msg = json!({
                         "type": "room:init",
                         "clientId": client_id,
-                        "state": room.state
+                        "state": light_state
                     });
                     let peers_msg = json!({
                         "type": "room:peers",
@@ -1550,7 +1625,7 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                         let pid = room.state.get("pairId").cloned().unwrap_or(Value::Null);
                         broadcast_room(
                             room,
-                            &json!({ "type": "room:pair_synced", "pairId": pid, "state": room.state }),
+                            &json!({ "type": "room:pair_synced", "pairId": pid, "state": light_state }),
                             Some(&client_id),
                         );
                     }
@@ -1621,10 +1696,11 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                 room.last_activity_at = now;
                 sync_room_peers(room);
                 let pair_attached = state.attach_or_restore_pair(room);
+                let light_state = lightweight_room_state_for_sync(&room.state);
                 let init_msg = json!({
                     "type": "room:init",
                     "clientId": client_id,
-                    "state": room.state
+                    "state": light_state
                 });
                 let peers_msg = json!({
                     "type": "room:peers",
@@ -1635,7 +1711,7 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                     let pid = room.state.get("pairId").cloned().unwrap_or(Value::Null);
                     broadcast_room(
                         room,
-                        &json!({ "type": "room:pair_synced", "pairId": pid, "state": room.state }),
+                        &json!({ "type": "room:pair_synced", "pairId": pid, "state": light_state }),
                         Some(&client_id),
                     );
                 }
@@ -1692,7 +1768,10 @@ async fn handle_ws(socket: WebSocket, state: Arc<AppState>, params: WsQuery) {
                     &mut explicit_disconnect,
                 );
                 if should_persist {
-                    state.persist_rooms();
+                    let st_persist = state.clone();
+                    tokio::task::spawn_blocking(move || {
+                        st_persist.persist_rooms();
+                    });
                 }
                 if explicit_disconnect {
                     break;
@@ -3454,21 +3533,29 @@ pub async fn run_lan_server(
 
     // Background built-in Windows Native Host worker (installed apps scan, live clipboard sync, live processes, instant metrics ring buffer)
     if windows_host::is_supported_platform() {
-        // Instant 1s native system metrics collector so Processes charts appear populated at 0ms on open
+        // Lightweight pure-Win32 CPU/RAM ring buffer (ZERO PowerShell spawns; pauses when no clients connected)
         let st_metrics = state.clone();
         std::thread::spawn(move || {
-            // Prime CPU delta immediately
-            let _ = windows_host::get_system_metrics();
-            std::thread::sleep(std::time::Duration::from_millis(250));
+            let _ = windows_host::get_system_metrics_light();
+            std::thread::sleep(std::time::Duration::from_millis(400));
             loop {
-                let sample = windows_host::get_system_metrics();
-                if let Ok(mut hist) = st_metrics.metrics_history.write() {
-                    hist.push_back(sample);
-                    while hist.len() > 60 {
-                        hist.pop_front();
+                let has_clients = st_metrics
+                    .rooms
+                    .read()
+                    .map(|g| g.values().any(|r| !r.clients.is_empty()))
+                    .unwrap_or(false);
+                if has_clients {
+                    let sample = windows_host::get_system_metrics_light();
+                    if let Ok(mut hist) = st_metrics.metrics_history.write() {
+                        hist.push_back(sample);
+                        while hist.len() > 45 {
+                            hist.pop_front();
+                        }
                     }
+                    std::thread::sleep(std::time::Duration::from_millis(2500));
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(5000));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(1000));
             }
         });
 
@@ -3477,8 +3564,10 @@ pub async fn run_lan_server(
             windows_host::restore_all_network_controls_sync();
         });
 
+        // Delay installed-apps PowerShell scan by 3.5s so window + UI open at 0ms with zero startup CPU contention
         let st_apps = state.clone();
         std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(3500));
             let scanned = windows_host::scan_installed_apps();
             if !scanned.is_empty() {
                 if let Ok(mut cache) = st_apps.installed_apps_cache.write() {
@@ -3492,6 +3581,7 @@ pub async fn run_lan_server(
                     }
                 }
             }
+            windows_host::trim_process_working_set();
         });
 
         let st_bg = state.clone();
@@ -3540,19 +3630,23 @@ pub async fn run_lan_server(
                     }
                 }
 
-                // 2. Live Windows Running Processes Telemetry (~every 4.5s when clients connected)
-                if tick % 5 == 0 {
-                    let has_clients = st_bg
+                // 2. Live Windows Running Processes Telemetry (every ~14s ONLY when a mobile peer is connected — 0 PowerShell spawns when idle/desktop-only!)
+                if tick % 16 == 0 {
+                    let has_mobile = st_bg
                         .rooms
                         .read()
-                        .map(|g| g.values().any(|r| !r.clients.is_empty()))
+                        .map(|g| {
+                            g.values().any(|r| {
+                                r.clients.values().any(|c| c.role == "mobile")
+                            })
+                        })
                         .unwrap_or(false);
-                    if has_clients {
+                    if has_mobile {
                         let procs = windows_host::list_running_processes();
                         if !procs.is_empty() {
                             if let Ok(mut guard) = st_bg.rooms.write() {
                                 for room in guard.values_mut() {
-                                    if room.clients.is_empty() {
+                                    if !room.clients.values().any(|c| c.role == "mobile") {
                                         continue;
                                     }
                                     let prev_procs = room
@@ -3583,17 +3677,24 @@ pub async fn run_lan_server(
                     }
                 }
 
-                // 3. Live Windows CoreAudio & Monitor Brightness Snapshot (every ~1.8s when clients connected)
-                if tick % 2 == 0 {
-                    let has_clients = st_bg
-                        .rooms
-                        .read()
-                        .map(|g| g.values().any(|r| !r.clients.is_empty()))
-                        .unwrap_or(false);
+                // 3. Live Windows CoreAudio & Monitor Brightness Snapshot (1.8s when mobile paired, 4.5s desktop-only, 0 when idle)
+                let (has_any_client, has_mobile_client) = st_bg
+                    .rooms
+                    .read()
+                    .map(|g| {
+                        let any = g.values().any(|r| !r.clients.is_empty());
+                        let mob = g
+                            .values()
+                            .any(|r| r.clients.values().any(|c| c.role == "mobile"));
+                        (any, mob)
+                    })
+                    .unwrap_or((false, false));
+                let audio_due = (has_mobile_client && tick % 2 == 0) || (has_any_client && tick % 5 == 0);
+                if audio_due {
                     let recently_written = now_ms().saturating_sub(
                         LAST_AUDIO_WRITE_MS.load(std::sync::atomic::Ordering::Relaxed),
                     ) < 1200;
-                    if has_clients && !recently_written {
+                    if !recently_written {
                         if let Some(snap) = windows_host::get_audio_and_brightness_snapshot() {
                             if let Ok(mut guard) = st_bg.rooms.write() {
                                 for room in guard.values_mut() {

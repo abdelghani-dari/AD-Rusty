@@ -1064,7 +1064,37 @@ public class MainActivity extends BridgeActivity {
                 }
                 prefs.edit().putString("last_healed_apk_version", currentVer).apply();
             }
+            // Background lightweight cache cap: prune stale Android cache files if > 25 MB
+            new Thread(() -> {
+                try {
+                    File cacheDir = getCacheDir();
+                    if (cacheDir != null && cacheDir.exists()) {
+                        long total = dirSizeBytes(cacheDir);
+                        if (total > 25L * 1024L * 1024L) {
+                            File[] kids = cacheDir.listFiles();
+                            if (kids != null) {
+                                for (File k : kids) {
+                                    String n = k.getName();
+                                    if ("AD-Rusty-update.apk".equals(n)) continue;
+                                    deleteRecursive(k);
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }, "ad-rusty-cache-trim").start();
         } catch (Throwable ignored) {}
+    }
+
+    private static long dirSizeBytes(File dir) {
+        if (dir == null || !dir.exists()) return 0L;
+        if (dir.isFile()) return dir.length();
+        long sum = 0L;
+        File[] list = dir.listFiles();
+        if (list != null) {
+            for (File f : list) sum += dirSizeBytes(f);
+        }
+        return sum;
     }
 
     private void applyStoredOtaIfNewer() {
@@ -2046,6 +2076,18 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW || level >= TRIM_MEMORY_UI_HIDDEN) {
+            try {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().clearCache(false);
+                }
+            } catch (Throwable ignored) {}
         }
     }
 

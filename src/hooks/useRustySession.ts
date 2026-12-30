@@ -1127,9 +1127,20 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 await ensureDevicePairKey(snapshot.peers);
                 const vaultScope = devicePairScopeRef.current || snapshot.pairId || snapshot.roomId || roomId;
                 const localMsgs = await loadLocalMessages(vaultScope);
-                const decryptedRemote = await Promise.all(
-                  snapshot.messages.map((m) => decryptMessageIfNeeded(m))
-                );
+                const localIdSet = new Set(localMsgs.map((m) => m.id));
+                const remoteSlice = (snapshot.messages || []).slice(-60);
+                // Decrypt in small sequential batches & skip corrupt >2 MB legacy inline ciphertexts to prevent startup OOM
+                const decryptedRemote: ChatMessage[] = [];
+                for (let i = 0; i < remoteSlice.length; i += 6) {
+                  const batch = remoteSlice.slice(i, i + 6).map((m) => {
+                    if (m.encrypted && m.envelope && typeof m.envelope.ct === 'string' && m.envelope.ct.length > 2_000_000) {
+                      return Promise.resolve({ ...m, encrypted: false, envelope: undefined, text: m.text || 'Media attachment' });
+                    }
+                    return decryptMessageIfNeeded(m);
+                  });
+                  const resolved = await Promise.all(batch);
+                  decryptedRemote.push(...resolved);
+                }
                 const mergedMap = new Map<string, ChatMessage>();
                 for (const m of localMsgs) {
                   if (!localHiddenIdsRef.current.has(m.id)) mergedMap.set(m.id, m);
@@ -1141,14 +1152,14 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                       continue;
                     }
                     mergedMap.set(m.id, m);
-                    if (m.text !== 'Encrypted message') {
+                    if (m.text !== 'Encrypted message' && !localIdSet.has(m.id)) {
                       void saveLocalMessage(m, vaultScope);
                     }
                   }
                 }
-                const mergedMessages = Array.from(mergedMap.values()).sort(
-                  (a, b) => a.createdAt - b.createdAt
-                );
+                const mergedMessages = Array.from(mergedMap.values())
+                  .sort((a, b) => a.createdAt - b.createdAt)
+                  .slice(-80);
                 const decryptedClipEntries = deduplicateClipboardEntries(
                   await Promise.all(
                     (snapshot.clipboard.entries || []).map((e) => decryptClipboardEntryIfNeeded(e))
