@@ -1160,7 +1160,7 @@ const DesktopWorkspaceInner: React.FC<{
               key={`desk-${activeTab}`}
               className={`flex-1 min-h-0 desktop-scroll-pane section-transition ${
                 activeTab === 'koora'
-                  ? 'overflow-y-auto lg:overflow-hidden px-5 py-5 lg:px-7 lg:py-5 flex flex-col'
+                  ? 'overflow-y-auto lg:overflow-hidden px-5 pt-4 pb-0 lg:px-7 lg:pt-4 lg:pb-0 flex flex-col'
                   : 'overflow-hidden px-5 py-4 flex flex-col'
               }`}
             >
@@ -1194,7 +1194,11 @@ const DesktopWorkspaceInner: React.FC<{
             <OverlayScrollArea
               key={`desk-${activeTab}`}
               className="flex-1 min-h-0 section-transition"
-              viewportClassName="desktop-scroll-pane px-7 py-6"
+              viewportClassName={
+                activeTab === 'apps'
+                  ? 'desktop-scroll-pane px-7 pt-0 pb-6'
+                  : 'desktop-scroll-pane px-7 py-6'
+              }
               containOverscroll={false}
             >
               {activeTab === 'connect' && (

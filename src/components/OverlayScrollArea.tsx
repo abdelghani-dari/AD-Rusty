@@ -463,7 +463,7 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
       >
         <div
           ref={contentBounceRef}
-          className={`w-full min-w-0 will-change-transform ${viewportClassName}`}
+          className={`w-full min-w-0 ${viewportClassName}`}
         >
           {children}
         </div>

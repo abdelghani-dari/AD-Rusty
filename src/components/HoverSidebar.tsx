@@ -25,6 +25,7 @@ import { useAppPreferences } from '../hooks/useAppPreferences';
 import { BrandLogo } from './BrandLogo';
 import { MessagesChatIcon, TabCountBadge, TabDotBadge } from './CustomIcons';
 import { FluentIcon, PhoneIllustration, type FluentIconId } from './FluentIllustrations';
+import { OverlayScrollArea } from './OverlayScrollArea';
 
 export interface NavTabDefinition {
   id: WorkspaceTabId;
@@ -149,7 +150,7 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
   const { illustrationMode } = useAppPreferences();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadGroupOpenState);
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null);
-  const navRef = useRef<HTMLElement | null>(null);
+  const navRef = useRef<HTMLDivElement | null>(null);
   const groupRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const isSettingsActive = activeTab === 'settings';
   const hiddenSet = new Set<WorkspaceTabId>(hiddenTabs || []);
@@ -329,66 +330,71 @@ export const HoverSidebar: React.FC<HoverSidebarProps> = ({
           <div className="mx-3 h-px bg-white/[0.05] shrink-0" />
 
           {/* Navigation: Pinned Top Favorites + 3 Collapsible Chevron Groups */}
-          <nav
-            ref={navRef}
-            className="flex-1 pt-2 pb-2 pl-2.5 pr-1.5 space-y-2 overflow-y-auto overflow-x-hidden overlay-hover-scroll"
+          <OverlayScrollArea
+            scrollRef={navRef}
+            className="flex-1 min-h-0"
+            viewportClassName="pt-2 pb-2 pl-2.5 pr-2"
+            thumbRightClass="right-[2px]"
+            containOverscroll
           >
-            {/* Pinned Top Favorites */}
-            <div className="space-y-0.5">
-              {pinnedTabs.map((tab) => renderTabButton(tab))}
-            </div>
+            <nav aria-label="Workspace sections" className="space-y-2">
+              {/* Pinned Top Favorites */}
+              <div className="space-y-0.5">
+                {pinnedTabs.map((tab) => renderTabButton(tab))}
+              </div>
 
-            {/* Collapsible Chevron Groups with smart child->header hover coupling */}
-            {SIDEBAR_GROUPS.map((group) => {
-              const items = group.tabIds
-                .map((id) => tabMap.get(id))
-                .filter((t): t is NavTabDefinition => Boolean(t));
-              if (items.length === 0) return null;
+              {/* Collapsible Chevron Groups with smart child->header hover coupling */}
+              {SIDEBAR_GROUPS.map((group) => {
+                const items = group.tabIds
+                  .map((id) => tabMap.get(id))
+                  .filter((t): t is NavTabDefinition => Boolean(t));
+                if (items.length === 0) return null;
 
-              const isOpen = openGroups[group.id] !== false;
-              const groupHasBadge = items.some((t) => Boolean(badges?.[t.id]));
-              const isGroupHovered = hoveredGroupId === group.id;
+                const isOpen = openGroups[group.id] !== false;
+                const groupHasBadge = items.some((t) => Boolean(badges?.[t.id]));
+                const isGroupHovered = hoveredGroupId === group.id;
 
-              return (
-                <div
-                  key={group.id}
-                  ref={(el) => {
-                    groupRefs.current[group.id] = el;
-                  }}
-                  className="pt-1.5 border-t border-white/[0.04]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleGroup(group.id)}
-                    aria-expanded={isOpen}
-                    className={`w-full px-2.5 py-1.5 mb-0.5 flex items-center justify-between text-[11px] font-medium tracking-wide transition-colors duration-150 cursor-pointer ${
-                      isGroupHovered
-                        ? 'text-white/90'
-                        : 'text-[#6F7C92] hover:text-[#B4C0D4]'
-                    }`}
+                return (
+                  <div
+                    key={group.id}
+                    ref={(el) => {
+                      groupRefs.current[group.id] = el;
+                    }}
+                    className="pt-1.5 border-t border-white/[0.04]"
                   >
-                    <span className="flex items-center gap-1.5 truncate">
-                      <span className="truncate">{group.label}</span>
-                      {!isOpen && groupHasBadge && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-core)] shrink-0" />
-                      )}
-                    </span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
-                        isOpen ? 'rotate-0' : '-rotate-90'
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(group.id)}
+                      aria-expanded={isOpen}
+                      className={`w-full px-2.5 py-1.5 mb-0.5 flex items-center justify-between text-[11px] font-medium tracking-wide transition-colors duration-150 cursor-pointer ${
+                        isGroupHovered
+                          ? 'text-white/90'
+                          : 'text-[#6F7C92] hover:text-[#B4C0D4]'
                       }`}
-                    />
-                  </button>
+                    >
+                      <span className="flex items-center gap-1.5 truncate">
+                        <span className="truncate">{group.label}</span>
+                        {!isOpen && groupHasBadge && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-core)] shrink-0" />
+                        )}
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                          isOpen ? 'rotate-0' : '-rotate-90'
+                        }`}
+                      />
+                    </button>
 
-                  {isOpen && (
-                    <div className="space-y-0.5">
-                      {items.map((tab) => renderTabButton(tab, group.id))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </nav>
+                    {isOpen && (
+                      <div className="space-y-0.5">
+                        {items.map((tab) => renderTabButton(tab, group.id))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </nav>
+          </OverlayScrollArea>
         </div>
 
         {/* Bottom Settings & Install */}

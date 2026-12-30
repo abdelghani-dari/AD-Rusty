@@ -152,6 +152,11 @@ export interface LiveMatchTeam {
   score: string;
 }
 
+export interface MatchBroadcastSourceEntry {
+  name: string;
+  source: string;
+}
+
 export interface LiveMatchItem {
   id: string;
   date: string;
@@ -161,6 +166,7 @@ export interface LiveMatchItem {
   clock: string;
   broadcast: string;
   broadcasts?: string[];
+  broadcastSources?: MatchBroadcastSourceEntry[];
   home: LiveMatchTeam;
   away: LiveMatchTeam;
 }
@@ -1690,6 +1696,7 @@ function parseEspnEventsToMatches(
         clock: String(statusObj.displayClock || ''),
         broadcast: broadcastNames[0] || '',
         broadcasts: broadcastNames,
+        broadcastSources: broadcastNames.map((name) => ({ name, source: 'ESPN' })),
         home: {
           name: homeName,
           logo: String(homeTeam.logo || ''),
@@ -1776,7 +1783,177 @@ function formatLiveStatusLabel(clock?: string, statusDetail?: string): string {
 }
 
 const BROADCAST_BRAND_NUM_RE =
-  /\b(be\s*in(?:\s*sports?)?|ad\s*sports?|abu\s*dhabi(?:\s*sports?)?|al\s*kass|sky\s*sports?(?:\s*premier\s*league|\s*football|\s*main\s*event)?|tnt\s*sports?|canal\s*plus|canal|dazn|espn|movistar(?:\s*laliga)?|arryadia|ssc(?:\s*extra)?|rmc\s*sport)\s*(\d{1,2})\b/gi;
+  /\b(be\s*in(?:\s*sports?)?|ad\s*sports?|abu\s*dhabi(?:\s*sports?)?|al\s*kass|sky\s*sports?(?:\s*premier\s*league|\s*football|\s*main\s*event)?|tnt\s*sports?|canal\s*plus|canal|dazn|espn|movistar(?:\s*laliga)?|arryadia|ssc(?:\s*extra)?|rmc\s*sport)(?:\s+(?:hd|4k|uhd|max|xtra|extra|premium|english|en|fr|ar|arabic|mena))*\s*(\d{1,2})\b/gi;
+
+// 365Scores exact MENA broadcaster resolver (direct public CORS API, zero auth)
+interface S365GameLite {
+  id: number;
+  home: string;
+  away: string;
+}
+
+const s365DailyIndexCache = new Map<string, Promise<S365GameLite[]>>();
+const s365GameTvCache = new Map<number, Promise<string[]>>();
+
+function formatDmy365(d: Date): string {
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+const TEAM_CANONICAL_ALIASES: Record<string, string> = {
+  'man utd': 'manchester united',
+  'man united': 'manchester united',
+  'man city': 'manchester city',
+  'nottm forest': 'nottingham forest',
+  'nott m forest': 'nottingham forest',
+  'c palace': 'crystal palace',
+  wolves: 'wolverhampton wanderers',
+  spurs: 'tottenham hotspur',
+  tottenham: 'tottenham hotspur',
+  psg: 'paris saint germain',
+  'paris sg': 'paris saint germain',
+  inter: 'inter milan',
+  internazionale: 'inter milan',
+  'ath bilbao': 'athletic club',
+  'athletic bilbao': 'athletic club',
+  atletico: 'atletico madrid',
+  'atl madrid': 'atletico madrid',
+  'real betis': 'betis',
+  'west ham': 'west ham united',
+  newcastle: 'newcastle united',
+  brighton: 'brighton hove albion',
+  ipswich: 'ipswich town',
+  coventry: 'coventry city',
+  leicester: 'leicester city',
+  leeds: 'leeds united',
+  'bayern munich': 'bayern',
+  'fc bayern': 'bayern',
+  'borussia dortmund': 'dortmund',
+  'bayer leverkusen': 'leverkusen',
+  'rb leipzig': 'leipzig',
+  'ac milan': 'milan',
+};
+
+function canonicalTeamTokens(raw: string): string {
+  let n = normalizeMatchToken(raw)
+    .replace(/\b(fc|cf|sc|ac|as|afc|cd|ud|rc|rcd|ssc|fk|sk|club|de|the)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (TEAM_CANONICAL_ALIASES[n]) {
+    n = TEAM_CANONICAL_ALIASES[n];
+  }
+  return n;
+}
+
+function teamsMatchFlexible(aRaw: string, bRaw: string): boolean {
+  const a = canonicalTeamTokens(aRaw);
+  const b = canonicalTeamTokens(bRaw);
+  if (a.length < 3 || b.length < 3) return false;
+  if (a === b || a.includes(b) || b.includes(a)) return true;
+  const wa = a.split(' ').filter((w) => w.length >= 4);
+  const wb = b.split(' ').filter((w) => w.length >= 4);
+  if (wa.length === 0 || wb.length === 0) return false;
+  return wa.some((w) => wb.includes(w));
+}
+
+function fetch365DailyGames(dateRangeKey: string, startDmy: string, endDmy: string): Promise<S365GameLite[]> {
+  const existing = s365DailyIndexCache.get(dateRangeKey);
+  if (existing) return existing;
+  const p = fetch(
+    `https://webws.365scores.com/web/games/allscores/?appTypeId=5&langId=1&sports=1&startDate=${encodeURIComponent(startDmy)}&endDate=${encodeURIComponent(endDmy)}&userCountryId=131`
+  )
+    .then(async (res) => {
+      if (!res.ok) return [] as S365GameLite[];
+      const data = (await res.json()) as {
+        games?: Array<{
+          id?: number;
+          homeCompetitor?: { name?: string };
+          awayCompetitor?: { name?: string };
+        }>;
+      };
+      return (data.games || [])
+        .filter((g) => typeof g.id === 'number' && g.homeCompetitor?.name && g.awayCompetitor?.name)
+        .map((g) => ({
+          id: g.id as number,
+          home: String(g.homeCompetitor?.name || ''),
+          away: String(g.awayCompetitor?.name || ''),
+        }));
+    })
+    .catch(() => [] as S365GameLite[]);
+  s365DailyIndexCache.set(dateRangeKey, p);
+  return p;
+}
+
+function fetch365GameTvNetworks(gameId: number): Promise<string[]> {
+  const existing = s365GameTvCache.get(gameId);
+  if (existing) return existing;
+  const fetchForCountry = async (countryId: number): Promise<string[]> => {
+    try {
+      const res = await fetch(
+        `https://webws.365scores.com/web/game/?appTypeId=5&langId=1&gameId=${gameId}&userCountryId=${countryId}`
+      );
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        game?: { tvNetworks?: Array<{ name?: string }> };
+      };
+      return Array.from(
+        new Set(
+          (data.game?.tvNetworks || [])
+            .map((tv) => String(tv?.name || '').trim())
+            .filter((name) => name.length >= 2)
+        )
+      );
+    } catch {
+      return [];
+    }
+  };
+  const p = (async () => {
+    // 131 = Egypt (MENA beIN Sports HD exact channel numbers); fallback 148 = Morocco (Arryadia / local)
+    const mena = await fetchForCountry(131);
+    if (mena.length > 0) return mena;
+    return fetchForCountry(148);
+  })();
+  s365GameTvCache.set(gameId, p);
+  return p;
+}
+
+async function resolve365MatchChannels(
+  homeName: string,
+  awayName: string,
+  matchDateIso?: string
+): Promise<string[]> {
+  const baseDate = matchDateIso ? new Date(matchDateIso) : new Date();
+  const safeDate = Number.isNaN(baseDate.getTime()) ? new Date() : baseDate;
+  const startDate = new Date(safeDate.getTime() - 86_400_000);
+  const endDate = new Date(safeDate.getTime() + 86_400_000);
+  const startDmy = formatDmy365(startDate);
+  const endDmy = formatDmy365(endDate);
+  const rangeKey = `${startDmy}__${endDmy}`;
+
+  const games = await fetch365DailyGames(rangeKey, startDmy, endDmy);
+  const found =
+    games.find((g) => teamsMatchFlexible(homeName, g.home) && teamsMatchFlexible(awayName, g.away)) ||
+    games.find((g) => teamsMatchFlexible(homeName, g.away) && teamsMatchFlexible(awayName, g.home));
+  if (!found) return [];
+  return fetch365GameTvNetworks(found.id);
+}
+
+function formatMatchDateFull(iso: string): string {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso || '';
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd} · ${hh}:${min}`;
+  } catch {
+    return iso || '';
+  }
+}
 
 function extractBroadcasterTokens(rawNames: string[]): Array<{ brand: string; num: string; norm: string }> {
   const out: Array<{ brand: string; num: string; norm: string }> = [];
@@ -1811,11 +1988,16 @@ function extractBroadcasterTokens(rawNames: string[]): Array<{ brand: string; nu
 
 function findSmartBroadcastChannels(
   match: LiveMatchItem,
-  channels: KooraChannel[]
+  channels: KooraChannel[],
+  verifiedChannels: string[] = []
 ): { primary: KooraChannel | null; secondary: KooraChannel[]; exactMatched: boolean } {
   const allBroadcasts = Array.from(
     new Set(
-      [match.broadcast, ...(Array.isArray(match.broadcasts) ? match.broadcasts : [])]
+      [
+        ...verifiedChannels,
+        match.broadcast,
+        ...(Array.isArray(match.broadcasts) ? match.broadcasts : []),
+      ]
         .map((s) => String(s || '').trim())
         .filter(Boolean)
     )
@@ -1896,21 +2078,12 @@ function findSmartBroadcastChannels(
     }
   }
 
-  const beinChannels = channels.filter((c) => !c.isCustom && c.category === 'bein' && c.servers.length > 0);
-  const findBeinByNum = (num: number) =>
-    beinChannels.find((c) => {
-      const m = normalizeMatchToken(c.name).match(/\b(\d{1,2})\b/);
-      return m ? Number(m[1]) === num : false;
-    }) ?? null;
   const ad1 = channels.find((c) => c.id === 'ad-sports-1' || /ad sports 1|abu dhabi sports 1/i.test(c.name));
-  const ad2 = channels.find((c) => c.id === 'ad-sports-2' || /ad sports 2|abu dhabi sports 2/i.test(c.name));
   const ak1 = channels.find((c) => c.id === 'alkass-1' || /alkass 1|al kass 1/i.test(c.name));
-  const ak2 = channels.find((c) => c.id === 'alkass-2' || /alkass 2|al kass 2/i.test(c.name));
   const arryadia = channels.find((c) => c.id === 'arryadia' || /arryadia/i.test(c.name));
-  const alAoula = channels.find((c) => c.id === 'al-aoula' || /al aoula/i.test(c.name));
-  const twoM = channels.find((c) => c.id === '2m-maroc' || /\b2m\b/i.test(c.name));
 
-  // 3. Official League Rights Broadcaster Mapping (when ESPN US feed doesn't list Arabic beIN channel numbers)
+  // 3. Single-channel regional rights fallback ONLY for exclusive single-broadcaster leagues
+  // (NEVER dump multiple numbered beIN channels like beIN 1 + 2 + 3 onto a single match!)
   const isMoroccanFixture =
     /\b(botola|morocco|moroccan|raja|wydad|berkane|far rabat|fus rabat|hassania|ittihad tanger|mas fez|olympic safi|kawkab|difaa)\b/i.test(
       combinedText
@@ -1923,57 +2096,14 @@ function findSmartBroadcastChannels(
     /\b(afc|asian|qatar|saudi|uae|gulf|arab cup|al hilal|al nassr|al ittihad|al ahli|al sadd|al duhail|al ain)\b/i.test(
       combinedText
     );
-  const isEnglishFixture =
-    /\b(premier league|english premier|fa cup|efl|carabao|championship|arsenal|chelsea|liverpool|manchester|man utd|man city|tottenham|newcastle|aston villa|west ham|brighton|everton|fulham|wolves|crystal palace|c palace|bournemouth|brentford|nottingham|ipswich|sunderland|leeds|coventry)\b/i.test(
-      combinedText
-    );
-  const isSpanishFixture =
-    /\b(la liga|laliga|spanish|copa del rey|real madrid|barcelona|atletico|sevilla|valencia|villarreal|real sociedad|athletic bilbao|betis|girona)\b/i.test(
-      combinedText
-    );
-  const isFrenchFixture =
-    /\b(ligue 1|french|coupe de france|paris saint germain|psg|marseille|lyon|monaco|lille|nice|lens|rennes)\b/i.test(
-      combinedText
-    );
-  const isGermanFixture =
-    /\b(bundesliga|german|dfb|bayern|dortmund|leverkusen|leipzig|stuttgart|frankfurt)\b/i.test(
-      combinedText
-    );
-  const isEuropeanOrCafFixture =
-    /\b(champions league|ucl|europa league|conference league|uefa|afcon|caf|world cup|nations league|euro)\b/i.test(
-      combinedText
-    );
 
   if (picked.length === 0) {
     if (isMoroccanFixture) {
       addChannel(arryadia);
-      addChannel(alAoula);
-      addChannel(twoM);
     } else if (isItalianFixture) {
       addChannel(ad1);
-      addChannel(ad2);
-      addChannel(findBeinByNum(3));
     } else if (isAfcOrArabFixture) {
       addChannel(ak1);
-      addChannel(ak2);
-      addChannel(ad1);
-    } else if (isEnglishFixture) {
-      addChannel(findBeinByNum(1));
-      addChannel(findBeinByNum(2));
-      addChannel(findBeinByNum(3));
-    } else if (isSpanishFixture) {
-      addChannel(findBeinByNum(3));
-      addChannel(findBeinByNum(1));
-    } else if (isFrenchFixture) {
-      addChannel(findBeinByNum(4));
-      addChannel(findBeinByNum(2));
-    } else if (isGermanFixture) {
-      addChannel(findBeinByNum(5));
-      addChannel(findBeinByNum(3));
-    } else if (isEuropeanOrCafFixture) {
-      addChannel(findBeinByNum(1));
-      addChannel(findBeinByNum(2));
-      addChannel(findBeinByNum(3));
     }
   }
 
@@ -2001,9 +2131,14 @@ function findSmartBroadcastChannels(
 function buildMatchServers(
   match: LiveMatchItem,
   channels: KooraChannel[],
-  customMatchServers: StreamServer[]
+  customMatchServers: StreamServer[],
+  verifiedChannels: string[] = []
 ): { servers: StreamServer[]; matchedChannel: KooraChannel | null } {
-  const { primary, secondary, exactMatched } = findSmartBroadcastChannels(match, channels);
+  const { primary, secondary, exactMatched } = findSmartBroadcastChannels(
+    match,
+    channels,
+    verifiedChannels
+  );
   const pool: StreamServer[] = [...customMatchServers];
   const seen = new Set(pool.map((s) => s.url));
 
@@ -3225,6 +3360,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     Record<string, StreamServer[]>
   >({});
   const resolvedMatchFetchedAtRef = useRef<Record<string, number>>({});
+  const [resolved365Broadcasts, setResolved365Broadcasts] = useState<
+    Record<string, { channels: string[]; loading: boolean }>
+  >({});
 
   // One-time Apple FLIP transition refs (Desktop Centered Browse -> Docked Right Sidebar)
   const listPanelRef = useRef<HTMLElement | null>(null);
@@ -3781,14 +3919,59 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     [matches, replayArchiveMatches, selectedMatchId]
   );
 
+  const activeMatch365Entry = activeMatch ? resolved365Broadcasts[activeMatch.id] : undefined;
+  const activeMatchVerifiedChannels = activeMatch365Entry?.channels ?? [];
+
   const activeMatchResolution = useMemo(() => {
     if (!activeMatch) return { servers: [] as StreamServer[], matchedChannel: null as KooraChannel | null };
     const mergedDirect = [
       ...(matchCustomStreams[activeMatch.id] || []),
       ...(resolvedLiveMatchStreams[activeMatch.id] || []),
     ];
-    return buildMatchServers(activeMatch, allChannels, mergedDirect);
-  }, [activeMatch, allChannels, matchCustomStreams, resolvedLiveMatchStreams]);
+    return buildMatchServers(
+      activeMatch,
+      allChannels,
+      mergedDirect,
+      activeMatchVerifiedChannels
+    );
+  }, [activeMatch, allChannels, matchCustomStreams, resolvedLiveMatchStreams, activeMatchVerifiedChannels]);
+
+  // Exact single-channel MENA TV broadcaster lookup via 365Scores for the selected match (live, upcoming, and FT)
+  useEffect(() => {
+    if (!activeMatch) return;
+    const matchId = activeMatch.id;
+    const existing = resolved365Broadcasts[matchId];
+    if (existing && (!existing.loading || existing.channels.length > 0)) return;
+
+    let cancelled = false;
+    setResolved365Broadcasts((prev) =>
+      prev[matchId] ? prev : { ...prev, [matchId]: { channels: [], loading: true } }
+    );
+
+    void resolve365MatchChannels(
+      activeMatch.home.name,
+      activeMatch.away.name,
+      activeMatch.date
+    )
+      .then((tvList) => {
+        if (cancelled) return;
+        setResolved365Broadcasts((prev) => ({
+          ...prev,
+          [matchId]: { channels: tvList, loading: false },
+        }));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setResolved365Broadcasts((prev) => ({
+          ...prev,
+          [matchId]: { channels: [], loading: false },
+        }));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMatch?.id, activeMatch?.home.name, activeMatch?.away.name, activeMatch?.date]);
 
   // Auto-resolve real live match HLS streams from external match aggregators (beiinmatch.com -> barecrop HLS)
   useEffect(() => {
@@ -3866,6 +4049,107 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     : isMatchMode && activeMatch
       ? `match:${activeMatch.id}`
       : activeChannel?.id || '';
+  // Publish selected match's returned broadcast channels to the top Info (i) modal green box
+  useEffect(() => {
+    if (!isMatchMode || !activeMatch) {
+      streamDiagnostics.setActiveMatchInfo(null);
+      return;
+    }
+    const items: Array<{ name: string; source: string; matched?: boolean }> = [];
+    const seen = new Set<string>();
+    const matchedPairs = activeMatchedChannel
+      ? extractBroadcasterTokens([
+          activeMatchedChannel.name,
+          ...(activeMatchedChannel.matchTokens || []),
+        ])
+      : [];
+    const matchedNorm = activeMatchedChannel ? normalizeMatchToken(activeMatchedChannel.name) : '';
+
+    const pushChannel = (name: string, source: string, forceMatched = false) => {
+      const clean = String(name || '').trim();
+      if (!clean) return;
+      const key = `${source.toLowerCase()}::${clean.toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      let isMatched = forceMatched;
+      if (!isMatched && activeMatchedChannel) {
+        const pairs = extractBroadcasterTokens([clean]);
+        if (pairs.length > 0 && matchedPairs.length > 0) {
+          isMatched = pairs.some((p) =>
+            matchedPairs.some((mp) => mp.brand === p.brand && mp.num === p.num)
+          );
+        } else {
+          const n = normalizeMatchToken(clean);
+          isMatched = Boolean(
+            n.length >= 3 &&
+              (matchedNorm === n || matchedNorm.includes(n) || n.includes(matchedNorm))
+          );
+        }
+      }
+      items.push({ name: clean, source, matched: isMatched });
+    };
+
+    for (const ch of activeMatchVerifiedChannels) {
+      pushChannel(ch, '365Scores');
+    }
+    if (Array.isArray(activeMatch.broadcastSources) && activeMatch.broadcastSources.length > 0) {
+      for (const src of activeMatch.broadcastSources) {
+        pushChannel(src.name, src.source);
+      }
+    } else {
+      const fallbackList = Array.from(
+        new Set(
+          [
+            activeMatch.broadcast,
+            ...(Array.isArray(activeMatch.broadcasts) ? activeMatch.broadcasts : []),
+          ].filter(Boolean)
+        )
+      );
+      for (const name of fallbackList) {
+        pushChannel(name, 'ESPN');
+      }
+    }
+    const directStreams = resolvedLiveMatchStreams[activeMatch.id] || [];
+    for (const srv of directStreams) {
+      pushChannel(
+        srv.label || 'Live Stream',
+        srv.sourceSiteLabel || 'beiinmatch.com',
+        true
+      );
+    }
+
+    const statusLabel =
+      activeMatch.state === 'in'
+        ? `Live${activeMatch.clock ? ` ${activeMatch.clock}` : ''}`
+        : activeMatch.state === 'post'
+          ? 'FT'
+          : activeMatch.statusDetail || 'Upcoming';
+
+    streamDiagnostics.setActiveMatchInfo({
+      matchId: activeMatch.id,
+      matchName: `${activeMatch.home.name} vs ${activeMatch.away.name}`,
+      date: formatMatchDateFull(activeMatch.date),
+      league: activeMatch.league || '',
+      status: statusLabel,
+      matchedChannelName: activeMatchedChannel?.name || '',
+      checkingSources: Boolean(activeMatch365Entry?.loading),
+      channels: items,
+    });
+  }, [
+    isMatchMode,
+    activeMatch,
+    activeMatchedChannel,
+    activeMatchVerifiedChannels,
+    activeMatch365Entry?.loading,
+    resolvedLiveMatchStreams,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      streamDiagnostics.setActiveMatchInfo(null);
+    };
+  }, []);
+
   const activeServersList = !showStage
     ? []
     : isMatchMode
@@ -4326,12 +4610,33 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 nextMatches = nextMatches.map((m) => {
                   const mh = normalizeMatchToken(m.home.name);
                   const ma = normalizeMatchToken(m.away.name);
+                  const existingSources: MatchBroadcastSourceEntry[] =
+                    Array.isArray(m.broadcastSources) && m.broadcastSources.length > 0
+                      ? [...m.broadcastSources]
+                      : Array.from(
+                          new Set(
+                            [m.broadcast, ...(Array.isArray(m.broadcasts) ? m.broadcasts : [])].filter(
+                              Boolean
+                            )
+                          )
+                        ).map((name) => ({ name, source: 'ESPN' }));
                   const merged = new Set<string>(
                     [m.broadcast, ...(Array.isArray(m.broadcasts) ? m.broadcasts : [])].filter(Boolean)
                   );
                   for (const row of tvRows) {
                     if (teamSimilar(mh, row.home) && teamSimilar(ma, row.away)) {
-                      row.stations.forEach((st) => merged.add(st));
+                      row.stations.forEach((st) => {
+                        merged.add(st);
+                        if (
+                          !existingSources.some(
+                            (e) =>
+                              e.source === 'TheSportsDB' &&
+                              e.name.toLowerCase() === st.toLowerCase()
+                          )
+                        ) {
+                          existingSources.push({ name: st, source: 'TheSportsDB' });
+                        }
+                      });
                     }
                   }
                   const ordered = Array.from(merged).sort((a, b) => {
@@ -4349,6 +4654,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                     ...m,
                     broadcast: ordered[0] || '',
                     broadcasts: ordered,
+                    broadcastSources: existingSources,
                   };
                 });
               }
@@ -6093,9 +6399,20 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   useEffect(() => {
     if (isDesktopViewport) return;
     const rootEl = rootRef.current;
-    const scrollEl = !showStage
-      ? mobileListScrollRef.current
-      : (rootEl?.closest('main') as HTMLElement | null) || rootEl;
+    const resolveScrollEl = (): HTMLElement | null => {
+      if (!showStage) return mobileListScrollRef.current;
+      if (rootEl) {
+        const ov = window.getComputedStyle(rootEl).overflowY;
+        if (ov === 'auto' || ov === 'scroll') return rootEl;
+      }
+      const mainEl = rootEl?.closest('main') as HTMLElement | null;
+      if (mainEl) {
+        const ov = window.getComputedStyle(mainEl).overflowY;
+        if (ov === 'auto' || ov === 'scroll') return mainEl;
+      }
+      return rootEl;
+    };
+    const scrollEl = resolveScrollEl();
     if (!scrollEl) return;
 
     let startX = 0;
@@ -6136,8 +6453,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (channelReorderModeRef.current || activeDragChannelIdRef.current) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-no-pull="true"], input, textarea, [role="dialog"]')) return;
+      const hasVerticalOverflow = scrollEl.scrollHeight > scrollEl.clientHeight + 4;
       const atTop = scrollEl.scrollTop <= 1;
-      const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2;
+      const atBottom =
+        hasVerticalOverflow &&
+        scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2;
       if (!atTop && !atBottom) return;
       if (snapTimer !== null) {
         window.clearTimeout(snapTimer);
@@ -6166,8 +6486,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       const t = e.touches[0];
       const dx = t.clientX - startX;
       const dy = t.clientY - startY;
+      const hasVerticalOverflow = scrollEl.scrollHeight > scrollEl.clientHeight + 4;
       const atTop = scrollEl.scrollTop <= 1;
-      const atBottom = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2;
+      const atBottom =
+        hasVerticalOverflow &&
+        scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2;
 
       if (!engaged) {
         if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
@@ -7706,10 +8029,19 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   const effectiveVolumePct = muted ? 0 : Math.round(volume * 100);
   const isReplayMode = isMatchMode && activeMatch?.state === 'post';
+  const isResolvingMatchBroadcast =
+    isMatchMode &&
+    Boolean(activeMatch) &&
+    activeServersList.length === 0 &&
+    Boolean(activeMatch365Entry?.loading);
   const noMatchStreamAvailable =
-    isMatchMode && Boolean(activeMatch) && activeServersList.length === 0;
+    isMatchMode &&
+    Boolean(activeMatch) &&
+    activeServersList.length === 0 &&
+    !activeMatch365Entry?.loading;
 
   const showWatermarkBackdrop =
+    isResolvingMatchBroadcast ||
     noMatchStreamAvailable ||
     (activeServer?.kind === 'hls' &&
       !hasFrozenFrame &&
@@ -7737,12 +8069,17 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     <div
       ref={rootRef}
       onContextMenu={handleDesktopContextMenu}
+      style={
+        !isDesktopViewport && showStage
+          ? { WebkitOverflowScrolling: 'touch', touchAction: 'pan-y' }
+          : undefined
+      }
       className={`relative w-full max-w-5xl mx-auto select-none ${
         isDesktopViewport
           ? 'pb-0 pr-3 flex-1 min-h-0 h-full flex flex-col overflow-y-clip overflow-x-visible'
           : showStage
-            ? 'h-full min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar pb-8'
-            : 'h-full min-h-0 flex flex-col overflow-hidden pb-0'
+            ? 'flex-1 h-full min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar pb-8'
+            : 'flex-1 h-full min-h-0 flex flex-col overflow-hidden pb-0'
       }`}
     >
       {/* Adaptive Layout:

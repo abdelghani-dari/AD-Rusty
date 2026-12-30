@@ -358,6 +358,23 @@ export interface StreamDiagnosticEvent {
   proxyError?: string;
 }
 
+export interface MatchBroadcastDebugItem {
+  name: string;
+  source: string;
+  matched?: boolean;
+}
+
+export interface ActiveMatchDiagnosticInfo {
+  matchId: string;
+  matchName: string;
+  date: string;
+  league: string;
+  status: string;
+  matchedChannelName: string;
+  checkingSources?: boolean;
+  channels: MatchBroadcastDebugItem[];
+}
+
 export interface StreamDiagnosticSnapshot {
   platform: string;
   hevcMse: boolean;
@@ -367,6 +384,7 @@ export interface StreamDiagnosticSnapshot {
   activeEngine: string;
   lastError: StreamDiagnosticEvent | null;
   events: StreamDiagnosticEvent[];
+  activeMatchInfo: ActiveMatchDiagnosticInfo | null;
 }
 
 function sanitizeDiagUrl(raw: string): string {
@@ -434,6 +452,7 @@ class StreamDiagnosticsBus {
     activeEngine: '',
     lastError: null,
     events: [],
+    activeMatchInfo: null,
   };
 
   public subscribe = (fn: () => void): (() => void) => {
@@ -454,6 +473,14 @@ class StreamDiagnosticsBus {
   }
 
   public getSnapshot = (): StreamDiagnosticSnapshot => this.snapshot;
+
+  public setActiveMatchInfo(info: ActiveMatchDiagnosticInfo | null): void {
+    this.snapshot = {
+      ...this.snapshot,
+      activeMatchInfo: info,
+    };
+    this.emit();
+  }
 
   public setActiveStream(info: {
     channelName: string;
@@ -523,6 +550,21 @@ class StreamDiagnosticsBus {
       `Engine: ${s.activeEngine || 'none'}`,
       `Stream URL: ${s.activeUrl || 'none'}`,
     ];
+    if (s.activeMatchInfo) {
+      const m = s.activeMatchInfo;
+      lines.push(
+        '',
+        '--- Selected Match Channels ---',
+        `Match: ${m.matchName}`,
+        `League: ${m.league || 'n/a'}`,
+        `Date: ${m.date || 'n/a'}`,
+        `Status: ${m.status || 'n/a'}`,
+        `Matched Channel: ${m.matchedChannelName || 'none'}`,
+        ...(m.channels.length > 0
+          ? m.channels.map((ch) => `  - ${ch.name} [${ch.source}]${ch.matched ? ' (matched)' : ''}`)
+          : ['  - (no channels returned)'])
+      );
+    }
     if (s.lastError) {
       lines.push(
         '',

@@ -151,6 +151,75 @@ export const StreamDiagnosticsModal: React.FC<StreamDiagnosticsModalProps> = ({
               {reportText}
             </pre>
           </div>
+
+          {snap.activeMatchInfo && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                    Match Channels
+                  </p>
+                  <p className="text-[13px] font-semibold text-emerald-50 mt-0.5 break-words">
+                    {snap.activeMatchInfo.matchName}
+                  </p>
+                  <p className="text-[11px] text-emerald-200/80 mt-0.5">
+                    {[
+                      snap.activeMatchInfo.date,
+                      snap.activeMatchInfo.league,
+                      snap.activeMatchInfo.status,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                </div>
+                {snap.activeMatchInfo.matchedChannelName ? (
+                  <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 shrink-0 max-w-[140px] truncate">
+                    {snap.activeMatchInfo.matchedChannelName}
+                  </span>
+                ) : (
+                  <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-black/25 text-emerald-200/70 shrink-0">
+                    Unmatched
+                  </span>
+                )}
+              </div>
+
+              <div className="pt-1 border-t border-emerald-500/20 space-y-1">
+                {snap.activeMatchInfo.checkingSources && (
+                  <p className="text-[11px] text-emerald-200/75">
+                    Checking live TV broadcast sources...
+                  </p>
+                )}
+                {snap.activeMatchInfo.channels.length > 0 ? (
+                  <ul className="divide-y divide-emerald-500/15">
+                    {snap.activeMatchInfo.channels.map((ch, idx) => (
+                      <li
+                        key={`${ch.source}-${ch.name}-${idx}`}
+                        className="py-1.5 flex items-center justify-between gap-2 text-[11.5px]"
+                      >
+                        <span className="text-emerald-50 font-medium break-words min-w-0">
+                          {idx + 1}. {ch.name}
+                        </span>
+                        <span className="flex items-center gap-1.5 shrink-0">
+                          {ch.matched && (
+                            <span className="text-[9.5px] font-semibold uppercase px-1.5 py-0.5 rounded bg-emerald-400/25 text-emerald-100">
+                              Matched
+                            </span>
+                          )}
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/30 text-emerald-200/85">
+                            {ch.source}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : !snap.activeMatchInfo.checkingSources ? (
+                  <p className="text-[11px] text-emerald-200/70 py-0.5">
+                    No channels returned by broadcast sources for this match.
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="px-4 py-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 shrink-0">
