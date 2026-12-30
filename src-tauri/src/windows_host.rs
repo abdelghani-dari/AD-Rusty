@@ -2059,6 +2059,8 @@ Write-Output "$gpu|$net|$ssh"
             .and_then(|v| v.as_u64())
             .map(|b| b.min(100));
 
+        let (wifi_on, bt_on) = get_cached_radio_states_and_refresh();
+
         json!({
             "role": "pc",
             "deviceName": host_name,
@@ -2069,8 +2071,10 @@ Write-Output "$gpu|$net|$ssh"
             "storageUsedGb": storage_used_gb,
             "storageTotalGb": storage_total_gb,
             "networkType": "Wi-Fi",
-            "networkLabel": "Local Network",
-            "signalQuality": "Excellent",
+            "networkLabel": if wifi_on { "Wi-Fi" } else { "Offline" },
+            "signalQuality": if wifi_on { "Excellent" } else { "Weak" },
+            "wifiEnabled": wifi_on,
+            "bluetoothEnabled": bt_on,
             "torchOn": false,
             "torchAvailable": false,
             "dndOn": false,
@@ -5041,6 +5045,108 @@ if ($bt) { Write-Output ($bt.State -eq 'On') }
         }
     }
 
+    static CACHED_WIFI_RADIO: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
+    static CACHED_BT_RADIO: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
+    static LAST_RADIO_PROBE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static RADIO_PROBE_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn probe_windows_radios_sync() {
+        let script = r#"
+$ErrorActionPreference='SilentlyContinue'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Await($WinRtTask, $ResultType) {
+  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+  $netTask = $asTask.Invoke($null, @($WinRtTask))
+  $netTask.Wait(2200) | Out-Null
+  return $netTask.Result
+}
+[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+$radios = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+$wifi = $radios | Where-Object { $_.Kind -eq 'WiFi' } | Select-Object -First 1
+$bt = $radios | Where-Object { $_.Kind -eq 'Bluetooth' } | Select-Object -First 1
+$wVal = if ($wifi) { if ($wifi.State -eq 'On') { '1' } else { '0' } } else { '1' }
+$bVal = if ($bt) { if ($bt.State -eq 'On') { '1' } else { '0' } } else { '0' }
+Write-Output "$wVal,$bVal"
+"#;
+        if let Some(out) = run_powershell_silent(script) {
+            let trimmed = out.trim();
+            let parts: Vec<&str> = trimmed.split(',').collect();
+            if parts.len() == 2 {
+                if parts[0].trim() == "1" {
+                    CACHED_WIFI_RADIO.store(1, std::sync::atomic::Ordering::SeqCst);
+                } else if parts[0].trim() == "0" {
+                    CACHED_WIFI_RADIO.store(0, std::sync::atomic::Ordering::SeqCst);
+                }
+                if parts[1].trim() == "1" {
+                    CACHED_BT_RADIO.store(1, std::sync::atomic::Ordering::SeqCst);
+                } else if parts[1].trim() == "0" {
+                    CACHED_BT_RADIO.store(0, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }
+    }
+
+    pub fn get_cached_radio_states_and_refresh() -> (bool, bool) {
+        let now = now_epoch_ms();
+        let last = LAST_RADIO_PROBE_MS.load(std::sync::atomic::Ordering::SeqCst);
+        if now.saturating_sub(last) > 4000
+            && RADIO_PROBE_IN_FLIGHT
+                .compare_exchange(
+                    false,
+                    true,
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                )
+                .is_ok()
+        {
+            LAST_RADIO_PROBE_MS.store(now, std::sync::atomic::Ordering::SeqCst);
+            std::thread::spawn(|| {
+                probe_windows_radios_sync();
+                RADIO_PROBE_IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+            });
+        }
+        let w = CACHED_WIFI_RADIO.load(std::sync::atomic::Ordering::SeqCst);
+        let b = CACHED_BT_RADIO.load(std::sync::atomic::Ordering::SeqCst);
+        (w != 0, b == 1)
+    }
+
+    pub fn set_wifi_enabled(enabled: bool) -> bool {
+        let state_str = if enabled { "On" } else { "Off" };
+        let script = format!(
+            r#"
+$ErrorActionPreference='SilentlyContinue'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{ $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' }})[0]
+function Await($WinRtTask, $ResultType) {{
+  $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+  $netTask = $asTask.Invoke($null, @($WinRtTask))
+  $netTask.Wait(3000) | Out-Null
+  return $netTask.Result
+}}
+[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+[Windows.Devices.Radios.RadioAccessStatus,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+[Windows.Devices.Radios.RadioState,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+$null = Await ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus])
+$radios = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+$wifi = $radios | Where-Object {{ $_.Kind -eq 'WiFi' }} | Select-Object -First 1
+if ($wifi) {{
+  $null = Await ($wifi.SetStateAsync('{state}')) ([Windows.Devices.Radios.RadioAccessStatus])
+  Write-Output 'OK'
+}}
+"#,
+            state = state_str
+        );
+        let ok = run_powershell_silent(&script)
+            .map(|s| s.contains("OK"))
+            .unwrap_or(false);
+        if ok {
+            CACHED_WIFI_RADIO.store(if enabled { 1 } else { 0 }, std::sync::atomic::Ordering::SeqCst);
+            LAST_RADIO_PROBE_MS.store(now_epoch_ms(), std::sync::atomic::Ordering::SeqCst);
+        }
+        ok
+    }
+
     pub fn set_bluetooth_enabled(enabled: bool) -> bool {
         let state_str = if enabled { "On" } else { "Off" };
         let script = format!(
@@ -5067,9 +5173,14 @@ if ($bt) {{
 "#,
             state = state_str
         );
-        run_powershell_silent(&script)
+        let ok = run_powershell_silent(&script)
             .map(|s| s.contains("OK"))
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if ok {
+            CACHED_BT_RADIO.store(if enabled { 1 } else { 0 }, std::sync::atomic::Ordering::SeqCst);
+            LAST_RADIO_PROBE_MS.store(now_epoch_ms(), std::sync::atomic::Ordering::SeqCst);
+        }
+        ok
     }
 
     pub fn restore_all_network_controls_sync() {
@@ -5702,6 +5813,9 @@ mod win {
     pub fn set_bluetooth_enabled(_enabled: bool) -> bool {
         false
     }
+    pub fn set_wifi_enabled(_enabled: bool) -> bool {
+        false
+    }
     pub fn apply_device_network_control(
         _ip: &str,
         _mac: &str,
@@ -5833,7 +5947,8 @@ pub use win::{
     run_post_update_self_heal, save_download_file, save_pc_unlock_password, scan_installed_apps,
     scan_wifi_network, send_hotkey, send_keyboard_key, send_media_key, send_unicode_text,
     set_app_channel_volume, set_bluetooth_enabled, set_brightness, set_default_audio_device,
-    set_master_volume, set_mic_mute, set_startup_tray_enabled, setup_pc_unlock_helper,
+    set_master_volume, set_mic_mute, set_startup_tray_enabled, set_wifi_enabled,
+    setup_pc_unlock_helper,
     spawn_h264_transcode_stream, start_wasapi_loopback_relay, stop_pc_ring_chime,
     stop_wasapi_loopback_relay, trigger_pc_unlock, try_acquire_single_instance,
     uninstall_desktop_app, uninstall_installed_app, web_ota_dir, write_clipboard_text,

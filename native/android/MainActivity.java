@@ -559,10 +559,18 @@ public class MainActivity extends BridgeActivity {
             IntentFilter filter = new IntentFilter();
             filter.addAction(Intent.ACTION_BATTERY_CHANGED);
             filter.addAction(AudioManager.RINGER_MODE_CHANGED_ACTION);
+            filter.addAction("android.media.INTERNAL_RINGER_MODE_CHANGED_ACTION");
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 filter.addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED);
             }
             filter.addAction("android.media.VOLUME_CHANGED_ACTION");
+            filter.addAction(android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION);
+            filter.addAction(ConnectivityManager.CONNECTIVITY_ACTION);
+            filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
+            filter.addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                filter.addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(deviceTelemetryReceiver, filter, Context.RECEIVER_EXPORTED);
             } else {
@@ -580,6 +588,11 @@ public class MainActivity extends BridgeActivity {
             };
             getContentResolver().registerContentObserver(
                 Settings.System.CONTENT_URI,
+                true,
+                volumeSettingsObserver
+            );
+            getContentResolver().registerContentObserver(
+                Settings.Global.CONTENT_URI,
                 true,
                 volumeSettingsObserver
             );
@@ -822,6 +835,33 @@ public class MainActivity extends BridgeActivity {
                 }
             } catch (Throwable ignored) {}
 
+            // Live Wi-Fi, Bluetooth, Airplane Mode & Battery Saver states
+            boolean wifiEnabled = false;
+            try {
+                android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) wifiEnabled = wm.isWifiEnabled();
+            } catch (Throwable ignored) {}
+
+            boolean bluetoothEnabled = false;
+            try {
+                BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                BluetoothAdapter btAdapter = bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
+                if (btAdapter != null) bluetoothEnabled = btAdapter.isEnabled();
+            } catch (Throwable ignored) {}
+
+            boolean airplaneMode = false;
+            try {
+                airplaneMode = Settings.Global.getInt(getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) != 0;
+            } catch (Throwable ignored) {}
+
+            boolean powerSaverOn = false;
+            try {
+                android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    powerSaverOn = pm.isPowerSaveMode();
+                }
+            } catch (Throwable ignored) {}
+
             JSONObject volumes = new JSONObject();
             volumes.put("media", volMedia);
             volumes.put("ring", volRing);
@@ -840,6 +880,10 @@ public class MainActivity extends BridgeActivity {
             root.put("networkType", netType);
             root.put("networkLabel", netLabel);
             root.put("signalQuality", signalQuality);
+            root.put("wifiEnabled", wifiEnabled);
+            root.put("bluetoothEnabled", bluetoothEnabled);
+            root.put("airplaneMode", airplaneMode);
+            root.put("powerSaverOn", powerSaverOn);
             root.put("torchOn", torchCurrentlyOn);
             root.put("torchAvailable", torchSupported);
             root.put("dndOn", dndOn);
@@ -4033,13 +4077,27 @@ public class MainActivity extends BridgeActivity {
                                     am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
                                 } else {
                                     am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
+                                    if (am.getStreamVolume(AudioManager.STREAM_RING) == 0) {
+                                        int maxRing = am.getStreamMaxVolume(AudioManager.STREAM_RING);
+                                        if (maxRing > 0) {
+                                            am.setStreamVolume(AudioManager.STREAM_RING, Math.max(1, maxRing / 2), 0);
+                                        }
+                                    }
                                 }
                             } catch (SecurityException se) {
-                                // Silent mode requires DND policy access on Android 7+; silence ring/notif & vibrate cleanly
+                                // Android 7+ requires DND Policy Access to enter true RINGER_MODE_SILENT
                                 if ("silent".equals(mode)) {
-                                    try { am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE); } catch (Throwable ignored) {}
                                     try { am.setStreamVolume(AudioManager.STREAM_RING, 0, 0); } catch (Throwable ignored) {}
                                     try { am.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0); } catch (Throwable ignored) {}
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                        runOnUiThread(() -> {
+                                            try {
+                                                Intent intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+                                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                                startActivity(intent);
+                                            } catch (Throwable ignored) {}
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -4055,13 +4113,70 @@ public class MainActivity extends BridgeActivity {
                                         ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
                                         : NotificationManager.INTERRUPTION_FILTER_ALL
                                 );
-                            } else if (am != null) {
-                                // Graceful zero-permission DND fallback: toggle silent/vibrate + notification stream
-                                try {
-                                    am.setRingerMode(en ? AudioManager.RINGER_MODE_VIBRATE : AudioManager.RINGER_MODE_NORMAL);
-                                } catch (Throwable ignored) {}
+                            } else {
+                                runOnUiThread(() -> {
+                                    try {
+                                        Intent intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+                                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                        startActivity(intent);
+                                    } catch (Throwable ignored) {}
+                                });
                             }
                         }
+                        break;
+                    }
+                    case "toggle_wifi": {
+                        boolean en = cmd.optBoolean("enabled", true);
+                        try {
+                            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                            if (wm != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                                @SuppressWarnings("deprecation")
+                                boolean ignoredRes = wm.setWifiEnabled(en);
+                            } else {
+                                runOnUiThread(() -> {
+                                    try {
+                                        Intent panel = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                                            ? new Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+                                            : new Intent(Settings.ACTION_WIFI_SETTINGS);
+                                        panel.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                        startActivity(panel);
+                                    } catch (Throwable t) {
+                                        try {
+                                            Intent fallback = new Intent(Settings.ACTION_WIFI_SETTINGS);
+                                            fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                            startActivity(fallback);
+                                        } catch (Throwable ignored) {}
+                                    }
+                                });
+                            }
+                        } catch (Throwable ignored) {}
+                        break;
+                    }
+                    case "toggle_bluetooth": {
+                        boolean en = cmd.optBoolean("enabled", true);
+                        setBluetoothEnabled(en);
+                        break;
+                    }
+                    case "toggle_airplane": {
+                        runOnUiThread(() -> {
+                            try {
+                                Intent intent = new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS);
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(intent);
+                            } catch (Throwable ignored) {}
+                        });
+                        break;
+                    }
+                    case "toggle_power_saver": {
+                        runOnUiThread(() -> {
+                            try {
+                                Intent intent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
+                                    ? new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+                                    : new Intent(Intent.ACTION_POWER_USAGE_SUMMARY);
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(intent);
+                            } catch (Throwable ignored) {}
+                        });
                         break;
                     }
                     case "ring_device": {

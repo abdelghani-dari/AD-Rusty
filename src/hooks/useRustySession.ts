@@ -3436,6 +3436,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         st: enriched.storageTotalGb,
         nt: enriched.networkLabel,
         sq: enriched.signalQuality,
+        we: enriched.wifiEnabled,
+        bt: enriched.bluetoothEnabled,
+        ap: enriched.airplaneMode,
+        ps: enriched.powerSaverOn,
         t: enriched.torchOn,
         d: enriched.dndOn,
         r: enriched.ringerMode,
@@ -3610,7 +3614,14 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           void collectLocalTelemetry().then((tel) => {
             if (active) publishTelemetryIfChanged(tel, true);
           });
-        }, 220);
+        }, 250);
+        if (cmd.action === 'toggle_wifi' || cmd.action === 'toggle_bluetooth') {
+          window.setTimeout(() => {
+            void collectLocalTelemetry().then((tel) => {
+              if (active) publishTelemetryIfChanged(tel, true);
+            });
+          }, 900);
+        }
       } else {
         void collectLocalTelemetry().then((tel) => {
           if (active) publishTelemetryIfChanged(tel, true);
@@ -3689,6 +3700,14 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           next.dndOn = command.enabled;
         } else if (action === 'set_ringer' && command.mode) {
           next.ringerMode = command.mode;
+        } else if (action === 'toggle_wifi' && typeof command.enabled === 'boolean') {
+          next.wifiEnabled = command.enabled;
+        } else if (action === 'toggle_bluetooth' && typeof command.enabled === 'boolean') {
+          next.bluetoothEnabled = command.enabled;
+        } else if (action === 'toggle_airplane' && typeof command.enabled === 'boolean') {
+          next.airplaneMode = command.enabled;
+        } else if (action === 'toggle_power_saver' && typeof command.enabled === 'boolean') {
+          next.powerSaverOn = command.enabled;
         } else if (action === 'ring_device') {
           next.ringing = true;
         } else if (action === 'stop_ring') {

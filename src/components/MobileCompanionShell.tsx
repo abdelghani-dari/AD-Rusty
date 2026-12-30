@@ -613,30 +613,32 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
     return (
       <div
         key="tool-boost-unpaired"
-        className="mobile-app-shell flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] relative overflow-hidden animate-page-enter"
+        className="h-full w-full app-canvas flex flex-col overflow-hidden section-transition"
       >
-        <AmbientGlowBackdrop />
-        <header className="relative z-20 shrink-0 mobile-status-spacer pb-2 px-3 bg-[var(--bg-canvas)]/92 backdrop-blur-2xl">
-          <div className="flex items-center justify-between gap-2 h-11">
-            <div className="flex items-center gap-1 min-w-0">
+        <header
+          data-snow-frost="header"
+          className="shrink-0 z-30 mobile-status-safe-top app-header rounded-b-[18px] no-mobile-select"
+        >
+          <div className="h-[52px] px-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => setUnpairedBoostOpen(false)}
-                aria-label="Back to Home"
-                className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] active:scale-95 transition-all shrink-0"
+                aria-label="Back to home"
+                className="w-10 h-10 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors shrink-0"
               >
-                <ArrowLeft className="w-5 h-5" strokeWidth={2.2} />
+                <ArrowLeft className="w-5 h-5" />
               </button>
-              <span className="font-display text-[17px] font-semibold tracking-tight text-[var(--text-primary)] truncate">
+              <h1 className="font-display text-[15px] font-semibold truncate">
                 Boost &amp; Clean
-              </span>
+              </h1>
             </div>
           </div>
         </header>
 
-        <main className="relative z-10 flex-1 overflow-y-auto min-h-0">
+        <ElasticMobileMain className="flex-1 min-h-0 px-2.5 py-3 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
           <DeviceBoostView selfRole="mobile" />
-        </main>
+        </ElasticMobileMain>
 
         <RealisticSnowOverlay enabled={snowMode} />
         <BiometricLockOverlay />

@@ -630,8 +630,8 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
 
   return (
     <div className="max-w-5xl mx-auto space-y-4 select-none">
-      {/* Minimal Search Bar + Contextual Done (only while reordering) + Desktop-Only Menu Trigger */}
-      <div className="flex items-center gap-2">
+      {/* Sticky Search Bar + Contextual Done (only while reordering) + Desktop-Only Menu Trigger */}
+      <div className="sticky top-0 z-20 -mx-1 px-1 py-1.5 bg-[var(--bg-canvas)]/88 backdrop-blur-xl rounded-b-2xl flex items-center gap-2">
         <div className="relative flex-1 min-w-0">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
             <ThemedIcon kind="search" size={20} sub fallback={<Search className="w-4 h-4 text-[var(--text-muted)]" />} />

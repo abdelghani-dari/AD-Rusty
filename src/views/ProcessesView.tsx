@@ -224,17 +224,19 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
 
   return (
     <div className="max-w-5xl mx-auto space-y-3.5 pb-6">
-      <div className="relative">
-        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
-          <ThemedIcon kind="search" size={20} sub fallback={<Search className="w-4 h-4 text-[var(--text-muted)]" />} />
-        </span>
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search open PC apps..."
-          className="w-full h-11 pl-11 pr-4 rounded-xl bg-[var(--bg-input)] border-0 text-sm placeholder:text-[var(--text-muted)] outline-none shadow-none"
-        />
+      <div className="sticky top-0 z-20 -mx-1 px-1 py-1.5 bg-[var(--bg-canvas)]/88 backdrop-blur-xl rounded-b-2xl">
+        <div className="relative">
+          <span className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
+            <ThemedIcon kind="search" size={20} sub fallback={<Search className="w-4 h-4 text-[var(--text-muted)]" />} />
+          </span>
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search open PC apps..."
+            className="w-full h-11 pl-11 pr-4 rounded-xl bg-[var(--bg-input)] border-0 text-sm placeholder:text-[var(--text-muted)] outline-none shadow-none"
+          />
+        </div>
       </div>
 
       {/* Collapsible Live PC Performance Accordion (remembers open/closed state) */}

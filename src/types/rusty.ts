@@ -311,6 +311,10 @@ export interface PeerDeviceTelemetry {
   networkLabel: string;
   signalQuality: 'Excellent' | 'Good' | 'Fair' | 'Weak' | 'Unknown';
   pingMs?: number | null;
+  wifiEnabled?: boolean;
+  bluetoothEnabled?: boolean;
+  airplaneMode?: boolean;
+  powerSaverOn?: boolean;
   torchOn: boolean;
   torchAvailable: boolean;
   dndOn: boolean;
@@ -342,6 +346,7 @@ export type DeviceControlAction =
   | 'sleep_device'
   | 'set_brightness'
   | 'toggle_wifi'
+  | 'toggle_bluetooth'
   | 'toggle_airplane'
   | 'toggle_power_saver'
   | 'request_state';

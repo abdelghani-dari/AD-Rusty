@@ -109,25 +109,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   onOpenMirror,
   onDisconnect,
 }) => {
-  const { appTheme, accentColor, illustrationMode } = useAppPreferences();
-  const isLightTheme = appTheme === 'light';
-  const isBlueAccent = accentColor === 'blue';
-  const cardArtScrim = isLightTheme
-    ? 'from-[#FFFFFF]/90 via-[#F6F8FC]/78 to-[#EEF2F7]/62'
-    : appTheme === 'ember'
-      ? 'from-[#170F0C]/90 via-[#1A120E]/78 to-[#130C0A]/66'
-      : appTheme === 'slate'
-        ? 'from-[#0E1522]/90 via-[#121B2B]/76 to-[#0C121D]/64'
-        : 'from-[#0E1016]/90 via-[#11131B]/78 to-[#0D0E14]/66';
-  const cardArtTone = isLightTheme
-    ? isBlueAccent
-      ? 'hue-rotate-[185deg] saturate-[0.65] brightness-[1.15] opacity-[0.28]'
-      : 'saturate-[0.82] brightness-[1.12] opacity-[0.3]'
-    : isBlueAccent
-      ? 'hue-rotate-[192deg] saturate-[0.76] opacity-[0.34]'
-      : appTheme === 'ember'
-        ? 'sepia-[0.22] saturate-[1.08] opacity-[0.36]'
-        : 'opacity-[0.32]';
+  const { illustrationMode } = useAppPreferences();
   const telemetry = session.peerTelemetry;
   const pingMs = session.pingMs ?? telemetry?.pingMs ?? null;
   const targetRole: 'mobile' | 'pc' = mode === 'desktop' ? 'mobile' : 'pc';
@@ -212,11 +194,20 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           : null;
 
   const [mobileSpecsOpen, setMobileSpecsOpen] = useState(false);
-  const [airplaneLocal, setAirplaneLocal] = useState(false);
-  const [powerSaverLocal, setPowerSaverLocal] = useState(false);
-  const pcBtOn = Boolean(session.state?.audio?.pcBluetoothEnabled ?? true);
-  const phoneBtOn = Boolean(session.state?.audio?.phoneBluetoothEnabled ?? true);
-  const wifiConnected = networkLabel.toLowerCase() !== 'offline';
+  const pcBtOn =
+    typeof telemetry?.bluetoothEnabled === 'boolean'
+      ? telemetry.bluetoothEnabled
+      : Boolean(session.state?.audio?.pcBluetoothEnabled ?? false);
+  const phoneBtOn =
+    typeof telemetry?.bluetoothEnabled === 'boolean'
+      ? telemetry.bluetoothEnabled
+      : Boolean(session.state?.audio?.phoneBluetoothEnabled ?? false);
+  const wifiConnected =
+    typeof telemetry?.wifiEnabled === 'boolean'
+      ? telemetry.wifiEnabled
+      : networkLabel.toLowerCase() !== 'offline';
+  const airplaneOn = Boolean(telemetry?.airplaneMode);
+  const powerSaverOn = Boolean(telemetry?.powerSaverOn);
 
   // Minimalist Full-Width Mobile Home Card controlling connected PC
   if (mode === 'mobile') {
@@ -225,16 +216,9 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
         data-snow-frost="card"
         className="relative overflow-hidden rounded-[20px] surface-card p-4 mb-3 space-y-3.5"
       >
-        {/* Subtle theme-matched atmospheric wave artwork */}
-        <img
-          src="/src/assets/images/art_processes_pulse_1797975145665.jpg"
-          alt=""
-          aria-hidden="true"
-          className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right ${cardArtTone}`}
-        />
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 bg-gradient-to-r ${cardArtScrim}`}
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,color-mix(in_srgb,var(--accent-core)_10%,transparent)_0%,transparent_64%)]"
         />
 
         <div className="relative z-10 flex items-center justify-between gap-2.5">
@@ -399,7 +383,10 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           <button
             type="button"
             data-snow-frost="btn"
-            onClick={() => session.toggleBluetooth('pc', !pcBtOn)}
+            onClick={() => {
+              session.sendDeviceControl('toggle_bluetooth', { targetRole: 'pc', enabled: !pcBtOn });
+              session.toggleBluetooth('pc', !pcBtOn);
+            }}
             className={`rounded-[14px] px-2 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               pcBtOn
                 ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
@@ -481,20 +468,14 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   // Desktop Hero Device Status Card + Remote Controls & Vertical Volume Sliders
   return (
     <div className="space-y-4">
-      {/* Minimalist Borderless Hero Connected Phone Card with refined atmospheric wave backdrop */}
+      {/* Clean Minimalist Hero Connected Phone Card (pure surface + subtle radial accent glow) */}
       <section
         data-snow-frost="card"
         className="relative overflow-hidden rounded-[20px] surface-card p-5 sm:p-6"
       >
-        <img
-          src="/src/assets/images/art_processes_pulse_1797975145665.jpg"
-          alt=""
-          aria-hidden="true"
-          className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right ${cardArtTone}`}
-        />
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 bg-gradient-to-r ${cardArtScrim}`}
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,color-mix(in_srgb,var(--accent-core)_10%,transparent)_0%,transparent_64%)]"
         />
 
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
@@ -645,15 +626,9 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           data-snow-frost="card"
           className="lg:col-span-5 relative overflow-hidden rounded-[20px] surface-card p-5 flex flex-col justify-between gap-4"
         >
-          <img
-            src="/src/assets/images/art_audio_waves_1797972793110.jpg"
-            alt=""
-            aria-hidden="true"
-            className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right ${cardArtTone}`}
-          />
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${cardArtScrim}`}
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,color-mix(in_srgb,var(--accent-core)_8%,transparent)_0%,transparent_64%)]"
           />
 
           <div className="relative z-10 flex items-center justify-between gap-2">
@@ -702,15 +677,9 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           data-snow-frost="card"
           className="lg:col-span-7 relative overflow-hidden rounded-[20px] surface-card p-5 flex flex-col justify-between gap-4"
         >
-          <img
-            src="/src/assets/images/art_settings_dials_1797975147031.jpg"
-            alt=""
-            aria-hidden="true"
-            className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right ${cardArtTone}`}
-          />
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${cardArtScrim}`}
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,color-mix(in_srgb,var(--accent-core)_8%,transparent)_0%,transparent_64%)]"
           />
 
           <div className="relative z-10 flex items-center justify-between">
@@ -811,7 +780,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             <button
               type="button"
               data-snow-frost="btn"
-              onClick={() => session.toggleBluetooth('phone', !phoneBtOn)}
+              onClick={() => {
+                session.sendDeviceControl('toggle_bluetooth', {
+                  targetRole: 'mobile',
+                  enabled: !phoneBtOn,
+                });
+                session.toggleBluetooth('phone', !phoneBtOn);
+              }}
               className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 phoneBtOn
                   ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
@@ -835,16 +810,14 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             <button
               type="button"
               data-snow-frost="btn"
-              onClick={() => {
-                const next = !airplaneLocal;
-                setAirplaneLocal(next);
+              onClick={() =>
                 session.sendDeviceControl('toggle_airplane', {
                   targetRole: 'mobile',
-                  enabled: next,
-                });
-              }}
+                  enabled: !airplaneOn,
+                })
+              }
               className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
-                airplaneLocal
+                airplaneOn
                   ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
                   : 'bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] hover:bg-[color-mix(in_srgb,var(--bg-canvas)_68%,var(--accent-core)_8%)] text-[var(--text-primary)]'
               }`}
@@ -852,13 +825,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
               <ThemedIcon
                 kind="airplane"
                 size={22}
-                tone={airplaneLocal ? 'theme' : 'muted'}
+                tone={airplaneOn ? 'theme' : 'muted'}
                 fallback={<Plane className="w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0" />}
               />
               <div className="min-w-0">
                 <p className="text-xs font-medium truncate leading-tight">Airplane</p>
                 <p className="text-[10.5px] text-[var(--text-muted)] leading-tight mt-0.5">
-                  {airplaneLocal ? 'On' : 'Off'}
+                  {airplaneOn ? 'On' : 'Off'}
                 </p>
               </div>
             </button>
@@ -866,16 +839,14 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             <button
               type="button"
               data-snow-frost="btn"
-              onClick={() => {
-                const next = !powerSaverLocal;
-                setPowerSaverLocal(next);
+              onClick={() =>
                 session.sendDeviceControl('toggle_power_saver', {
                   targetRole: 'mobile',
-                  enabled: next,
-                });
-              }}
+                  enabled: !powerSaverOn,
+                })
+              }
               className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
-                powerSaverLocal
+                powerSaverOn
                   ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
                   : 'bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] hover:bg-[color-mix(in_srgb,var(--bg-canvas)_68%,var(--accent-core)_8%)] text-[var(--text-primary)]'
               }`}
@@ -883,13 +854,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
               <ThemedIcon
                 kind="batterySaver"
                 size={22}
-                tone={powerSaverLocal ? 'theme' : 'muted'}
+                tone={powerSaverOn ? 'theme' : 'muted'}
                 fallback={<Zap className="w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0" />}
               />
               <div className="min-w-0">
                 <p className="text-xs font-medium truncate leading-tight">Power Saver</p>
                 <p className="text-[10.5px] text-[var(--text-muted)] leading-tight mt-0.5">
-                  {powerSaverLocal ? 'On' : 'Off'}
+                  {powerSaverOn ? 'On' : 'Off'}
                 </p>
               </div>
             </button>

@@ -3269,6 +3269,10 @@ fn handle_ws_message(
                         | "lock_device"
                         | "sleep_device"
                         | "set_brightness"
+                        | "toggle_wifi"
+                        | "toggle_bluetooth"
+                        | "toggle_airplane"
+                        | "toggle_power_saver"
                         | "request_state"
                 );
                 if allowed {
@@ -3289,6 +3293,16 @@ fn handle_ws_message(
                             "set_brightness" => {
                                 if let Some(b) = val {
                                     windows_host::set_brightness(b);
+                                }
+                            }
+                            "toggle_wifi" => {
+                                if let Some(en) = enabled {
+                                    windows_host::set_wifi_enabled(en);
+                                }
+                            }
+                            "toggle_bluetooth" => {
+                                if let Some(en) = enabled {
+                                    windows_host::set_bluetooth_enabled(en);
                                 }
                             }
                             "ring_device" => {
