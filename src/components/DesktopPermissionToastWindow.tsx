@@ -4,7 +4,7 @@ import { BrandLogo } from './BrandLogo';
 import { FluentIcon, type FluentIconId } from './FluentIllustrations';
 
 interface PromptPayload {
-  kind: 'files' | 'mirror' | 'mirror-request' | 'pip' | 'window-stream' | 'message' | 'otp';
+  kind: 'files' | 'mirror' | 'mirror-request' | 'pip' | 'window-stream' | 'message' | 'otp' | 'boost';
   style: 'island' | 'toast';
   title: string;
   subtitle: string;
@@ -58,6 +58,8 @@ function iconIdForPromptKind(kind: PromptPayload['kind']): FluentIconId {
       return 'pip';
     case 'otp':
       return 'otp';
+    case 'boost':
+      return 'boost';
     default:
       return 'home';
   }
@@ -73,7 +75,7 @@ function iconIdForPromptKind(kind: PromptPayload['kind']): FluentIconId {
 export const DesktopPermissionToastWindow: React.FC = () => {
   const payload = useMemo(() => decodePromptPayload(), []);
   const isIsland = payload.style === 'island';
-  const isMessage = payload.kind === 'message' || payload.kind === 'otp';
+  const isMessage = payload.kind === 'message' || payload.kind === 'otp' || payload.kind === 'boost';
   const [stage, setStage] = useState<'enter' | 'open' | 'opening-app' | 'closing'>('enter');
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);

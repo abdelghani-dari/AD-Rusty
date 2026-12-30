@@ -60,7 +60,7 @@ import { isNativeCapacitorApp, useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet } from '../components/ActionSheet';
 import { ViewportModal } from '../components/ViewportModal';
 import { DisconnectConfirmDialog } from '../components/DisconnectConfirmDialog';
-import { FluentIcon } from '../components/FluentIllustrations';
+import { MinimalPageGlyph } from '../components/FluentIllustrations';
 
 interface SettingsViewProps {
   /** Optional so Settings works fully offline / before scanning a QR code */
@@ -493,7 +493,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         id="appearance"
         open={openCategory === 'appearance'}
         onToggle={handleToggleCategory}
-        icon={<Palette className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+        icon={useAllIllustrations ? <MinimalPageGlyph kind="palette" size={22} /> : <Palette className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Appearance"
         summary={`${currentThemeMeta.label} · ${accentColor === 'blue' ? 'Blue' : 'Orange'} · ${currentChatMeta.label}`}
       >
@@ -847,7 +847,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         id="motion"
         open={openCategory === 'motion'}
         onToggle={handleToggleCategory}
-        icon={<Sparkles className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+        icon={useAllIllustrations ? <MinimalPageGlyph kind="motion" size={22} /> : <Sparkles className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Motion"
         summary={animateCards || animateTransitions ? 'Smooth' : 'Reduced'}
       >
@@ -880,7 +880,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         id="permissions"
         open={openCategory === 'permissions'}
         onToggle={handleToggleCategory}
-        icon={<ShieldCheck className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+        icon={useAllIllustrations ? <MinimalPageGlyph kind="permissions" size={22} /> : <ShieldCheck className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Permissions"
         summary={`${grantedPermCount}/${totalPermCount} allowed`}
       >
@@ -961,7 +961,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           id="security"
           open={openCategory === 'security'}
           onToggle={handleToggleCategory}
-          icon={<KeyRound className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+          icon={useAllIllustrations ? <MinimalPageGlyph kind="security" size={22} /> : <KeyRound className="w-[22px] h-[22px]" strokeWidth={1.7} />}
           title="Security & Device"
           summary={
             session

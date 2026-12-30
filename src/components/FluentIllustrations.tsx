@@ -199,6 +199,227 @@ export const MiniHomeIllustration: React.FC<{
   }
 };
 
+export type MinimalPageGlyphKind =
+  | 'palette'
+  | 'motion'
+  | 'permissions'
+  | 'security'
+  | 'typing'
+  | 'unicode'
+  | 'standby'
+  | 'shield'
+  | 'speaker'
+  | 'mic'
+  | 'mixer'
+  | 'output'
+  | 'relay'
+  | 'browserCache'
+  | 'appCache'
+  | 'tempTrash'
+  | 'shaderChip'
+  | 'ramBolt'
+  | 'ramCard'
+  | 'storageCard';
+
+/**
+ * Simple minimalist theme-matched 2-layer page glyphs (distinct from sidebar FluentIcon set).
+ * Uses active theme accent + soft neutral translucency so in-page sections stay cohesive and calm.
+ */
+export const MinimalPageGlyph: React.FC<{
+  kind: MinimalPageGlyphKind;
+  size?: number;
+  className?: string;
+}> = ({ kind, size = 20, className = '' }) => {
+  const uid = React.useId().replace(/:/g, '');
+  const s = { width: size, height: size };
+  const gradDef = (
+    <defs>
+      <linearGradient id={`${uid}-g`} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+        <stop style={{ stopColor: 'var(--accent-grad-from, #8ea5e6)' }} />
+        <stop offset="1" style={{ stopColor: 'var(--accent-btn-bottom, #384778)' }} />
+      </linearGradient>
+    </defs>
+  );
+
+  switch (kind) {
+    case 'palette':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="3" y="4.5" width="11.5" height="15" rx="3.2" fill={`url(#${uid}-g)`} fillOpacity="0.88" />
+          <rect x="9.5" y="6.5" width="11.5" height="13" rx="3" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeOpacity="0.45" strokeWidth="1.3" />
+          <circle cx="15.2" cy="13" r="2.2" fill="currentColor" fillOpacity="0.65" />
+        </svg>
+      );
+    case 'motion':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <circle cx="15.2" cy="12" r="5.6" fill={`url(#${uid}-g)`} fillOpacity="0.9" />
+          <circle cx="9.6" cy="12" r="4.4" fill="currentColor" fillOpacity="0.18" />
+          <circle cx="5.4" cy="12" r="2.4" fill="currentColor" fillOpacity="0.14" />
+        </svg>
+      );
+    case 'permissions':
+    case 'shield':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M12 3L4.8 5.9v5.4c0 4.6 3.1 8.2 7.2 9.7 4.1-1.5 7.2-5.1 7.2-9.7V5.9L12 3Z" fill={`url(#${uid}-g)`} fillOpacity="0.28" stroke={`url(#${uid}-g)`} strokeWidth="1.5" />
+          <path d="M9.1 12.1l2 2 4-4" stroke="currentColor" strokeOpacity="0.88" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'security':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <circle cx="9.2" cy="12" r="4.8" fill={`url(#${uid}-g)`} fillOpacity="0.88" />
+          <circle cx="9.2" cy="12" r="1.7" fill="currentColor" fillOpacity="0.25" />
+          <path d="M14 12h6.8M18.2 12v2.8" stroke="currentColor" strokeOpacity="0.72" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'typing':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="2.8" y="6.2" width="18.4" height="11.6" rx="3" fill={`url(#${uid}-g)`} fillOpacity="0.26" stroke={`url(#${uid}-g)`} strokeWidth="1.4" />
+          <rect x="6" y="9.4" width="3" height="1.8" rx="0.7" fill="currentColor" fillOpacity="0.75" />
+          <rect x="10.5" y="9.4" width="3" height="1.8" rx="0.7" fill="currentColor" fillOpacity="0.75" />
+          <rect x="15" y="9.4" width="3" height="1.8" rx="0.7" fill="currentColor" fillOpacity="0.75" />
+          <rect x="7.5" y="13.2" width="9" height="1.8" rx="0.9" fill={`url(#${uid}-g)`} />
+        </svg>
+      );
+    case 'unicode':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="3" y="4.2" width="11" height="11" rx="2.6" fill={`url(#${uid}-g)`} fillOpacity="0.86" />
+          <rect x="10" y="8.8" width="11" height="11" rx="2.6" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeOpacity="0.45" strokeWidth="1.3" />
+          <path d="M6.5 11.4l2-4.2 2 4.2M7.2 10h2.6" stroke="#FFFFFF" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'standby':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="4" y="4.5" width="16" height="12" rx="2.8" fill={`url(#${uid}-g)`} fillOpacity="0.24" stroke={`url(#${uid}-g)`} strokeWidth="1.4" />
+          <rect x="8.5" y="18.2" width="7" height="1.8" rx="0.9" fill="currentColor" fillOpacity="0.55" />
+          <circle cx="12" cy="10.5" r="2.1" fill={`url(#${uid}-g)`} />
+        </svg>
+      );
+    case 'speaker':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M4.2 9.4h3.2l4.7-3.8a.9.9 0 0 1 1.45.7v11.4a.9.9 0 0 1-1.45.7L7.4 14.6H4.2a1.3 1.3 0 0 1-1.3-1.3v-2.6a1.3 1.3 0 0 1 1.3-1.3Z" fill={`url(#${uid}-g)`} fillOpacity="0.9" />
+          <path d="M16.5 9.2a4 4 0 0 1 0 5.6" stroke="currentColor" strokeOpacity="0.72" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M19.2 7a7 7 0 0 1 0 10" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'mic':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="8.6" y="3.5" width="6.8" height="10.4" rx="3.4" fill={`url(#${uid}-g)`} fillOpacity="0.88" />
+          <path d="M6.2 11.4a5.8 5.8 0 0 0 11.6 0M12 17.2v3.1M9.2 20.3h5.6" stroke="currentColor" strokeOpacity="0.65" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case 'mixer':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="4.5" y="4.5" width="3.4" height="15" rx="1.7" fill="currentColor" fillOpacity="0.18" />
+          <rect x="4.5" y="10.5" width="3.4" height="9" rx="1.7" fill={`url(#${uid}-g)`} />
+          <rect x="10.3" y="4.5" width="3.4" height="15" rx="1.7" fill="currentColor" fillOpacity="0.18" />
+          <rect x="10.3" y="7.5" width="3.4" height="12" rx="1.7" fill={`url(#${uid}-g)`} />
+          <rect x="16.1" y="4.5" width="3.4" height="15" rx="1.7" fill="currentColor" fillOpacity="0.18" />
+          <rect x="16.1" y="13" width="3.4" height="6.5" rx="1.7" fill={`url(#${uid}-g)`} />
+        </svg>
+      );
+    case 'output':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="5.2" y="3.2" width="13.6" height="17.6" rx="3.2" fill={`url(#${uid}-g)`} fillOpacity="0.24" stroke={`url(#${uid}-g)`} strokeWidth="1.4" />
+          <circle cx="12" cy="8" r="1.4" fill="currentColor" fillOpacity="0.7" />
+          <circle cx="12" cy="14.5" r="3.4" fill={`url(#${uid}-g)`} fillOpacity="0.9" />
+          <circle cx="12" cy="14.5" r="1.2" fill="#FFFFFF" fillOpacity="0.75" />
+        </svg>
+      );
+    case 'relay':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <circle cx="12" cy="12" r="2.8" fill={`url(#${uid}-g)`} />
+          <path d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6" stroke={`url(#${uid}-g)`} strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M5.4 5.4a9.4 9.4 0 0 0 0 13.2M18.6 5.4a9.4 9.4 0 0 1 0 13.2" stroke="currentColor" strokeOpacity="0.4" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'browserCache':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M12 4.2 3.5 8.6 12 13l8.5-4.4L12 4.2Z" fill={`url(#${uid}-g)`} fillOpacity="0.88" />
+          <path d="M4.2 12.6 12 16.6l7.8-4" stroke="currentColor" strokeOpacity="0.6" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M4.2 16 12 20l7.8-4" stroke="currentColor" strokeOpacity="0.34" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'appCache':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <ellipse cx="12" cy="6.8" rx="7.2" ry="2.8" fill={`url(#${uid}-g)`} fillOpacity="0.9" />
+          <path d="M4.8 6.8v4.8c0 1.55 3.22 2.8 7.2 2.8s7.2-1.25 7.2-2.8V6.8" fill={`url(#${uid}-g)`} fillOpacity="0.22" stroke="currentColor" strokeOpacity="0.45" strokeWidth="1.3" />
+          <path d="M4.8 11.6v4.8c0 1.55 3.22 2.8 7.2 2.8s7.2-1.25 7.2-2.8v-4.8" stroke="currentColor" strokeOpacity="0.38" strokeWidth="1.3" />
+        </svg>
+      );
+    case 'tempTrash':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M5 7h14M9.5 4.2h5" stroke="currentColor" strokeOpacity="0.72" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M6.8 7.4h10.4l-.8 11.2a2 2 0 0 1-2 1.9H9.6a2 2 0 0 1-2-1.9L6.8 7.4Z" fill={`url(#${uid}-g)`} fillOpacity="0.3" stroke={`url(#${uid}-g)`} strokeWidth="1.4" />
+        </svg>
+      );
+    case 'shaderChip':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="6" y="6" width="12" height="12" rx="2.8" fill={`url(#${uid}-g)`} fillOpacity="0.28" stroke={`url(#${uid}-g)`} strokeWidth="1.5" />
+          <rect x="9.5" y="9.5" width="5" height="5" rx="1.2" fill={`url(#${uid}-g)`} />
+          <path d="M9.5 3.2v2.4M14.5 3.2v2.4M9.5 18.4v2.4M14.5 18.4v2.4M3.2 9.5h2.4M3.2 14.5h2.4M18.4 9.5h2.4M18.4 14.5h2.4" stroke="currentColor" strokeOpacity="0.48" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'ramBolt':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M13.3 3.2 5.4 13.1h5.6l-1.1 7.7 8.7-10.3h-5.6l.3-7.3Z" fill={`url(#${uid}-g)`} fillOpacity="0.92" />
+        </svg>
+      );
+    case 'ramCard':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="3.2" y="7" width="17.6" height="9.2" rx="2.4" fill={`url(#${uid}-g)`} fillOpacity="0.28" stroke={`url(#${uid}-g)`} strokeWidth="1.4" />
+          <rect x="6.2" y="9.8" width="3" height="3.6" rx="0.8" fill={`url(#${uid}-g)`} />
+          <rect x="10.5" y="9.8" width="3" height="3.6" rx="0.8" fill={`url(#${uid}-g)`} />
+          <rect x="14.8" y="9.8" width="3" height="3.6" rx="0.8" fill={`url(#${uid}-g)`} />
+          <path d="M6.5 16.5v2.2M10.2 16.5v2.2M13.8 16.5v2.2M17.5 16.5v2.2" stroke="currentColor" strokeOpacity="0.45" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'storageCard':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="3.5" y="5.2" width="17" height="13.6" rx="3" fill={`url(#${uid}-g)`} fillOpacity="0.26" stroke={`url(#${uid}-g)`} strokeWidth="1.4" />
+          <path d="M3.5 13.4h17" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.3" />
+          <circle cx="16.4" cy="16" r="1.2" fill={`url(#${uid}-g)`} />
+        </svg>
+      );
+  }
+};
+
 export const FluentIcon: React.FC<FluentIconProps> = ({ id, size = 20, className = '' }) => {
   const uid = React.useId().replace(/:/g, '');
   const s = { width: size, height: size };

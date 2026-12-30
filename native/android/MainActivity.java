@@ -3687,7 +3687,7 @@ public class MainActivity extends BridgeActivity {
         private long[] walkAndroidCacheDir(File dir, int depth, boolean deleteFiles, boolean webViewOnly, boolean excludeWebView) {
             long bytes = 0L;
             long files = 0L;
-            if (dir == null || !dir.exists() || depth > 4) {
+            if (dir == null || !dir.exists() || depth > 6) {
                 return new long[]{0L, 0L};
             }
             try {
@@ -3765,8 +3765,10 @@ public class MainActivity extends BridgeActivity {
                 long[] wv3 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/Cache"), 0, false, false, false) : new long[]{0L, 0L};
                 long[] wv4 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/Code Cache"), 0, false, false, false) : new long[]{0L, 0L};
                 long[] wv5 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/GPUCache"), 0, false, false, false) : new long[]{0L, 0L};
-                long wvBytes = wv1[0] + wv2[0] + wv3[0] + wv4[0] + wv5[0];
-                long wvFiles = wv1[1] + wv2[1] + wv3[1] + wv4[1] + wv5[1];
+                long[] wv6 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/DawnGraphiteCache"), 0, false, false, false) : new long[]{0L, 0L};
+                long[] wv7 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/ShaderCache"), 0, false, false, false) : new long[]{0L, 0L};
+                long wvBytes = wv1[0] + wv2[0] + wv3[0] + wv4[0] + wv5[0] + wv6[0] + wv7[0];
+                long wvFiles = wv1[1] + wv2[1] + wv3[1] + wv4[1] + wv5[1] + wv6[1] + wv7[1];
 
                 return "{"
                         + "\"platform\":\"android-native\","
@@ -3829,8 +3831,10 @@ public class MainActivity extends BridgeActivity {
                     long[] r3 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/Cache"), 0, true, false, false) : new long[]{0L, 0L};
                     long[] r4 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/Code Cache"), 0, true, false, false) : new long[]{0L, 0L};
                     long[] r5 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/GPUCache"), 0, true, false, false) : new long[]{0L, 0L};
-                    wvFreed = r1[0] + r2[0] + r3[0] + r4[0] + r5[0];
-                    wvRemoved = r1[1] + r2[1] + r3[1] + r4[1] + r5[1];
+                    long[] r6 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/DawnGraphiteCache"), 0, true, false, false) : new long[]{0L, 0L};
+                    long[] r7 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/ShaderCache"), 0, true, false, false) : new long[]{0L, 0L};
+                    wvFreed = r1[0] + r2[0] + r3[0] + r4[0] + r5[0] + r6[0] + r7[0];
+                    wvRemoved = r1[1] + r2[1] + r3[1] + r4[1] + r5[1] + r6[1] + r7[1];
                     totalFreed += wvFreed;
                     totalRemoved += wvRemoved;
                     runOnUiThread(() -> {

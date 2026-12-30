@@ -54,7 +54,7 @@ import { DisconnectConfirmDialog } from './components/DisconnectConfirmDialog';
 import { FloatingPipWindow } from './components/FloatingPipWindow';
 import { OverlayScrollArea } from './components/OverlayScrollArea';
 import { CommandPalette } from './components/CommandPalette';
-import { DynamicIsland, type DynamicIslandEvent } from './components/DynamicIsland';
+import { useBoostUnreadDot } from './lib/boostStore';
 
 const MOBILE_PAIR_STORAGE_KEY = 'ad_rusty_mobile_pair_v1';
 const DESKTOP_TAB_STORAGE_KEY = 'ad_rusty_desktop_active_tab_v1';
@@ -639,6 +639,8 @@ const DesktopWorkspaceInner: React.FC<{
     }
   }, [activeTab, latestClipTs]);
 
+  const boostUnreadDot = useBoostUnreadDot();
+
   const badges = useMemo<TabBadgeMap>(() => {
     const unreadMsgs =
       activeTab === 'drop'
@@ -653,6 +655,7 @@ const DesktopWorkspaceInner: React.FC<{
       gallery: activeTab !== 'gallery' && remoteFiles.hasPendingRequest ? true : undefined,
       pip: activeTab !== 'pip' && pipRequestBanner ? true : undefined,
       mirror: activeTab !== 'mirror' && mirror.active ? true : undefined,
+      boost: activeTab !== 'boost' && boostUnreadDot ? true : undefined,
       lock:
         activeTab !== 'lock' && Boolean(session.state?.proximity.unlockRequestPending)
           ? true
@@ -668,6 +671,7 @@ const DesktopWorkspaceInner: React.FC<{
     remoteFiles.hasPendingRequest,
     pipRequestBanner,
     mirror.active,
+    boostUnreadDot,
     session.state?.proximity.unlockRequestPending,
     updater.info?.updateAvailable,
   ]);
@@ -853,6 +857,10 @@ const DesktopWorkspaceInner: React.FC<{
         } else if (parsed.kind === 'message') {
           if (parsed.accepted === true) {
             setActiveTab('drop');
+          }
+        } else if (parsed.kind === 'boost') {
+          if (parsed.accepted === true) {
+            setActiveTab('boost');
           }
         }
       } catch {

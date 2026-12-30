@@ -219,6 +219,7 @@ interface MobileKooraDetailHeader {
 import { LiveBridgeToasts } from './LiveBridgeToasts';
 import { BiometricLockOverlay } from './BiometricLockOverlay';
 import { DisconnectConfirmDialog } from './DisconnectConfirmDialog';
+import { useBoostUnreadDot } from '../lib/boostStore';
 import {
   checkBiometricAvailable,
   getAndroidNativeBridge,
@@ -840,6 +841,8 @@ const PairedMobileWorkspaceInner: React.FC<
     }
   }, [activeTool, latestClipTs]);
 
+  const boostUnreadDot = useBoostUnreadDot();
+
   const badges = useMemo<MobileBadgeState>(() => {
     const unreadMsgs =
       activeTool === 'drop'
@@ -854,6 +857,7 @@ const PairedMobileWorkspaceInner: React.FC<
         clipboard: hasNewClip,
         gallery: activeTool !== 'gallery' && remoteFiles.hasPendingRequest,
         mirror: activeTool !== 'mirror' && mirror.active,
+        boost: activeTool !== 'boost' && boostUnreadDot,
         lock:
           activeTool !== 'lock' &&
           (pcLocked || Boolean(session.state?.proximity.unlockRequestPending)),
@@ -868,6 +872,7 @@ const PairedMobileWorkspaceInner: React.FC<
     lastSeenClipTs,
     remoteFiles.hasPendingRequest,
     mirror.active,
+    boostUnreadDot,
     pcLocked,
     session.state?.proximity.unlockRequestPending,
     updater.info?.updateAvailable,

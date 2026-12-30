@@ -3746,38 +3746,78 @@ fn boost_system_drive_space() -> (u64, u64) {
 }
 
 #[cfg(target_os = "windows")]
-fn boost_flush_dns_and_trim_ram() -> bool {
+fn boost_flush_dns_and_trim_ram() -> (bool, u32) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const PROCESS_SET_QUOTA: u32 = 0x0100;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
     #[link(name = "kernel32")]
     extern "system" {
         fn GetCurrentProcess() -> isize;
+        fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> isize;
+        fn CloseHandle(hObject: isize) -> i32;
         fn SetProcessWorkingSetSize(
             hProcess: isize,
             dwMinimumWorkingSetSize: usize,
             dwMaximumWorkingSetSize: usize,
         ) -> i32;
+        fn K32EnumProcesses(
+            lpidProcess: *mut u32,
+            cb: u32,
+            lpcbNeeded: *mut u32,
+        ) -> i32;
     }
 
-    // Safely trim unused working set pages of AD Rusty host process
+    // Deep RAM trim: safely flush idle working-set pages across accessible user processes + self
+    let mut trimmed_procs: u32 = 0;
     unsafe {
-        let proc = GetCurrentProcess();
-        let _ = SetProcessWorkingSetSize(proc, usize::MAX, usize::MAX);
+        let self_proc = GetCurrentProcess();
+        if SetProcessWorkingSetSize(self_proc, usize::MAX, usize::MAX) != 0 {
+            trimmed_procs += 1;
+        }
+        let mut pids = vec![0u32; 1024];
+        let mut needed: u32 = 0;
+        if K32EnumProcesses(
+            pids.as_mut_ptr(),
+            (pids.len() * std::mem::size_of::<u32>()) as u32,
+            &mut needed,
+        ) != 0
+        {
+            let count = (needed as usize) / std::mem::size_of::<u32>();
+            for &pid in pids.iter().take(count.min(pids.len())) {
+                if pid <= 4 {
+                    continue;
+                }
+                let h = OpenProcess(
+                    PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
+                    0,
+                    pid,
+                );
+                if h != 0 {
+                    if SetProcessWorkingSetSize(h, usize::MAX, usize::MAX) != 0 {
+                        trimmed_procs += 1;
+                    }
+                    let _ = CloseHandle(h);
+                }
+            }
+        }
     }
 
     // Flush Windows DNS resolver cache silently
-    std::process::Command::new("ipconfig")
+    let dns_ok = std::process::Command::new("ipconfig")
         .arg("/flushdns")
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map(|o| o.status.success())
-        .unwrap_or(false)
+        .unwrap_or(false);
+
+    (dns_ok, trimmed_procs)
 }
 
 #[cfg(not(target_os = "windows"))]
-fn boost_flush_dns_and_trim_ram() -> bool {
-    false
+fn boost_flush_dns_and_trim_ram() -> (bool, u32) {
+    (false, 0)
 }
 
 fn boost_walk_dir_safe(
@@ -3920,12 +3960,12 @@ fn boost_scan_or_clean_temp_files(delete_files: bool) -> (u64, u64) {
     let mut total_bytes: u64 = 0;
     let mut total_files: u64 = 0;
     let tmp = std::env::temp_dir();
-    let mut budget = 3500usize;
+    let mut budget = 8000usize;
     let (b1, f1) = boost_walk_dir_safe(
         &tmp,
         0,
-        2,
-        90,
+        4,
+        45,
         &["ad-rusty-media", "ad-rusty-web-ota"],
         delete_files,
         &mut budget,
@@ -3934,13 +3974,22 @@ fn boost_scan_or_clean_temp_files(delete_files: bool) -> (u64, u64) {
     total_files = total_files.saturating_add(f1);
 
     if let Ok(windir) = std::env::var("WINDIR") {
-        let win_temp = PathBuf::from(windir).join("Temp");
+        let win_root = PathBuf::from(windir);
+        let win_temp = win_root.join("Temp");
         if win_temp != tmp {
-            let mut win_budget = 1000usize;
+            let mut win_budget = 3000usize;
             let (b2, f2) =
-                boost_walk_dir_safe(&win_temp, 0, 1, 120, &[], delete_files, &mut win_budget);
+                boost_walk_dir_safe(&win_temp, 0, 3, 90, &[], delete_files, &mut win_budget);
             total_bytes = total_bytes.saturating_add(b2);
             total_files = total_files.saturating_add(f2);
+        }
+        let wu_download = win_root.join("SoftwareDistribution").join("Download");
+        if wu_download.exists() {
+            let mut wu_budget = 2500usize;
+            let (b3, f3) =
+                boost_walk_dir_safe(&wu_download, 0, 3, 600, &[], delete_files, &mut wu_budget);
+            total_bytes = total_bytes.saturating_add(b3);
+            total_files = total_files.saturating_add(f3);
         }
     }
 
@@ -3965,16 +4014,19 @@ fn boost_scan_or_clean_system_junk(delete_files: bool) -> (u64, u64) {
             base.join("Microsoft").join("Windows").join("WER").join("ReportQueue"),
             base.join("Google").join("Chrome").join("User Data").join("Default").join("Cache").join("Cache_Data"),
             base.join("Google").join("Chrome").join("User Data").join("Default").join("Code Cache"),
+            base.join("Google").join("Chrome").join("User Data").join("Default").join("GPUCache"),
             base.join("Microsoft").join("Edge").join("User Data").join("Default").join("Cache").join("Cache_Data"),
             base.join("Microsoft").join("Edge").join("User Data").join("Default").join("Code Cache"),
+            base.join("Microsoft").join("Edge").join("User Data").join("Default").join("GPUCache"),
             base.join("BraveSoftware").join("Brave-Browser").join("User Data").join("Default").join("Cache").join("Cache_Data"),
+            base.join("BraveSoftware").join("Brave-Browser").join("User Data").join("Default").join("Code Cache"),
         ];
         for dir in safe_dirs {
             if !dir.exists() {
                 continue;
             }
-            let mut budget = 1800usize;
-            let (b, f) = boost_walk_dir_safe(&dir, 0, 2, 30, &[], delete_files, &mut budget);
+            let mut budget = 3200usize;
+            let (b, f) = boost_walk_dir_safe(&dir, 0, 4, 20, &[], delete_files, &mut budget);
             total_bytes = total_bytes.saturating_add(b);
             total_files = total_files.saturating_add(f);
         }
@@ -3984,13 +4036,17 @@ fn boost_scan_or_clean_system_junk(delete_files: bool) -> (u64, u64) {
         let roaming_caches = [
             roaming.join("discord").join("Cache").join("Cache_Data"),
             roaming.join("discord").join("Code Cache"),
+            roaming.join("discord").join("GPUCache"),
+            roaming.join("Code").join("Cache").join("Cache_Data"),
+            roaming.join("Code").join("CachedData"),
+            roaming.join("Code").join("GPUCache"),
         ];
         for dir in roaming_caches {
             if !dir.exists() {
                 continue;
             }
-            let mut budget = 1200usize;
-            let (b, f) = boost_walk_dir_safe(&dir, 0, 2, 30, &[], delete_files, &mut budget);
+            let mut budget = 2400usize;
+            let (b, f) = boost_walk_dir_safe(&dir, 0, 4, 20, &[], delete_files, &mut budget);
             total_bytes = total_bytes.saturating_add(b);
             total_files = total_files.saturating_add(f);
         }
@@ -4145,12 +4201,22 @@ async fn api_boost_clean(Json(body): Json<Value>) -> Response {
             results.push(json!({ "id": "system_junk", "freedBytes": b, "removedFiles": f }));
         }
         if selected.contains("ram_network") {
-            dns_flushed = boost_flush_dns_and_trim_ram();
+            let (flushed, trimmed_procs) = boost_flush_dns_and_trim_ram();
+            dns_flushed = flushed;
+            let note = if trimmed_procs > 1 && flushed {
+                format!("Trimmed {} processes & flushed DNS", trimmed_procs)
+            } else if trimmed_procs > 1 {
+                format!("Trimmed {} processes RAM", trimmed_procs)
+            } else if flushed {
+                "DNS flushed & memory trimmed".to_string()
+            } else {
+                "Memory trimmed".to_string()
+            };
             results.push(json!({
                 "id": "ram_network",
                 "freedBytes": 0,
-                "removedFiles": if dns_flushed { 1 } else { 0 },
-                "note": if dns_flushed { "DNS flushed & memory trimmed" } else { "Memory trimmed" }
+                "removedFiles": trimmed_procs.max(if flushed { 1 } else { 0 }),
+                "note": note
             }));
         }
 

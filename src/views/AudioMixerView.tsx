@@ -23,6 +23,8 @@ import { LiquidSwitch } from '../components/LiquidSwitch';
 import { RustButton } from '../components/RustButton';
 import { VerticalControlPill } from '../components/VerticalControlPill';
 import { HorizontalPillSlider } from '../components/HorizontalPillSlider';
+import { useAppPreferences } from '../hooks/useAppPreferences';
+import { MinimalPageGlyph } from '../components/FluentIllustrations';
 import { ViewportModal } from '../components/ViewportModal';
 
 interface AudioMixerViewProps {
@@ -177,6 +179,8 @@ const AudioQrScannerModal: React.FC<{
 };
 
 export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRole }) => {
+  const { illustrationMode, illustrationScope } = useAppPreferences();
+  const usePageGlyphs = illustrationMode && illustrationScope === 'all';
   const resolvedRole: 'pc' | 'phone' =
     selfRole === 'mobile' ||
     session.state?.peers.find((p) => p.id === session.clientId)?.role === 'mobile'
@@ -342,6 +346,8 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             >
               {audio.masterMuted ? (
                 <VolumeX className="w-[18px] h-[18px]" />
+              ) : usePageGlyphs ? (
+                <MinimalPageGlyph kind="speaker" size={20} />
               ) : (
                 <Volume2 className="w-[18px] h-[18px]" />
               )}
@@ -376,7 +382,13 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
                 micMuted ? 'text-red-400' : 'text-[var(--text-primary)]'
               }`}
             >
-              {micMuted ? <MicOff className="w-[18px] h-[18px]" /> : <Mic className="w-[18px] h-[18px]" />}
+              {micMuted ? (
+                <MicOff className="w-[18px] h-[18px]" />
+              ) : usePageGlyphs ? (
+                <MinimalPageGlyph kind="mic" size={19} />
+              ) : (
+                <Mic className="w-[18px] h-[18px]" />
+              )}
             </button>
           </div>
         </section>
@@ -389,7 +401,11 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <SlidersHorizontal className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              {usePageGlyphs ? (
+                <MinimalPageGlyph kind="mixer" size={18} className="text-[var(--text-secondary)]" />
+              ) : (
+                <SlidersHorizontal className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              )}
               <span className="text-xs font-semibold truncate">Apps Audio</span>
               {controlsReady && audio.channels.length > 0 && (
                 <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
@@ -468,7 +484,11 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <Speaker className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              {usePageGlyphs ? (
+                <MinimalPageGlyph kind="output" size={18} className="text-[var(--text-secondary)]" />
+              ) : (
+                <Speaker className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              )}
               <span className="text-xs font-semibold truncate">Output Devices</span>
             </div>
             <ChevronDown
@@ -577,7 +597,11 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <Mic className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              {usePageGlyphs ? (
+                <MinimalPageGlyph kind="mic" size={18} className="text-[var(--text-secondary)]" />
+              ) : (
+                <Mic className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              )}
               <span className="text-xs font-semibold truncate">Input Microphones</span>
             </div>
             <ChevronDown
@@ -635,7 +659,11 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
               onClick={() => toggleSection('relay')}
               className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
             >
-              <Radio className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              {usePageGlyphs ? (
+                <MinimalPageGlyph kind="relay" size={18} className="text-[var(--text-secondary)]" />
+              ) : (
+                <Radio className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
+              )}
               <span className="text-xs font-semibold truncate">Audio Relay</span>
             </button>
 

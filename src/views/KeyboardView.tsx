@@ -27,6 +27,8 @@ import {
   showAndroidKeyboardPicker,
 } from '../lib/nativePermissions';
 import { LiquidSwitch } from '../components/LiquidSwitch';
+import { useAppPreferences } from '../hooks/useAppPreferences';
+import { MinimalPageGlyph } from '../components/FluentIllustrations';
 
 interface KeyboardViewProps {
   session: RustySessionApi;
@@ -37,6 +39,8 @@ const MAX_BUFFER_LEN = 320;
 const DIRECT_UNICODE_KEY = 'ad_rusty_kb_direct_unicode_v1';
 
 export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole }) => {
+  const { illustrationMode, illustrationScope } = useAppPreferences();
+  const usePageGlyphs = illustrationMode && illustrationScope === 'all';
   const isMobile = selfRole === 'mobile';
   const direction: 'to-pc' | 'to-phone' = isMobile ? 'to-pc' : 'to-phone';
   const peers = session.state?.peers ?? [];
@@ -507,7 +511,11 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
                     : 'bg-white/[0.05] text-[var(--text-secondary)]'
                 }`}
               >
-                <KeyboardIcon className="w-5 h-5" />
+                {usePageGlyphs ? (
+                  <MinimalPageGlyph kind="typing" size={21} />
+                ) : (
+                  <KeyboardIcon className="w-5 h-5" />
+                )}
               </div>
               <div className="min-w-0">
                 <p className="text-[14px] font-semibold text-[var(--text-primary)] truncate">
@@ -551,7 +559,11 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           <div className="px-4 py-3.5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-white/[0.05] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
-                <Languages className="w-4 h-4" />
+                {usePageGlyphs ? (
+                  <MinimalPageGlyph kind="unicode" size={19} />
+                ) : (
+                  <Languages className="w-4 h-4" />
+                )}
               </div>
               <div className="min-w-0">
                 <p className="text-[13.5px] font-medium text-[var(--text-primary)] truncate">
@@ -591,6 +603,8 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             >
               {peerLocked ? (
                 <Lock className="w-4 h-4" />
+              ) : usePageGlyphs ? (
+                <MinimalPageGlyph kind="standby" size={19} />
               ) : isMobile ? (
                 <Laptop className="w-4 h-4" />
               ) : (
@@ -762,7 +776,11 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <ShieldCheck className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+              {usePageGlyphs ? (
+                <MinimalPageGlyph kind="shield" size={18} className="text-[var(--text-secondary)] shrink-0" />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+              )}
               <div className="min-w-0">
                 <p className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
                   Type from PC into any phone app

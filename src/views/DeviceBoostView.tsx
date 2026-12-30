@@ -26,22 +26,24 @@ import {
 import { streamDiagnostics } from '../lib/streamEngine';
 import { RefreshArcIcon } from '../components/CustomIcons';
 import { LiquidSwitch } from '../components/LiquidSwitch';
+import { useAppPreferences } from '../hooks/useAppPreferences';
+import { MinimalPageGlyph } from '../components/FluentIllustrations';
+import {
+  getBoostStoreSnapshot,
+  notifyBoostCompleted,
+  patchBoostStore,
+  setBoostViewVisible,
+  useBoostStore,
+  type BoostCategoryId,
+  type BoostCategoryItem,
+  type BoostTelemetry,
+} from '../lib/boostStore';
 
 interface DeviceBoostViewProps {
   session?: RustySessionApi;
   selfRole: 'pc' | 'mobile';
   isNativeDesktop?: boolean;
 }
-
-type BoostCategoryId =
-  | 'browser_cache'
-  | 'app_cache'
-  | 'temp_files'
-  | 'system_junk'
-  | 'ram_network';
-
-type BoostPhase = 'idle' | 'scanning' | 'ready' | 'boosting' | 'done';
-type RowStatus = 'idle' | 'ready' | 'cleaning' | 'done';
 
 interface BackendCategoryScan {
   id: string;
@@ -80,43 +82,6 @@ interface BackendBoostCleanResponse {
     removedFiles: number;
     note?: string;
   }>;
-}
-
-interface BoostCategoryItem {
-  id: BoostCategoryId;
-  title: string;
-  description: string;
-  bytes: number;
-  files: number;
-  enabled: boolean;
-  status: RowStatus;
-  freedBytes: number;
-  removedFiles: number;
-  note?: string;
-  isSpeedBoost?: boolean;
-}
-
-interface BoostTelemetry {
-  engineLabel: string;
-  engineType: 'windows-desktop' | 'android-native' | 'web-browser';
-  ramPercent: number;
-  ramUsedMb: number;
-  ramTotalMb: number;
-  ramEstimated: boolean;
-  storageTotalBytes: number;
-  storageFreeBytes: number;
-  storageLabel: string;
-  cpuPercent?: number;
-}
-
-interface BoostSummary {
-  freedBytes: number;
-  removedFiles: number;
-  ramFreedMb: number;
-  ramBeforePercent: number;
-  ramAfterPercent: number;
-  dnsFlushed: boolean;
-  boostedAt: number;
 }
 
 const LAST_BOOST_KEY = 'ad_rusty_last_boost_ts_v1';
@@ -507,17 +472,14 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
   selfRole,
   isNativeDesktop = false,
 }) => {
+  void selfRole;
+  const { illustrationMode, illustrationScope } = useAppPreferences();
+  const usePageGlyphs = illustrationMode && illustrationScope === 'all';
   const isAndroidNative = useMemo(() => hasAndroidPermissionBridge(), []);
   const isSmartTv = useMemo(() => detectSmartTvUa(), []);
 
-  const [phase, setPhase] = useState<BoostPhase>('scanning');
-  const [ringProgress, setRingProgress] = useState(18);
-  const [stageLabel, setStageLabel] = useState('Scanning caches & memory...');
-  const [liveFreedBytes, setLiveFreedBytes] = useState(0);
-  const [categories, setCategories] = useState<BoostCategoryItem[]>(() =>
-    buildInitialCategories(isAndroidNative, isNativeDesktop)
-  );
-  const [telemetry, setTelemetry] = useState<BoostTelemetry>(() => {
+  const store = useBoostStore();
+  const fallbackTelemetry = useMemo<BoostTelemetry>(() => {
     const mem = readBrowserMemoryEstimate();
     return {
       engineLabel: isAndroidNative
@@ -544,16 +506,27 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
           ? 'Phone Storage Free'
           : 'Browser Quota Free',
     };
-  });
-  const [summary, setSummary] = useState<BoostSummary | null>(null);
-  const [lastBoostTs, setLastBoostTs] = useState<number>(() => {
-    try {
-      return Number(localStorage.getItem(LAST_BOOST_KEY) || '0') || 0;
-    } catch {
-      return 0;
-    }
-  });
-  const busyRef = useRef(false);
+  }, [isAndroidNative, isNativeDesktop, isSmartTv]);
+
+  const defaultCategories = useMemo(
+    () => buildInitialCategories(isAndroidNative, isNativeDesktop),
+    [isAndroidNative, isNativeDesktop]
+  );
+
+  const phase = store.phase;
+  const ringProgress = store.ringProgress;
+  const stageLabel = store.stageLabel;
+  const liveFreedBytes = store.liveFreedBytes;
+  const categories = store.categories.length > 0 ? store.categories : defaultCategories;
+  const telemetry = store.telemetry ?? fallbackTelemetry;
+  const summary = store.summary;
+
+  useEffect(() => {
+    setBoostViewVisible(true);
+    return () => {
+      setBoostViewVisible(false);
+    };
+  }, []);
 
   const apiBase = useMemo(() => {
     if (isAndroidNative) return '';
@@ -562,13 +535,19 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
   }, [isAndroidNative, session?.serverOrigin]);
 
   const runDeepScan = useCallback(async () => {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    setPhase('scanning');
-    setSummary(null);
-    setLiveFreedBytes(0);
-    setRingProgress(22);
-    setStageLabel('Inspecting caches, temp files & memory...');
+    if (getBoostStoreSnapshot().busy) return;
+    patchBoostStore({
+      initialized: true,
+      busy: true,
+      phase: 'scanning',
+      summary: null,
+      liveFreedBytes: 0,
+      ringProgress: 20,
+      stageLabel: 'Deep scanning system layers, caches & RAM...',
+      ...(getBoostStoreSnapshot().categories.length === 0
+        ? { categories: buildInitialCategories(isAndroidNative, isNativeDesktop) }
+        : {}),
+    });
 
     try {
       const fetchBackendScan = async (): Promise<BackendBoostScanResponse | null> => {
@@ -577,7 +556,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
         }
         try {
           const ctrl = new AbortController();
-          const timer = window.setTimeout(() => ctrl.abort(), isSmartTv ? 2600 : 8000);
+          const timer = window.setTimeout(() => ctrl.abort(), isSmartTv ? 2800 : 12000);
           const resp = await fetch(`${apiBase}/api/boost/scan`, {
             cache: 'no-store',
             signal: ctrl.signal,
@@ -592,13 +571,12 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
         return null;
       };
 
-      // Run browser scan + native/backend scan in parallel with hard ceiling so it NEVER stalls
       const [browserScan, backendData] = await Promise.all([
         scanBrowserCacheStorage(isSmartTv),
         fetchBackendScan(),
       ]);
 
-      setRingProgress(78);
+      patchBoostStore({ ringProgress: 78 });
 
       const isWinBackend = backendData?.platform === 'windows-desktop';
       const isAndroidBackend = backendData?.platform === 'android-native';
@@ -649,7 +627,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
             tempCat.detail ||
             (isAndroidBackend
               ? 'WebView HTTP cache, compiled code & shader cache'
-              : 'Safe stale files inside %TEMP% and Windows Temp'),
+              : 'Deep stale files inside %TEMP%, Windows Temp & Update cache'),
           bytes: Math.max(0, Number(tempCat.bytes) || 0),
           files: Math.max(0, Number(tempCat.files) || 0),
           enabled: true,
@@ -663,8 +641,8 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
       if (sysCat) {
         nextCategories.push({
           id: 'system_junk',
-          title: 'Shader Cache & Crash Dumps',
-          description: sysCat.detail || 'Direct3D shader cache, crash dumps & stale web cache',
+          title: 'Shaders, Browser & Crash Cache',
+          description: sysCat.detail || 'GPU shader caches, browser disk caches & crash dumps',
           bytes: Math.max(0, Number(sysCat.bytes) || 0),
           files: Math.max(0, Number(sysCat.files) || 0),
           enabled: true,
@@ -678,16 +656,16 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
       nextCategories.push({
         id: 'ram_network',
         title: isWinBackend
-          ? 'RAM Trim & DNS Speed Boost'
+          ? 'Deep RAM Trim & DNS Boost'
           : isAndroidBackend
-            ? 'RAM & Background Cache Boost'
+            ? 'Deep RAM & Background Boost'
             : 'Memory & Session Speed Boost',
         description:
           ramCat?.detail ||
           (isWinBackend
-            ? 'Flush Windows DNS cache & trim idle working-set RAM'
+            ? 'Trim idle RAM across running processes & flush Windows DNS'
             : isAndroidBackend
-              ? 'Reclaim idle app memory & trim WebView cache'
+              ? 'Trim background apps, reclaim RAM & purge WebView cache'
               : 'Release resource buffers & optimize active memory'),
         bytes: 0,
         files: 1,
@@ -716,7 +694,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
         ? backendData!.storageFreeBytes || 0
         : Math.max(0, browserScan.storageQuota - browserScan.storageUsage);
 
-      setTelemetry({
+      const nextTelemetry: BoostTelemetry = {
         engineLabel: isAndroidBackend
           ? 'Android Native'
           : isWinBackend
@@ -744,40 +722,55 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
             : 'Browser Quota Free',
         cpuPercent:
           typeof backendData?.cpuPercent === 'number' ? Math.round(backendData.cpuPercent) : undefined,
-      });
-
-      setCategories(nextCategories);
+      };
 
       const totalJunkBytes = nextCategories.reduce((acc, item) => acc + item.bytes, 0);
       const junkMb = totalJunkBytes / (1024 * 1024);
       const junkPenalty = Math.min(28, Math.round(Math.sqrt(junkMb) * 2.8));
       const ramPenalty = ramPercent > 55 ? Math.min(24, Math.round((ramPercent - 55) * 0.6)) : 0;
       const healthScore = Math.max(44, Math.min(96, 98 - junkPenalty - ramPenalty));
-
-      setRingProgress(healthScore);
-      setStageLabel(
+      const readyLabel =
         totalJunkBytes > 0
           ? `${formatBytes(totalJunkBytes)} ready to free up`
-          : 'Ready for instant RAM & speed boost'
-      );
-      setPhase('ready');
+          : 'Ready for deep RAM & speed boost';
+
+      patchBoostStore({
+        telemetry: nextTelemetry,
+        categories: nextCategories,
+        ringProgress: healthScore,
+        stageLabel: readyLabel,
+        phase: 'ready',
+      });
+
+      notifyBoostCompleted({
+        title: 'Deep Scan Complete',
+        subtitle: readyLabel,
+        isNativeDesktop,
+        isAndroidNative,
+      });
     } finally {
-      busyRef.current = false;
+      patchBoostStore({ busy: false });
     }
-  }, [apiBase, isAndroidNative, isSmartTv]);
+  }, [apiBase, isAndroidNative, isNativeDesktop, isSmartTv]);
 
   useEffect(() => {
-    void runDeepScan();
+    const snap = getBoostStoreSnapshot();
+    if (!snap.initialized && !snap.busy) {
+      void runDeepScan();
+    }
   }, [runDeepScan]);
 
   const toggleCategory = useCallback(
     (id: BoostCategoryId) => {
-      if (phase === 'scanning' || phase === 'boosting') return;
-      setCategories((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, enabled: !item.enabled } : item))
-      );
+      const cur = getBoostStoreSnapshot();
+      if (cur.phase === 'scanning' || cur.phase === 'boosting') return;
+      patchBoostStore({
+        categories: cur.categories.map((item) =>
+          item.id === id ? { ...item, enabled: !item.enabled } : item
+        ),
+      });
     },
-    [phase]
+    []
   );
 
   const selectedCategories = useMemo(
@@ -801,25 +794,29 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
   );
 
   const runDeepBoost = useCallback(async () => {
-    if (busyRef.current || selectedCategories.length === 0) return;
-    busyRef.current = true;
-    setPhase('boosting');
-    setSummary(null);
-    setLiveFreedBytes(0);
-    setRingProgress(12);
+    const startSnap = getBoostStoreSnapshot();
+    const activeCats = startSnap.categories.length > 0 ? startSnap.categories : categories;
+    const enabledCats = activeCats.filter((c) => c.enabled);
+    if (startSnap.busy || enabledCats.length === 0) return;
 
-    const enabledIds = new Set(selectedCategories.map((c) => c.id));
-    const ramBeforePercent = telemetry.ramPercent;
+    const enabledIds = new Set(enabledCats.map((c) => c.id));
+    const currentTel = startSnap.telemetry ?? telemetry;
+    const ramBeforePercent = currentTel.ramPercent;
 
-    setCategories((prev) =>
-      prev.map((c) => ({
+    patchBoostStore({
+      busy: true,
+      phase: 'boosting',
+      summary: null,
+      liveFreedBytes: 0,
+      ringProgress: 12,
+      categories: activeCats.map((c) => ({
         ...c,
         status: enabledIds.has(c.id) ? 'idle' : 'ready',
         freedBytes: 0,
         removedFiles: 0,
         note: undefined,
-      }))
-    );
+      })),
+    });
 
     let totalFreed = 0;
     let totalRemoved = 0;
@@ -830,18 +827,21 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
     try {
       // Stage 1: Browser & Stream Cache
       if (enabledIds.has('browser_cache')) {
-        setStageLabel('Clearing browser & stream caches...');
-        setCategories((prev) =>
-          prev.map((c) => (c.id === 'browser_cache' ? { ...c, status: 'cleaning' } : c))
-        );
-        setRingProgress(30);
+        patchBoostStore((prev) => ({
+          stageLabel: 'Clearing browser & stream caches...',
+          ringProgress: 30,
+          categories: prev.categories.map((c) =>
+            c.id === 'browser_cache' ? { ...c, status: 'cleaning' } : c
+          ),
+        }));
         const browserRes = await cleanBrowserCacheStorage();
         if (!isSmartTv) await waitMs(120);
         totalFreed += browserRes.freedBytes;
         totalRemoved += browserRes.removedFiles;
-        setLiveFreedBytes(totalFreed);
-        setCategories((prev) =>
-          prev.map((c) =>
+        patchBoostStore((prev) => ({
+          liveFreedBytes: totalFreed,
+          ringProgress: 48,
+          categories: prev.categories.map((c) =>
             c.id === 'browser_cache'
               ? {
                   ...c,
@@ -852,9 +852,8 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                   removedFiles: browserRes.removedFiles,
                 }
               : c
-          )
-        );
-        setRingProgress(48);
+          ),
+        }));
       }
 
       // Stage 2: Native Android OR Windows/Node Backend Deep Clean
@@ -866,21 +865,19 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
       if (backendIds.length > 0) {
         const hasDiskClean = backendIds.some((id) => id !== 'ram_network');
         if (hasDiskClean) {
-          setStageLabel(
-            isAndroidNative
-              ? 'Deep cleaning Android cache...'
-              : telemetry.engineType === 'windows-desktop'
-                ? 'Deep cleaning Windows temp & shader cache...'
-                : 'Purging temporary media cache...'
-          );
-          setCategories((prev) =>
-            prev.map((c) =>
+          patchBoostStore((prev) => ({
+            stageLabel: isAndroidNative
+              ? 'Deep cleaning Android cache layers...'
+              : currentTel.engineType === 'windows-desktop'
+                ? 'Deep cleaning Windows temp, browser & shader caches...'
+                : 'Purging temporary media cache...',
+            ringProgress: 68,
+            categories: prev.categories.map((c) =>
               backendIds.includes(c.id) && c.id !== 'ram_network'
                 ? { ...c, status: 'cleaning' }
                 : c
-            )
-          );
-          setRingProgress(68);
+            ),
+          }));
         }
 
         if (isAndroidNative) {
@@ -888,7 +885,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
         } else {
           try {
             const ctrl = new AbortController();
-            const timer = window.setTimeout(() => ctrl.abort(), isSmartTv ? 2500 : 10000);
+            const timer = window.setTimeout(() => ctrl.abort(), isSmartTv ? 3000 : 18000);
             const resp = await fetch(`${apiBase}/api/boost/clean`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -919,9 +916,9 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
           const removed = Math.max(0, Number(r?.removedFiles) || 0);
           totalFreed += freed;
           totalRemoved += removed;
-          setLiveFreedBytes(totalFreed);
-          setCategories((prev) =>
-            prev.map((c) =>
+          patchBoostStore((prev) => ({
+            liveFreedBytes: totalFreed,
+            categories: prev.categories.map((c) =>
               c.id === id
                 ? {
                     ...c,
@@ -933,22 +930,23 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                     note: r?.note,
                   }
                 : c
-            )
-          );
+            ),
+          }));
         }
 
-        setRingProgress(88);
+        patchBoostStore({ ringProgress: 88 });
 
-        // Stage 3: RAM & Network Speed Boost
+        // Stage 3: Deep RAM & Network Speed Boost
         if (enabledIds.has('ram_network')) {
-          setStageLabel(
-            telemetry.engineType === 'windows-desktop'
-              ? 'Flushing DNS & trimming RAM...'
-              : 'Boosting memory & active speed...'
-          );
-          setCategories((prev) =>
-            prev.map((c) => (c.id === 'ram_network' ? { ...c, status: 'cleaning' } : c))
-          );
+          patchBoostStore((prev) => ({
+            stageLabel:
+              currentTel.engineType === 'windows-desktop'
+                ? 'Trimming process RAM & flushing DNS...'
+                : 'Reclaiming RAM & optimizing speed...',
+            categories: prev.categories.map((c) =>
+              c.id === 'ram_network' ? { ...c, status: 'cleaning' } : c
+            ),
+          }));
           if (!isSmartTv) await waitMs(150);
 
           const ramRes = resultMap.get('ram_network');
@@ -958,8 +956,8 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
             ramAfterPercent = Math.min(100, Math.max(0, Math.round(backendClean.ramAfterPercent)));
           }
 
-          setCategories((prev) =>
-            prev.map((c) =>
+          patchBoostStore((prev) => ({
+            categories: prev.categories.map((c) =>
               c.id === 'ram_network'
                 ? {
                     ...c,
@@ -969,8 +967,8 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                       (dnsFlushed ? 'DNS flushed & RAM trimmed' : 'Memory & buffers optimized'),
                   }
                 : c
-            )
-          );
+            ),
+          }));
         }
 
         if (
@@ -978,58 +976,74 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
           typeof backendClean.ramTotalMb === 'number' &&
           backendClean.ramTotalMb > 0
         ) {
-          setTelemetry((prev) => ({
-            ...prev,
-            ramPercent:
-              typeof backendClean?.ramAfterPercent === 'number'
-                ? Math.round(backendClean.ramAfterPercent)
-                : prev.ramPercent,
-            ramUsedMb:
-              typeof backendClean?.ramUsedMb === 'number'
-                ? Math.round(backendClean.ramUsedMb)
-                : prev.ramUsedMb,
-            ramTotalMb: Math.round(backendClean!.ramTotalMb!),
-            storageFreeBytes:
-              typeof backendClean?.storageFreeBytes === 'number' &&
-              backendClean.storageFreeBytes > 0
-                ? backendClean.storageFreeBytes
-                : prev.storageFreeBytes,
+          patchBoostStore((prev) => ({
+            telemetry: {
+              ...(prev.telemetry ?? currentTel),
+              ramPercent:
+                typeof backendClean?.ramAfterPercent === 'number'
+                  ? Math.round(backendClean.ramAfterPercent)
+                  : (prev.telemetry ?? currentTel).ramPercent,
+              ramUsedMb:
+                typeof backendClean?.ramUsedMb === 'number'
+                  ? Math.round(backendClean.ramUsedMb)
+                  : (prev.telemetry ?? currentTel).ramUsedMb,
+              ramTotalMb: Math.round(backendClean!.ramTotalMb!),
+              storageFreeBytes:
+                typeof backendClean?.storageFreeBytes === 'number' &&
+                backendClean.storageFreeBytes > 0
+                  ? backendClean.storageFreeBytes
+                  : (prev.telemetry ?? currentTel).storageFreeBytes,
+            },
           }));
         } else {
           const browserMem = readBrowserMemoryEstimate();
           ramAfterPercent = Math.max(12, Math.min(ramBeforePercent, browserMem.ramPercent));
-          setTelemetry((prev) => ({
-            ...prev,
-            ramPercent: ramAfterPercent,
-            ramUsedMb: browserMem.ramUsedMb,
+          patchBoostStore((prev) => ({
+            telemetry: {
+              ...(prev.telemetry ?? currentTel),
+              ramPercent: ramAfterPercent,
+              ramUsedMb: browserMem.ramUsedMb,
+            },
           }));
         }
       }
 
-      setRingProgress(100);
-      setStageLabel('Maximum speed optimized');
       const now = Date.now();
-      setLastBoostTs(now);
       try {
         localStorage.setItem(LAST_BOOST_KEY, String(now));
       } catch {
         // Ignore
       }
 
-      setSummary({
-        freedBytes: totalFreed,
-        removedFiles: totalRemoved,
-        ramFreedMb,
-        ramBeforePercent,
-        ramAfterPercent,
-        dnsFlushed,
-        boostedAt: now,
+      patchBoostStore({
+        ringProgress: 100,
+        stageLabel: 'Maximum speed optimized',
+        summary: {
+          freedBytes: totalFreed,
+          removedFiles: totalRemoved,
+          ramFreedMb,
+          ramBeforePercent,
+          ramAfterPercent,
+          dnsFlushed,
+          boostedAt: now,
+        },
+        phase: 'done',
       });
-      setPhase('done');
+
+      const doneParts: string[] = [];
+      if (totalFreed > 0) doneParts.push(`Freed ${formatBytes(totalFreed)}`);
+      if (ramFreedMb > 0) doneParts.push(`RAM -${ramFreedMb} MB`);
+      else if (dnsFlushed) doneParts.push('DNS flushed');
+      notifyBoostCompleted({
+        title: 'Boost & Clean Complete',
+        subtitle: doneParts.length > 0 ? doneParts.join(' · ') : 'System memory & cache optimized',
+        isNativeDesktop,
+        isAndroidNative,
+      });
     } finally {
-      busyRef.current = false;
+      patchBoostStore({ busy: false });
     }
-  }, [apiBase, isAndroidNative, isSmartTv, selectedCategories, telemetry.engineType, telemetry.ramPercent]);
+  }, [apiBase, categories, isAndroidNative, isNativeDesktop, isSmartTv, telemetry]);
 
   // Large Sculpted Half-Circle Gauge Geometry (180° arch, centered hero)
   const gaugeW = 320;
@@ -1051,6 +1065,20 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
   const isDone = phase === 'done';
 
   const getCategoryIcon = (id: BoostCategoryId) => {
+    if (usePageGlyphs) {
+      switch (id) {
+        case 'browser_cache':
+          return <MinimalPageGlyph kind="browserCache" size={18} />;
+        case 'app_cache':
+          return <MinimalPageGlyph kind="appCache" size={18} />;
+        case 'temp_files':
+          return <MinimalPageGlyph kind="tempTrash" size={18} />;
+        case 'system_junk':
+          return <MinimalPageGlyph kind="shaderChip" size={18} />;
+        case 'ram_network':
+          return <MinimalPageGlyph kind="ramBolt" size={18} />;
+      }
+    }
     switch (id) {
       case 'browser_cache':
         return <Layers className="w-4 h-4" />;
@@ -1335,7 +1363,11 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
               <div className="rounded-2xl bg-white/[0.028] p-4">
                 <div className="flex items-center justify-between text-zinc-400 text-xs">
                   <span className="font-medium">Cache</span>
-                  <Trash2 className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                  {usePageGlyphs ? (
+                    <MinimalPageGlyph kind="tempTrash" size={16} />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                  )}
                 </div>
                 <div className="text-xl font-semibold text-white tabular-nums mt-1.5">
                   {phase === 'scanning' ? '—' : formatBytes(totalCleanableBytes)}
@@ -1354,7 +1386,11 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                   <span className="font-medium">
                     {telemetry.ramEstimated ? 'Memory' : 'RAM'}
                   </span>
-                  <MemoryStick className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                  {usePageGlyphs ? (
+                    <MinimalPageGlyph kind="ramCard" size={16} />
+                  ) : (
+                    <MemoryStick className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                  )}
                 </div>
                 <div className="flex items-baseline gap-2 mt-1.5">
                   <span className="text-xl font-semibold text-white tabular-nums">
@@ -1381,7 +1417,9 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
               <div className="rounded-2xl bg-white/[0.028] p-4">
                 <div className="flex items-center justify-between text-zinc-400 text-xs">
                   <span className="font-medium">{telemetry.storageLabel}</span>
-                  {typeof telemetry.cpuPercent === 'number' ? (
+                  {usePageGlyphs ? (
+                    <MinimalPageGlyph kind="storageCard" size={16} />
+                  ) : typeof telemetry.cpuPercent === 'number' ? (
                     <Cpu className="w-3.5 h-3.5 text-[var(--accent-core)]" />
                   ) : (
                     <HardDrive className="w-3.5 h-3.5 text-[var(--accent-core)]" />
@@ -1477,7 +1515,11 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
 
             {/* Quiet Safety Note */}
             <div className="flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-white/[0.025] text-xs text-zinc-400">
-              <ShieldCheck className="w-4 h-4 text-emerald-400/90 shrink-0" />
+              {usePageGlyphs ? (
+                <MinimalPageGlyph kind="shield" size={18} className="text-[var(--accent-core)] shrink-0" />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-emerald-400/90 shrink-0" />
+              )}
               <span>
                 Only removes temporary caches and idle memory. Paired devices, saved playlists, and personal files are never touched.
               </span>

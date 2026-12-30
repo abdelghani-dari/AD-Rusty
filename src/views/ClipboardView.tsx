@@ -253,7 +253,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
               </span>
             </div>
 
-            <p className="text-[14px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words line-clamp-5 allow-select">
+            <p className="text-[13px] font-normal leading-relaxed text-[var(--text-primary)]/78 whitespace-pre-wrap break-words line-clamp-5 allow-select">
               {currentEntry.text}
             </p>
 
@@ -318,7 +318,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
                           </span>
                         </div>
 
-                        <p className="text-[13px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words line-clamp-3 allow-select">
+                        <p className="text-[12.5px] font-normal leading-relaxed text-[var(--text-primary)]/72 whitespace-pre-wrap break-words line-clamp-3 allow-select">
                           {entry.text}
                         </p>
                       </div>
