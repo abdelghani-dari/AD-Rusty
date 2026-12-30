@@ -1,9 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { FluentIcon, type FluentIconId } from './FluentIllustrations';
 
 interface PromptPayload {
-  kind: 'files' | 'mirror' | 'pip' | 'window-stream' | 'message';
+  kind: 'files' | 'mirror' | 'mirror-request' | 'pip' | 'window-stream' | 'message' | 'otp';
+  style: 'island' | 'toast';
   title: string;
   subtitle: string;
   countText?: string;
@@ -23,6 +25,7 @@ function decodePromptPayload(): PromptPayload {
       if (decoded.title) {
         return {
           kind: decoded.kind || 'files',
+          style: decoded.style === 'toast' ? 'toast' : 'island',
           title: decoded.title,
           subtitle: decoded.subtitle || 'Connected phone sent a request',
           countText: decoded.countText || undefined,
@@ -35,30 +38,233 @@ function decodePromptPayload(): PromptPayload {
   }
   return {
     kind: 'files',
+    style: 'island',
     title: 'Phone permission request',
     subtitle: 'Open AD Rusty or respond below',
   };
 }
 
+function iconIdForPromptKind(kind: PromptPayload['kind']): FluentIconId {
+  switch (kind) {
+    case 'message':
+      return 'drop';
+    case 'files':
+      return 'gallery';
+    case 'mirror':
+    case 'mirror-request':
+    case 'window-stream':
+      return 'mirror';
+    case 'pip':
+      return 'pip';
+    case 'otp':
+      return 'otp';
+    default:
+      return 'home';
+  }
+}
+
 /**
- * Frameless Windows taskbar notification card styled identically to AD Rusty.
- * Supports both access/permission requests and incoming message alerts with optional preview.
+ * Outside-the-app Desktop Notification Window:
+ * - In Dynamic Island mode (`style === 'island'`): Apple/Honor-style glass pill pinned top-center outside the app,
+ *   smoothly growing from a compact capsule with page illustration icon, swipe up/left/right to shrink & dismiss,
+ *   and click to expand directly into the matching AD Rusty page.
+ * - In Classic mode (`style === 'toast'`): clean bottom-right card.
  */
 export const DesktopPermissionToastWindow: React.FC = () => {
   const payload = useMemo(() => decodePromptPayload(), []);
-  const isMessage = payload.kind === 'message';
+  const isIsland = payload.style === 'island';
+  const isMessage = payload.kind === 'message' || payload.kind === 'otp';
+  const [stage, setStage] = useState<'enter' | 'open' | 'opening-app' | 'closing'>('enter');
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+  const hoveredRef = useRef(false);
+  const dragStartRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const decidedRef = useRef(false);
 
-  const sendDecision = (accepted: boolean | null) => {
-    void fetch('/api/window/prompt', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'decide',
-        kind: payload.kind,
-        accepted,
-      }),
-    }).catch(() => {});
-  };
+  // Ensure transparent canvas when rendered as a floating Dynamic Island outside the app
+  useEffect(() => {
+    if (!isIsland) return;
+    document.documentElement.style.background = 'transparent';
+    document.body.style.background = 'transparent';
+    const frame = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => setStage('open'));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isIsland]);
+
+  const sendDecision = useCallback(
+    (accepted: boolean | null, immediate = false) => {
+      if (decidedRef.current) return;
+      decidedRef.current = true;
+      const dispatch = () => {
+        void fetch('/api/window/prompt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'decide',
+            kind: payload.kind,
+            accepted,
+          }),
+        }).catch(() => {});
+      };
+      if (!isIsland || immediate) {
+        dispatch();
+        return;
+      }
+      setStage(accepted === true ? 'opening-app' : 'closing');
+      window.setTimeout(dispatch, accepted === true ? 190 : 210);
+    },
+    [isIsland, payload.kind]
+  );
+
+  // Auto-dismiss quiet informational island pills after 6.5s (paused while hovered)
+  useEffect(() => {
+    if (!isIsland || !isMessage) return;
+    const timer = window.setInterval(() => {
+      if (!hoveredRef.current && !dragStartRef.current) {
+        window.clearInterval(timer);
+        sendDecision(null);
+      }
+    }, 6500);
+    return () => window.clearInterval(timer);
+  }, [isIsland, isMessage, sendDecision]);
+
+  if (isIsland) {
+    const pageIconId = iconIdForPromptKind(payload.kind);
+    const isCollapsed = stage === 'enter' || stage === 'closing';
+    const isExpandingToApp = stage === 'opening-app';
+
+    return (
+      <div className="w-screen h-screen bg-transparent flex items-start justify-center pt-2 px-3 overflow-hidden select-none">
+        <div
+          role="status"
+          onMouseEnter={() => {
+            hoveredRef.current = true;
+          }}
+          onMouseLeave={() => {
+            hoveredRef.current = false;
+          }}
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement)?.closest('button')) return;
+            dragStartRef.current = { x: e.clientX, y: e.clientY, moved: false };
+            setDragging(true);
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore
+            }
+          }}
+          onPointerMove={(e) => {
+            const st = dragStartRef.current;
+            if (!st) return;
+            const dx = e.clientX - st.x;
+            const dy = e.clientY - st.y;
+            if (Math.hypot(dx, dy) > 6) st.moved = true;
+            // Allow smooth swipe left, right, or up (damp downward pull)
+            const clampedY = dy < 0 ? dy : dy * 0.2;
+            setDragOffset({ x: dx, y: clampedY });
+          }}
+          onPointerUp={(e) => {
+            const st = dragStartRef.current;
+            dragStartRef.current = null;
+            setDragging(false);
+            try {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            } catch {
+              // Ignore
+            }
+            if (!st) return;
+            const dx = e.clientX - st.x;
+            const dy = e.clientY - st.y;
+            if (Math.abs(dx) > 68 || dy < -32) {
+              setDragOffset({ x: dx * 1.4, y: dy < -32 ? -52 : dy });
+              sendDecision(null);
+            } else {
+              setDragOffset({ x: 0, y: 0 });
+              if (!st.moved) {
+                sendDecision(true);
+              }
+            }
+          }}
+          onPointerCancel={() => {
+            dragStartRef.current = null;
+            setDragging(false);
+            setDragOffset({ x: 0, y: 0 });
+          }}
+          style={{
+            width: isCollapsed ? 132 : isExpandingToApp ? 416 : 396,
+            transform: `translate3d(${dragOffset.x}px, ${
+              isCollapsed ? -14 : dragOffset.y
+            }px, 0) scale(${isCollapsed ? 0.84 : isExpandingToApp ? 1.04 : 1})`,
+            opacity: isCollapsed ? 0 : 1,
+            transition: dragging
+              ? 'none'
+              : 'width 360ms cubic-bezier(0.22, 1, 0.36, 1), transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease',
+            background:
+              'linear-gradient(145deg, color-mix(in srgb, var(--accent-core, #60A5FA) 18%, rgba(12, 15, 24, 0.92)) 0%, rgba(10, 12, 20, 0.94) 100%)',
+            backdropFilter: 'blur(26px) saturate(160%)',
+            WebkitBackdropFilter: 'blur(26px) saturate(160%)',
+            boxShadow:
+              'inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.08), 0 16px 36px -8px rgba(0, 0, 0, 0.65)',
+          }}
+          className="rounded-[28px] px-3.5 py-2.5 text-white cursor-pointer overflow-hidden touch-none"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-white/[0.08] flex items-center justify-center shrink-0">
+              <FluentIcon id={pageIconId} size={24} />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 min-w-0">
+                <p className="text-[13px] font-semibold text-white truncate leading-tight">
+                  {payload.title}
+                </p>
+                {payload.countText && (
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--accent-soft,rgba(96,165,250,0.18))] text-[var(--accent-grad-from,#93C5FD)] shrink-0">
+                    {payload.countText}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11.5px] text-white/68 truncate leading-tight mt-0.5">
+                {payload.subtitle}
+              </p>
+            </div>
+
+            {isMessage && payload.thumbDataUrl ? (
+              <img
+                src={payload.thumbDataUrl}
+                alt=""
+                className="w-9 h-9 rounded-xl object-cover shrink-0 bg-black/40"
+              />
+            ) : !isMessage ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    sendDecision(false);
+                  }}
+                  className="h-8 px-2.5 rounded-full bg-white/[0.1] hover:bg-white/[0.18] text-[11px] font-medium text-white/85 transition-colors cursor-pointer"
+                >
+                  Decline
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    sendDecision(true);
+                  }}
+                  className="h-8 px-3 rounded-full btn-primary-rust text-[11px] font-semibold text-white transition-all cursor-pointer"
+                >
+                  Accept
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-screen h-screen bg-[#0D0F16] text-white border border-white/[0.08] p-4 flex flex-col justify-between overflow-hidden select-none">
@@ -73,7 +279,7 @@ export const DesktopPermissionToastWindow: React.FC = () => {
               <p className="text-[13px] font-semibold text-white truncate">{payload.title}</p>
             </div>
             {payload.countText && (
-              <p className="text-[10.5px] font-medium text-[#FF9442] truncate mt-0.5">
+              <p className="text-[10.5px] font-medium text-[var(--accent-grad-from)] truncate mt-0.5">
                 {payload.countText}
               </p>
             )}
@@ -91,7 +297,7 @@ export const DesktopPermissionToastWindow: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => sendDecision(null)}
+          onClick={() => sendDecision(null, true)}
           aria-label="Dismiss"
           className="w-7 h-7 rounded-lg hover:bg-white/[0.1] text-zinc-400 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
         >
@@ -102,14 +308,14 @@ export const DesktopPermissionToastWindow: React.FC = () => {
       <div className="grid grid-cols-2 gap-2.5 pt-2">
         <button
           type="button"
-          onClick={() => sendDecision(false)}
+          onClick={() => sendDecision(false, true)}
           className="h-9 rounded-[10px] bg-white/[0.08] hover:bg-white/[0.13] text-xs font-medium text-zinc-200 transition-colors cursor-pointer"
         >
           {isMessage ? 'Close' : 'Refuse'}
         </button>
         <button
           type="button"
-          onClick={() => sendDecision(true)}
+          onClick={() => sendDecision(true, true)}
           className="h-9 rounded-[10px] btn-primary-rust text-xs font-semibold text-white flex items-center justify-center transition-all cursor-pointer"
         >
           {isMessage ? 'View in App' : 'Accept'}

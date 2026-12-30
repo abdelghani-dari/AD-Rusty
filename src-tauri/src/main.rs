@@ -184,14 +184,20 @@ fn main() {
                     }
 
                     if let Some(prompt_cmd) = action.strip_prefix("prompt:") {
-                        if let Some(encoded_data) = prompt_cmd.strip_prefix("open:") {
+                        if let Some(raw_open) = prompt_cmd.strip_prefix("open:") {
                             if let Some(mwin) = handle_for_win.get_webview_window("main") {
                                 if mwin.is_visible().unwrap_or(false) && mwin.is_focused().unwrap_or(false) {
                                     continue;
                                 }
                             }
-                            let w = 368.0_f64;
-                            let h = 148.0_f64;
+                            let (is_island, encoded_data) = if let Some(rest) = raw_open.strip_prefix("island:") {
+                                (true, rest)
+                            } else if let Some(rest) = raw_open.strip_prefix("toast:") {
+                                (false, rest)
+                            } else {
+                                (true, raw_open)
+                            };
+                            let (w, h) = if is_island { (440.0_f64, 132.0_f64) } else { (368.0_f64, 148.0_f64) };
                             let (px, py) = if let Some(Ok(Some(mon))) = handle_for_win
                                 .get_webview_window("main")
                                 .map(|mw| mw.primary_monitor())
@@ -201,7 +207,11 @@ fn main() {
                                 let sh = (mon.size().height as f64) / sf;
                                 let mx = (mon.position().x as f64) / sf;
                                 let my = (mon.position().y as f64) / sf;
-                                (mx + sw - w - 18.0, my + sh - h - 62.0)
+                                if is_island {
+                                    (mx + (sw - w) * 0.5, my + 12.0)
+                                } else {
+                                    (mx + sw - w - 18.0, my + sh - h - 62.0)
+                                }
                             } else {
                                 (120.0, 120.0)
                             };
@@ -210,23 +220,32 @@ fn main() {
                             );
                             if let Ok(parsed_prompt) = url::Url::parse(&prompt_url) {
                                 if let Some(existing) = handle_for_win.get_webview_window("desktop-prompt") {
+                                    let _ = existing.set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)));
+                                    let _ = existing.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(px, py)));
                                     let _ = existing.navigate(parsed_prompt);
                                     let _ = existing.show();
                                 } else {
-                                    let _ = WebviewWindowBuilder::new(
+                                    let mut wb = WebviewWindowBuilder::new(
                                         &handle_for_win,
                                         "desktop-prompt",
                                         WebviewUrl::External(parsed_prompt),
                                     )
-                                    .title("AD Rusty Request")
+                                    .title("AD Rusty")
                                     .inner_size(w, h)
                                     .position(px, py)
                                     .decorations(false)
                                     .resizable(false)
                                     .skip_taskbar(true)
-                                    .always_on_top(true)
-                                    .background_color(Color(13, 15, 22, 255))
-                                    .build();
+                                    .always_on_top(true);
+                                    if is_island {
+                                        wb = wb
+                                            .transparent(true)
+                                            .shadow(false)
+                                            .background_color(Color(0, 0, 0, 0));
+                                    } else {
+                                        wb = wb.background_color(Color(13, 15, 22, 255));
+                                    }
+                                    let _ = wb.build();
                                 }
                             }
                             continue;

@@ -3519,10 +3519,15 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
 
   const refreshDeviceTelemetry = useCallback(
     async (force = true) => {
+      const targetRole: 'pc' | 'mobile' = role === 'pc' ? 'mobile' : 'pc';
+      sendRaw({
+        type: 'device:control',
+        command: { targetRole, action: 'request_state', timestamp: Date.now() },
+      });
       const tel = await collectLocalTelemetry();
       publishTelemetryIfChanged(tel, force);
     },
-    [collectLocalTelemetry, publishTelemetryIfChanged]
+    [collectLocalTelemetry, publishTelemetryIfChanged, role, sendRaw]
   );
 
   // Real-time bidirectional telemetry sync & incoming remote control execution

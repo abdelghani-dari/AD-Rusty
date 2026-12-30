@@ -2248,6 +2248,32 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
     if (!isNativeApk || editMode || refreshing || dragSessionRef.current) return;
     const scroller = mainScrollRef.current;
     if (!scroller) return;
+
+    // Never hijack touches inside interactive sliders, touchpads, drag zones, or nested scrollables
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        '[data-no-pull="true"], [role="slider"], input[type="range"], .touch-none, [data-touchpad="true"], [role="dialog"]'
+      )
+    ) {
+      pullStartYRef.current = null;
+      pullStartXRef.current = null;
+      return;
+    }
+    let node: HTMLElement | null = target;
+    while (node && node !== scroller && node !== document.body) {
+      const style = window.getComputedStyle(node);
+      if (
+        (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+        node.scrollHeight > node.clientHeight + 2
+      ) {
+        pullStartYRef.current = null;
+        pullStartXRef.current = null;
+        return;
+      }
+      node = node.parentElement;
+    }
+
     const atTop = scroller.scrollTop <= 1;
     const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
     if (atTop || atBottom) {

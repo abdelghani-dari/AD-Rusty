@@ -22,6 +22,7 @@ import { RefreshArcIcon } from '../components/CustomIcons';
 import { LiquidSwitch } from '../components/LiquidSwitch';
 import { RustButton } from '../components/RustButton';
 import { VerticalControlPill } from '../components/VerticalControlPill';
+import { HorizontalPillSlider } from '../components/HorizontalPillSlider';
 import { ViewportModal } from '../components/ViewportModal';
 
 interface AudioMixerViewProps {
@@ -347,26 +348,21 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             </button>
 
             <div className="flex-1 min-w-0">
-              <div className="flex justify-between items-baseline mb-2.5">
+              <div className="flex justify-between items-baseline mb-2">
                 <span className="text-sm font-semibold">PC Volume</span>
                 <span className="text-xs font-mono font-semibold tabular-nums text-[var(--text-secondary)]">
                   {controlsReady ? `${masterVal}%` : '—'}
                 </span>
               </div>
-              <input
-                type="range"
-                min="0"
-                max="100"
+              <HorizontalPillSlider
+                label="PC Volume"
+                value={controlsReady ? masterVal : 0}
+                muted={!masterActive}
                 disabled={!controlsReady}
-                value={masterVal}
-                onChange={(e) =>
-                  session.updateMasterAudio({ volume: Number(e.target.value), muted: false })
+                heightClass="h-[34px]"
+                onChange={(val) =>
+                  session.updateMasterAudio({ volume: val, muted: false })
                 }
-                aria-label="PC Volume"
-                style={masterSliderFillStyle(controlsReady ? masterVal : 0, masterActive)}
-                className={`w-full rusty-audio-slider disabled:opacity-45 ${
-                  masterActive ? '' : 'rusty-audio-slider-muted'
-                }`}
               />
             </div>
 

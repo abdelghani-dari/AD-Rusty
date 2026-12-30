@@ -3955,11 +3955,42 @@ fn boost_scan_or_clean_system_junk(delete_files: bool) -> (u64, u64) {
         let safe_dirs = [
             base.join("CrashDumps"),
             base.join("D3DSCache"),
+            base.join("NVIDIA").join("DXCache"),
+            base.join("NVIDIA").join("GLCache"),
+            base.join("AMD").join("DxCache"),
+            base.join("AMD").join("GLCache"),
+            base.join("Intel").join("ShaderCache"),
             base.join("Microsoft").join("Windows").join("INetCache").join("IE"),
+            base.join("Microsoft").join("Windows").join("WER").join("ReportArchive"),
+            base.join("Microsoft").join("Windows").join("WER").join("ReportQueue"),
+            base.join("Google").join("Chrome").join("User Data").join("Default").join("Cache").join("Cache_Data"),
+            base.join("Google").join("Chrome").join("User Data").join("Default").join("Code Cache"),
+            base.join("Microsoft").join("Edge").join("User Data").join("Default").join("Cache").join("Cache_Data"),
+            base.join("Microsoft").join("Edge").join("User Data").join("Default").join("Code Cache"),
+            base.join("BraveSoftware").join("Brave-Browser").join("User Data").join("Default").join("Cache").join("Cache_Data"),
         ];
         for dir in safe_dirs {
-            let mut budget = 1500usize;
-            let (b, f) = boost_walk_dir_safe(&dir, 0, 2, 60, &[], delete_files, &mut budget);
+            if !dir.exists() {
+                continue;
+            }
+            let mut budget = 1800usize;
+            let (b, f) = boost_walk_dir_safe(&dir, 0, 2, 30, &[], delete_files, &mut budget);
+            total_bytes = total_bytes.saturating_add(b);
+            total_files = total_files.saturating_add(f);
+        }
+    }
+    if let Ok(app_data) = std::env::var("APPDATA") {
+        let roaming = PathBuf::from(app_data);
+        let roaming_caches = [
+            roaming.join("discord").join("Cache").join("Cache_Data"),
+            roaming.join("discord").join("Code Cache"),
+        ];
+        for dir in roaming_caches {
+            if !dir.exists() {
+                continue;
+            }
+            let mut budget = 1200usize;
+            let (b, f) = boost_walk_dir_safe(&dir, 0, 2, 30, &[], delete_files, &mut budget);
             total_bytes = total_bytes.saturating_add(b);
             total_files = total_files.saturating_add(f);
         }
@@ -4821,6 +4852,7 @@ async fn api_window_prompt(
     }
 
     let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("files");
+    let style = body.get("style").and_then(|v| v.as_str()).unwrap_or("island");
     let title = body
         .get("title")
         .and_then(|v| v.as_str())
@@ -4836,6 +4868,7 @@ async fn api_window_prompt(
         .unwrap_or("");
     let payload_json = json!({
         "kind": kind,
+        "style": style,
         "title": title,
         "subtitle": subtitle,
         "countText": count_text,
@@ -4843,7 +4876,8 @@ async fn api_window_prompt(
     })
     .to_string();
     let encoded = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());
-    let _ = state.win_tx.send(format!("prompt:open:{encoded}"));
+    let mode_prefix = if style == "toast" { "toast" } else { "island" };
+    let _ = state.win_tx.send(format!("prompt:open:{mode_prefix}:{encoded}"));
     Json(json!({ "ok": true })).into_response()
 }
 

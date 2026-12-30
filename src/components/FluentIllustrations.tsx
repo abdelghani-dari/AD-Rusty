@@ -88,6 +88,117 @@ export const PhoneIllustration: React.FC<{
   );
 };
 
+export const PcIllustration: React.FC<{
+  connected?: boolean;
+  size?: number;
+  className?: string;
+}> = ({ connected = true, size = 34, className = '' }) => {
+  const uid = React.useId().replace(/:/g, '');
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      className={`shrink-0 ${className}`}
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={`${uid}-scr`} x1="4" y1="5" x2="28" y2="23" gradientUnits="userSpaceOnUse">
+          {connected ? (
+            <>
+              <stop offset="0%" style={{ stopColor: 'var(--accent-grad-from, #60A5FA)' }} />
+              <stop offset="55%" style={{ stopColor: 'var(--accent-core, #6366F1)' }} />
+              <stop offset="100%" style={{ stopColor: 'var(--accent-btn-bottom, #4F46E5)' }} />
+            </>
+          ) : (
+            <>
+              <stop offset="0%" stopColor="#475569" />
+              <stop offset="100%" stopColor="#1E293B" />
+            </>
+          )}
+        </linearGradient>
+        <linearGradient id={`${uid}-frame`} x1="3" y1="4" x2="29" y2="25" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#CBD5E1" stopOpacity="0.92" />
+          <stop offset="100%" stopColor="#64748B" stopOpacity="0.72" />
+        </linearGradient>
+      </defs>
+      {/* Monitor / Laptop lid */}
+      <rect x="4" y="5.5" width="24" height="17" rx="3.2" fill={`url(#${uid}-frame)`} />
+      <rect x="5.6" y="7.1" width="20.8" height="13.8" rx="2.1" fill={`url(#${uid}-scr)`} />
+      {/* Subtle diagonal glass sheen */}
+      <path
+        d="M5.6 9.2C5.6 8 6.5 7.1 7.7 7.1H17L5.6 18.2V9.2Z"
+        fill="#FFFFFF"
+        fillOpacity={connected ? '0.18' : '0.07'}
+      />
+      {/* Minimalist base */}
+      <rect x="1.8" y="23.8" width="28.4" height="2.6" rx="1.3" fill={`url(#${uid}-frame)`} />
+      <rect x="12.5" y="24.5" width="7" height="1.1" rx="0.55" fill="#FFFFFF" fillOpacity="0.45" />
+    </svg>
+  );
+};
+
+export const MiniHomeIllustration: React.FC<{
+  kind: 'volume' | 'muted' | 'brightness' | 'lock' | 'ring';
+  size?: number;
+  className?: string;
+}> = ({ kind, size = 18, className = '' }) => {
+  const uid = React.useId().replace(/:/g, '');
+  const s = { width: size, height: size };
+  switch (kind) {
+    case 'volume':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-v`} x1="3" y1="6" x2="16" y2="18" gradientUnits="userSpaceOnUse">
+              <stop style={{ stopColor: 'var(--accent-grad-from, #93C5FD)' }} />
+              <stop offset="1" style={{ stopColor: 'var(--accent-btn-bottom, #4F46E5)' }} />
+            </linearGradient>
+          </defs>
+          <path d="M4.5 9.5h3l4.6-3.7a.9.9 0 0 1 1.45.7v11a.9.9 0 0 1-1.45.7L7.5 14.5h-3A1.3 1.3 0 0 1 3.2 13.2v-2.4A1.3 1.3 0 0 1 4.5 9.5Z" fill={`url(#${uid}-v)`} />
+          <path d="M16.5 9.3a3.8 3.8 0 0 1 0 5.4" stroke="currentColor" strokeOpacity="0.7" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M19.1 7.1a6.9 6.9 0 0 1 0 9.8" stroke="currentColor" strokeOpacity="0.38" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case 'muted':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <path d="M4.5 9.5h3l4.6-3.7a.9.9 0 0 1 1.45.7v11a.9.9 0 0 1-1.45.7L7.5 14.5h-3A1.3 1.3 0 0 1 3.2 13.2v-2.4A1.3 1.3 0 0 1 4.5 9.5Z" fill="currentColor" fillOpacity="0.45" />
+          <path d="M16.2 9.8l4.4 4.4M20.6 9.8l-4.4 4.4" stroke="#F87171" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'brightness':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <defs>
+            <linearGradient id={`${uid}-b`} x1="7" y1="7" x2="17" y2="17" gradientUnits="userSpaceOnUse">
+              <stop style={{ stopColor: 'var(--accent-grad-from, #FDE047)' }} />
+              <stop offset="1" style={{ stopColor: 'var(--accent-btn-bottom, #F59E0B)' }} />
+            </linearGradient>
+          </defs>
+          <circle cx="12" cy="12" r="4.4" fill={`url(#${uid}-b)`} />
+          <path d="M12 3.2v2.1M12 18.7v2.1M3.2 12h2.1M18.7 12h2.1M5.8 5.8l1.5 1.5M16.7 16.7l1.5 1.5M18.2 5.8l-1.5 1.5M7.3 16.7l-1.5 1.5" stroke="currentColor" strokeOpacity="0.58" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case 'lock':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <path d="M8.5 10.5V8a3.5 3.5 0 1 1 7 0v2.5" stroke="currentColor" strokeOpacity="0.6" strokeWidth="2" strokeLinecap="round" />
+          <rect x="5.4" y="10.2" width="13.2" height="10" rx="2.8" fill="currentColor" fillOpacity="0.22" stroke="currentColor" strokeOpacity="0.72" strokeWidth="1.4" />
+          <circle cx="12" cy="15.1" r="1.4" fill="currentColor" />
+        </svg>
+      );
+    case 'ring':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
+          <path d="M12 3.6a5.6 5.6 0 0 0-5.6 5.6v3.2L4.9 15a.9.9 0 0 0 .78 1.35h12.64a.9.9 0 0 0 .78-1.35l-1.5-2.6V9.2A5.6 5.6 0 0 0 12 3.6Z" fill="currentColor" fillOpacity="0.88" />
+          <path d="M9.8 18.2a2.3 2.3 0 0 0 4.4 0" stroke="currentColor" strokeOpacity="0.68" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+  }
+};
+
 export const FluentIcon: React.FC<FluentIconProps> = ({ id, size = 20, className = '' }) => {
   const uid = React.useId().replace(/:/g, '');
   const s = { width: size, height: size };
@@ -117,29 +228,17 @@ export const FluentIcon: React.FC<FluentIconProps> = ({ id, size = 20, className
       return (
         <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${className}`} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-tv`} x1="2" y1="3.5" x2="20" y2="17.5" gradientUnits="userSpaceOnUse">
+            <linearGradient id={`${uid}-tv`} x1="2.2" y1="3.6" x2="21.8" y2="18.2" gradientUnits="userSpaceOnUse">
               <stop stopColor="#34D399" />
               <stop offset="1" stopColor="#059669" />
             </linearGradient>
-            <clipPath id={`${uid}-ball-clip`}>
-              <circle cx="18.1" cy="17.5" r="4.1" />
-            </clipPath>
           </defs>
-          {/* Clean minimalist green TV */}
-          <rect x="2" y="3.8" width="17.8" height="13.2" rx="3.2" fill={`url(#${uid}-tv)`} />
+          {/* Clean minimalist green TV (no ball) */}
+          <rect x="2.2" y="3.8" width="19.6" height="14.2" rx="3.4" fill={`url(#${uid}-tv)`} />
           {/* TV stand */}
-          <rect x="6.8" y="18.2" width="8.2" height="1.7" rx="0.85" fill="#94A3B8" fillOpacity="0.65" />
+          <rect x="7.4" y="19.2" width="9.2" height="1.8" rx="0.9" fill="#94A3B8" fillOpacity="0.68" />
           {/* Smooth white filled play triangle in middle */}
-          <path d="M9.1 7.65c0-.58.64-.93 1.13-.62l4.4 2.75c.46.29.46.96 0 1.25l-4.4 2.75c-.49.31-1.13-.04-1.13-.62V7.65Z" fill="#FFFFFF" />
-          {/* Small smooth football outside bottom-right corner (Mirror-style overlap) */}
-          <circle cx="18.1" cy="17.5" r="4.1" fill="#F8FAFC" />
-          <g clipPath={`url(#${uid}-ball-clip)`}>
-            <path d="M18.1 15.85l1.35.98-.52 1.58h-1.66l-.52-1.58Z" fill="#0F172A" />
-            <path d="M18.1 15.85v-2.1M19.45 16.83l2-.45M18.93 18.41l1.25 1.75M17.27 18.41l-1.25 1.75M16.75 16.83l-2-.45" stroke="#0F172A" strokeWidth="0.72" strokeLinecap="round" />
-            <circle cx="18.1" cy="13.4" r="1" fill="#0F172A" />
-            <circle cx="21.9" cy="16.4" r="0.95" fill="#0F172A" />
-            <circle cx="14.3" cy="16.4" r="0.95" fill="#0F172A" />
-          </g>
+          <path d="M9.9 7.95c0-.6.66-.96 1.17-.64l4.75 2.95c.48.3.48 1.0 0 1.3l-4.75 2.95c-.51.32-1.17-.04-1.17-.64V7.95Z" fill="#FFFFFF" />
         </svg>
       );
 

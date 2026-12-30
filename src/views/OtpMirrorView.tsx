@@ -194,22 +194,17 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
       )}
 
       {/* Minimal OTP Control & Quick Paste */}
-      <section className="surface-card rounded-[20px] p-4 sm:p-5 space-y-3.5">
+      <section className="surface-card rounded-[20px] p-4 sm:p-5 space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="font-display text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
-              OTP &amp; 2FA
-            </h2>
-            <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              Copy verification codes between phone and PC
-            </p>
-          </div>
+          <h2 className="font-display text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
+            OTP &amp; 2FA
+          </h2>
           <button
             type="button"
             onClick={() => void handleScanClipboard()}
             className="h-8 px-3 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 transition-all cursor-pointer"
           >
-            From Clipboard
+            Paste
           </button>
         </div>
 
@@ -226,7 +221,7 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
           </RustButton>
         </form>
 
-        <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)]">
+        <div className="flex items-center justify-between gap-3 pt-0.5">
           <button
             type="button"
             role="switch"
@@ -261,54 +256,39 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
 
       {/* Android Notification Access Compact Setup (only when needed) */}
       {isNativeAndroid && !hasNotifAccess && (
-        <div className="surface-card rounded-[16px] p-3.5 border border-[var(--border-hairline)] space-y-2.5">
+        <div className="surface-card rounded-[16px] px-3.5 py-3 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => setNotifGuideOpen((v) => !v)}
             aria-expanded={notifGuideOpen}
-            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+            className="min-w-0 flex-1 text-left flex items-center gap-2 cursor-pointer"
           >
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                Enable Automatic OTP Listener
-              </p>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Allow notification access in Android settings
-              </p>
-            </div>
+            <span className="text-xs font-medium text-[var(--text-primary)] truncate">
+              Auto-detect SMS codes
+            </span>
             <ChevronDown
-              className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
+              className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
                 notifGuideOpen ? 'rotate-180' : ''
               }`}
             />
           </button>
-
-          {notifGuideOpen && (
-            <ol className="text-[11px] text-[var(--text-muted)] space-y-1.5 pl-4 list-decimal leading-relaxed pt-1 border-t border-[var(--border-hairline)]">
-              <li>
-                Open <span className="text-[var(--text-primary)] font-medium">Notification Access</span> and tap <span className="text-[var(--text-primary)] font-medium">AD Rusty</span>.
-              </li>
-              <li>
-                If blocked by Android 13+, open <span className="text-[var(--text-primary)] font-medium">App Info</span> → tap <span className="text-[var(--text-primary)] font-medium">⋮</span> → <span className="text-[var(--text-primary)] font-medium">Allow restricted settings</span>.
-              </li>
-              <li>
-                Return to <span className="text-[var(--text-primary)] font-medium">Notification Access</span> and enable <span className="text-[var(--text-primary)] font-medium">AD Rusty</span>.
-              </li>
-            </ol>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <RustButton
-              variant="secondary"
-              size="sm"
-              onClick={() => getAndroidNativeBridge()?.openNotificationAccessSettings?.()}
-            >
-              Notification Access
-            </RustButton>
-            <RustButton variant="secondary" size="sm" onClick={openAndroidAppInfoSettings}>
-              App Info
-            </RustButton>
-          </div>
+          <RustButton
+            variant="secondary"
+            size="sm"
+            onClick={() => getAndroidNativeBridge()?.openNotificationAccessSettings?.()}
+          >
+            Enable
+          </RustButton>
+        </div>
+      )}
+      {isNativeAndroid && !hasNotifAccess && notifGuideOpen && (
+        <div className="surface-card rounded-[14px] p-3 text-[11px] text-[var(--text-muted)] space-y-2">
+          <p>
+            If Android 13+ blocks it, tap <span className="text-[var(--text-primary)] font-medium">App Info</span> → ⋮ → <span className="text-[var(--text-primary)] font-medium">Allow restricted settings</span>.
+          </p>
+          <RustButton variant="secondary" size="sm" onClick={openAndroidAppInfoSettings}>
+            App Info
+          </RustButton>
         </div>
       )}
 

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toPlayableMediaUrl } from '../lib/mediaUrl';
+import { HorizontalPillSlider } from './HorizontalPillSlider';
 
 interface ZoomableMediaStageProps {
   src: string;
@@ -215,15 +216,21 @@ const CustomLightboxVideo: React.FC<CustomLightboxVideoProps> = ({
             {formatVideoClock(currentTime)}
           </span>
 
-          <input
-            type="range"
+          <HorizontalPillSlider
+            label="Seek video"
             min={0}
             max={duration > 0 ? duration : 1}
             step={0.05}
             value={Math.min(currentTime, duration > 0 ? duration : 1)}
-            onChange={handleSeek}
-            aria-label="Seek video"
-            className="flex-1 h-1 accent-[var(--accent-core)] cursor-pointer"
+            heightClass="h-[22px]"
+            className="flex-1 bg-white/15"
+            onChange={(val) => {
+              const v = videoRef.current;
+              if (v && Number.isFinite(val)) {
+                v.currentTime = val;
+                setCurrentTime(val);
+              }
+            }}
           />
 
           <span className="text-[11px] tabular-nums text-white/70 shrink-0 min-w-[34px] text-right">

@@ -294,7 +294,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
 
           {clipNotice && <p className="text-xs text-[var(--text-secondary)] px-0.5">{clipNotice}</p>}
 
-          <div className="flex items-center justify-end gap-3 pt-2 border-t border-[var(--border-hairline)]">
+          <div className="flex items-center justify-end gap-3 pt-1">
             <RustButton
               type="submit"
               variant="primary"

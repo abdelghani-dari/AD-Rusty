@@ -58,7 +58,7 @@ import {
   SharpSendIcon,
 } from '../components/CustomIcons';
 import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
-import { FluentIcon, PhoneIllustration } from '../components/FluentIllustrations';
+import { PcIllustration, PhoneIllustration } from '../components/FluentIllustrations';
 import { getAttachmentSource, toPlayableMediaUrl } from '../lib/mediaUrl';
 import { getAndroidNativeBridge } from '../lib/nativePermissions';
 
@@ -518,6 +518,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   onOpenQr,
 }) => {
   const {
+    appTheme,
     chatTheme,
     setChatTheme,
     activeChatTheme,
@@ -1426,13 +1427,23 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 )}
 
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-8 h-8 rounded-full bg-[var(--bg-icon-well)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
-                    {selfRole === 'mobile' ? (
-                      <Laptop className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
-                    ) : (
-                      <Smartphone className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
-                    )}
-                  </span>
+                  {illustrationMode ? (
+                    <span className="w-8 h-8 flex items-center justify-center shrink-0">
+                      {selfRole === 'mobile' ? (
+                        <PcIllustration connected={Boolean(remotePeer)} size={28} />
+                      ) : (
+                        <PhoneIllustration connected={Boolean(remotePeer)} size={26} />
+                      )}
+                    </span>
+                  ) : (
+                    <span className="w-8 h-8 rounded-full bg-[var(--bg-icon-well)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
+                      {selfRole === 'mobile' ? (
+                        <Laptop className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
+                      ) : (
+                        <Smartphone className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
+                      )}
+                    </span>
+                  )}
                   <p className="font-display text-[15.5px] font-semibold truncate">{peerTitle}</p>
                 </div>
               </div>
@@ -2087,7 +2098,13 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
       >
         <div
           data-snow-frost="input"
-          className={`relative overflow-hidden flex-1 min-w-0 flex items-end gap-1 rounded-[24px] pl-4 pr-2 py-1.5 min-h-[46px] transition-colors ${activeChatTheme.composerClass}`}
+          style={{
+            backgroundColor:
+              appTheme === 'light'
+                ? 'rgba(255, 255, 255, 0.96)'
+                : 'color-mix(in srgb, var(--bg-elevated) 82%, white 10%)',
+          }}
+          className={`relative overflow-hidden flex-1 min-w-0 flex items-end gap-1 rounded-[24px] pl-4 pr-2 py-1.5 min-h-[46px] border border-[var(--text-primary)]/[0.1] shadow-[0_2px_12px_rgba(0,0,0,0.24)] transition-colors ${activeChatTheme.composerClass}`}
         >
           <textarea
             ref={composerInputRef}

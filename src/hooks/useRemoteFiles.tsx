@@ -918,12 +918,25 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
             showAccessNotificationsRef.current &&
             (document.hidden || !document.hasFocus())
           ) {
+            let useIsland = true;
+            try {
+              const rawPrefs = localStorage.getItem('ad_rusty_prefs_v2');
+              if (rawPrefs) {
+                const parsedPrefs = JSON.parse(rawPrefs) as { dynamicIslandEnabled?: boolean };
+                if (typeof parsedPrefs.dynamicIslandEnabled === 'boolean') {
+                  useIsland = parsedPrefs.dynamicIslandEnabled;
+                }
+              }
+            } catch {
+              // Default to island
+            }
             void fetch('/api/window/prompt', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 action: 'open',
                 kind: 'files',
+                style: useIsland ? 'island' : 'toast',
                 title: `${fromName} requests file access`,
                 subtitle: 'Accept to share a PC folder or refuse',
               }),

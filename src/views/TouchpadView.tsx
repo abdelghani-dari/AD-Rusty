@@ -28,6 +28,7 @@ import type { MacroItem, PcUnlockStatus, TouchpadEventPayload } from '../types/r
 import { RustButton } from '../components/RustButton';
 import { ActionSheet } from '../components/ActionSheet';
 import { VerticalControlPill } from '../components/VerticalControlPill';
+import { HorizontalPillSlider } from '../components/HorizontalPillSlider';
 import { LoadingButtonLabel } from '../components/CustomIcons';
 import {
   checkBiometricAvailable,
@@ -558,9 +559,9 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
       </div>
 
       {/* 4. BOTTOM THUMB ZONE: Left = Stacked Brightness (top) + Volume (bottom) | Right = Touchpad Canvas */}
-      <div className="flex gap-2.5 items-stretch">
+      <div data-no-pull="true" className="flex gap-2.5 items-stretch touch-none overscroll-none">
         {/* Left Side OS Control Pills: PC Brightness (top) + PC Volume (bottom) */}
-        <div className="flex flex-col gap-2.5 shrink-0">
+        <div data-no-pull="true" className="flex flex-col gap-2.5 shrink-0 touch-none">
           <VerticalControlPill
             value={brightness}
             tone={brightness > 0 ? 'accent' : 'neutral'}
@@ -589,6 +590,11 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
 
         {/* Right Side Trackpad Canvas (Natural Right-Thumb Zone) */}
         <div
+          data-no-pull="true"
+          data-touchpad="true"
+          onTouchMove={(e) => {
+            if (e.cancelable) e.preventDefault();
+          }}
           onPointerDown={(e) => {
             try {
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -750,30 +756,21 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
             </p>
           </div>
 
-          {(() => {
-            const pct = Math.max(0, Math.min(100, ((sensitivity - 0.6) / 3.4) * 100));
-            return (
-              <div className="w-full px-1 py-2">
-                <input
-                  type="range"
-                  min={0.6}
-                  max={4.0}
-                  step={0.05}
-                  value={sensitivity}
-                  onChange={(e) => setSensitivity(Number(e.target.value))}
-                  aria-label="Touchpad Sensitivity"
-                  style={{
-                    background: `linear-gradient(90deg, var(--accent-btn-bottom) 0%, var(--accent-grad-from) ${pct}%, rgba(148,163,184,0.2) ${pct}%)`,
-                  }}
-                  className="w-full rusty-audio-slider"
-                />
-                <div className="flex justify-between text-[10.5px] font-mono text-[var(--text-muted)] mt-2 px-0.5">
-                  <span>0.6×</span>
-                  <span>4.0×</span>
-                </div>
-              </div>
-            );
-          })()}
+          <div className="w-full px-1 py-2">
+            <HorizontalPillSlider
+              label="Touchpad Sensitivity"
+              min={0.6}
+              max={4.0}
+              step={0.05}
+              value={sensitivity}
+              heightClass="h-[36px]"
+              onChange={(val) => setSensitivity(val)}
+            />
+            <div className="flex justify-between text-[10.5px] font-mono text-[var(--text-muted)] mt-2 px-0.5">
+              <span>0.6×</span>
+              <span>4.0×</span>
+            </div>
+          </div>
 
           <div className="w-full grid grid-cols-3 gap-2">
             {[

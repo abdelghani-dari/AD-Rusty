@@ -91,7 +91,7 @@ export interface AndroidNativeBridge {
   executeDeviceControl?: (commandJson: string) => string;
 }
 
-export const REQUIRED_NATIVE_BRIDGE_VERSION = 3;
+export const REQUIRED_NATIVE_BRIDGE_VERSION = 5;
 
 export function getAndroidNativeBridgeVersion(): number {
   const bridge = getAndroidNativeBridge();
@@ -114,6 +114,9 @@ export function needsNativeApkUpgrade(): boolean {
   if (typeof bridge.supportsSystemAudioCapture !== 'function') return true;
   if (typeof bridge.authenticateBiometric !== 'function') return true;
   if (typeof bridge.isAccessibilityControlEnabled !== 'function') return true;
+  if (typeof bridge.getDeviceTelemetryJson !== 'function') return true;
+  if (typeof bridge.executeDeviceControl !== 'function') return true;
+  if (typeof bridge.scanDeviceBoost !== 'function') return true;
   return false;
 }
 

@@ -74,6 +74,12 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
   const prevValueRef = useRef<string>('');
   const isComposingRef = useRef<boolean>(false);
   const lastEmptyBackspaceTsRef = useRef<number>(0);
+  const suppressBlurUntilRef = useRef<number>(0);
+  const kbActiveRef = useRef<boolean>(false);
+  kbActiveRef.current = keyboardActive;
+  const maxViewportHRef = useRef<number>(
+    typeof window !== 'undefined' ? window.visualViewport?.height || window.innerHeight : 0
+  );
   const pulseTimerRef = useRef<number | null>(null);
   const sendKeyboardFocusRef = useRef(session.sendKeyboardFocus);
   sendKeyboardFocusRef.current = session.sendKeyboardFocus;
@@ -101,6 +107,37 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
       window.removeEventListener('focus', refreshNative);
       document.removeEventListener('visibilitychange', refreshNative);
     };
+  }, [isMobile]);
+
+  // Sync toggle OFF in real time if mobile user dismisses keyboard via phone back/hide arrow
+  useEffect(() => {
+    if (!isMobile || typeof window === 'undefined' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    let keyboardWasOpen = false;
+    const onResize = () => {
+      const h = vv.height;
+      if (h > maxViewportHRef.current) {
+        maxViewportHRef.current = h;
+      }
+      const kbHeight = maxViewportHRef.current - h;
+      if (kbHeight > 120) {
+        keyboardWasOpen = true;
+      } else if (keyboardWasOpen && kbHeight < 60) {
+        keyboardWasOpen = false;
+        if (kbActiveRef.current && performance.now() > suppressBlurUntilRef.current) {
+          setKeyboardActive(false);
+          isComposingRef.current = false;
+          prevValueRef.current = '';
+          if (hiddenInputRef.current) {
+            hiddenInputRef.current.value = '';
+            hiddenInputRef.current.blur();
+          }
+          sendKeyboardFocusRef.current(false);
+        }
+      }
+    };
+    vv.addEventListener('resize', onResize);
+    return () => vv.removeEventListener('resize', onResize);
   }, [isMobile]);
 
   // Peer Focus-Lock: immediately turn off local capture whenever remote device starts typing
@@ -141,11 +178,14 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
   const toggleKeyboard = useCallback(
     (nextState?: boolean) => {
       if (peerLocked) return;
-      const target = typeof nextState === 'boolean' ? nextState : !keyboardActive;
+      suppressBlurUntilRef.current = performance.now() + 360;
+      const target = typeof nextState === 'boolean' ? nextState : !kbActiveRef.current;
       const el = hiddenInputRef.current;
 
       if (target) {
         prevValueRef.current = '';
+        setKeyboardActive(true);
+        session.sendKeyboardFocus(true);
         if (el) {
           el.value = '';
           el.focus({ preventScroll: true });
@@ -155,8 +195,6 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             // Ignore
           }
         }
-        setKeyboardActive(true);
-        session.sendKeyboardFocus(true);
       } else {
         setKeyboardActive(false);
         isComposingRef.current = false;
@@ -165,10 +203,11 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           el.value = '';
           el.blur();
         }
+        (document.activeElement as HTMLElement | null)?.blur?.();
         session.sendKeyboardFocus(false);
       }
     },
-    [keyboardActive, peerLocked, session]
+    [peerLocked, session]
   );
 
   // Desktop: if keyboard toggle is active and focus drifted away to body, keep routing keystrokes seamlessly
@@ -404,6 +443,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         onKeyDown={handleKeyDown}
         onBlur={() => {
           if (isMobile) {
+            if (performance.now() < suppressBlurUntilRef.current) return;
             setKeyboardActive(false);
             isComposingRef.current = false;
             prevValueRef.current = '';
@@ -423,6 +463,9 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         <div className="rounded-[16px] bg-white/[0.03] overflow-hidden divide-y divide-white/[0.045]">
           {/* Primary Toggle-Only Live Keyboard Row */}
           <div
+            onPointerDown={() => {
+              suppressBlurUntilRef.current = performance.now() + 400;
+            }}
             onClick={() => toggleKeyboard()}
             role="button"
             tabIndex={0}
@@ -448,13 +491,31 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
                 <p className="text-[14px] font-semibold text-[var(--text-primary)] truncate">
                   Type on {targetName}
                 </p>
-                <p className="text-[12px] text-[var(--text-muted)] mt-0.5 truncate">
-                  {keyboardActive ? `Streaming to ${targetName}` : 'Live remote typing'}
-                </p>
+                {keyboardActive ? (
+                  <p className="text-[12px] font-medium text-[var(--accent-btn-bottom)] opacity-85 mt-0.5 inline-flex items-center gap-1.5">
+                    <span>Typing to {targetName}</span>
+                    <span className="inline-flex items-center gap-[3px]" aria-hidden="true">
+                      <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:0ms]" />
+                      <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:150ms]" />
+                      <span className="w-1 h-1 rounded-full bg-current animate-bounce [animation-delay:300ms]" />
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-[12px] text-[var(--text-muted)] mt-0.5 truncate">
+                    Live remote typing
+                  </p>
+                )}
               </div>
             </div>
 
-            <div onClick={(e) => e.stopPropagation()} className="shrink-0">
+            <div
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                suppressBlurUntilRef.current = performance.now() + 400;
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="shrink-0"
+            >
               <LiquidSwitch
                 checked={keyboardActive}
                 disabled={peerLocked}

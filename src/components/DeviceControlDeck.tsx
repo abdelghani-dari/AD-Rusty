@@ -26,8 +26,13 @@ import type { RustySessionApi } from '../hooks/useRustySession';
 import type { RoomPeer } from '../types/rusty';
 import { APP_VERSION } from '../lib/appVersion';
 import { useAppPreferences } from '../hooks/useAppPreferences';
-import { PhoneIllustration } from './FluentIllustrations';
+import {
+  MiniHomeIllustration,
+  PcIllustration,
+  PhoneIllustration,
+} from './FluentIllustrations';
 import { VerticalControlPill } from './VerticalControlPill';
+import { HorizontalPillSlider } from './HorizontalPillSlider';
 
 interface DeviceControlDeckProps {
   mode: 'desktop' | 'mobile';
@@ -88,111 +93,6 @@ const BatteryGlyph: React.FC<{ percent: number | null; charging: boolean }> = ({
   );
 };
 
-interface HorizontalPillSliderProps {
-  value: number;
-  min?: number;
-  max?: number;
-  muted?: boolean;
-  label: string;
-  onChange: (next: number) => void;
-  onCommit?: (next: number) => void;
-}
-
-const HorizontalPillSlider: React.FC<HorizontalPillSliderProps> = ({
-  value,
-  min = 0,
-  max = 100,
-  muted = false,
-  label,
-  onChange,
-  onCommit,
-}) => {
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const draggingRef = useRef(false);
-  const latestRef = useRef(value);
-  const [localVal, setLocalVal] = useState(value);
-
-  useEffect(() => {
-    if (!draggingRef.current) {
-      latestRef.current = value;
-      setLocalVal(value);
-    }
-  }, [value]);
-
-  const ratio = Math.max(0, Math.min(1, ((muted ? min : localVal) - min) / Math.max(1, max - min)));
-  const pct = ratio * 100;
-
-  const computeVal = (clientX: number) => {
-    const el = trackRef.current;
-    if (!el) return latestRef.current;
-    const rect = el.getBoundingClientRect();
-    const t = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    return Math.round(min + t * (max - min));
-  };
-
-  return (
-    <div
-      ref={trackRef}
-      role="slider"
-      tabIndex={0}
-      aria-label={label}
-      aria-valuemin={min}
-      aria-valuemax={max}
-      aria-valuenow={muted ? 0 : localVal}
-      onPointerDown={(e) => {
-        draggingRef.current = true;
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {
-          // Ignore
-        }
-        const next = computeVal(e.clientX);
-        latestRef.current = next;
-        setLocalVal(next);
-        onChange(next);
-      }}
-      onPointerMove={(e) => {
-        if (!draggingRef.current) return;
-        const next = computeVal(e.clientX);
-        if (next !== latestRef.current) {
-          latestRef.current = next;
-          setLocalVal(next);
-          onChange(next);
-        }
-      }}
-      onPointerUp={(e) => {
-        if (!draggingRef.current) return;
-        draggingRef.current = false;
-        const next = computeVal(e.clientX);
-        latestRef.current = next;
-        setLocalVal(next);
-        onCommit?.(next);
-        try {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        } catch {
-          // Ignore
-        }
-      }}
-      onPointerCancel={() => {
-        draggingRef.current = false;
-      }}
-      className="relative w-full h-[28px] rounded-[11px] bg-white/[0.07] overflow-hidden cursor-pointer touch-none select-none flex items-center"
-    >
-      <div
-        className={`absolute inset-y-0 left-0 rounded-[11px] transition-[width] duration-75 ${
-          muted ? 'bg-white/[0.08]' : 'bg-[var(--accent-core)]/45'
-        }`}
-        style={{ width: `${pct}%` }}
-      />
-      {/* Draggable pill thumb — visibly smaller than the 28px track height */}
-      <div
-        className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-[5px] h-[14px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.45)] transition-[left] duration-75"
-        style={{ left: `clamp(6px, calc(${pct}% - 9px), calc(100% - 11px))` }}
-      />
-    </div>
-  );
-};
-
 export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   mode,
   session,
@@ -200,25 +100,25 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   onOpenMirror,
   onDisconnect,
 }) => {
-  const { appTheme, accentColor } = useAppPreferences();
+  const { appTheme, accentColor, illustrationMode } = useAppPreferences();
   const isLightTheme = appTheme === 'light';
   const isBlueAccent = accentColor === 'blue';
   const cardArtScrim = isLightTheme
-    ? 'from-[#FFFFFF]/92 via-[#F6F8FC]/82 to-[#EEF2F7]/68'
+    ? 'from-[#FFFFFF]/90 via-[#F6F8FC]/78 to-[#EEF2F7]/62'
     : appTheme === 'ember'
-      ? 'from-[#170F0C]/92 via-[#1A120E]/82 to-[#130C0A]/74'
+      ? 'from-[#170F0C]/90 via-[#1A120E]/78 to-[#130C0A]/66'
       : appTheme === 'slate'
-        ? 'from-[#0E1522]/92 via-[#121B2B]/80 to-[#0C121D]/72'
-        : 'from-[#0E1016]/92 via-[#11131B]/82 to-[#0D0E14]/72';
+        ? 'from-[#0E1522]/90 via-[#121B2B]/76 to-[#0C121D]/64'
+        : 'from-[#0E1016]/90 via-[#11131B]/78 to-[#0D0E14]/66';
   const cardArtTone = isLightTheme
     ? isBlueAccent
-      ? 'hue-rotate-[185deg] saturate-[0.65] brightness-[1.15] opacity-[0.22]'
-      : 'saturate-[0.8] brightness-[1.12] opacity-[0.24]'
+      ? 'hue-rotate-[185deg] saturate-[0.65] brightness-[1.15] opacity-[0.28]'
+      : 'saturate-[0.82] brightness-[1.12] opacity-[0.3]'
     : isBlueAccent
-      ? 'hue-rotate-[190deg] saturate-[0.75] opacity-[0.26]'
+      ? 'hue-rotate-[192deg] saturate-[0.76] opacity-[0.34]'
       : appTheme === 'ember'
-        ? 'sepia-[0.2] saturate-[1.08] opacity-[0.28]'
-        : 'opacity-[0.24]';
+        ? 'sepia-[0.22] saturate-[1.08] opacity-[0.36]'
+        : 'opacity-[0.32]';
   const telemetry = session.peerTelemetry;
   const pingMs = session.pingMs ?? telemetry?.pingMs ?? null;
   const targetRole: 'mobile' | 'pc' = mode === 'desktop' ? 'mobile' : 'pc';
@@ -320,9 +220,15 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
         <div className="relative z-10 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
-              <Laptop className="w-5 h-5" />
-            </div>
+            {illustrationMode ? (
+              <div className="w-11 h-11 flex items-center justify-center shrink-0">
+                <PcIllustration connected size={42} />
+              </div>
+            ) : (
+              <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
+                <Laptop className="w-5 h-5" />
+              </div>
+            )}
             <div className="min-w-0">
               <p className="text-[15px] font-semibold text-[var(--text-primary)] tracking-tight truncate">
                 {deviceName}
@@ -345,7 +251,11 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
               aria-label="Lock PC"
               className="w-9 h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-[var(--text-secondary)] flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Lock className="w-4 h-4" />
+              {illustrationMode ? (
+                <MiniHomeIllustration kind="lock" size={17} />
+              ) : (
+                <Lock className="w-4 h-4" />
+              )}
             </button>
             <button
               type="button"
@@ -361,38 +271,44 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                   : 'btn-primary-rust text-white'
               }`}
             >
-              <Bell className="w-3.5 h-3.5" />
+              {illustrationMode ? (
+                <MiniHomeIllustration kind="ring" size={15} />
+              ) : (
+                <Bell className="w-3.5 h-3.5" />
+              )}
               <span>{ringing ? 'Stop' : 'Ring'}</span>
             </button>
           </div>
         </div>
 
-        {/* Full-Width Tactile Horizontal Sliders (taller bar + smaller draggable handle) */}
+        {/* Full-Width Zero-Lag Horizontal Sliders (no labels above — low-opacity % inside bar) */}
         <div className="relative z-10 space-y-2.5 pt-0.5">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => session.updateMasterAudio({ volume: pcMasterVol, muted: !pcMuted })}
               aria-label={pcMuted ? 'Unmute PC' : 'Mute PC'}
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                 pcMuted
                   ? 'bg-red-500/15 text-red-400'
                   : 'bg-white/[0.06] text-[var(--accent-core)]'
               }`}
             >
-              {pcMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              {illustrationMode ? (
+                <MiniHomeIllustration kind={pcMuted ? 'muted' : 'volume'} size={19} />
+              ) : pcMuted ? (
+                <VolumeX className="w-4 h-4" />
+              ) : (
+                <Volume2 className="w-4 h-4" />
+              )}
             </button>
-            <div className="flex-1 min-w-0 space-y-1">
-              <div className="flex items-center justify-between text-[11px] px-0.5">
-                <span className="text-[var(--text-muted)] font-medium">PC Volume</span>
-                <span className="text-[var(--text-primary)] font-semibold tabular-nums">
-                  {pcMuted ? 'Muted' : `${pcMasterVol}%`}
-                </span>
-              </div>
+            <div className="flex-1 min-w-0">
               <HorizontalPillSlider
                 label="PC Volume"
                 value={pcMasterVol}
                 muted={pcMuted}
+                showInsideValue
+                heightClass="h-[40px]"
                 onChange={(next) => {
                   setDraggingChannel('master');
                   emitVolume('master', next);
@@ -407,21 +323,21 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
           {pcBrightness !== null && (
             <div className="flex items-center gap-2.5">
-              <span className="w-9 h-9 rounded-xl bg-white/[0.06] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
-                <Sun className="w-4 h-4" />
+              <span className="w-10 h-10 rounded-xl bg-white/[0.06] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+                {illustrationMode ? (
+                  <MiniHomeIllustration kind="brightness" size={19} />
+                ) : (
+                  <Sun className="w-4 h-4" />
+                )}
               </span>
-              <div className="flex-1 min-w-0 space-y-1">
-                <div className="flex items-center justify-between text-[11px] px-0.5">
-                  <span className="text-[var(--text-muted)] font-medium">PC Brightness</span>
-                  <span className="text-[var(--text-primary)] font-semibold tabular-nums">
-                    {pcBrightness}%
-                  </span>
-                </div>
+              <div className="flex-1 min-w-0">
                 <HorizontalPillSlider
                   label="PC Brightness"
                   min={5}
                   max={100}
                   value={pcBrightness}
+                  showInsideValue
+                  heightClass="h-[40px]"
                   onChange={(next) => {
                     setDraggingChannel('brightness');
                     emitBrightness(next);
@@ -531,11 +447,11 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             </div>
           </div>
 
-          {/* Right: Clean Unboxed Key-Value Telemetry Specs */}
+          {/* Right: Clean Unboxed Key-Value Telemetry Specs (unified low-opacity theme accent icons) */}
           <div className="lg:min-w-[260px] lg:pl-6 lg:border-l border-white/[0.05] grid grid-cols-2 lg:grid-cols-1 gap-x-6 gap-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <HardDrive className="w-3.5 h-3.5 text-amber-400/80" />
+                <HardDrive className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />
                 Storage
               </span>
               <div className="text-right min-w-[104px]">
@@ -557,7 +473,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <Wifi className="w-3.5 h-3.5 text-sky-400/80" />
+                <Wifi className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />
                 Network
               </span>
               <span className="font-medium text-[var(--text-primary)] truncate max-w-[150px]">
@@ -567,7 +483,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <Signal className="w-3.5 h-3.5 text-emerald-400/80" />
+                <Signal className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />
                 Signal
               </span>
               <span className="font-medium text-[var(--text-primary)]">{signalQuality}</span>
@@ -575,7 +491,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <Link2 className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                <Link2 className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />
                 Link
               </span>
               <span className="font-medium text-[var(--text-primary)]">{linkLabel}</span>
@@ -583,7 +499,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <Smartphone className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-80" />
+                <Smartphone className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />
                 AD Rusty
               </span>
               <span className="font-medium text-[var(--text-primary)] tabular-nums">
@@ -596,16 +512,27 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
       {/* Quick Phone Controls + Real-Time Bidirectional Vertical Volume Sliders */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Quick Toggles: Torch, DND, Ringer Mode */}
-        <div className="lg:col-span-5 rounded-[20px] bg-white/[0.025] p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-center justify-between">
+        {/* Quick Toggles: Torch, DND, Ringer Mode (theme-matched background art) */}
+        <div className="lg:col-span-5 relative overflow-hidden rounded-[20px] bg-white/[0.025] p-5 flex flex-col justify-between gap-4">
+          <img
+            src="/src/assets/images/art_settings_dials_1797975147031.jpg"
+            alt=""
+            aria-hidden="true"
+            className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right ${cardArtTone}`}
+          />
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${cardArtScrim}`}
+          />
+
+          <div className="relative z-10 flex items-center justify-between">
             <h3 className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Quick Actions
             </h3>
             <span className="text-[11px] text-[var(--text-muted)]">Live sync</span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="relative z-10 grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={() =>
@@ -617,7 +544,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
               className={`h-14 px-3.5 rounded-2xl flex items-center gap-3 text-left transition-colors cursor-pointer ${
                 torchOn
                   ? 'bg-amber-500/18 text-amber-200'
-                  : 'bg-white/[0.04] hover:bg-white/[0.07] text-[var(--text-primary)]'
+                  : 'bg-white/[0.045] hover:bg-white/[0.075] text-[var(--text-primary)]'
               }`}
             >
               <span
@@ -646,7 +573,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
               className={`h-14 px-3.5 rounded-2xl flex items-center gap-3 text-left transition-colors cursor-pointer ${
                 dndOn
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
-                  : 'bg-white/[0.04] hover:bg-white/[0.07] text-[var(--text-primary)]'
+                  : 'bg-white/[0.045] hover:bg-white/[0.075] text-[var(--text-primary)]'
               }`}
             >
               <span
@@ -666,9 +593,9 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           </div>
 
           {/* 3-Segment Ringer Selector */}
-          <div>
+          <div className="relative z-10">
             <p className="text-[11px] font-medium text-[var(--text-muted)] mb-2">Ringer mode</p>
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.04]">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.045]">
               {(
                 [
                   { id: 'normal', label: 'Ring', Icon: Bell },
@@ -702,9 +629,20 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           </div>
         </div>
 
-        {/* Real-Time Bidirectional Vertical Volume Sliders (matching Audio Mixer aesthetic) */}
-        <div className="lg:col-span-7 rounded-[20px] bg-white/[0.025] p-5 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between">
+        {/* Real-Time Bidirectional Vertical Volume Sliders (exact Audio Mixer narrow pill width + theme backdrop) */}
+        <div className="lg:col-span-7 relative overflow-hidden rounded-[20px] bg-white/[0.025] p-5 flex flex-col justify-between gap-3">
+          <img
+            src="/src/assets/images/art_audio_waves_1797972793110.jpg"
+            alt=""
+            aria-hidden="true"
+            className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right ${cardArtTone}`}
+          />
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${cardArtScrim}`}
+          />
+
+          <div className="relative z-10 flex items-center justify-between">
             <h3 className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Phone Volumes
             </h3>
@@ -713,7 +651,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-4 gap-3 pt-1">
+          <div className="relative z-10 flex items-end justify-around gap-3 pt-1">
             {PHONE_VOLUME_ROWS.map(({ channel, label, icon: Icon }) => {
               const val = getVolumeValue(channel);
               return (
@@ -724,12 +662,11 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                   <VerticalControlPill
                     value={val}
                     label={`${label} volume`}
-                    heightClass="h-[144px]"
-                    className="w-full"
+                    heightClass="h-[138px]"
                     icon={<Icon className="w-4 h-4" />}
                     onChange={(next) => emitVolume(channel, next, true)}
                   />
-                  <span className="text-[11px] font-medium text-[var(--text-muted)] truncate max-w-full">
+                  <span className="text-[11px] font-medium text-[var(--text-muted)] truncate max-w-[78px]">
                     {label}
                   </span>
                 </div>

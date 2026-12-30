@@ -198,6 +198,7 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
       role="slider"
       data-snow-frost="pill"
       data-no-sheet-drag="true"
+      data-no-pull="true"
       tabIndex={disabled ? -1 : 0}
       aria-label={label}
       aria-valuemin={0}

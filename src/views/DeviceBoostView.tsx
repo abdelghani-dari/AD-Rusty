@@ -577,7 +577,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
         }
         try {
           const ctrl = new AbortController();
-          const timer = window.setTimeout(() => ctrl.abort(), isSmartTv ? 1800 : 3200);
+          const timer = window.setTimeout(() => ctrl.abort(), isSmartTv ? 2600 : 8000);
           const resp = await fetch(`${apiBase}/api/boost/scan`, {
             cache: 'no-store',
             signal: ctrl.signal,
@@ -1031,13 +1031,13 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
     }
   }, [apiBase, isAndroidNative, isSmartTv, selectedCategories, telemetry.engineType, telemetry.ramPercent]);
 
-  // Sculpted Half-Circle Gauge Geometry (180° arch)
-  const gaugeW = 256;
-  const gaugeH = 148;
+  // Large Sculpted Half-Circle Gauge Geometry (180° arch, centered hero)
+  const gaugeW = 320;
+  const gaugeH = 186;
   const cx = gaugeW / 2;
-  const cy = 128;
-  const radius = 104;
-  const strokeWidth = 14;
+  const cy = 160;
+  const radius = 132;
+  const strokeWidth = 16;
   const halfCirc = Math.PI * radius;
   const clampedPct = Math.max(0, Math.min(100, ringProgress));
   const strokeOffset = halfCirc * (1 - clampedPct / 100);
@@ -1074,28 +1074,27 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
             type="button"
             onClick={() => void runDeepScan()}
             disabled={isWorking}
-            className="h-9 px-3.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+            className="h-9 px-3.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] text-xs font-medium text-zinc-200 inline-flex items-center transition-colors disabled:opacity-50 cursor-pointer"
           >
-            <RefreshArcIcon size={14} spinning={phase === 'scanning'} />
             <span>{phase === 'scanning' ? 'Scanning…' : 'Rescan'}</span>
           </button>
         </div>
 
-        {/* Main Split Layout: Borderless Full-Width Circular Gauge + Telemetry & Modules */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left Hero Ring Section — no card box background, stretches flush with cards below */}
-          <div className="lg:col-span-5 relative flex flex-col items-center text-center pt-1 pb-2">
+        {/* Centered Vertical Stack: Big Hero Half-Circle Gauge + Action, then Telemetry & Modules Below */}
+        <div className="space-y-6">
+          {/* Top Centered Hero Ring Section — big, clean, borderless */}
+          <div className="relative flex flex-col items-center text-center pt-1 pb-2">
             <div
-              className="pointer-events-none absolute inset-x-0 top-0 h-40 opacity-50 transition-opacity duration-500"
+              className="pointer-events-none absolute inset-x-0 top-0 h-44 opacity-50 transition-opacity duration-500"
               style={{
                 background: isDone
-                  ? 'radial-gradient(circle at 50% 0%, rgba(16,185,129,0.2), transparent 72%)'
-                  : 'radial-gradient(circle at 50% 0%, var(--accent-soft), transparent 72%)',
+                  ? 'radial-gradient(circle at 50% 0%, rgba(16,185,129,0.2), transparent 70%)'
+                  : 'radial-gradient(circle at 50% 0%, var(--accent-soft), transparent 70%)',
               }}
             />
 
-            {/* Sculpted Half-Circle Cleanup Gauge */}
-            <div className="relative flex flex-col items-center justify-center w-full max-w-[264px] mt-1 mb-1">
+            {/* Big Sculpted Half-Circle Cleanup Gauge */}
+            <div className="relative flex flex-col items-center justify-center w-full max-w-[348px] sm:max-w-[376px] mt-1 mb-2">
               <svg
                 width={gaugeW}
                 height={gaugeH}
@@ -1282,20 +1281,20 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
 
             {/* Boost Complete Highlights */}
             {isDone && summary && (
-              <div className="w-full grid grid-cols-3 gap-2 mt-4">
-                <div className="rounded-xl bg-white/[0.04] px-2.5 py-2">
+              <div className="w-full max-w-md grid grid-cols-3 gap-2.5 mt-4">
+                <div className="rounded-xl bg-white/[0.04] px-2.5 py-2.5">
                   <div className="text-[10px] text-zinc-400 uppercase tracking-wider">Freed</div>
                   <div className="text-xs font-semibold text-emerald-400 tabular-nums mt-0.5">
                     {formatBytes(summary.freedBytes)}
                   </div>
                 </div>
-                <div className="rounded-xl bg-white/[0.04] px-2.5 py-2">
+                <div className="rounded-xl bg-white/[0.04] px-2.5 py-2.5">
                   <div className="text-[10px] text-zinc-400 uppercase tracking-wider">Cleaned</div>
                   <div className="text-xs font-semibold text-white tabular-nums mt-0.5">
                     {summary.removedFiles} items
                   </div>
                 </div>
-                <div className="rounded-xl bg-white/[0.04] px-2.5 py-2">
+                <div className="rounded-xl bg-white/[0.04] px-2.5 py-2.5">
                   <div className="text-[10px] text-zinc-400 uppercase tracking-wider">
                     {summary.dnsFlushed ? 'DNS + RAM' : 'RAM'}
                   </div>
@@ -1310,45 +1309,27 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
               </div>
             )}
 
-            {/* Primary 1-Tap Action Button */}
-            <div className="w-full mt-5">
+            {/* Primary 1-Tap Action Button (text-only, consistent theme color across all phases) */}
+            <div className="w-full max-w-[320px] mt-5">
               <button
                 type="button"
                 onClick={() => void (isDone ? runDeepScan() : runDeepBoost())}
                 disabled={isWorking || (!isDone && selectedCategories.length === 0)}
-                className={`w-full py-3 px-5 rounded-xl font-semibold text-sm tracking-tight flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer ${
-                  isDone
-                    ? 'bg-emerald-500/18 hover:bg-emerald-500/25 text-emerald-300'
-                    : 'btn-primary-rust text-white'
-                }`}
+                className="btn-primary-rust w-full py-3.5 px-6 rounded-xl font-semibold text-sm tracking-tight text-white flex items-center justify-center transition-transform active:scale-[0.98] disabled:opacity-65 disabled:cursor-not-allowed cursor-pointer"
               >
-                {phase === 'boosting' ? (
-                  <>
-                    <Zap className="w-4 h-4 fill-current" />
-                    <span>Boosting ({Math.round(clampedPct)}%)</span>
-                  </>
-                ) : phase === 'scanning' ? (
-                  <>
-                    <Gauge className="w-4 h-4" />
-                    <span>Scanning…</span>
-                  </>
-                ) : isDone ? (
-                  <>
-                    <RefreshCw className="w-4 h-4" />
-                    <span>Scan Again</span>
-                  </>
-                ) : (
-                  <>
-                    <Zap className="w-4 h-4 fill-current" />
-                    <span>Deep Boost &amp; Clean</span>
-                  </>
-                )}
+                {phase === 'boosting'
+                  ? `Boosting (${Math.round(clampedPct)}%)`
+                  : phase === 'scanning'
+                    ? 'Scanning…'
+                    : isDone
+                      ? 'Scan Again'
+                      : 'Deep Boost & Clean'}
               </button>
             </div>
           </div>
 
-          {/* Right Column: Live Telemetry Strip + Deep Clean Checklist */}
-          <div className="lg:col-span-7 space-y-4">
+          {/* Below Hero: Full-Width Live Telemetry Strip + Deep Clean Checklist */}
+          <div className="space-y-4">
             {/* 3-Tile Live Telemetry Strip */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="rounded-2xl bg-white/[0.028] p-4">

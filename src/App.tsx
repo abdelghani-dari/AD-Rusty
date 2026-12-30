@@ -706,6 +706,7 @@ const DesktopWorkspaceInner: React.FC<{
             body: JSON.stringify({
               action: 'open',
               kind: 'pip',
+              style: dynamicIslandEnabled ? 'island' : 'toast',
               title: 'Phone requested Video PiP',
               subtitle: 'Accept to pick a playing browser tab or video',
             }),
@@ -725,6 +726,7 @@ const DesktopWorkspaceInner: React.FC<{
             body: JSON.stringify({
               action: 'open',
               kind: 'mirror-request',
+              style: dynamicIslandEnabled ? 'island' : 'toast',
               title: 'Phone requested PC Screen',
               subtitle: 'Accept to share your PC screen live',
             }),
@@ -737,7 +739,7 @@ const DesktopWorkspaceInner: React.FC<{
         setWindowStreamReq(signal.appName || signal.windowTitle || 'Desktop Window');
       }
     });
-  }, [activeTab, isNativeDesktop, showAccessNotifications, subscribeWebRtc, triggerNativeScrcpy]);
+  }, [activeTab, dynamicIslandEnabled, isNativeDesktop, showAccessNotifications, subscribeWebRtc, triggerNativeScrcpy]);
 
   // Background desktop message notification in bottom-right corner when unfocused
   const lastDesktopNotifiedMsgIdRef = React.useRef<string | null>(null);
@@ -768,6 +770,7 @@ const DesktopWorkspaceInner: React.FC<{
         body: JSON.stringify({
           action: 'open',
           kind: 'message',
+          style: dynamicIslandEnabled ? 'island' : 'toast',
           title: showMessagePreviewInNotification ? senderTitle : 'New message',
           countText,
           subtitle: previewText.slice(0, 120),
@@ -807,6 +810,7 @@ const DesktopWorkspaceInner: React.FC<{
     isNativeDesktop,
     lastSeenChatTs,
     messages,
+    dynamicIslandEnabled,
     showMessageNotifications,
     showMessagePreviewInNotification,
   ]);
@@ -881,18 +885,6 @@ const DesktopWorkspaceInner: React.FC<{
     session.phase === 'disconnected' ? undefined : peers.find((p) => p.role === 'mobile');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
-  const latestToast = session.toasts.length > 0 ? session.toasts[session.toasts.length - 1] : null;
-  const islandEvent = useMemo<DynamicIslandEvent | null>(() => {
-    if (!latestToast) return null;
-    return {
-      id: latestToast.id,
-      title: latestToast.title,
-      detail: latestToast.detail,
-      tone: latestToast.tone,
-      kind: latestToast.title.toLowerCase().includes('message') ? 'message' : 'app',
-    };
-  }, [latestToast]);
-
   // Global Ctrl+K / Cmd+K Command Palette shortcut
   useEffect(() => {
     const onGlobalKeyDown = (e: KeyboardEvent) => {
@@ -920,11 +912,6 @@ const DesktopWorkspaceInner: React.FC<{
       <AmbientGlowBackdrop />
       <RealisticSnowOverlay enabled={snowMode} />
       <DesktopRemoteCursor session={session} />
-      <DynamicIsland
-        enabled={dynamicIslandEnabled}
-        latestEvent={islandEvent}
-        connectedPeerName={remotePeer?.name}
-      />
 
       {isNativeDesktop && (
         <div

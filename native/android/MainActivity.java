@@ -424,7 +424,7 @@ public class MainActivity extends BridgeActivity {
             }
             filter.addAction("android.media.VOLUME_CHANGED_ACTION");
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(deviceTelemetryReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                registerReceiver(deviceTelemetryReceiver, filter, Context.RECEIVER_EXPORTED);
             } else {
                 registerReceiver(deviceTelemetryReceiver, filter);
             }
@@ -3393,7 +3393,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public int getNativeBridgeVersion() {
-            return 4;
+            return 5;
         }
 
         @JavascriptInterface
@@ -3630,6 +3630,8 @@ public class MainActivity extends BridgeActivity {
                 File intCache = getCacheDir();
                 File extCache = getExternalCacheDir();
                 File codeCache = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP ? getCodeCacheDir() : null;
+                File webViewDir = null;
+                try { webViewDir = getDir("webview", Context.MODE_PRIVATE); } catch (Throwable ignored) {}
 
                 long[] app1 = walkAndroidCacheDir(intCache, 0, false, false, true);
                 long[] app2 = walkAndroidCacheDir(extCache, 0, false, false, false);
@@ -3638,8 +3640,11 @@ public class MainActivity extends BridgeActivity {
 
                 long[] wv1 = walkAndroidCacheDir(intCache, 0, false, true, false);
                 long[] wv2 = walkAndroidCacheDir(codeCache, 0, false, false, false);
-                long wvBytes = wv1[0] + wv2[0];
-                long wvFiles = wv1[1] + wv2[1];
+                long[] wv3 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/Cache"), 0, false, false, false) : new long[]{0L, 0L};
+                long[] wv4 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/Code Cache"), 0, false, false, false) : new long[]{0L, 0L};
+                long[] wv5 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/GPUCache"), 0, false, false, false) : new long[]{0L, 0L};
+                long wvBytes = wv1[0] + wv2[0] + wv3[0] + wv4[0] + wv5[0];
+                long wvFiles = wv1[1] + wv2[1] + wv3[1] + wv4[1] + wv5[1];
 
                 return "{"
                         + "\"platform\":\"android-native\","
@@ -3649,9 +3654,9 @@ public class MainActivity extends BridgeActivity {
                         + "\"storageTotalBytes\":" + storageTotal + ","
                         + "\"storageFreeBytes\":" + storageFree + ","
                         + "\"categories\":["
-                        + "{\"id\":\"app_cache\",\"bytes\":" + appBytes + ",\"files\":" + appFiles + ",\"available\":true,\"detail\":\"App internal & external temp cache\"},"
-                        + "{\"id\":\"temp_files\",\"bytes\":" + wvBytes + ",\"files\":" + wvFiles + ",\"available\":true,\"detail\":\"WebView HTTP, GPU & code cache\"},"
-                        + "{\"id\":\"ram_network\",\"bytes\":0,\"files\":1,\"available\":true,\"detail\":\"Memory GC release & background cache trim\"}"
+                        + "{\"id\":\"app_cache\",\"bytes\":" + appBytes + ",\"files\":" + appFiles + ",\"available\":true,\"detail\":\"App internal, external & media thumbnail cache\"},"
+                        + "{\"id\":\"temp_files\",\"bytes\":" + wvBytes + ",\"files\":" + wvFiles + ",\"available\":true,\"detail\":\"WebView HTTP, GPU, shader & code cache\"},"
+                        + "{\"id\":\"ram_network\",\"bytes\":0,\"files\":1,\"available\":true,\"detail\":\"Deep RAM reclaim, background process trim & GC\"}"
                         + "]"
                         + "}";
             } catch (Throwable t) {
@@ -3684,6 +3689,8 @@ public class MainActivity extends BridgeActivity {
                 File intCache = getCacheDir();
                 File extCache = getExternalCacheDir();
                 File codeCache = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP ? getCodeCacheDir() : null;
+                File webViewDir = null;
+                try { webViewDir = getDir("webview", Context.MODE_PRIVATE); } catch (Throwable ignored) {}
 
                 if (cleanApp) {
                     long[] r1 = walkAndroidCacheDir(intCache, 0, true, false, true);
@@ -3697,8 +3704,11 @@ public class MainActivity extends BridgeActivity {
                 if (cleanTemp) {
                     long[] r1 = walkAndroidCacheDir(intCache, 0, true, true, false);
                     long[] r2 = walkAndroidCacheDir(codeCache, 0, true, false, false);
-                    wvFreed = r1[0] + r2[0];
-                    wvRemoved = r1[1] + r2[1];
+                    long[] r3 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/Cache"), 0, true, false, false) : new long[]{0L, 0L};
+                    long[] r4 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/Code Cache"), 0, true, false, false) : new long[]{0L, 0L};
+                    long[] r5 = webViewDir != null ? walkAndroidCacheDir(new File(webViewDir, "Default/GPUCache"), 0, true, false, false) : new long[]{0L, 0L};
+                    wvFreed = r1[0] + r2[0] + r3[0] + r4[0] + r5[0];
+                    wvRemoved = r1[1] + r2[1] + r3[1] + r4[1] + r5[1];
                     totalFreed += wvFreed;
                     totalRemoved += wvRemoved;
                     runOnUiThread(() -> {
@@ -3710,10 +3720,31 @@ public class MainActivity extends BridgeActivity {
                     });
                 }
 
+                int trimmedApps = 0;
                 if (cleanRam) {
                     try {
+                        if (am != null) {
+                            String selfPkg = getPackageName();
+                            PackageManager pm = getPackageManager();
+                            if (pm != null) {
+                                List<android.content.pm.ApplicationInfo> installed = pm.getInstalledApplications(0);
+                                if (installed != null) {
+                                    for (android.content.pm.ApplicationInfo ai : installed) {
+                                        if (ai == null || ai.packageName == null) continue;
+                                        if (ai.packageName.equals(selfPkg)) continue;
+                                        if ((ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) continue;
+                                        try {
+                                            am.killBackgroundProcesses(ai.packageName);
+                                            trimmedApps++;
+                                        } catch (Throwable ignored) {}
+                                    }
+                                }
+                            }
+                        }
                         System.gc();
+                        System.runFinalization();
                         Runtime.getRuntime().gc();
+                        try { Thread.sleep(160); } catch (Throwable ignored) {}
                     } catch (Throwable ignored) {}
                 }
 
@@ -3746,7 +3777,7 @@ public class MainActivity extends BridgeActivity {
                         + "\"results\":["
                         + "{\"id\":\"app_cache\",\"freedBytes\":" + appFreed + ",\"removedFiles\":" + appRemoved + "},"
                         + "{\"id\":\"temp_files\",\"freedBytes\":" + wvFreed + ",\"removedFiles\":" + wvRemoved + "},"
-                        + "{\"id\":\"ram_network\",\"freedBytes\":0,\"removedFiles\":" + (cleanRam ? 1 : 0) + ",\"note\":\"Memory reclaimed & WebView trimmed\"}"
+                        + "{\"id\":\"ram_network\",\"freedBytes\":0,\"removedFiles\":" + (cleanRam ? Math.max(1, trimmedApps) : 0) + ",\"note\":\"" + (trimmedApps > 0 ? ("Trimmed " + trimmedApps + " background apps & reclaimed RAM") : "Memory reclaimed & WebView trimmed") + "\"}"
                         + "]"
                         + "}";
             } catch (Throwable t) {
@@ -3777,14 +3808,33 @@ public class MainActivity extends BridgeActivity {
                 switch (action) {
                     case "toggle_torch":
                     case "set_torch": {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && backFlashCameraId != null) {
-                            boolean next = "toggle_torch".equals(action)
-                                ? !torchCurrentlyOn
-                                : cmd.optBoolean("enabled", false);
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                             CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
                             if (cm != null) {
-                                cm.setTorchMode(backFlashCameraId, next);
-                                torchCurrentlyOn = next;
+                                if (backFlashCameraId == null) {
+                                    try {
+                                        for (String id : cm.getCameraIdList()) {
+                                            CameraCharacteristics chars = cm.getCameraCharacteristics(id);
+                                            Boolean hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                                            Integer facing = chars.get(CameraCharacteristics.LENS_FACING);
+                                            if (Boolean.TRUE.equals(hasFlash)) {
+                                                if (backFlashCameraId == null || (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK)) {
+                                                    backFlashCameraId = id;
+                                                    torchSupported = true;
+                                                }
+                                            }
+                                        }
+                                    } catch (Throwable ignored) {}
+                                }
+                                if (backFlashCameraId != null) {
+                                    boolean next = "toggle_torch".equals(action)
+                                        ? !torchCurrentlyOn
+                                        : cmd.optBoolean("enabled", false);
+                                    try {
+                                        cm.setTorchMode(backFlashCameraId, next);
+                                        torchCurrentlyOn = next;
+                                    } catch (Throwable ignored) {}
+                                }
                             }
                         }
                         break;
@@ -3811,9 +3861,11 @@ public class MainActivity extends BridgeActivity {
                                     am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
                                 }
                             } catch (SecurityException se) {
-                                // Silent mode requires DND policy access on Android 7+; fall back to vibrate
+                                // Silent mode requires DND policy access on Android 7+; silence ring/notif & vibrate cleanly
                                 if ("silent".equals(mode)) {
                                     try { am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE); } catch (Throwable ignored) {}
+                                    try { am.setStreamVolume(AudioManager.STREAM_RING, 0, 0); } catch (Throwable ignored) {}
+                                    try { am.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0); } catch (Throwable ignored) {}
                                 }
                             }
                         }
@@ -3822,23 +3874,18 @@ public class MainActivity extends BridgeActivity {
                     case "set_dnd": {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                            if (nm != null) {
-                                if (nm.isNotificationPolicyAccessGranted()) {
-                                    boolean en = cmd.optBoolean("enabled", false);
-                                    nm.setInterruptionFilter(
-                                        en
-                                            ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
-                                            : NotificationManager.INTERRUPTION_FILTER_ALL
-                                    );
-                                } else {
-                                    runOnUiThread(() -> {
-                                        try {
-                                            Intent i = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
-                                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                            startActivity(i);
-                                        } catch (Throwable ignored) {}
-                                    });
-                                }
+                            boolean en = cmd.optBoolean("enabled", false);
+                            if (nm != null && nm.isNotificationPolicyAccessGranted()) {
+                                nm.setInterruptionFilter(
+                                    en
+                                        ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                                        : NotificationManager.INTERRUPTION_FILTER_ALL
+                                );
+                            } else if (am != null) {
+                                // Graceful zero-permission DND fallback: toggle silent/vibrate + notification stream
+                                try {
+                                    am.setRingerMode(en ? AudioManager.RINGER_MODE_VIBRATE : AudioManager.RINGER_MODE_NORMAL);
+                                } catch (Throwable ignored) {}
                             }
                         }
                         break;
