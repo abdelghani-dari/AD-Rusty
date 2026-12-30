@@ -340,14 +340,16 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
               disabled={!controlsReady}
               onClick={() => session.updateMasterAudio({ muted: !audio.masterMuted })}
               aria-label="Toggle PC speaker mute"
-              className={`w-10 h-10 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
-                audio.masterMuted ? 'text-red-400' : 'text-[var(--text-primary)]'
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
+                usePageGlyphs ? 'bg-transparent hover:bg-white/[0.04]' : 'bg-[var(--bg-subtle)]'
+              } ${
+                audio.masterMuted ? 'text-[#E49AA6]' : 'text-[var(--text-primary)]'
               }`}
             >
               {audio.masterMuted ? (
                 <VolumeX className="w-[18px] h-[18px]" />
               ) : usePageGlyphs ? (
-                <MinimalPageGlyph kind="speaker" size={20} />
+                <MinimalPageGlyph kind="speaker" size={28} />
               ) : (
                 <Volume2 className="w-[18px] h-[18px]" />
               )}
@@ -378,14 +380,16 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
               onClick={() => session.togglePcMicMute()}
               aria-label={micMuted ? 'Unmute PC microphone' : 'Mute PC microphone'}
               title={micMuted ? 'PC Mic Muted' : 'Mute PC Mic'}
-              className={`w-10 h-10 rounded-xl bg-[var(--bg-subtle)] flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
-                micMuted ? 'text-red-400' : 'text-[var(--text-primary)]'
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
+                usePageGlyphs ? 'bg-transparent hover:bg-white/[0.04]' : 'bg-[var(--bg-subtle)]'
+              } ${
+                micMuted ? 'text-[#E49AA6]' : 'text-[var(--text-primary)]'
               }`}
             >
               {micMuted ? (
                 <MicOff className="w-[18px] h-[18px]" />
               ) : usePageGlyphs ? (
-                <MinimalPageGlyph kind="mic" size={19} />
+                <MinimalPageGlyph kind="mic" size={26} />
               ) : (
                 <Mic className="w-[18px] h-[18px]" />
               )}
@@ -400,9 +404,9 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             onClick={() => toggleSection('apps')}
             className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               {usePageGlyphs ? (
-                <MinimalPageGlyph kind="mixer" size={18} className="text-[var(--text-secondary)]" />
+                <MinimalPageGlyph kind="mixer" size={24} />
               ) : (
                 <SlidersHorizontal className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
               )}
@@ -483,9 +487,9 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             onClick={() => toggleSection('outputs')}
             className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               {usePageGlyphs ? (
-                <MinimalPageGlyph kind="output" size={18} className="text-[var(--text-secondary)]" />
+                <MinimalPageGlyph kind="output" size={24} />
               ) : (
                 <Speaker className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
               )}
@@ -596,9 +600,9 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
             onClick={() => toggleSection('inputs')}
             className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left cursor-pointer"
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               {usePageGlyphs ? (
-                <MinimalPageGlyph kind="mic" size={18} className="text-[var(--text-secondary)]" />
+                <MinimalPageGlyph kind="mic" size={24} sub />
               ) : (
                 <Mic className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
               )}
@@ -660,7 +664,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
               className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
             >
               {usePageGlyphs ? (
-                <MinimalPageGlyph kind="relay" size={18} className="text-[var(--text-secondary)]" />
+                <MinimalPageGlyph kind="relay" size={24} />
               ) : (
                 <Radio className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" />
               )}

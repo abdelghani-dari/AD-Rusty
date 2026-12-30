@@ -1118,7 +1118,7 @@ body[data-modal-open="true"] .desktop-scroll-pane {
   animation: mediaShimmer 1.4s ease-in-out infinite;
 }
 
-/* Global ultra-quiet arrowless hover-only scrollbars across all pages */
+/* Global ultra-quiet arrowless hover-only scrollbars across all scrollable panes (hidden until directly hovered) */
 ::-webkit-scrollbar {
   width: 4px;
   height: 4px;
@@ -1137,16 +1137,28 @@ body[data-modal-open="true"] .desktop-scroll-pane {
   background: transparent;
   border-radius: 9999px;
 }
-*:hover::-webkit-scrollbar-thumb {
+nav:hover::-webkit-scrollbar-thumb,
+main:hover::-webkit-scrollbar-thumb,
+[class*="overflow-y-auto"]:hover::-webkit-scrollbar-thumb,
+[class*="overflow-auto"]:hover::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.09);
 }
-*:hover::-webkit-scrollbar-thumb:hover {
+nav:hover::-webkit-scrollbar-thumb:hover,
+main:hover::-webkit-scrollbar-thumb:hover,
+[class*="overflow-y-auto"]:hover::-webkit-scrollbar-thumb:hover,
+[class*="overflow-auto"]:hover::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.18);
 }
-[data-theme="light"] *:hover::-webkit-scrollbar-thumb {
+[data-theme="light"] nav:hover::-webkit-scrollbar-thumb,
+[data-theme="light"] main:hover::-webkit-scrollbar-thumb,
+[data-theme="light"] [class*="overflow-y-auto"]:hover::-webkit-scrollbar-thumb,
+[data-theme="light"] [class*="overflow-auto"]:hover::-webkit-scrollbar-thumb {
   background: rgba(15, 23, 42, 0.09);
 }
-[data-theme="light"] *:hover::-webkit-scrollbar-thumb:hover {
+[data-theme="light"] nav:hover::-webkit-scrollbar-thumb:hover,
+[data-theme="light"] main:hover::-webkit-scrollbar-thumb:hover,
+[data-theme="light"] [class*="overflow-y-auto"]:hover::-webkit-scrollbar-thumb:hover,
+[data-theme="light"] [class*="overflow-auto"]:hover::-webkit-scrollbar-thumb:hover {
   background: rgba(15, 23, 42, 0.18);
 }
 

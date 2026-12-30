@@ -409,7 +409,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                   <button
                     type="button"
                     onClick={onDisconnect}
-                    className="h-9 px-3.5 rounded-xl bg-white/[0.05] hover:bg-red-500/15 hover:text-red-400 text-[var(--text-secondary)] text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+                    className="h-9 px-3.5 rounded-xl bg-[#8A3442]/14 hover:bg-[#9B3B4B]/24 ring-1 ring-inset ring-[#B44B5C]/18 text-[#E6A6B0] text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
                   >
                     <Unlink2 className="w-3.5 h-3.5" />
                     Disconnect

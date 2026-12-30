@@ -493,7 +493,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         id="appearance"
         open={openCategory === 'appearance'}
         onToggle={handleToggleCategory}
-        icon={useAllIllustrations ? <MinimalPageGlyph kind="palette" size={22} /> : <Palette className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+        icon={useAllIllustrations ? <MinimalPageGlyph kind="palette" size={30} /> : <Palette className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Appearance"
         summary={`${currentThemeMeta.label} · ${accentColor === 'blue' ? 'Blue' : 'Orange'} · ${currentChatMeta.label}`}
       >
@@ -847,7 +847,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         id="motion"
         open={openCategory === 'motion'}
         onToggle={handleToggleCategory}
-        icon={useAllIllustrations ? <MinimalPageGlyph kind="motion" size={22} /> : <Sparkles className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+        icon={useAllIllustrations ? <MinimalPageGlyph kind="motion" size={30} /> : <Sparkles className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Motion"
         summary={animateCards || animateTransitions ? 'Smooth' : 'Reduced'}
       >
@@ -880,19 +880,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         id="permissions"
         open={openCategory === 'permissions'}
         onToggle={handleToggleCategory}
-        icon={useAllIllustrations ? <MinimalPageGlyph kind="permissions" size={22} /> : <ShieldCheck className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+        icon={useAllIllustrations ? <MinimalPageGlyph kind="permissions" size={30} /> : <ShieldCheck className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Permissions"
         summary={`${grantedPermCount}/${totalPermCount} allowed`}
       >
         <div className="space-y-2">
           {(
             [
-              { key: 'camera', label: 'Camera', Icon: Camera },
-              { key: 'microphone', label: 'Microphone', Icon: Mic },
-              ...(isMobile ? [{ key: 'media' as PermissionKey, label: 'Photos & Media', Icon: FolderOpen }] : []),
-              { key: 'notifications', label: 'Notifications', Icon: Bell },
-            ] as Array<{ key: PermissionKey; label: string; Icon: React.FC<{ className?: string }> }>
-          ).map(({ key, label, Icon }) => {
+              { key: 'camera', label: 'Camera', Icon: Camera, glyph: 'camera' as const },
+              { key: 'microphone', label: 'Microphone', Icon: Mic, glyph: 'mic' as const },
+              ...(isMobile ? [{ key: 'media' as PermissionKey, label: 'Photos & Media', Icon: FolderOpen, glyph: 'media' as const }] : []),
+              { key: 'notifications', label: 'Notifications', Icon: Bell, glyph: 'bell' as const },
+            ]
+          ).map(({ key, label, Icon, glyph }) => {
             const st = permissions.statuses[key];
             const granted = st === 'granted';
             const blocked = st === 'permanently_denied';
@@ -902,7 +902,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-[12px] bg-[var(--bg-subtle)]"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <Icon className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                  {useAllIllustrations ? (
+                    <MinimalPageGlyph kind={glyph} size={22} sub />
+                  ) : (
+                    <Icon className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                  )}
                   <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
                     {label}
                   </span>
@@ -961,7 +965,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           id="security"
           open={openCategory === 'security'}
           onToggle={handleToggleCategory}
-          icon={useAllIllustrations ? <MinimalPageGlyph kind="security" size={22} /> : <KeyRound className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+          icon={useAllIllustrations ? <MinimalPageGlyph kind="security" size={30} /> : <KeyRound className="w-[22px] h-[22px]" strokeWidth={1.7} />}
           title="Security & Device"
           summary={
             session
@@ -1048,10 +1052,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         size="sm"
                         onClick={() => void updater.installUpdateNow()}
                       >
-                        <Download className="w-3.5 h-3.5" />
-                        {updater.phase === 'downloading'
-                          ? `Downloading APK ${updater.percent}%`
-                          : 'Update Android APK Now'}
+                        <LoadingButtonLabel loading={updater.phase === 'downloading' || updater.phase === 'installing'} spinnerSize={14}>
+                          Update
+                        </LoadingButtonLabel>
                       </RustButton>
                     )}
                   </div>
@@ -1247,8 +1250,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {/* Windows Full Lock-Screen Unlock Vault */}
             <div className="border-t border-[var(--border-hairline)] pt-3 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Unlock className="w-4 h-4 text-[var(--accent-core)] shrink-0" />
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {useAllIllustrations ? (
+                    <MinimalPageGlyph kind="unlock" size={22} sub />
+                  ) : (
+                    <Unlock className="w-4 h-4 text-[var(--accent-core)] shrink-0" />
+                  )}
                   <div className="min-w-0">
                     <p className="text-[13px] font-medium text-[var(--text-primary)] leading-tight">
                       Windows PC Unlock
@@ -1338,9 +1345,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setDisconnectConfirmOpen(true)}
-                  className="w-full h-11 px-4 rounded-[13px] bg-red-500/18 hover:bg-red-500/26 text-[13.5px] font-semibold text-zinc-100 flex items-center justify-center gap-2 transition-colors active:scale-[0.985] cursor-pointer"
+                  className="w-full h-11 px-4 rounded-[13px] bg-[#8A3442]/20 hover:bg-[#9B3B4B]/30 ring-1 ring-inset ring-[#B44B5C]/22 text-[13.5px] font-medium text-[#F0BDC5] flex items-center justify-center gap-2 transition-colors active:scale-[0.985] cursor-pointer"
                 >
-                  <Power className="w-4 h-4 text-red-300" />
+                  <Power className="w-4 h-4 text-[#E49AA6]" />
                   Disconnect
                 </button>
               )}
@@ -1351,7 +1358,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </AccordionSection>
       )}
 
-      {/* Standalone Info & Updates Box — Separate from Settings Accordion */}
+      {/* Standalone Minimal Info & Updates Box */}
       <section className="surface-card rounded-[18px] p-4 space-y-3.5">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -1363,21 +1370,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 v{updater.currentVersion}
               </span>
             </div>
-            <p className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
-              {!showNativeUpdates
-                ? 'Web companion'
-                : isUpdating
-                  ? updater.statusMessage || `Installing v${updater.info?.latestVersion || 'latest'}...`
-                  : updater.needsNativeApk
-                    ? 'Full Android package update required'
-                    : updater.info?.updateAvailable
-                      ? updater.requiresFullInstall
-                        ? `Full update v${updater.info.latestVersion} ready`
-                        : `Update v${updater.info.latestVersion} available`
-                      : updater.lastCheckedAt
-                        ? 'Up to date'
-                        : 'Direct LAN companion'}
-            </p>
+            {!isUpdating && (
+              <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                {!showNativeUpdates
+                  ? 'Web'
+                  : updater.info?.updateAvailable
+                    ? `v${updater.info.latestVersion} ready`
+                    : updater.lastCheckedAt
+                      ? 'Up to date'
+                      : ''}
+              </p>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1394,47 +1397,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
             {showNativeUpdates && (
               isUpdating ? (
-                <div className="flex items-center gap-2.5 pl-2">
-                  <div className="text-right min-w-0">
-                    <p className="text-[11px] font-semibold text-[var(--text-primary)] leading-tight">
-                      {updater.phase === 'installing'
-                        ? 'Installing...'
-                        : updater.phase === 'applied'
-                          ? 'Restarting...'
-                          : 'Updating...'}
-                    </p>
-                    <p className="text-[10px] text-[var(--text-muted)] tabular-nums leading-tight">
-                      v{updater.info?.latestVersion || 'latest'}
-                    </p>
-                  </div>
-                  <div className="relative w-10 h-10 shrink-0 flex items-center justify-center">
-                    <svg viewBox="0 0 40 40" className="w-10 h-10 -rotate-90">
-                      <circle
-                        cx="20"
-                        cy="20"
-                        r="16"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeOpacity="0.12"
-                        strokeWidth="3.8"
-                      />
-                      <circle
-                        cx="20"
-                        cy="20"
-                        r="16"
-                        fill="none"
-                        stroke="var(--accent-core)"
-                        strokeWidth="3.8"
-                        strokeLinecap="round"
-                        strokeDasharray={100.53}
-                        strokeDashoffset={100.53 * (1 - Math.max(4, updater.percent) / 100)}
-                        style={{ transition: 'stroke-dashoffset 180ms ease-out' }}
-                      />
-                    </svg>
-                    <span className="absolute font-mono text-[9.5px] font-bold tabular-nums text-[var(--accent-grad-from)]">
-                      {updater.percent}%
-                    </span>
-                  </div>
+                <div
+                  aria-label={`Updating ${updater.percent}%`}
+                  className="relative w-10 h-10 shrink-0 flex items-center justify-center"
+                >
+                  <svg viewBox="0 0 40 40" className="w-10 h-10 -rotate-90">
+                    <circle
+                      cx="20"
+                      cy="20"
+                      r="16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeOpacity="0.12"
+                      strokeWidth="3.6"
+                    />
+                    <circle
+                      cx="20"
+                      cy="20"
+                      r="16"
+                      fill="none"
+                      stroke="var(--accent-core)"
+                      strokeWidth="3.6"
+                      strokeLinecap="round"
+                      strokeDasharray={100.53}
+                      strokeDashoffset={100.53 * (1 - Math.max(4, updater.percent) / 100)}
+                      style={{ transition: 'stroke-dashoffset 180ms ease-out' }}
+                    />
+                  </svg>
+                  <span className="absolute font-mono text-[9.5px] font-semibold tabular-nums text-[var(--text-primary)]/85">
+                    {updater.percent}%
+                  </span>
                 </div>
               ) : updater.info?.updateAvailable ? (
                 <RustButton
@@ -1442,8 +1434,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   size="sm"
                   onClick={() => void updater.installUpdateNow()}
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  Update v{updater.info.latestVersion}
+                  Update
                 </RustButton>
               ) : (
                 <RustButton
@@ -1508,7 +1499,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 setUninstallRemoveData(false);
                 setUninstallOpen(true);
               }}
-              className="h-8 px-3 rounded-lg bg-red-500/10 hover:bg-red-500/18 border border-red-500/20 text-[12px] font-semibold text-red-400 transition-colors shrink-0 cursor-pointer"
+              className="h-8 px-3 rounded-lg bg-[#8A3442]/18 hover:bg-[#9B3B4B]/28 ring-1 ring-inset ring-[#B44B5C]/22 text-[12px] font-medium text-[#E8A5AE] transition-colors shrink-0 cursor-pointer"
             >
               Uninstall
             </button>
@@ -1711,7 +1702,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     setUninstallBusy(false);
                   }
                 }}
-                className="h-9 px-4 rounded-[11px] bg-red-500/18 hover:bg-red-500/26 border border-red-500/28 text-[12.5px] font-semibold text-red-300 flex items-center justify-center min-w-[116px] transition-colors disabled:opacity-60 cursor-pointer"
+                className="h-9 px-4 rounded-[11px] bg-[#8A3442]/28 hover:bg-[#9B3B4B]/38 ring-1 ring-inset ring-[#B44B5C]/26 text-[12.5px] font-medium text-[#F4C7CE] flex items-center justify-center min-w-[116px] transition-colors disabled:opacity-60 cursor-pointer"
               >
                 <LoadingButtonLabel loading={uninstallBusy} spinnerSize={14}>
                   Uninstall

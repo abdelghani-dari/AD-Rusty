@@ -506,13 +506,15 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
             <div className="flex items-center gap-3 min-w-0">
               <div
                 className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                  keyboardActive
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
-                    : 'bg-white/[0.05] text-[var(--text-secondary)]'
+                  usePageGlyphs
+                    ? 'bg-transparent'
+                    : keyboardActive
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
+                      : 'bg-white/[0.05] text-[var(--text-secondary)]'
                 }`}
               >
                 {usePageGlyphs ? (
-                  <MinimalPageGlyph kind="typing" size={21} />
+                  <MinimalPageGlyph kind="typing" size={30} />
                 ) : (
                   <KeyboardIcon className="w-5 h-5" />
                 )}
@@ -558,9 +560,13 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           {/* Direct Unicode / Arabic Letter Mode Toggle */}
           <div className="px-4 py-3.5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-white/[0.05] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  usePageGlyphs ? 'bg-transparent' : 'bg-white/[0.05] text-[var(--text-secondary)]'
+                }`}
+              >
                 {usePageGlyphs ? (
-                  <MinimalPageGlyph kind="unicode" size={19} />
+                  <MinimalPageGlyph kind="unicode" size={26} sub />
                 ) : (
                   <Languages className="w-4 h-4" />
                 )}
@@ -594,17 +600,19 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           <div className="flex items-center gap-3 min-w-0">
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                peerLocked
-                  ? 'bg-amber-500/15 text-amber-400'
-                  : keyboardActive
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
-                    : 'bg-white/[0.05] text-[var(--text-secondary)]'
+                usePageGlyphs && !peerLocked
+                  ? 'bg-transparent'
+                  : peerLocked
+                    ? 'bg-amber-500/15 text-amber-400'
+                    : keyboardActive
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
+                      : 'bg-white/[0.05] text-[var(--text-secondary)]'
               }`}
             >
               {peerLocked ? (
                 <Lock className="w-4 h-4" />
               ) : usePageGlyphs ? (
-                <MinimalPageGlyph kind="standby" size={19} />
+                <MinimalPageGlyph kind="standby" size={26} sub />
               ) : isMobile ? (
                 <Laptop className="w-4 h-4" />
               ) : (
@@ -777,7 +785,7 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
           >
             <div className="flex items-center gap-2 min-w-0">
               {usePageGlyphs ? (
-                <MinimalPageGlyph kind="shield" size={18} className="text-[var(--text-secondary)] shrink-0" />
+                <MinimalPageGlyph kind="shield" size={22} sub className="shrink-0" />
               ) : (
                 <ShieldCheck className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
               )}

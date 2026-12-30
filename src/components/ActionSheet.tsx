@@ -430,7 +430,7 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
     disabled ? 'opacity-50 cursor-not-allowed' : 'active:scale-[0.985]'
   } ${
     solidDanger
-      ? 'bg-[#DC2626] hover:bg-[#EF4444] text-white'
+      ? 'bg-[#8A3442]/24 hover:bg-[#9B3B4B]/34 text-[#F0BDC5] ring-1 ring-inset ring-[#B44B5C]/24'
       : active
         ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
         : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-active-row)] text-[var(--text-primary)]'
@@ -443,9 +443,9 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
           <span
             className={`w-9 h-9 rounded-[11px] flex items-center justify-center shrink-0 ${
               solidDanger
-                ? 'bg-white/15 text-white'
+                ? 'bg-[#9B3B4B]/24 text-[#F0BDC5]'
                 : danger
-                  ? 'bg-red-500/14 text-red-300'
+                  ? 'bg-[#8A3442]/18 text-[#E8A5AE]'
                   : 'bg-[var(--bg-icon-well)] text-[var(--text-primary)]'
             }`}
           >
@@ -457,7 +457,7 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
           {description && (
             <p
               className={`text-[11.5px] leading-tight truncate mt-0.5 ${
-                solidDanger ? 'text-white/80' : 'text-[var(--text-muted)]'
+                solidDanger ? 'text-[#F0BDC5]/75' : 'text-[var(--text-muted)]'
               }`}
             >
               {description}
@@ -470,7 +470,7 @@ export const SheetOptionRow: React.FC<SheetOptionRowProps> = ({
         {trailing ?? (active && !danger && !solidDanger ? <OrangeCheckCircle checked size="sm" /> : null)}
         {showChevron && (
           <ChevronRight
-            className={`w-4 h-4 ${solidDanger ? 'text-white/80' : 'text-[var(--text-muted)]'}`}
+            className={`w-4 h-4 ${solidDanger ? 'text-[#F0BDC5]/70' : 'text-[var(--text-muted)]'}`}
           />
         )}
       </div>

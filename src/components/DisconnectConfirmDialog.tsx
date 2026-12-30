@@ -25,7 +25,7 @@ export const DisconnectConfirmDialog: React.FC<DisconnectConfirmDialogProps> = (
   const body = (
     <div className="space-y-4">
       <div className="flex items-start gap-3">
-        <span className="w-10 h-10 rounded-xl bg-red-500/10 text-red-400 flex items-center justify-center shrink-0">
+        <span className="w-10 h-10 rounded-xl bg-[#8A3442]/18 text-[#E49AA6] flex items-center justify-center shrink-0">
           <Unlink2 className="w-[18px] h-[18px]" />
         </span>
         <div className="min-w-0">
@@ -52,7 +52,7 @@ export const DisconnectConfirmDialog: React.FC<DisconnectConfirmDialogProps> = (
             onClose();
             onConfirm();
           }}
-          className="h-11 rounded-[13px] bg-red-500/20 hover:bg-red-500/28 text-[13.5px] font-semibold text-zinc-100 transition-colors active:scale-[0.985] cursor-pointer"
+          className="h-11 rounded-[13px] bg-[#8A3442]/26 hover:bg-[#9B3B4B]/36 ring-1 ring-inset ring-[#B44B5C]/24 text-[13.5px] font-semibold text-[#F4C7CE] transition-colors active:scale-[0.985] cursor-pointer"
         >
           Disconnect
         </button>

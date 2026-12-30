@@ -1068,15 +1068,15 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
     if (usePageGlyphs) {
       switch (id) {
         case 'browser_cache':
-          return <MinimalPageGlyph kind="browserCache" size={18} />;
+          return <MinimalPageGlyph kind="browserCache" size={26} sub />;
         case 'app_cache':
-          return <MinimalPageGlyph kind="appCache" size={18} />;
+          return <MinimalPageGlyph kind="appCache" size={26} sub />;
         case 'temp_files':
-          return <MinimalPageGlyph kind="tempTrash" size={18} />;
+          return <MinimalPageGlyph kind="tempTrash" size={26} sub />;
         case 'system_junk':
-          return <MinimalPageGlyph kind="shaderChip" size={18} />;
+          return <MinimalPageGlyph kind="shaderChip" size={26} sub />;
         case 'ram_network':
-          return <MinimalPageGlyph kind="ramBolt" size={18} />;
+          return <MinimalPageGlyph kind="ramBolt" size={26} />;
       }
     }
     switch (id) {
@@ -1364,7 +1364,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                 <div className="flex items-center justify-between text-zinc-400 text-xs">
                   <span className="font-medium">Cache</span>
                   {usePageGlyphs ? (
-                    <MinimalPageGlyph kind="tempTrash" size={16} />
+                    <MinimalPageGlyph kind="tempTrash" size={22} />
                   ) : (
                     <Trash2 className="w-3.5 h-3.5 text-[var(--accent-core)]" />
                   )}
@@ -1387,7 +1387,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                     {telemetry.ramEstimated ? 'Memory' : 'RAM'}
                   </span>
                   {usePageGlyphs ? (
-                    <MinimalPageGlyph kind="ramCard" size={16} />
+                    <MinimalPageGlyph kind="ramCard" size={22} />
                   ) : (
                     <MemoryStick className="w-3.5 h-3.5 text-[var(--accent-core)]" />
                   )}
@@ -1418,7 +1418,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                 <div className="flex items-center justify-between text-zinc-400 text-xs">
                   <span className="font-medium">{telemetry.storageLabel}</span>
                   {usePageGlyphs ? (
-                    <MinimalPageGlyph kind="storageCard" size={16} />
+                    <MinimalPageGlyph kind="storageCard" size={22} />
                   ) : typeof telemetry.cpuPercent === 'number' ? (
                     <Cpu className="w-3.5 h-3.5 text-[var(--accent-core)]" />
                   ) : (
@@ -1452,11 +1452,13 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
                   >
                     <div
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        isRowDone
-                          ? 'bg-emerald-500/12 text-emerald-400'
-                          : item.isSpeedBoost || isRowCleaning
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
-                            : 'bg-white/[0.05] text-zinc-300'
+                        usePageGlyphs
+                          ? 'bg-transparent'
+                          : isRowDone
+                            ? 'bg-emerald-500/12 text-emerald-400'
+                            : item.isSpeedBoost || isRowCleaning
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
+                              : 'bg-white/[0.05] text-zinc-300'
                       }`}
                     >
                       {getCategoryIcon(item.id)}
@@ -1516,7 +1518,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
             {/* Quiet Safety Note */}
             <div className="flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-white/[0.025] text-xs text-zinc-400">
               {usePageGlyphs ? (
-                <MinimalPageGlyph kind="shield" size={18} className="text-[var(--accent-core)] shrink-0" />
+                <MinimalPageGlyph kind="shield" size={22} sub className="shrink-0" />
               ) : (
                 <ShieldCheck className="w-4 h-4 text-emerald-400/90 shrink-0" />
               )}

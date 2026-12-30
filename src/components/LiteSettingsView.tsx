@@ -245,60 +245,61 @@ export const LiteSettingsView: React.FC<LiteSettingsViewProps> = ({ isHandset })
       <section className="surface-card rounded-[18px] p-4 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <BrandLogo size={32} />
+            <BrandLogo size={30} />
             <div className="min-w-0">
-              <p className="font-display text-[14px] font-semibold text-[var(--text-primary)] leading-tight">
-                AD Lite <span className="text-[11.5px] font-normal text-[var(--text-muted)]">v{appVersion}</span>
-              </p>
-              <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
-                {updater.phase === 'checking'
-                  ? 'Checking AD Lite releases...'
-                  : updater.phase === 'downloading'
-                    ? `Downloading AD Lite · ${updater.percent}%`
-                    : updater.phase === 'installing'
-                      ? 'Opening Android installer...'
-                      : updater.phase === 'permission_required'
-                        ? 'Allow install permission, then tap Update'
-                        : updater.phase === 'error'
-                          ? updater.errorMessage || 'Update check failed'
-                          : hasUpdate && updater.info?.latestVersion
-                            ? `AD Lite v${updater.info.latestVersion} available`
-                            : 'Up to date'}
-              </p>
+              <div className="flex items-center gap-2">
+                <p className="font-display text-[14px] font-semibold text-[var(--text-primary)] leading-tight">
+                  AD Lite
+                </p>
+                <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                  v{appVersion}
+                </span>
+              </div>
+              {!isBusy && (
+                <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
+                  {updater.phase === 'error'
+                    ? updater.errorMessage || 'Check failed'
+                    : hasUpdate && updater.info?.latestVersion
+                      ? `v${updater.info.latestVersion} ready`
+                      : 'Up to date'}
+                </p>
+              )}
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             {isNativeAndroid && (
-              <>
+              updater.phase === 'downloading' || updater.phase === 'installing' ? (
+                <div
+                  aria-label={`Updating ${updater.percent}%`}
+                  className="relative w-9 h-9 shrink-0 flex items-center justify-center"
+                >
+                  <ArcSpinner size={24} />
+                  {updater.percent > 0 && updater.phase === 'downloading' && (
+                    <span className="absolute font-mono text-[8.5px] font-semibold tabular-nums text-[var(--text-primary)]/85">
+                      {updater.percent}%
+                    </span>
+                  )}
+                </div>
+              ) : hasUpdate ? (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void updater.installUpdateNow()}
+                  className="btn-primary-rust h-9 px-3.5 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-60"
+                >
+                  <span>Update</span>
+                </button>
+              ) : (
                 <button
                   type="button"
                   disabled={isBusy}
                   onClick={() => void updater.checkForUpdates()}
-                  className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-semibold text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-60"
                 >
-                  {updater.phase === 'checking' ? <ArcSpinner size={14} /> : null}
-                  <span>{updater.phase === 'checking' ? 'Checking' : 'Check'}</span>
+                  {updater.phase === 'checking' ? <ArcSpinner size={14} /> : <span>Check</span>}
                 </button>
-
-                {hasUpdate && (
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void updater.installUpdateNow()}
-                    className="btn-primary-rust h-9 px-3.5 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-60"
-                  >
-                    {updater.phase === 'downloading' || updater.phase === 'installing' ? (
-                      <>
-                        <ArcSpinner size={14} />
-                        <span>{updater.percent}%</span>
-                      </>
-                    ) : (
-                      <span>Update</span>
-                    )}
-                  </button>
-                )}
-              </>
+              )
             )}
           </div>
         </div>

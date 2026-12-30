@@ -31,13 +31,16 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
   return (
     <div
       data-snow-frost="btn"
-      className={`${positionClass} flex items-center gap-1 rounded-full surface-elevated p-1 pl-1.5 shadow-xl animate-backdrop select-none overflow-hidden`}
+      className={`${positionClass} flex items-center gap-1 rounded-full surface-elevated p-1 shadow-xl animate-backdrop select-none overflow-hidden`}
     >
       <button
         type="button"
         disabled={isBusy}
         onClick={() => void updater.installUpdateNow()}
-        className="btn-primary-rust h-8 px-3 rounded-full text-white text-xs font-semibold flex items-center gap-1.5 transition-all disabled:opacity-95 whitespace-nowrap active:scale-[0.97]"
+        aria-label={isBusy ? `Updating ${updater.percent}%` : `Update to v${updater.info?.latestVersion ?? ''}`}
+        className={`btn-primary-rust h-8 rounded-full text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-all disabled:opacity-95 whitespace-nowrap active:scale-[0.97] ${
+          isBusy ? (updater.percent > 0 && !isIndeterminate ? 'px-2.5' : 'w-8 px-0') : 'px-3'
+        }`}
       >
         {isBusy ? (
           <>
@@ -50,8 +53,8 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
                 cy="12"
                 r="9"
                 fill="none"
-                stroke="rgba(255,255,255,0.28)"
-                strokeWidth="3"
+                stroke="rgba(255,255,255,0.26)"
+                strokeWidth="2.8"
               />
               <circle
                 cx="12"
@@ -59,31 +62,25 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
                 r="9"
                 fill="none"
                 stroke="#FFFFFF"
-                strokeWidth="3"
+                strokeWidth="2.8"
                 strokeLinecap="round"
                 strokeDasharray={56.55}
                 strokeDashoffset={
                   isIndeterminate
-                    ? 36
+                    ? 38
                     : 56.55 * (1 - Math.max(6, Math.min(100, updater.percent)) / 100)
                 }
                 style={{ transition: 'stroke-dashoffset 160ms ease-out' }}
               />
             </svg>
-            <span className="font-mono tabular-nums">
-              {updater.phase === 'applied'
-                ? 'Applying...'
-                : updater.phase === 'installing'
-                  ? 'Updating...'
-                  : updater.percent > 0
-                    ? `${updater.percent}%`
-                    : 'Updating...'}
-            </span>
+            {updater.percent > 0 && !isIndeterminate && (
+              <span className="font-mono text-[11px] tabular-nums">{updater.percent}%</span>
+            )}
           </>
         ) : (
           <>
             <ArrowDownToLine className="w-3.5 h-3.5" />
-            <span>Update v{updater.info?.latestVersion}</span>
+            <span>Update</span>
           </>
         )}
       </button>
