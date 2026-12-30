@@ -463,19 +463,6 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    public void onStop() {
-        super.onStop();
-        if (backgroundKeepAliveEnabled) {
-            try {
-                if (getBridge() != null && getBridge().getWebView() != null) {
-                    getBridge().getWebView().onResume();
-                    getBridge().getWebView().resumeTimers();
-                }
-            } catch (Throwable ignored) {}
-        }
-    }
-
-    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activeInstance = this;
@@ -2021,6 +2008,14 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStop() {
         super.onStop();
+        if (backgroundKeepAliveEnabled) {
+            try {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().onResume();
+                    getBridge().getWebView().resumeTimers();
+                }
+            } catch (Throwable ignored) {}
+        }
         if (!biometricPromptActive && !systemDialogActive) {
             wentToBackground = true;
             lastBackgroundMs = System.currentTimeMillis();
