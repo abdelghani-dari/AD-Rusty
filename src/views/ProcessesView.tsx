@@ -16,6 +16,7 @@ import {
 import type { RustySessionApi } from '../hooks/useRustySession';
 import type { PcProcess } from '../types/rusty';
 import { ActionSheet } from '../components/ActionSheet';
+import { ThemedIcon } from '../components/FluentIllustrations';
 
 const PERF_ACCORDION_KEY = 'ad_rusty_proc_perf_open_v1';
 
@@ -224,13 +225,15 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
   return (
     <div className="max-w-5xl mx-auto space-y-3.5 pb-6">
       <div className="relative">
-        <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
+          <ThemedIcon kind="search" size={20} sub fallback={<Search className="w-4 h-4 text-[var(--text-muted)]" />} />
+        </span>
         <input
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search open PC apps..."
-          className="w-full h-11 pl-10 pr-4 rounded-xl bg-[var(--bg-input)] border-0 text-sm placeholder:text-[var(--text-muted)] outline-none shadow-none"
+          className="w-full h-11 pl-11 pr-4 rounded-xl bg-[var(--bg-input)] border-0 text-sm placeholder:text-[var(--text-muted)] outline-none shadow-none"
         />
       </div>
 
@@ -264,7 +267,7 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
             <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-2">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="flex items-center gap-1.5 text-[var(--text-muted)]">
-                  <Cpu className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                  <ThemedIcon kind="cpu" size={17} fallback={<Cpu className="w-3.5 h-3.5 text-[var(--accent-core)]" />} />
                   CPU
                 </span>
                 <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
@@ -281,7 +284,7 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
             <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-2">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="flex items-center gap-1.5 text-[var(--text-muted)]">
-                  <HardDrive className="w-3.5 h-3.5 text-[#A855F7]" />
+                  <ThemedIcon kind="ramCard" size={17} sub fallback={<HardDrive className="w-3.5 h-3.5 text-[#A855F7]" />} />
                   RAM
                 </span>
                 <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
@@ -298,7 +301,7 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
             <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-2">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="flex items-center gap-1.5 text-[var(--text-muted)]">
-                  <Monitor className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <ThemedIcon kind="monitor" size={17} sub fallback={<Monitor className="w-3.5 h-3.5 text-[#38BDF8]" />} />
                   GPU
                 </span>
                 <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">
@@ -315,7 +318,7 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
             <div className="rounded-xl bg-[var(--bg-subtle)] p-3 space-y-2">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="flex items-center gap-1.5 text-[var(--text-muted)]">
-                  <Network className="w-3.5 h-3.5 text-[#10B981]" />
+                  <ThemedIcon kind="wifi" size={17} sub fallback={<Network className="w-3.5 h-3.5 text-[#10B981]" />} />
                   Network
                 </span>
                 <span className="font-mono font-semibold text-[var(--text-primary)] tabular-nums">

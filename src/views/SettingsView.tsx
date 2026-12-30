@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Compass,
   Copy,
   Download,
   ExternalLink,
@@ -16,10 +15,10 @@ import {
   Github,
   KeyRound,
   Linkedin,
+  LogOut,
   Mail,
   Mic,
   Palette,
-  Power,
   QrCode,
   RotateCcw,
   ShieldCheck,
@@ -60,7 +59,7 @@ import { isNativeCapacitorApp, useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet } from '../components/ActionSheet';
 import { ViewportModal } from '../components/ViewportModal';
 import { DisconnectConfirmDialog } from '../components/DisconnectConfirmDialog';
-import { MinimalPageGlyph } from '../components/FluentIllustrations';
+import { MinimalPageGlyph, ThemedIcon } from '../components/FluentIllustrations';
 
 interface SettingsViewProps {
   /** Optional so Settings works fully offline / before scanning a QR code */
@@ -1345,9 +1344,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setDisconnectConfirmOpen(true)}
-                  className="w-full h-11 px-4 rounded-[13px] bg-[#8A3442]/20 hover:bg-[#9B3B4B]/30 ring-1 ring-inset ring-[#B44B5C]/22 text-[13.5px] font-medium text-[#F0BDC5] flex items-center justify-center gap-2 transition-colors active:scale-[0.985] cursor-pointer"
+                  className="w-full h-11 px-4 rounded-[13px] bg-white/[0.05] hover:bg-white/[0.08] text-[13.5px] font-medium text-[var(--text-secondary)] hover:text-[#E8A5AE] flex items-center justify-center gap-2 transition-colors active:scale-[0.985] cursor-pointer"
                 >
-                  <Power className="w-4 h-4 text-[#E49AA6]" />
+                  <ThemedIcon kind="disconnect" size={18} sub fallback={<LogOut className="w-4 h-4" />} />
                   Disconnect
                 </button>
               )}
@@ -1371,7 +1370,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </span>
             </div>
             {!isUpdating && (
-              <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+              <p
+                className={`text-[11px] truncate mt-0.5 ${
+                  showNativeUpdates && updater.info?.updateAvailable
+                    ? 'font-medium text-[var(--accent-core)]/75'
+                    : 'text-[var(--text-muted)]'
+                }`}
+              >
                 {!showNativeUpdates
                   ? 'Web'
                   : updater.info?.updateAvailable
@@ -1384,17 +1389,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {onReplayWalkthrough && !isUpdating && (
-              <button
-                type="button"
-                onClick={onReplayWalkthrough}
-                aria-label="App Tour"
-                title="App Tour"
-                className="w-9 h-9 rounded-xl btn-specular flex items-center justify-center"
-              >
-                <Compass className="w-4 h-4" />
-              </button>
-            )}
             {showNativeUpdates && (
               isUpdating ? (
                 <div

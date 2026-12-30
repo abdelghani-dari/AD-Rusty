@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Lock,
+  LogOut,
   MonitorSmartphone,
   MoreVertical,
   PictureInPicture2,
@@ -55,6 +56,7 @@ import type { ChatMessage, ClipboardEntry, RoomPeer, WorkspaceTabId } from '../t
 const EMPTY_MESSAGES: ChatMessage[] = [];
 const EMPTY_CLIP_ENTRIES: ClipboardEntry[] = [];
 import { BrandLogo } from './BrandLogo';
+import { ThemedIcon } from './FluentIllustrations';
 import { RealisticSnowOverlay } from './RealisticSnowOverlay';
 import { FloatingPipWindow } from './FloatingPipWindow';
 import { RustButton } from './RustButton';
@@ -1251,7 +1253,7 @@ const PairedMobileWorkspaceInner: React.FC<
             <ActionSheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Options">
               <div className="space-y-2">
                 <SheetOptionRow
-                  icon={<ScanLine className="w-[18px] h-[18px]" />}
+                  icon={<ThemedIcon kind="scanQr" size={20} sub fallback={<ScanLine className="w-[18px] h-[18px]" />} />}
                   label={connected ? 'Switch PC via QR' : 'Connect PC via QR'}
                   showChevron
                   onClick={() => {
@@ -1261,7 +1263,7 @@ const PairedMobileWorkspaceInner: React.FC<
                 />
                 {connected && (
                   <SheetOptionRow
-                    icon={<Unlink2 className="w-[18px] h-[18px]" />}
+                    icon={<ThemedIcon kind="disconnect" size={20} sub fallback={<LogOut className="w-[18px] h-[18px]" />} />}
                     label="Disconnect PC"
                     danger
                     onClick={() => {
@@ -2977,7 +2979,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
                 </div>
 
                 <SheetOptionRow
-                  icon={<ScanLine className="w-[18px] h-[18px]" />}
+                  icon={<ThemedIcon kind="scanQr" size={20} sub fallback={<ScanLine className="w-[18px] h-[18px]" />} />}
                   label="Switch Desktop PC"
                   showChevron
                   onClick={() => {
@@ -2988,7 +2990,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
 
                 {onDisconnect && (
                   <SheetOptionRow
-                    icon={<Unlink2 className="w-[18px] h-[18px]" />}
+                    icon={<ThemedIcon kind="disconnect" size={20} sub fallback={<LogOut className="w-[18px] h-[18px]" />} />}
                     label="Disconnect Device"
                     danger
                     onClick={() => {
@@ -3000,7 +3002,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
               </>
             ) : (
               <SheetOptionRow
-                icon={<QrCode className="w-[18px] h-[18px]" />}
+                icon={<ThemedIcon kind="scanQr" size={20} sub fallback={<QrCode className="w-[18px] h-[18px]" />} />}
                 label="Scan PC QR Code"
                 showChevron
                 onClick={() => {

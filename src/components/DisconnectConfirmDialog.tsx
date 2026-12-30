@@ -1,7 +1,8 @@
 import React from 'react';
-import { Unlink2 } from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import { ActionSheet } from './ActionSheet';
 import { ViewportModal } from './ViewportModal';
+import { ThemedIcon } from './FluentIllustrations';
 
 interface DisconnectConfirmDialogProps {
   open: boolean;
@@ -13,7 +14,7 @@ interface DisconnectConfirmDialogProps {
 
 /**
  * Clean confirmation dialog/sheet for disconnecting without any PIN or fingerprint friction.
- * Uses a subtle low-shine red tint for the Disconnect button rather than harsh solid red.
+ * Uses a subtle muted rose tint on the final confirm button.
  */
 export const DisconnectConfirmDialog: React.FC<DisconnectConfirmDialogProps> = ({
   open,
@@ -25,8 +26,8 @@ export const DisconnectConfirmDialog: React.FC<DisconnectConfirmDialogProps> = (
   const body = (
     <div className="space-y-4">
       <div className="flex items-start gap-3">
-        <span className="w-10 h-10 rounded-xl bg-[#8A3442]/18 text-[#E49AA6] flex items-center justify-center shrink-0">
-          <Unlink2 className="w-[18px] h-[18px]" />
+        <span className="w-10 h-10 rounded-xl bg-white/[0.06] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+          <ThemedIcon kind="disconnect" size={22} sub fallback={<LogOut className="w-[18px] h-[18px]" />} />
         </span>
         <div className="min-w-0">
           <h3 className="font-display text-[15px] font-semibold text-[var(--text-primary)] leading-snug">

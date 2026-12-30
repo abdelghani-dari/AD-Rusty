@@ -249,7 +249,26 @@ export type MinimalPageGlyphKind =
   | 'smartphone'
   | 'monitor'
   | 'unlink'
-  | 'key';
+  | 'disconnect'
+  | 'key'
+  | 'reorder'
+  | 'gridLayout'
+  | 'listLayout'
+  | 'reset'
+  | 'torch'
+  | 'dnd'
+  | 'bluetooth'
+  | 'airplane'
+  | 'batterySaver'
+  | 'ring'
+  | 'vibrate'
+  | 'silent'
+  | 'cpu'
+  | 'activity'
+  | 'speed'
+  | 'chat'
+  | 'scanQr'
+  | 'pin';
 
 /**
  * Meaningful minimalist theme-matched 2.5D page glyphs (distinct from sidebar FluentIcon set).
@@ -553,8 +572,8 @@ export const MinimalPageGlyph: React.FC<{
       return (
         <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
           {gradDef}
-          <circle cx="10.8" cy="10.8" r="6.8" fill={`url(#${uid}-soft)`} stroke={`url(#${uid}-g)`} strokeWidth="2" />
-          <path d="m16 16 4.4 4.4" stroke={`url(#${uid}-g)`} strokeWidth="2.5" strokeLinecap="round" />
+          <circle cx="10.5" cy="10.5" r="6.4" stroke={`url(#${uid}-g)`} strokeWidth="2.3" />
+          <path d="m15.4 15.4 4.8 4.8" stroke={`url(#${uid}-soft)`} strokeWidth="2.5" strokeLinecap="round" />
         </svg>
       );
     case 'plus':
@@ -703,11 +722,12 @@ export const MinimalPageGlyph: React.FC<{
         </svg>
       );
     case 'unlink':
+    case 'disconnect':
       return (
         <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
           {gradDef}
-          <path d="m14.2 5.4 1.6-1.6a3.5 3.5 0 0 1 5 5l-1.6 1.6M9.8 18.6l-1.6 1.6a3.5 3.5 0 0 1-5-5l1.6-1.6" stroke={`url(#${uid}-g)`} strokeWidth="2.1" strokeLinecap="round" />
-          <path d="M7.5 7.5 16.5 16.5" stroke={`url(#${uid}-soft)`} strokeWidth="2" strokeLinecap="round" />
+          <path d="M10.5 4.2H6.8A2.8 2.8 0 0 0 4 7v10a2.8 2.8 0 0 0 2.8 2.8h3.7" stroke={`url(#${uid}-soft)`} strokeWidth="2.1" strokeLinecap="round" />
+          <path d="M15.4 8.2 19.6 12l-4.2 3.8M19.2 12H9.6" stroke={`url(#${uid}-g)`} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case 'key':
@@ -719,7 +739,271 @@ export const MinimalPageGlyph: React.FC<{
           <path d="M13 12h7.6M17.6 12v3M20.2 12v2.2" stroke={`url(#${uid}-soft)`} strokeWidth="2.2" strokeLinecap="round" />
         </svg>
       );
+    case 'reorder':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="4" y="5.4" width="16" height="2.8" rx="1.4" fill={`url(#${uid}-soft)`} />
+          <rect x="4" y="10.6" width="16" height="2.8" rx="1.4" fill={`url(#${uid}-g)`} />
+          <rect x="4" y="15.8" width="16" height="2.8" rx="1.4" fill={`url(#${uid}-soft)`} />
+        </svg>
+      );
+    case 'gridLayout':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="3.4" y="3.4" width="7.4" height="7.4" rx="2.2" fill={`url(#${uid}-g)`} />
+          <rect x="13.2" y="3.4" width="7.4" height="7.4" rx="2.2" fill={`url(#${uid}-soft)`} />
+          <rect x="3.4" y="13.2" width="7.4" height="7.4" rx="2.2" fill={`url(#${uid}-soft)`} />
+          <rect x="13.2" y="13.2" width="7.4" height="7.4" rx="2.2" fill={`url(#${uid}-g)`} />
+        </svg>
+      );
+    case 'listLayout':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="3.4" y="4.2" width="17.2" height="4.2" rx="1.8" fill={`url(#${uid}-g)`} />
+          <rect x="3.4" y="9.9" width="17.2" height="4.2" rx="1.8" fill={`url(#${uid}-soft)`} />
+          <rect x="3.4" y="15.6" width="17.2" height="4.2" rx="1.8" fill={`url(#${uid}-g)`} fillOpacity="0.82" />
+        </svg>
+      );
+    case 'reset':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M5 12a7 7 0 1 0 2.1-5" stroke={`url(#${uid}-g)`} strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M4.8 4.4V8.8H9.2" stroke={`url(#${uid}-soft)`} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'torch':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M7.4 3.4h9.2v2.4l-2.1 2.8v11a1.8 1.8 0 0 1-1.8 1.8h-1.4a1.8 1.8 0 0 1-1.8-1.8v-11L7.4 5.8V3.4Z" fill={`url(#${uid}-g)`} />
+          <rect x="10.8" y="11" width="2.4" height="4.2" rx="1.2" fill="#FFFFFF" fillOpacity="0.85" />
+        </svg>
+      );
+    case 'dnd':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M19.2 14.8A7.6 7.6 0 0 1 9.2 4.8a7.8 7.8 0 1 0 10 10Z" fill={`url(#${uid}-g)`} />
+        </svg>
+      );
+    case 'bluetooth':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="m7.2 7.4 9.6 9.2-4.8 4.2V3.2l4.8 4.2-9.6 9.2" stroke={`url(#${uid}-g)`} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'airplane':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M12 3.2c.9 0 1.6.7 1.6 1.6v4.6l6.2 3.6v2.1l-6.2-1.8v4.3l2.2 1.6v1.6L12 19.6l-3.8 1.2v-1.6l2.2-1.6v-4.3l-6.2 1.8V13l6.2-3.6V4.8c0-.9.7-1.6 1.6-1.6Z" fill={`url(#${uid}-g)`} />
+        </svg>
+      );
+    case 'batterySaver':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="6.5" y="4.8" width="11" height="16.4" rx="2.8" fill={`url(#${uid}-soft)`} />
+          <rect x="9.6" y="2.6" width="4.8" height="2.2" rx="1" fill={`url(#${uid}-g)`} />
+          <path d="M12.6 8.4 9.4 13.4h2.6l-.6 4.2 3.2-5h-2.6l.6-4.2Z" fill={`url(#${uid}-g)`} />
+        </svg>
+      );
+    case 'ring':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M12 3.6a5.6 5.6 0 0 0-5.6 5.6v3.2L4.9 15a.9.9 0 0 0 .78 1.35h12.64a.9.9 0 0 0 .78-1.35l-1.5-2.6V9.2A5.6 5.6 0 0 0 12 3.6Z" fill={`url(#${uid}-g)`} />
+          <path d="M9.6 18.2a2.5 2.5 0 0 0 4.8 0" stroke={`url(#${uid}-soft)`} strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'vibrate':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="7.8" y="4.4" width="8.4" height="15.2" rx="2.2" fill={`url(#${uid}-g)`} />
+          <path d="M4.6 8.2v7.6M19.4 8.2v7.6" stroke={`url(#${uid}-soft)`} strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'silent':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M12 3.8a5.4 5.4 0 0 0-5.4 5.4v3.1L5.2 14.8a.9.9 0 0 0 .78 1.35h12.04a.9.9 0 0 0 .78-1.35l-1.4-2.5V9.2A5.4 5.4 0 0 0 12 3.8Z" fill={`url(#${uid}-soft)`} />
+          <path d="M4.2 4.2 19.8 19.8" stroke={`url(#${uid}-g)`} strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'cpu':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <rect x="5.6" y="5.6" width="12.8" height="12.8" rx="3" fill={`url(#${uid}-g)`} />
+          <rect x="9.2" y="9.2" width="5.6" height="5.6" rx="1.4" fill="#FFFFFF" fillOpacity="0.45" />
+          <path d="M9.5 3v2.4M14.5 3v2.4M9.5 18.6V21M14.5 18.6V21M3 9.5h2.4M3 14.5h2.4M18.6 9.5H21M18.6 14.5H21" stroke={`url(#${uid}-soft)`} strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'activity':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M3 12.8h4.2l2.4-6.4 4.2 11.2 2.8-6.4H21" stroke={`url(#${uid}-g)`} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'speed':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M4.2 16.8a8.4 8.4 0 1 1 15.6 0" stroke={`url(#${uid}-soft)`} strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M12 14.8 16.4 9.6" stroke={`url(#${uid}-g)`} strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="12" cy="15.2" r="2.1" fill={`url(#${uid}-g)`} />
+        </svg>
+      );
+    case 'chat':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M4 6.6A3.2 3.2 0 0 1 7.2 3.4h9.6A3.2 3.2 0 0 1 20 6.6v7.6a3.2 3.2 0 0 1-3.2 3.2H9.6L5 20.6v-3.2A3 3 0 0 1 4 14.2V6.6Z" fill={`url(#${uid}-g)`} />
+          <path d="M8.4 9.2h7.2M8.4 12.4h4.8" stroke="#FFFFFF" strokeOpacity="0.82" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'scanQr':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M4 8V5.6A1.6 1.6 0 0 1 5.6 4H8M16 4h2.4A1.6 1.6 0 0 1 20 5.6V8M20 16v2.4a1.6 1.6 0 0 1-1.6 1.6H16M8 20H5.6A1.6 1.6 0 0 1 4 18.4V16" stroke={`url(#${uid}-soft)`} strokeWidth="2.1" strokeLinecap="round" />
+          <rect x="7.4" y="7.4" width="3.8" height="3.8" rx="1" fill={`url(#${uid}-g)`} />
+          <rect x="12.8" y="7.4" width="3.8" height="3.8" rx="1" fill={`url(#${uid}-g)`} />
+          <rect x="7.4" y="12.8" width="3.8" height="3.8" rx="1" fill={`url(#${uid}-g)`} />
+          <rect x="13.2" y="13.2" width="3.4" height="3.4" rx="1" fill={`url(#${uid}-soft)`} />
+        </svg>
+      );
+    case 'pin':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <path d="M8 4.4h8l-1.4 5.4 2.8 2.8v1.8H6.6v-1.8l2.8-2.8L8 4.4Z" fill={`url(#${uid}-g)`} />
+          <path d="M12 14.4V20.6" stroke={`url(#${uid}-soft)`} strokeWidth="2.1" strokeLinecap="round" />
+        </svg>
+      );
   }
+};
+
+/**
+ * Borderless vertical animated Battery illustration (matches Phone/PC 2.5D illustrations):
+ * Displays vertical charge level with gentle animated liquid wave + charging bolt when plugged in.
+ */
+export const VerticalBatteryIllustration: React.FC<{
+  percent: number | null;
+  charging?: boolean;
+  height?: number;
+  className?: string;
+}> = ({ percent, charging = false, height = 36, className = '' }) => {
+  const uid = React.useId().replace(/:/g, '');
+  const clamped = percent !== null ? Math.max(0, Math.min(100, Math.round(percent))) : 0;
+  const fillH = Math.max(0, (clamped / 100) * 24);
+  const fillY = 30.5 - fillH;
+  const isLow = percent !== null && clamped <= 20 && !charging;
+  const width = Math.round(height * 0.72);
+
+  return (
+    <div
+      className={`inline-flex items-center gap-1.5 select-none ${className}`}
+      title={percent !== null ? `${clamped}%${charging ? ' · Charging' : ''}` : 'Battery'}
+    >
+      <svg width={width} height={height} viewBox="0 0 26 36" fill="none" aria-hidden="true" className="shrink-0">
+        <defs>
+          <linearGradient id={`${uid}-body`} x1="3" y1="5" x2="23" y2="33" gradientUnits="userSpaceOnUse">
+            <stop stopColor="rgba(255,255,255,0.16)" />
+            <stop offset="1" stopColor="rgba(255,255,255,0.05)" />
+          </linearGradient>
+          <linearGradient id={`${uid}-fill`} x1="13" y1="6" x2="13" y2="32" gradientUnits="userSpaceOnUse">
+            {charging ? (
+              <>
+                <stop stopColor="#4ADE80" />
+                <stop offset="1" stopColor="#16A34A" />
+              </>
+            ) : isLow ? (
+              <>
+                <stop stopColor="#F59E0B" />
+                <stop offset="1" stopColor="#DC2626" />
+              </>
+            ) : (
+              <>
+                <stop style={{ stopColor: 'var(--accent-grad-from, #8BA6E9)' }} />
+                <stop offset="1" style={{ stopColor: 'var(--accent-btn-bottom, #4E66AA)' }} />
+              </>
+            )}
+          </linearGradient>
+          <clipPath id={`${uid}-clip`}>
+            <rect x="4.5" y="6.5" width="17" height="24" rx="4" />
+          </clipPath>
+        </defs>
+
+        {/* Battery terminal cap */}
+        <rect x="9.2" y="1.8" width="7.6" height="2.8" rx="1.4" fill="currentColor" fillOpacity="0.38" />
+
+        {/* Sleek vertical body shell (no outer box) */}
+        <rect
+          x="3.2"
+          y="5.2"
+          width="19.6"
+          height="26.6"
+          rx="5.2"
+          fill={`url(#${uid}-body)`}
+          stroke="currentColor"
+          strokeOpacity="0.22"
+          strokeWidth="1.2"
+        />
+
+        {/* Animated liquid charge wave clipped inside body */}
+        {percent !== null && clamped > 0 && (
+          <g clipPath={`url(#${uid}-clip)`}>
+            <rect
+              x="4.5"
+              y={fillY}
+              width="17"
+              height={fillH + 2}
+              fill={`url(#${uid}-fill)`}
+              fillOpacity="0.92"
+            />
+            <path
+              d={`M 0 ${fillY} Q 6.5 ${fillY - 2.2} 13 ${fillY} T 26 ${fillY} T 39 ${fillY} L 39 34 L 0 34 Z`}
+              fill="#FFFFFF"
+              fillOpacity={charging ? '0.24' : '0.14'}
+            >
+              <animateTransform
+                attributeName="transform"
+                type="translate"
+                from="0 0"
+                to="-13 0"
+                dur={charging ? '1.8s' : '3.4s'}
+                repeatCount="indefinite"
+              />
+            </path>
+          </g>
+        )}
+
+        {/* Charging bolt or crisp highlight */}
+        {charging && (
+          <path
+            d="M13.8 11.4 9.8 18.6h3.1l-.7 5 4-7.2h-3.1l.7-5Z"
+            fill="#FFFFFF"
+            fillOpacity="0.95"
+          />
+        )}
+      </svg>
+
+      {percent !== null && (
+        <span className="font-mono text-[12px] font-semibold tabular-nums text-[var(--text-primary)]/90">
+          {clamped}%
+        </span>
+      )}
+    </div>
+  );
 };
 
 /**

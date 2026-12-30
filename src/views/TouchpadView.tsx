@@ -798,109 +798,97 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
         </div>
       </ActionSheet>
 
-      {/* PC Unlock Setup & New Macro Sheet */}
-      <ActionSheet open={isSheetOpen} onClose={closeAllSheets}>
-        <div className="space-y-5">
-          {/* Windows PC Unlock Setup & Encrypted Password Vault */}
-          <div className="space-y-3">
+      {/* Minimalist PC Unlock & Shortcut Sheet */}
+      <ActionSheet open={isSheetOpen} onClose={closeAllSheets} title="Touchpad Options">
+        <div className="space-y-4">
+          {/* Compact PC Unlock Password Row */}
+          <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="text-xs font-semibold text-[var(--text-primary)]">Windows PC Unlock</p>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  {unlockStatus.passwordConfigured
-                    ? 'Password encrypted on PC'
-                    : 'Save PC password/PIN for 1-tap fingerprint unlock'}
-                </p>
-              </div>
-              {unlockStatus.helperInstalled ? (
-                <span className="text-[11px] font-medium text-emerald-500 flex items-center gap-1 shrink-0">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  Helper Ready
-                </span>
-              ) : (
+              <p className="text-xs font-semibold text-[var(--text-primary)]">PC Unlock</p>
+              {!unlockStatus.helperInstalled && (
                 <RustButton
                   variant="secondary"
                   size="sm"
                   disabled={settingUpHelper}
                   onClick={() => void handleSetupUnlockHelper()}
                 >
-                  {settingUpHelper ? 'Setting up…' : 'Enable Helper'}
+                  <LoadingButtonLabel loading={settingUpHelper} spinnerSize={13}>
+                    Enable
+                  </LoadingButtonLabel>
                 </RustButton>
               )}
             </div>
 
-            <form onSubmit={handleSaveSettingsPcPassword} className="space-y-2">
-              <div className="relative flex items-center gap-2">
-                <div className="relative flex-1">
-                  <input
-                    type={showSettingsPcPass ? 'text' : 'password'}
-                    value={settingsPcPass}
-                    onChange={(e) => setSettingsPcPass(e.target.value)}
-                    placeholder={
-                      unlockStatus.passwordConfigured
-                        ? 'Enter new PC password or PIN'
-                        : 'Windows login password or PIN'
-                    }
-                    autoComplete="off"
-                    className="w-full h-10 pl-3 pr-9 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowSettingsPcPass((v) => !v)}
-                    aria-label={showSettingsPcPass ? 'Hide password' : 'Show password'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  >
-                    {showSettingsPcPass ? (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    ) : (
-                      <Eye className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-                <RustButton
-                  type="submit"
-                  variant="secondary"
-                  size="sm"
-                  disabled={!settingsPcPass.trim() || savingPcPass}
+            <form onSubmit={handleSaveSettingsPcPassword} className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <input
+                  type={showSettingsPcPass ? 'text' : 'password'}
+                  value={settingsPcPass}
+                  onChange={(e) => setSettingsPcPass(e.target.value)}
+                  placeholder="PIN or password"
+                  autoComplete="off"
+                  className="w-full h-10 pl-3 pr-9 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSettingsPcPass((v) => !v)}
+                  aria-label={showSettingsPcPass ? 'Hide password' : 'Show password'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
-                  {savingPcPass ? 'Saving' : 'Save'}
-                </RustButton>
+                  {showSettingsPcPass ? (
+                    <EyeOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5" />
+                  )}
+                </button>
               </div>
+              <RustButton
+                type="submit"
+                variant="secondary"
+                size="sm"
+                disabled={!settingsPcPass.trim() || savingPcPass}
+              >
+                <LoadingButtonLabel loading={savingPcPass} spinnerSize={13}>
+                  Save
+                </LoadingButtonLabel>
+              </RustButton>
               {unlockStatus.passwordConfigured && (
                 <button
                   type="button"
                   onClick={() => void handleClearSettingsPcPassword()}
-                  className="text-[11px] text-red-400 hover:text-red-300 transition-colors"
+                  aria-label="Remove saved password"
+                  className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-muted)]/75 hover:text-[#E8A5AE] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
-                  Clear saved PC password
+                  <Trash2 className="w-3.5 h-3.5" />
                 </button>
               )}
             </form>
           </div>
 
+          {/* Compact Add Shortcut Form */}
           <form
             onSubmit={handleAddMacro}
-            className="pt-4 border-t border-[var(--border-hairline)] space-y-2.5"
+            className="pt-3.5 border-t border-[var(--border-hairline)] space-y-2.5"
           >
-            <p className="text-xs font-semibold text-[var(--text-primary)]">Add Shortcut</p>
+            <p className="text-xs font-semibold text-[var(--text-primary)]">Shortcut</p>
             <div className="grid grid-cols-2 gap-2">
               <input
                 type="text"
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                placeholder="Shortcut name"
+                placeholder="Name"
                 className="h-10 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
               />
               <input
                 type="text"
                 value={shortcut}
                 onChange={(e) => setShortcut(e.target.value)}
-                placeholder="Win + Shift + S"
+                placeholder="Win + D"
                 className="h-10 px-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
               />
             </div>
             <RustButton type="submit" variant="primary" size="md" fullWidth>
-              Save Shortcut
+              Add Shortcut
             </RustButton>
           </form>
         </div>

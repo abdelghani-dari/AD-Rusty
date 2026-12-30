@@ -426,7 +426,7 @@ export function useAppUpdater(
 
     if (selfRole === 'pc' && targetInfo.supportsDirectInstall) {
       setPhase('downloading');
-      setPercent(2);
+      setPercent(0);
       setStatusMessage('Downloading full desktop update...');
       setErrorMessage(null);
       try {

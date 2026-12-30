@@ -289,13 +289,13 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
                           onClick={() => openTool(item.tab)}
                           className="w-full px-3 py-2 rounded-xl bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2.5 text-left transition-all cursor-pointer"
                         >
-                          <span className="w-7 h-7 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-[var(--accent-core)]">
                             {item.icon === 'message' ? (
-                              <MessageSquare className="w-3.5 h-3.5" />
+                              <ThemedIcon kind="chat" size={20} fallback={<MessageSquare className="w-4 h-4" />} />
                             ) : item.icon === 'clipboard' ? (
-                              <Clipboard className="w-3.5 h-3.5" />
+                              <ThemedIcon kind="clipboard" size={20} fallback={<Clipboard className="w-4 h-4" />} />
                             ) : (
-                              <FolderOpen className="w-3.5 h-3.5" />
+                              <ThemedIcon kind="handoff" size={20} fallback={<FolderOpen className="w-4 h-4" />} />
                             )}
                           </span>
                           <div className="min-w-0 flex-1">

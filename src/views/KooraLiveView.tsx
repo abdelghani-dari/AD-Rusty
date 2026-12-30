@@ -57,6 +57,7 @@ import {
   streamDiagnostics,
 } from '../lib/streamEngine';
 import { ActionSheet } from '../components/ActionSheet';
+import { ThemedIcon } from '../components/FluentIllustrations';
 import { StreamDiagnosticsModal } from '../components/StreamDiagnosticsModal';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner, OrangeCheckCircle } from '../components/CustomIcons';
@@ -8480,13 +8481,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 <div className="surface-card rounded-[18px] p-3.5 space-y-2.5 shrink-0">
               <div className="flex items-center gap-2">
                 <div data-snow-frost="input" className="relative flex-1 min-w-0 rounded-xl overflow-hidden">
-                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none z-10 flex items-center justify-center">
+                    <ThemedIcon kind="search" size={18} sub fallback={<Search className="w-3.5 h-3.5 text-[var(--text-muted)]" />} />
+                  </span>
                   <input
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search channels..."
-                    className="w-full h-9 pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
+                    className="w-full h-9 pl-9 pr-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
                   />
                 </div>
                 {(hasPendingChannelEdits || channelReorderMode || channelDeleteMode) && (
@@ -8747,13 +8750,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 <div className="surface-card rounded-[18px] p-3.5 space-y-2.5 shrink-0">
               <div className="flex items-center gap-2">
                 <div data-snow-frost="input" className="relative flex-1 min-w-0 rounded-xl overflow-hidden">
-                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none z-10 flex items-center justify-center">
+                    <ThemedIcon kind="search" size={18} sub fallback={<Search className="w-3.5 h-3.5 text-[var(--text-muted)]" />} />
+                  </span>
                   <input
                     type="text"
                     value={matchQuery}
                     onChange={(e) => setMatchQuery(e.target.value)}
                     placeholder="Search team or league..."
-                    className="w-full h-9 pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
+                    className="w-full h-9 pl-9 pr-3 rounded-xl bg-[var(--bg-input)] border-0 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none shadow-none"
                   />
                 </div>
                 <button

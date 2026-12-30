@@ -3185,48 +3185,70 @@ Write-Output "OK:$removedCount"
         let script_body = format!(
             "$ErrorActionPreference = 'SilentlyContinue'\n\
              $pidToWait = {pid}\n\
-             for ($i = 0; $i -lt 25; $i++) {{\n\
+             for ($i = 0; $i -lt 35; $i++) {{\n\
                if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}\n\
                Start-Sleep -Milliseconds 120\n\
              }}\n\
              foreach ($procName in @('ad-rusty', 'AD Rusty', '{exe_stem}')) {{\n\
                if ($procName) {{ Get-Process -Name $procName -ErrorAction SilentlyContinue | Stop-Process -Force }}\n\
              }}\n\
-             Start-Sleep -Milliseconds 500\n\
+             Start-Sleep -Milliseconds 700\n\
              if (Test-Path '{ota_dir}') {{ Remove-Item -Recurse -Force '{ota_dir}' -ErrorAction SilentlyContinue }}\n\
              $installer = '{installer}'\n\
              $appExe = '{app_exe}'\n\
              $installDir = '{install_dir}'\n\
-             $nsisArgs = if ($installDir -and (Test-Path $installDir)) {{ \"/S /D=$installDir\" }} else {{ '/S' }}\n\
-             $proc = Start-Process -FilePath $installer -ArgumentList $nsisArgs -PassThru\n\
-             $finished = $false\n\
-             if ($proc) {{\n\
-               $finished = $proc.WaitForExit(60000)\n\
+             $beforeUtc = (Get-Date).ToUniversalTime()\n\
+             $oldVer = ''\n\
+             if ($appExe -and (Test-Path $appExe)) {{\n\
+               try {{ $oldVer = (Get-Item $appExe).VersionInfo.ProductVersion }} catch {{}}\n\
              }}\n\
-             if (-not $finished) {{\n\
+             # Run NSIS silently; /D= must be unquoted and last on the command line for paths with spaces\n\
+             $cmdLine = if ($installDir -and (Test-Path $installDir)) {{ '\"' + $installer + '\" /S /D=' + $installDir }} else {{ '\"' + $installer + '\" /S' }}\n\
+             $psi = New-Object System.Diagnostics.ProcessStartInfo\n\
+             $psi.FileName = 'cmd.exe'\n\
+             $psi.Arguments = '/c \"' + $cmdLine + '\"'\n\
+             $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden\n\
+             $psi.CreateNoWindow = $true\n\
+             $psi.UseShellExecute = $false\n\
+             $proc = [System.Diagnostics.Process]::Start($psi)\n\
+             $finished = $false\n\
+             if ($proc) {{ $finished = $proc.WaitForExit(75000) }}\n\
+             # Wait for any NSIS child uninstaller / Au_.exe processes to finish writing files\n\
+             for ($w = 0; $w -lt 20; $w++) {{\n\
+               $child = Get-Process -Name 'Au_','uninstall','AD-Rusty-Setup*' -ErrorAction SilentlyContinue\n\
+               if (-not $child) {{ break }}\n\
+               Start-Sleep -Milliseconds 300\n\
+             }}\n\
+             Start-Sleep -Milliseconds 600\n\
+             $launchCandidates = @(\n\
+               $appExe,\n\
+               (Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'),\n\
+               (Join-Path $env:LOCALAPPDATA 'Programs\\AD Rusty\\ad-rusty.exe'),\n\
+               (Join-Path $env:ProgramFiles 'AD Rusty\\ad-rusty.exe'),\n\
+               (Join-Path ${{env:ProgramFiles(x86)}} 'AD Rusty\\ad-rusty.exe')\n\
+             ) | Where-Object {{ $_ -and (Test-Path $_) }} | Select-Object -Unique\n\
+             # Pick the freshly updated executable (written after installer started or newer ProductVersion)\n\
+             $updatedExe = $null\n\
+             $newestTime = [DateTime]::MinValue\n\
+             foreach ($cand in $launchCandidates) {{\n\
+               $fi = Get-Item $cand -ErrorAction SilentlyContinue\n\
+               if (-not $fi) {{ continue }}\n\
+               $candVer = ''\n\
+               try {{ $candVer = $fi.VersionInfo.ProductVersion }} catch {{}}\n\
+               $wasUpdated = ($fi.LastWriteTimeUtc -gt $beforeUtc.AddSeconds(-2)) -or ($oldVer -and $candVer -and ($candVer -ne $oldVer))\n\
+               if ($wasUpdated -and $fi.LastWriteTimeUtc -gt $newestTime) {{\n\
+                 $newestTime = $fi.LastWriteTimeUtc\n\
+                 $updatedExe = $cand\n\
+               }}\n\
+             }}\n\
+             if (-not $finished -or -not $updatedExe) {{\n\
+               # Silent NSIS did not overwrite the binary (e.g. UAC / locked dir) — run interactive installer so update actually applies!\n\
                if ($proc -and -not $proc.HasExited) {{ $proc.Kill() }}\n\
                Start-Process -FilePath $installer\n\
                Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n\
                exit 1\n\
              }}\n\
-             if ($proc.ExitCode -ne 0) {{\n\
-               Start-Process -FilePath $installer\n\
-               Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n\
-               exit $proc.ExitCode\n\
-             }}\n\
-             Start-Sleep -Milliseconds 500\n\
-             $launchCandidates = @(\n\
-               $appExe,\n\
-               (Join-Path $env:LOCALAPPDATA 'AD Rusty\\ad-rusty.exe'),\n\
-               (Join-Path $env:LOCALAPPDATA 'Programs\\AD Rusty\\ad-rusty.exe'),\n\
-               (Join-Path $env:ProgramFiles 'AD Rusty\\ad-rusty.exe')\n\
-             )\n\
-             foreach ($cand in ($launchCandidates | Select-Object -Unique)) {{\n\
-               if ($cand -and (Test-Path $cand)) {{\n\
-                 Start-Process -FilePath $cand -ArgumentList '--updated'\n\
-                 break\n\
-               }}\n\
-             }}\n\
+             Start-Process -FilePath $updatedExe -ArgumentList '--updated'\n\
              Remove-Item -Force $installer -ErrorAction SilentlyContinue\n\
              Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\n",
             pid = current_pid,

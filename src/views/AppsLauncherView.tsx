@@ -109,8 +109,8 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.35 : 1,
+    transition: isDragging ? 'none' : transition,
+    opacity: isDragging ? 0.28 : 1,
   };
 
   return (
@@ -118,6 +118,7 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
       ref={setNodeRef}
       style={style}
       data-no-pull={reorderMode ? 'true' : undefined}
+      data-snow-frost="card"
       className={`group relative rounded-[18px] min-w-0 ${reorderMode ? 'touch-none' : ''}`}
       {...(reorderMode && !isUninstalling ? { ...attributes, ...listeners } : {})}
     >
@@ -137,7 +138,7 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
           isUninstalling
             ? 'bg-red-500/[0.08] ring-1 ring-inset ring-red-500/[0.2] cursor-default'
             : reorderMode
-              ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-white/[0.1]'
+              ? 'touch-none cursor-grab active:cursor-grabbing'
               : 'cursor-pointer'
         }`}
       >
@@ -214,8 +215,8 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.35 : 1,
+    transition: isDragging ? 'none' : transition,
+    opacity: isDragging ? 0.28 : 1,
   };
 
   return (
@@ -223,6 +224,7 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
       ref={setNodeRef}
       style={style}
       data-no-pull={reorderMode ? 'true' : undefined}
+      data-snow-frost="row"
       onContextMenu={(e) => onContextMenu(app, e)}
       onPointerDown={(e) => {
         if (!reorderMode && !isUninstalling) onLongPressStart(app, e);
@@ -236,7 +238,7 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
         isUninstalling
           ? 'bg-red-500/[0.08] ring-1 ring-inset ring-red-500/[0.2]'
           : reorderMode
-            ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-inset ring-white/[0.12]'
+            ? 'touch-none cursor-grab active:cursor-grabbing'
             : ''
       }`}
     >
@@ -329,10 +331,10 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
-      activationConstraint: { distance: 5 },
+      activationConstraint: { distance: 2 },
     }),
     useSensor(TouchSensor, {
-      activationConstraint: { delay: 110, tolerance: 5 },
+      activationConstraint: { distance: 2 },
     })
   );
 
@@ -628,18 +630,18 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
 
   return (
     <div className="max-w-5xl mx-auto space-y-4 select-none">
-      {/* Minimal Search Bar + Contextual Done (only while reordering) + Clean Menu Trigger */}
+      {/* Minimal Search Bar + Contextual Done (only while reordering) + Desktop-Only Menu Trigger */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1 min-w-0">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
-            <ThemedIcon kind="search" size={16} sub fallback={<Search className="w-4 h-4 text-[var(--text-muted)]" />} />
+            <ThemedIcon kind="search" size={20} sub fallback={<Search className="w-4 h-4 text-[var(--text-muted)]" />} />
           </span>
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search installed PC apps..."
-            className="w-full h-11 pl-10 pr-4 rounded-xl bg-white/[0.04] focus:bg-white/[0.065] text-sm placeholder:text-[var(--text-muted)] outline-none border-0 shadow-none transition-colors"
+            className="w-full h-11 pl-11 pr-4 rounded-xl bg-white/[0.04] focus:bg-white/[0.065] text-sm placeholder:text-[var(--text-muted)] outline-none border-0 shadow-none transition-colors"
           />
         </div>
 
@@ -653,100 +655,126 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
           </button>
         )}
 
-        <div ref={menuContainerRef} className="relative shrink-0">
-          <button
-            type="button"
-            onClick={() => setOptionsMenuOpen((v) => !v)}
-            aria-label="Apps menu"
-            aria-expanded={optionsMenuOpen}
-            className="h-11 w-11 rounded-xl bg-white/[0.04] hover:bg-white/[0.075] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
-          >
-            <ModernMenuIcon className="w-[18px] h-[18px]" />
-          </button>
+        {isDesktop && (
+          <div ref={menuContainerRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setOptionsMenuOpen((v) => !v)}
+              aria-label="Apps menu"
+              aria-expanded={optionsMenuOpen}
+              className="h-11 w-11 rounded-xl bg-white/[0.04] hover:bg-white/[0.075] flex items-center justify-center text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+            >
+              <ModernMenuIcon className="w-[18px] h-[18px]" />
+            </button>
 
-          {isDesktop && optionsMenuOpen && (
-            <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-64 rounded-[15px] desktop-popover p-1.5 animate-popover">
-              <button
-                type="button"
-                onClick={() => {
-                  updateLayoutMode(layoutMode === 'grid' ? 'list' : 'grid');
-                  setOptionsMenuOpen(false);
-                }}
-                className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
-              >
-                {layoutMode === 'grid' ? (
-                  <Rows3 className="w-4 h-4 text-[var(--text-secondary)]" />
-                ) : (
-                  <LayoutGrid className="w-4 h-4 text-[var(--text-secondary)]" />
+            {optionsMenuOpen && (
+              <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-64 rounded-[15px] desktop-popover p-2 animate-popover space-y-1.5">
+                {/* Two Visual Layout Cards (Grid / List) */}
+                <div className="grid grid-cols-2 gap-1.5 pb-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateLayoutMode('grid');
+                      setOptionsMenuOpen(false);
+                    }}
+                    className={`rounded-[11px] px-2.5 py-2.5 flex flex-col items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
+                      layoutMode === 'grid'
+                        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent-core)]/35'
+                        : 'bg-white/[0.035] hover:bg-white/[0.06] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <ThemedIcon kind="gridLayout" size={20} sub={layoutMode !== 'grid'} fallback={<LayoutGrid className="w-4 h-4" />} />
+                    <span>Grid</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateLayoutMode('list');
+                      setOptionsMenuOpen(false);
+                    }}
+                    className={`rounded-[11px] px-2.5 py-2.5 flex flex-col items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
+                      layoutMode === 'list'
+                        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent-core)]/35'
+                        : 'bg-white/[0.035] hover:bg-white/[0.06] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <ThemedIcon kind="listLayout" size={20} sub={layoutMode !== 'list'} fallback={<Rows3 className="w-4 h-4" />} />
+                    <span>List</span>
+                  </button>
+                </div>
+
+                <div className="border-t border-white/[0.06] pt-1 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReorderMode((v) => !v);
+                      setOptionsMenuOpen(false);
+                    }}
+                    className="w-full h-9 px-2.5 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                  >
+                    <ThemedIcon kind="reorder" size={18} sub fallback={<GripVertical className="w-4 h-4 text-[var(--text-secondary)]" />} />
+                    <span>{reorderMode ? 'Finish Reordering' : 'Reorder Apps'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleRefreshApps();
+                      setOptionsMenuOpen(false);
+                    }}
+                    className="w-full h-9 px-2.5 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                  >
+                    {refreshing ? (
+                      <RefreshArcIcon size={16} spinning className="text-[var(--text-secondary)]" />
+                    ) : (
+                      <ThemedIcon kind="refresh" size={18} sub fallback={<RefreshArcIcon size={15} className="text-[var(--text-secondary)]" />} />
+                    )}
+                    <span>Refresh Apps</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      setAddOpen(true);
+                    }}
+                    className="w-full h-9 px-2.5 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                  >
+                    <ThemedIcon kind="plus" size={18} sub fallback={<Plus className="w-4 h-4 text-[var(--text-secondary)]" />} />
+                    <span>Add Custom App</span>
+                  </button>
+                </div>
+
+                <div className="my-1 border-t border-white/[0.06]" />
+
+                <div className="w-full px-2.5 py-1.5 rounded-[10px] flex items-center justify-between gap-2.5">
+                  <span className="text-[11.5px] font-medium text-[var(--text-secondary)] leading-snug">
+                    Allow phone to uninstall PC apps
+                  </span>
+                  <LiquidSwitch
+                    checked={Boolean(session.state?.allowRemoteUninstall)}
+                    onChange={(next) => session.setAllowRemoteUninstall(next)}
+                    label="Allow phone to uninstall PC apps"
+                  />
+                </div>
+
+                {customOrder.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      persistOrder([]);
+                      setOptionsMenuOpen(false);
+                    }}
+                    className="w-full h-9 px-2.5 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] flex items-center gap-2.5 transition-colors cursor-pointer"
+                  >
+                    <ThemedIcon kind="reset" size={18} sub fallback={<RotateCcw className="w-4 h-4" />} />
+                    <span>Reset Order</span>
+                  </button>
                 )}
-                <span>{layoutMode === 'grid' ? 'Switch to List View' : 'Switch to Grid View'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setReorderMode((v) => !v);
-                  setOptionsMenuOpen(false);
-                }}
-                className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
-              >
-                <ArrowUpDown className="w-4 h-4 text-[var(--text-secondary)]" />
-                <span>{reorderMode ? 'Finish Reordering' : 'Reorder Apps'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleRefreshApps();
-                  setOptionsMenuOpen(false);
-                }}
-                className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
-              >
-                <RefreshArcIcon size={15} spinning={refreshing} className="text-[var(--text-secondary)]" />
-                <span>Refresh Apps</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setOptionsMenuOpen(false);
-                  setAddOpen(true);
-                }}
-                className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
-              >
-                <ThemedIcon kind="plus" size={16} sub fallback={<Plus className="w-4 h-4 text-[var(--text-secondary)]" />} />
-                <span>Add Custom App</span>
-              </button>
-
-              <div className="my-1 border-t border-white/[0.06]" />
-
-              <div className="w-full px-3 py-2 rounded-[10px] flex items-center justify-between gap-2.5">
-                <span className="text-[11.5px] font-medium text-[var(--text-secondary)] leading-snug">
-                  Allow phone to uninstall PC apps
-                </span>
-                <LiquidSwitch
-                  checked={Boolean(session.state?.allowRemoteUninstall)}
-                  onChange={(next) => session.setAllowRemoteUninstall(next)}
-                  label="Allow phone to uninstall PC apps"
-                />
               </div>
-
-              {customOrder.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    persistOrder([]);
-                    setOptionsMenuOpen(false);
-                  }}
-                  className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] flex items-center gap-2.5 transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>Reset Order</span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Transient Compact Notice When Clicking an Already-Open App */}
@@ -877,7 +905,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               )}
             </SortableContext>
 
-            <DragOverlay adjustScale={false} dropAnimation={{ duration: 180, easing: 'ease-out' }}>
+            <DragOverlay adjustScale={false} dropAnimation={null}>
               {activeDragApp ? (
                 layoutMode === 'list' ? (
                   <div
@@ -946,7 +974,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                 onClick={() => handleStreamWindow(desktopMenu.app)}
                 className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
               >
-                <AppWindow className="w-4 h-4 text-[var(--accent-core)]" />
+                <ThemedIcon kind="mirror" size={18} fallback={<AppWindow className="w-4 h-4 text-[var(--accent-core)]" />} />
                 <span>View &amp; Control Window</span>
               </button>
             )}
@@ -959,7 +987,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               }}
               className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
             >
-              <ExternalLink className="w-4 h-4 text-[var(--text-secondary)]" />
+              <ThemedIcon kind="external" size={18} sub fallback={<ExternalLink className="w-4 h-4 text-[var(--text-secondary)]" />} />
               <span>{desktopMenu.app.isRunning ? 'Focus Window' : 'Open App'}</span>
             </button>
             <button
@@ -970,11 +998,18 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               }}
               className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
             >
-              {desktopMenu.app.pinned ? (
-                <PinOff className="w-4 h-4 text-[var(--text-secondary)]" />
-              ) : (
-                <Pin className="w-4 h-4 text-[var(--text-secondary)]" />
-              )}
+              <ThemedIcon
+                kind="pin"
+                size={18}
+                sub
+                fallback={
+                  desktopMenu.app.pinned ? (
+                    <PinOff className="w-4 h-4 text-[var(--text-secondary)]" />
+                  ) : (
+                    <Pin className="w-4 h-4 text-[var(--text-secondary)]" />
+                  )
+                }
+              />
               <span>{desktopMenu.app.pinned ? 'Unpin App' : 'Pin App'}</span>
             </button>
             {desktopMenuProc && (
@@ -984,7 +1019,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                   session.killProcess(desktopMenuProc.pid);
                   setDesktopMenu(null);
                 }}
-                className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/12 text-xs font-medium text-red-400 flex items-center gap-2.5 transition-colors cursor-pointer"
+                className="w-full h-9 px-3 rounded-[10px] hover:bg-[#8A3442]/24 text-xs font-medium text-[#E8A5AE] flex items-center gap-2.5 transition-colors cursor-pointer"
               >
                 <XCircle className="w-4 h-4" />
                 <span>Close App</span>
@@ -994,34 +1029,53 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             <button
               type="button"
               onClick={() => openUninstallConfirm(desktopMenu.app)}
-              className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/12 text-xs font-medium text-red-400 flex items-center gap-2.5 transition-colors cursor-pointer"
+              className="w-full h-9 px-3 rounded-[10px] hover:bg-[#8A3442]/24 text-xs font-medium text-[#E8A5AE] flex items-center gap-2.5 transition-colors cursor-pointer"
             >
-              <ThemedIcon kind="trash" size={16} sub fallback={<Trash2 className="w-4 h-4" />} />
+              <Trash2 className="w-4 h-4" />
               <span>Uninstall App</span>
             </button>
           </div>,
           document.body
         )}
 
-      {/* Mobile Options Sheet (Layout Switch + Reorder + Refresh + Add App) */}
+      {/* Mobile Options Sheet (2 Visual Layout Cards + Reorder + Refresh + Add App) */}
       <ActionSheet open={mobileOptionsOpen} onClose={closeMobileOptions} title="Apps Options">
-        <div className="space-y-2">
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                updateLayoutMode('grid');
+                closeMobileOptions();
+              }}
+              className={`rounded-[14px] px-3 py-3.5 flex flex-col items-center gap-2 text-xs font-semibold transition-all cursor-pointer ${
+                layoutMode === 'grid'
+                  ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent-core)]/40'
+                  : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+              }`}
+            >
+              <ThemedIcon kind="gridLayout" size={24} sub={layoutMode !== 'grid'} fallback={<LayoutGrid className="w-5 h-5" />} />
+              <span>Grid View</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                updateLayoutMode('list');
+                closeMobileOptions();
+              }}
+              className={`rounded-[14px] px-3 py-3.5 flex flex-col items-center gap-2 text-xs font-semibold transition-all cursor-pointer ${
+                layoutMode === 'list'
+                  ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent-core)]/40'
+                  : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+              }`}
+            >
+              <ThemedIcon kind="listLayout" size={24} sub={layoutMode !== 'list'} fallback={<Rows3 className="w-5 h-5" />} />
+              <span>List View</span>
+            </button>
+          </div>
+
           <SheetOptionRow
-            icon={
-              layoutMode === 'grid' ? (
-                <Rows3 className="w-[18px] h-[18px]" />
-              ) : (
-                <LayoutGrid className="w-[18px] h-[18px]" />
-              )
-            }
-            label={layoutMode === 'grid' ? 'Switch to List View' : 'Switch to Grid View'}
-            onClick={() => {
-              updateLayoutMode(layoutMode === 'grid' ? 'list' : 'grid');
-              closeMobileOptions();
-            }}
-          />
-          <SheetOptionRow
-            icon={<ArrowUpDown className="w-[18px] h-[18px]" />}
+            icon={<ThemedIcon kind="reorder" size={20} sub fallback={<GripVertical className="w-[18px] h-[18px]" />} />}
             label={reorderMode ? 'Finish Reordering' : 'Reorder Apps'}
             onClick={() => {
               setReorderMode((v) => !v);
@@ -1029,7 +1083,13 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             }}
           />
           <SheetOptionRow
-            icon={<RefreshArcIcon size={17} spinning={refreshing} />}
+            icon={
+              refreshing ? (
+                <RefreshArcIcon size={17} spinning />
+              ) : (
+                <ThemedIcon kind="refresh" size={20} sub fallback={<RefreshArcIcon size={17} />} />
+              )
+            }
             label="Refresh Apps"
             onClick={() => {
               handleRefreshApps();
@@ -1037,7 +1097,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             }}
           />
           <SheetOptionRow
-            icon={<Plus className="w-[18px] h-[18px]" />}
+            icon={<ThemedIcon kind="plus" size={20} sub fallback={<Plus className="w-[18px] h-[18px]" />} />}
             label="Add Custom App"
             onClick={() => {
               closeMobileOptions();
@@ -1046,7 +1106,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
           />
           {customOrder.length > 0 && (
             <SheetOptionRow
-              icon={<RotateCcw className="w-[18px] h-[18px]" />}
+              icon={<ThemedIcon kind="reset" size={20} sub fallback={<RotateCcw className="w-[18px] h-[18px]" />} />}
               label="Reset App Order"
               onClick={() => {
                 persistOrder([]);
@@ -1067,14 +1127,14 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
           <div className="space-y-2">
             {contextApp.isRunning && (
               <SheetOptionRow
-                icon={<AppWindow className="w-[18px] h-[18px] text-[var(--accent-core)]" />}
+                icon={<ThemedIcon kind="mirror" size={20} fallback={<AppWindow className="w-[18px] h-[18px] text-[var(--accent-core)]" />} />}
                 label="View & Control Window"
                 showChevron
                 onClick={() => handleStreamWindow(contextApp)}
               />
             )}
             <SheetOptionRow
-              icon={<ExternalLink className="w-[18px] h-[18px]" />}
+              icon={<ThemedIcon kind="external" size={20} sub fallback={<ExternalLink className="w-[18px] h-[18px]" />} />}
               label={contextApp.isRunning ? 'Bring Window to Front' : 'Open App'}
               onClick={() => {
                 const target = contextApp;
@@ -1084,11 +1144,18 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             />
             <SheetOptionRow
               icon={
-                contextApp.pinned ? (
-                  <PinOff className="w-[18px] h-[18px]" />
-                ) : (
-                  <Pin className="w-[18px] h-[18px]" />
-                )
+                <ThemedIcon
+                  kind="pin"
+                  size={20}
+                  sub
+                  fallback={
+                    contextApp.pinned ? (
+                      <PinOff className="w-[18px] h-[18px]" />
+                    ) : (
+                      <Pin className="w-[18px] h-[18px]" />
+                    )
+                  }
+                />
               }
               label={contextApp.pinned ? 'Unpin from Top' : 'Pin to Top'}
               onClick={() => {
@@ -1097,7 +1164,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               }}
             />
             <SheetOptionRow
-              icon={<ArrowUpDown className="w-[18px] h-[18px]" />}
+              icon={<ThemedIcon kind="reorder" size={20} sub fallback={<GripVertical className="w-[18px] h-[18px]" />} />}
               label={reorderMode ? 'Finish Reordering' : 'Reorder Apps'}
               onClick={() => {
                 setReorderMode((v) => !v);

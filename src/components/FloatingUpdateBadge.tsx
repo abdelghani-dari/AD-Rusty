@@ -28,6 +28,8 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
     updater.phase === 'applied' ||
     (updater.phase === 'downloading' && updater.percent <= 2);
 
+  const displayPct = Math.max(0, Math.min(100, Math.round(updater.percent || 0)));
+
   return (
     <div
       data-snow-frost="btn"
@@ -37,10 +39,8 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
         type="button"
         disabled={isBusy}
         onClick={() => void updater.installUpdateNow()}
-        aria-label={isBusy ? `Updating ${updater.percent}%` : `Update to v${updater.info?.latestVersion ?? ''}`}
-        className={`btn-primary-rust h-8 rounded-full text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-all disabled:opacity-95 whitespace-nowrap active:scale-[0.97] ${
-          isBusy ? (updater.percent > 0 && !isIndeterminate ? 'px-2.5' : 'w-8 px-0') : 'px-3'
-        }`}
+        aria-label={isBusy ? `Updating ${displayPct}%` : `Update to v${updater.info?.latestVersion ?? ''}`}
+        className="btn-primary-rust h-8 min-w-[88px] px-3 rounded-full text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-all disabled:opacity-95 whitespace-nowrap active:scale-[0.97]"
       >
         {isBusy ? (
           <>
@@ -68,18 +68,18 @@ export const FloatingUpdateBadge: React.FC<FloatingUpdateBadgeProps> = ({
                 strokeDashoffset={
                   isIndeterminate
                     ? 38
-                    : 56.55 * (1 - Math.max(6, Math.min(100, updater.percent)) / 100)
+                    : 56.55 * (1 - Math.max(6, displayPct) / 100)
                 }
                 style={{ transition: 'stroke-dashoffset 160ms ease-out' }}
               />
             </svg>
-            {updater.percent > 0 && !isIndeterminate && (
-              <span className="font-mono text-[11px] tabular-nums">{updater.percent}%</span>
-            )}
+            <span className="font-mono text-[11px] tabular-nums w-[30px] text-left">
+              {displayPct}%
+            </span>
           </>
         ) : (
           <>
-            <ArrowDownToLine className="w-3.5 h-3.5" />
+            <ArrowDownToLine className="w-3.5 h-3.5 shrink-0" />
             <span>Update</span>
           </>
         )}

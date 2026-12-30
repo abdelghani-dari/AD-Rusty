@@ -24,6 +24,7 @@ import { ActionSheet } from '../components/ActionSheet';
 import { ViewportModal } from '../components/ViewportModal';
 import { VerticalControlPill } from '../components/VerticalControlPill';
 import { useBackHandler } from '../hooks/useBackStack';
+import { ThemedIcon } from '../components/FluentIllustrations';
 
 interface NetworkDevice {
   ip: string;
@@ -1301,7 +1302,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               {running ? (
                 <ArcSpinner className="w-4 h-4 opacity-80" />
               ) : (
-                <Activity className="w-4 h-4" />
+                <ThemedIcon kind="speed" size={18} fallback={<Activity className="w-4 h-4" />} />
               )}
               {running ? 'Stop' : 'Start'}
             </RustButton>
@@ -1316,7 +1317,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-white/[0.05] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
-              <Wifi className="w-4 h-4" />
+              <ThemedIcon kind="wifi" size={19} sub fallback={<Wifi className="w-4 h-4" />} />
             </div>
             <div className="min-w-0">
               <p className="text-xs font-semibold truncate">
@@ -1378,6 +1379,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
               const isLimited = !dev.isGateway && !isCut && ctrl.speedLimitPercent < 100;
               const displayName = getDeviceDisplayName(dev);
               const Icon = isCut ? WifiOff : dev.isGateway ? Router : dev.isSelf ? Laptop : Smartphone;
+              const deviceGlyph = dev.isGateway ? 'wifi' : dev.isSelf ? 'monitor' : 'smartphone';
               return (
                 <div
                   key={`${dev.ip}-${dev.mac}`}
@@ -1388,13 +1390,17 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
                     <div
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                         isCut
-                          ? 'bg-red-500/14 text-red-400'
+                          ? 'bg-[#8A3442]/18 text-[#E8A5AE]'
                           : trusted
                             ? 'bg-emerald-500/12 text-emerald-400'
                             : 'bg-[color-mix(in_srgb,var(--accent-core)_14%,transparent)] text-[var(--accent-soft)]'
                       }`}
                     >
-                      <Icon className="w-4 h-4" />
+                      {isCut ? (
+                        <Icon className="w-4 h-4" />
+                      ) : (
+                        <ThemedIcon kind={deviceGlyph} size={20} sub={!dev.isSelf} fallback={<Icon className="w-4 h-4" />} />
+                      )}
                     </div>
                     <div className="min-w-0">
                       <p className="text-[13.5px] font-semibold truncate">{displayName}</p>

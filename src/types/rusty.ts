@@ -341,6 +341,9 @@ export type DeviceControlAction =
   | 'lock_device'
   | 'sleep_device'
   | 'set_brightness'
+  | 'toggle_wifi'
+  | 'toggle_airplane'
+  | 'toggle_power_saver'
   | 'request_state';
 
 export interface DeviceControlCommand {

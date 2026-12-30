@@ -1405,11 +1405,11 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
           <div className="grid grid-cols-3 gap-2">
             {(
               [
-                { id: 'list', label: 'List', Icon: Rows3 },
-                { id: 'smallGrid', label: 'Small Grid', Icon: Grid3x3 },
-                { id: 'bigGrid', label: 'Big Grid', Icon: Grid2x2 },
+                { id: 'list', label: 'List', glyph: 'listLayout' as const, Icon: Rows3 },
+                { id: 'smallGrid', label: 'Small Grid', glyph: 'gridLayout' as const, Icon: Grid3x3 },
+                { id: 'bigGrid', label: 'Big Grid', glyph: 'apps' as const, Icon: Grid2x2 },
               ] as const
-            ).map(({ id, label, Icon }) => {
+            ).map(({ id, label, glyph, Icon }) => {
               const active = effectiveGridLayout === id;
               return (
                 <button
@@ -1426,7 +1426,12 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                       : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <Icon className={`w-[18px] h-[18px] ${active ? 'text-[var(--accent-core)]' : ''}`} />
+                  <ThemedIcon
+                    kind={glyph}
+                    size={20}
+                    sub={!active}
+                    fallback={<Icon className={`w-[18px] h-[18px] ${active ? 'text-[var(--accent-core)]' : ''}`} />}
+                  />
                   <span>{label}</span>
                 </button>
               );
@@ -1435,7 +1440,7 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
 
           {sharedRootName && (
             <SheetOptionRow
-              icon={<Unlink2 className="w-4.5 h-4.5" />}
+              icon={<ThemedIcon kind="disconnect" size={20} sub fallback={<Unlink2 className="w-4.5 h-4.5" />} />}
               label="Unlink & Revoke Access"
               danger
               onClick={() => {
