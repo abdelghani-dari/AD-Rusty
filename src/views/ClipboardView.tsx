@@ -13,8 +13,6 @@ import { ActionSheet } from '../components/ActionSheet';
 import { LoadingButtonLabel } from '../components/CustomIcons';
 import { RustButton } from '../components/RustButton';
 import { LiquidSwitch } from '../components/LiquidSwitch';
-import { useAppPreferences } from '../hooks/useAppPreferences';
-import { FluentIcon } from '../components/FluentIllustrations';
 
 interface ClipboardViewProps {
   session: RustySessionApi;
@@ -30,7 +28,6 @@ function formatTime24(ts: number): string {
 }
 
 export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole }) => {
-  const { illustrationMode } = useAppPreferences();
   const isMobile = selfRole === 'mobile';
   const [sourceFilter, setSourceFilter] = useState<'pc' | 'mobile'>(
     isMobile ? 'pc' : 'mobile'
@@ -141,7 +138,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-3.5 pb-4">
+    <div className="max-w-5xl mx-auto space-y-3.5 pb-4">
       {/* Minimalist Top Bar: Neutral Segmented Switcher + Quiet Sync Row */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
         <div className="md:col-span-6 surface-card rounded-[16px] p-1.5 flex items-center">
@@ -230,11 +227,9 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
       {/* Current Live Clipboard + Clean History */}
       {!currentEntry ? (
         <div className="min-h-[34vh] flex flex-col items-center justify-center gap-2.5 text-center px-4">
-          {illustrationMode ? (
-            <FluentIcon id="clipboard" size={44} className="opacity-85" />
-          ) : (
-            <Clipboard className="w-10 h-10 text-zinc-500/40" strokeWidth={1.3} />
-          )}
+          <div className="w-12 h-12 rounded-2xl bg-white/[0.04] flex items-center justify-center text-[var(--text-secondary)]">
+            <Clipboard className="w-6 h-6" strokeWidth={1.6} />
+          </div>
           <p className="text-xs text-[var(--text-muted)]">
             No {sourceFilter === 'pc' ? 'PC' : 'Phone'} clipboard items yet
           </p>

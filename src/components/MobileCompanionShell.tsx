@@ -462,7 +462,7 @@ export const MobileCompanionShell: React.FC<MobileCompanionShellProps> = ({
           </div>
         </header>
 
-        <ElasticMobileMain className="flex-1 min-h-0 px-4 py-4 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
+        <ElasticMobileMain className="flex-1 min-h-0 px-2.5 py-3 w-full max-w-full overflow-y-auto overflow-x-hidden no-scrollbar">
           <SettingsView
             selfRole="mobile"
             pwa={pwa}
@@ -1212,7 +1212,7 @@ const PairedMobileWorkspaceInner: React.FC<
             className={`flex-1 min-h-0 w-full max-w-full overflow-x-hidden ${
               activeTool === 'koora'
                 ? 'overflow-hidden flex flex-col px-2.5 pt-2 pb-0'
-                : 'overflow-y-auto no-scrollbar px-4 py-4'
+                : 'overflow-y-auto no-scrollbar px-2.5 py-3'
             }`}
           >
             <ActiveToolBody
@@ -2461,7 +2461,7 @@ const MobileHomeView: React.FC<MobileHomeViewProps> = ({
         onClick={() => {
           if (editMode) setSelectedEditId(null);
         }}
-        className="relative z-10 flex-1 min-h-0 px-3.5 pt-[calc(3.5rem+var(--ad-status-bar-inset))] pb-4 overflow-y-auto overflow-x-hidden no-scrollbar"
+        className="relative z-10 flex-1 min-h-0 px-2.5 pt-[calc(3.5rem+var(--ad-status-bar-inset))] pb-4 overflow-y-auto overflow-x-hidden no-scrollbar"
       >
         {/* Native-APK-Only Floating GPU-Composited Pull-to-Refresh Spinner */}
         {isNativeApk && (

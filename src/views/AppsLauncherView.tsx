@@ -98,8 +98,10 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
   onLongPressMove,
   onLongPressCancel,
 }) => {
+  void isDesktop;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: app.id,
+    disabled: !reorderMode,
   });
 
   const style: React.CSSProperties = {
@@ -112,7 +114,8 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
     <div
       ref={setNodeRef}
       style={style}
-      className="group relative rounded-[18px]"
+      data-no-pull={reorderMode ? 'true' : undefined}
+      className={`group relative rounded-[18px] min-w-0 ${reorderMode ? 'touch-none' : ''}`}
       {...(reorderMode ? { ...attributes, ...listeners } : {})}
     >
       <button
@@ -186,6 +189,7 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
 }) => {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: app.id,
+    disabled: !reorderMode,
   });
 
   const style: React.CSSProperties = {
@@ -198,6 +202,7 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
     <div
       ref={setNodeRef}
       style={style}
+      data-no-pull={reorderMode ? 'true' : undefined}
       onContextMenu={(e) => onContextMenu(app, e)}
       onPointerDown={(e) => {
         if (!reorderMode) onLongPressStart(app, e);
@@ -207,9 +212,9 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
       onPointerLeave={onLongPressCancel}
       onPointerCancel={onLongPressCancel}
       {...(reorderMode ? { ...attributes, ...listeners } : {})}
-      className={`px-3.5 py-2.5 flex items-center justify-between gap-3 rounded-[14px] apps-card-dot-sheen ${
+      className={`px-3.5 py-2.5 flex items-center justify-between gap-3 rounded-[14px] apps-card-dot-sheen min-w-0 ${
         reorderMode
-          ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-white/[0.1]'
+          ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-inset ring-white/[0.12]'
           : ''
       }`}
     >
@@ -294,12 +299,43 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
-      activationConstraint: { distance: 6 },
+      activationConstraint: { distance: 5 },
     }),
     useSensor(TouchSensor, {
-      activationConstraint: { delay: 160, tolerance: 6 },
+      activationConstraint: { delay: 110, tolerance: 5 },
     })
   );
+
+  // Lock page scrolling on mobile & desktop while actively dragging an app card/row
+  useEffect(() => {
+    if (!activeDragId) return;
+    const preventScroll = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    const scrollParents: Array<{ el: HTMLElement; prevOverflowY: string; prevTouchAction: string }> = [];
+    let node: HTMLElement | null = listContainerRef.current?.parentElement ?? null;
+    while (node && node !== document.documentElement) {
+      const style = window.getComputedStyle(node);
+      if (style.overflowY === 'auto' || style.overflowY === 'scroll') {
+        scrollParents.push({
+          el: node,
+          prevOverflowY: node.style.overflowY,
+          prevTouchAction: node.style.touchAction,
+        });
+        node.style.overflowY = 'hidden';
+        node.style.touchAction = 'none';
+      }
+      node = node.parentElement;
+    }
+    window.addEventListener('touchmove', preventScroll, { passive: false });
+    return () => {
+      window.removeEventListener('touchmove', preventScroll);
+      scrollParents.forEach(({ el, prevOverflowY, prevTouchAction }) => {
+        el.style.overflowY = prevOverflowY;
+        el.style.touchAction = prevTouchAction;
+      });
+    };
+  }, [activeDragId]);
 
   const apps = session.state?.apps ?? [];
   const processes = session.state?.processes ?? [];
@@ -552,7 +588,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
 
   return (
     <div className="max-w-5xl mx-auto space-y-4 select-none">
-      {/* Minimal Search Bar + Clean Menu Trigger (Layout & Reorder live inside Menu) */}
+      {/* Minimal Search Bar + Contextual Done (only while reordering) + Clean Menu Trigger */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1 min-w-0">
           <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -561,9 +597,19 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search installed PC apps..."
-            className="w-full h-11 pl-10 pr-4 rounded-xl bg-[var(--bg-input)] text-sm placeholder:text-[var(--text-muted)] outline-none border-0 shadow-none"
+            className="w-full h-11 pl-10 pr-4 rounded-xl bg-white/[0.04] focus:bg-white/[0.065] text-sm placeholder:text-[var(--text-muted)] outline-none border-0 shadow-none transition-colors"
           />
         </div>
+
+        {reorderMode && (
+          <button
+            type="button"
+            onClick={() => setReorderMode(false)}
+            className="h-11 px-3.5 rounded-xl btn-primary-rust text-white text-xs font-semibold shrink-0 active:scale-95 transition-all cursor-pointer"
+          >
+            Done
+          </button>
+        )}
 
         <div ref={menuContainerRef} className="relative shrink-0">
           <button
@@ -661,21 +707,6 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
         </div>
       </div>
 
-      {reorderMode && (
-        <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[var(--bg-subtle)]">
-          <p className="text-xs text-[var(--text-secondary)]">
-            Drag any app to rearrange your order
-          </p>
-          <button
-            type="button"
-            onClick={() => setReorderMode(false)}
-            className="text-xs font-semibold text-[var(--accent-core)] shrink-0 cursor-pointer"
-          >
-            Done
-          </button>
-        </div>
-      )}
-
       {/* Transient Compact Notice When Clicking an Already-Open App */}
       {alreadyOpenNotice && (
         <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full surface-elevated text-xs font-medium text-[var(--text-primary)] shadow-2xl whitespace-nowrap animate-backdrop">
@@ -746,7 +777,11 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
           )}
         </div>
       ) : (
-        <div ref={listContainerRef} className="overflow-x-hidden overlay-hover-scroll pr-0.5">
+        <div
+          ref={listContainerRef}
+          data-no-pull={reorderMode ? 'true' : undefined}
+          className={`px-[1px] py-[1px] ${reorderMode ? 'touch-none' : ''}`}
+        >
           <DndContext
             sensors={sensors}
             collisionDetection={closestCenter}
@@ -762,7 +797,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               strategy={layoutMode === 'list' ? verticalListSortingStrategy : rectSortingStrategy}
             >
               {layoutMode === 'list' ? (
-                <div className="space-y-1 overflow-x-hidden">
+                <div className="space-y-1.5">
                   {pinned.map((app) => (
                     <SortableAppListRow
                       key={app.id}

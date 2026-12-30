@@ -1113,7 +1113,7 @@ export const NetworkMonitorView: React.FC<{ session: RustySessionApi }> = ({ ses
   );
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5 pb-6">
+    <div className="max-w-5xl mx-auto space-y-5 pb-6">
       {/* Minimalist Speed Test Card */}
       <div className="rounded-[22px] surface-card p-5 space-y-4">
         <div className="grid grid-cols-2 gap-4 text-center pb-3 border-b border-white/[0.04]">

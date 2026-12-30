@@ -212,6 +212,7 @@ export interface KeyboardEventPayload {
     meta?: boolean;
   };
   deleteCount?: number;
+  directUnicode?: boolean;
   timestamp: number;
 }
 

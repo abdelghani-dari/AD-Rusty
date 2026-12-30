@@ -250,7 +250,7 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
 
   return (
     <div className="min-h-full flex flex-col items-center justify-center py-2 select-none">
-      <div className="w-full max-w-[1140px] space-y-6">
+      <div className="w-full max-w-5xl space-y-6">
         {/* Live TwinDesk-Style Connected Phone Status, Quick Actions & Bidirectional Volumes */}
         {phonePeer && (
           <DeviceControlDeck

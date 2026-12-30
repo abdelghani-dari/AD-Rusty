@@ -26,8 +26,6 @@ import {
 import { streamDiagnostics } from '../lib/streamEngine';
 import { RefreshArcIcon } from '../components/CustomIcons';
 import { LiquidSwitch } from '../components/LiquidSwitch';
-import { useAppPreferences } from '../hooks/useAppPreferences';
-import { FluentIcon } from '../components/FluentIllustrations';
 
 interface DeviceBoostViewProps {
   session?: RustySessionApi;
@@ -1049,7 +1047,6 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
   const headX = cx + Math.cos(headAngle) * radius;
   const headY = cy - Math.sin(headAngle) * radius;
 
-  const { illustrationMode } = useAppPreferences();
   const isWorking = phase === 'scanning' || phase === 'boosting';
   const isDone = phase === 'done';
 
@@ -1069,14 +1066,10 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
   };
 
   return (
-    <div className="h-full overflow-y-auto px-4 py-5 sm:px-6 lg:px-8">
+    <div className="h-full overflow-y-auto px-2.5 py-4 sm:px-6 lg:px-8">
       <div className="max-w-5xl mx-auto space-y-5 pb-8">
         {/* Compact utility bar (page title already in top header) */}
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-zinc-400 tabular-nums">
-            Last boost: <span className="text-zinc-200">{formatRelativeTime(lastBoostTs)}</span>
-          </p>
-
+        <div className="flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={() => void runDeepScan()}
@@ -1088,10 +1081,10 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
           </button>
         </div>
 
-        {/* Main Split Layout: Clean Circular Gauge + Telemetry & Modules */}
+        {/* Main Split Layout: Borderless Full-Width Circular Gauge + Telemetry & Modules */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left Hero Ring Card — borderless tonal surface */}
-          <div className="lg:col-span-5 relative overflow-hidden rounded-[22px] bg-white/[0.028] p-6 flex flex-col items-center text-center">
+          {/* Left Hero Ring Section — no card box background, stretches flush with cards below */}
+          <div className="lg:col-span-5 relative flex flex-col items-center text-center pt-1 pb-2">
             <div
               className="pointer-events-none absolute inset-x-0 top-0 h-40 opacity-50 transition-opacity duration-500"
               style={{
@@ -1503,11 +1496,7 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
 
             {/* Quiet Safety Note */}
             <div className="flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-white/[0.025] text-xs text-zinc-400">
-              {illustrationMode ? (
-                <FluentIcon id="security" size={18} />
-              ) : (
-                <ShieldCheck className="w-4 h-4 text-emerald-400/90 shrink-0" />
-              )}
+              <ShieldCheck className="w-4 h-4 text-emerald-400/90 shrink-0" />
               <span>
                 Only removes temporary caches and idle memory. Paired devices, saved playlists, and personal files are never touched.
               </span>

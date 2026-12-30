@@ -325,7 +325,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
   const bufferSliderPct = Math.max(0, Math.min(100, Math.round(((stats.targetBufferMs - 10) / 110) * 100)));
 
   return (
-    <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-start select-none pb-4">
+    <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-start select-none pb-4">
       {/* Left Column: PC Master Horizontal Volume + Collapsible Vertical Apps Audio Accordion */}
       <div className="lg:col-span-7 space-y-4">
         <section className="surface-card rounded-2xl p-5">

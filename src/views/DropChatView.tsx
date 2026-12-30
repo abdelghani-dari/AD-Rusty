@@ -1426,23 +1426,13 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 )}
 
                 <div className="flex items-center gap-2.5 min-w-0">
-                  {illustrationMode ? (
-                    <span className="w-8 h-8 flex items-center justify-center shrink-0">
-                      {selfRole === 'mobile' ? (
-                        <FluentIcon id="home" size={24} />
-                      ) : (
-                        <PhoneIllustration connected={Boolean(remotePeer)} size={24} />
-                      )}
-                    </span>
-                  ) : (
-                    <span className="w-8 h-8 rounded-full bg-[var(--bg-icon-well)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
-                      {selfRole === 'mobile' ? (
-                        <Laptop className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
-                      ) : (
-                        <Smartphone className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
-                      )}
-                    </span>
-                  )}
+                  <span className="w-8 h-8 rounded-full bg-[var(--bg-icon-well)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
+                    {selfRole === 'mobile' ? (
+                      <Laptop className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
+                    ) : (
+                      <Smartphone className="w-[15.5px] h-[15.5px]" strokeWidth={1.9} />
+                    )}
+                  </span>
                   <p className="font-display text-[15.5px] font-semibold truncate">{peerTitle}</p>
                 </div>
               </div>
@@ -2139,23 +2129,6 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
               composerScrolling ? 'desktop-scroll-pane' : 'no-scrollbar'
             }`}
           />
-
-          <button
-            type="button"
-            onClick={() => {
-              composerInputRef.current?.blur();
-              (document.activeElement as HTMLElement | null)?.blur?.();
-              setRecentMediaOpen((v) => !v);
-            }}
-            aria-label="Recent photos and quick camera"
-            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all active:scale-90 ${
-              recentMediaOpen
-                ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
-                : 'hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-            }`}
-          >
-            <ImageIcon className="w-[18px] h-[18px]" strokeWidth={1.9} />
-          </button>
 
           <button
             type="button"

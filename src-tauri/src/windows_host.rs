@@ -704,8 +704,19 @@ mod win {
             return;
         }
 
-        // Direct Win32 SendInput KEYEVENTF_UNICODE for ALL scripts (Arabic, French, Emoji, Latin).
-        // Zero clipboard hijacking, zero 95ms paste sleep, instant <2ms latency, works regardless of PC layout!
+        let has_arabic = cleaned.chars().any(|c| {
+            ('\u{0600}'..='\u{06FF}').contains(&c)
+                || ('\u{0750}'..='\u{077F}').contains(&c)
+                || ('\u{08A0}'..='\u{08FF}').contains(&c)
+                || ('\u{FB50}'..='\u{FDFF}').contains(&c)
+                || ('\u{FE70}'..='\u{FEFF}').contains(&c)
+        });
+        if has_arabic {
+            let _ = paste_text_atomically(&cleaned);
+            return;
+        }
+
+        // Direct Win32 SendInput KEYEVENTF_UNICODE for non-Arabic scripts (French, Emoji, Latin).
         let has_non_ascii = cleaned.chars().any(|c| !c.is_ascii());
         if has_non_ascii {
             let chars: Vec<char> = cleaned.chars().collect();
@@ -5808,7 +5819,7 @@ pub use win::{
 
 fn execute_keyboard_payload_sync(
     payload: &Value,
-    _saved_clip_slot: &mut Option<Option<String>>,
+    saved_clip_slot: &mut Option<Option<String>>,
 ) {
     let dir = payload.get("direction").and_then(|v| v.as_str()).unwrap_or("to-pc");
     if dir != "to-pc" {
@@ -5817,6 +5828,10 @@ fn execute_keyboard_payload_sync(
     let action = payload.get("action").and_then(|v| v.as_str()).unwrap_or("text");
     let text = payload.get("text").and_then(|v| v.as_str()).unwrap_or("");
     let key = payload.get("key").and_then(|v| v.as_str()).unwrap_or("");
+    let direct_unicode = payload
+        .get("directUnicode")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
     let delete_count = payload
         .get("deleteCount")
         .and_then(|v| v.as_u64())
@@ -5836,13 +5851,21 @@ fn execute_keyboard_payload_sync(
         "text" => {
             if delete_count > 0 {
                 send_keyboard_key("Backspace", false, false, false, false, delete_count);
-                std::thread::sleep(std::time::Duration::from_millis(6));
+                std::thread::sleep(std::time::Duration::from_millis(14));
             }
             if !text.is_empty() {
                 if (ctrl || alt || meta) && text.chars().count() == 1 {
                     send_keyboard_key(text, ctrl, alt, shift, meta, 1);
+                } else if direct_unicode && text.chars().any(|c| !c.is_ascii()) {
+                    // Arabic, French accents, emojis & RTL scripts: atomic CF_UNICODETEXT burst paste
+                    // works reliably across Chrome, WhatsApp, Edge, Word, Search & Notepad regardless of Windows layout.
+                    if saved_clip_slot.is_none() {
+                        *saved_clip_slot = Some(win::begin_unicode_paste_burst());
+                    }
+                    if !win::paste_unicode_in_burst(text) {
+                        send_unicode_text(text);
+                    }
                 } else {
-                    // Direct KEYEVENTF_UNICODE SendInput for instant Arabic, French, Emoji & Latin
                     send_unicode_text(text);
                 }
             }
@@ -5945,10 +5968,15 @@ pub fn handle_keyboard_payload(payload: &Value) {
                             Err(_) => break,
                         }
                     }
+                    let direct_unicode = first
+                        .get("directUnicode")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true);
                     let merged = json!({
                         "direction": "to-pc",
                         "action": "text",
-                        "text": combined
+                        "text": combined,
+                        "directUnicode": direct_unicode
                     });
                     execute_keyboard_payload_sync(&merged, &mut saved_clip_slot);
                 } else {

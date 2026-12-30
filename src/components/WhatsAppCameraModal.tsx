@@ -204,34 +204,36 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
     return () => window.clearTimeout(t);
   }, [open]);
 
-  // Single linked motion curve: thumbnail strip lifts up & fades out at the EXACT same rate
-  // the fullscreen gallery page glides up directly underneath it and fades in (zero stuck-in-middle mismatch).
+  // Smooth finger-attached bottom sheet motion: sheet emerges directly attached under the slider
+  // with calmer drag sensitivity and rounded corners that flatten seamlessly into fullscreen.
   const applyGalleryProgress = useCallback((progress: number, animate: boolean) => {
     const p = Math.max(0, Math.min(1, progress));
     const sheet = gallerySheetElRef.current;
     const backdrop = galleryBackdropElRef.current;
     const strip = thumbStripElRef.current;
     const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
-    const transformTrans = animate ? `transform 210ms ${ease}` : 'none';
-    const fullTrans = animate ? `transform 210ms ${ease}, opacity 210ms ${ease}` : 'none';
-    const offsetVh = (1 - p) * 100;
+    const fullTrans = animate
+      ? `transform 280ms ${ease}, opacity 260ms ${ease}, border-radius 280ms ${ease}`
+      : 'none';
+    const offsetPct = (1 - p) * 100;
+    const cornerRadius = Math.round((1 - p) * 22);
 
     if (sheet) {
       sheet.style.transition = fullTrans;
-      sheet.style.transform = `translate3d(0, ${offsetVh.toFixed(2)}%, 0)`;
-      sheet.style.opacity = Math.min(1, Math.pow(p, 0.65)).toFixed(3);
+      sheet.style.transform = `translate3d(0, ${offsetPct.toFixed(2)}%, 0)`;
+      sheet.style.opacity = p > 0.01 ? '1' : '0';
+      sheet.style.borderTopLeftRadius = `${cornerRadius}px`;
+      sheet.style.borderTopRightRadius = `${cornerRadius}px`;
     }
     if (backdrop) {
-      backdrop.style.transition = animate ? `opacity 210ms ${ease}` : 'none';
-      backdrop.style.opacity = p.toFixed(3);
+      backdrop.style.transition = animate ? `opacity 260ms ${ease}` : 'none';
+      backdrop.style.opacity = (p * 0.92).toFixed(3);
     }
     if (strip) {
-      strip.style.transition = fullTrans;
-      // Moves upward in exact lockstep with the rising gallery page so they feel physically linked!
-      strip.style.transform = `translate3d(0, ${(-p * 100).toFixed(2)}vh, 0)`;
-      strip.style.opacity = Math.max(0, 1 - p * 1.35).toFixed(3);
+      strip.style.transition = animate ? `transform 260ms ${ease}, opacity 240ms ${ease}` : 'none';
+      strip.style.transform = `translate3d(0, ${(-p * 36).toFixed(1)}px, 0)`;
+      strip.style.opacity = Math.max(0, 1 - p * 1.15).toFixed(3);
     }
-    void transformTrans;
   }, []);
 
   useEffect(() => {
@@ -1258,19 +1260,19 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             const dx = t.clientX - drag.startX;
             const dy = drag.startY - t.clientY;
             if (!drag.active) {
-              if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+              if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
                 galleryDragRef.current = null;
                 return;
               }
-              if (dy > 6) {
+              if (dy > 10) {
                 drag.active = true;
               } else {
                 return;
               }
             }
             if (e.cancelable) e.preventDefault();
-            const span = Math.max(260, window.innerHeight * 0.62);
-            const p = Math.max(0, Math.min(1, dy / span));
+            const span = Math.max(380, window.innerHeight * 0.78);
+            const p = Math.max(0, Math.min(1, (dy - 8) / span));
             drag.progress = p;
             applyGalleryProgress(p, false);
           }}
@@ -1278,7 +1280,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             const drag = galleryDragRef.current;
             galleryDragRef.current = null;
             if (!drag || drag.mode !== 'opening' || !drag.active) return;
-            if (drag.progress > 0.14) {
+            if (drag.progress > 0.22) {
               openFullGallerySheet();
             } else {
               applyGalleryProgress(0, true);
@@ -1442,18 +1444,49 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
         </div>
       </div>
 
-      {/* Clean Black Bottom Mode Bar (Photo Left / Video Right) — also supports swipe up */}
+      {/* Clean Black Bottom Mode Bar (Photo Left / Video Right) — finger-attached swipe up */}
       <div
         onTouchStart={(e) => {
-          camSwipeStartYRef.current = e.touches[0]?.clientY ?? null;
+          if (recording || gallerySheetOpen) return;
+          const t = e.touches[0];
+          if (!t) return;
+          galleryDragRef.current = {
+            startX: t.clientX,
+            startY: t.clientY,
+            mode: 'opening',
+            active: false,
+            progress: 0,
+          };
         }}
-        onTouchEnd={(e) => {
-          const sy = camSwipeStartYRef.current;
-          camSwipeStartYRef.current = null;
-          const ey = e.changedTouches[0]?.clientY ?? null;
-          if (sy !== null && ey !== null && ey - sy < -42 && !recording) {
-            openFullGallerySheet();
+        onTouchMove={(e) => {
+          const drag = galleryDragRef.current;
+          if (!drag || drag.mode !== 'opening' || recording) return;
+          const t = e.touches[0];
+          if (!t) return;
+          const dy = drag.startY - t.clientY;
+          if (!drag.active) {
+            if (dy > 10) drag.active = true;
+            else return;
           }
+          if (e.cancelable) e.preventDefault();
+          const span = Math.max(380, window.innerHeight * 0.78);
+          const p = Math.max(0, Math.min(1, (dy - 8) / span));
+          drag.progress = p;
+          applyGalleryProgress(p, false);
+        }}
+        onTouchEnd={() => {
+          const drag = galleryDragRef.current;
+          galleryDragRef.current = null;
+          if (!drag || drag.mode !== 'opening' || !drag.active) return;
+          if (drag.progress > 0.22) {
+            openFullGallerySheet();
+          } else {
+            applyGalleryProgress(0, true);
+          }
+        }}
+        onTouchCancel={() => {
+          galleryDragRef.current = null;
+          applyGalleryProgress(gallerySheetOpen ? 1 : 0, true);
         }}
         className="w-full bg-black pt-3.5 pb-7 flex items-center justify-center gap-6 text-[13px] font-semibold shrink-0"
       >
@@ -1519,15 +1552,15 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             if (!t) return;
             const dy = t.clientY - drag.startY;
             if (!drag.active) {
-              if (dy > 6) drag.active = true;
-              else if (dy < -6) {
+              if (dy > 10) drag.active = true;
+              else if (dy < -8) {
                 galleryDragRef.current = null;
                 return;
               } else return;
             }
             if (e.cancelable) e.preventDefault();
-            const span = Math.max(260, window.innerHeight * 0.62);
-            const p = Math.max(0, Math.min(1, 1 - dy / span));
+            const span = Math.max(380, window.innerHeight * 0.78);
+            const p = Math.max(0, Math.min(1, 1 - (dy - 8) / span));
             drag.progress = p;
             applyGalleryProgress(p, false);
           }}
@@ -1535,7 +1568,7 @@ export const WhatsAppCameraModal: React.FC<WhatsAppCameraModalProps> = ({
             const drag = galleryDragRef.current;
             galleryDragRef.current = null;
             if (!drag || drag.mode !== 'closing' || !drag.active) return;
-            if (drag.progress < 0.78) {
+            if (drag.progress < 0.76) {
               setGallerySheetOpen(false);
               applyGalleryProgress(0, true);
             } else {

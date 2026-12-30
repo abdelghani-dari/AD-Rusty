@@ -487,13 +487,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     updater.phase === 'applied';
 
   return (
-    <div className="max-w-2xl mx-auto space-y-3 pb-6 select-none">
+    <div className="max-w-5xl mx-auto space-y-3 pb-6 select-none">
       {/* 1. Appearance */}
       <AccordionSection
         id="appearance"
         open={openCategory === 'appearance'}
         onToggle={handleToggleCategory}
-        icon={useAllIllustrations ? <FluentIcon id="appearance" size={26} /> : <Palette className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+        icon={<Palette className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Appearance"
         summary={`${currentThemeMeta.label} · ${accentColor === 'blue' ? 'Blue' : 'Orange'} · ${currentChatMeta.label}`}
       >
@@ -847,7 +847,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         id="motion"
         open={openCategory === 'motion'}
         onToggle={handleToggleCategory}
-        icon={useAllIllustrations ? <FluentIcon id="motion" size={26} /> : <Sparkles className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+        icon={<Sparkles className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Motion"
         summary={animateCards || animateTransitions ? 'Smooth' : 'Reduced'}
       >
@@ -880,7 +880,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         id="permissions"
         open={openCategory === 'permissions'}
         onToggle={handleToggleCategory}
-        icon={useAllIllustrations ? <FluentIcon id="permissions" size={26} /> : <ShieldCheck className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+        icon={<ShieldCheck className="w-[22px] h-[22px]" strokeWidth={1.7} />}
         title="Permissions"
         summary={`${grantedPermCount}/${totalPermCount} allowed`}
       >
@@ -961,7 +961,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           id="security"
           open={openCategory === 'security'}
           onToggle={handleToggleCategory}
-          icon={useAllIllustrations ? <FluentIcon id="security" size={26} /> : <KeyRound className="w-[22px] h-[22px]" strokeWidth={1.7} />}
+          icon={<KeyRound className="w-[22px] h-[22px]" strokeWidth={1.7} />}
           title="Security & Device"
           summary={
             session

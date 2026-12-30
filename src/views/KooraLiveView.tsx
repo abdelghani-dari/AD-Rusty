@@ -7615,7 +7615,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     <div
       ref={rootRef}
       onContextMenu={handleDesktopContextMenu}
-      className={`relative w-full max-w-6xl mx-auto select-none ${
+      className={`relative w-full max-w-5xl mx-auto select-none ${
         isDesktopViewport
           ? 'pb-0 pr-3 flex-1 min-h-0 h-full flex flex-col overflow-y-clip overflow-x-visible'
           : showStage
@@ -8445,7 +8445,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             ref={listPanelRef}
             className={
               isDesktopBrowseCentered
-                ? 'w-full max-w-[760px] mx-auto flex flex-col gap-3 h-full min-h-0 overflow-y-clip overflow-x-visible'
+                ? 'w-full max-w-5xl mx-auto flex flex-col gap-3 h-full min-h-0 overflow-y-clip overflow-x-visible'
                 : isDesktopViewport
                   ? 'lg:col-span-4 flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-y-clip lg:overflow-x-visible'
                   : 'w-full flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden'

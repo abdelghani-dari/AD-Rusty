@@ -26,7 +26,8 @@ import type { RustySessionApi } from '../hooks/useRustySession';
 import type { RoomPeer } from '../types/rusty';
 import { APP_VERSION } from '../lib/appVersion';
 import { useAppPreferences } from '../hooks/useAppPreferences';
-import { FluentIcon, PhoneIllustration } from './FluentIllustrations';
+import { PhoneIllustration } from './FluentIllustrations';
+import { VerticalControlPill } from './VerticalControlPill';
 
 interface DeviceControlDeckProps {
   mode: 'desktop' | 'mobile';
@@ -87,6 +88,111 @@ const BatteryGlyph: React.FC<{ percent: number | null; charging: boolean }> = ({
   );
 };
 
+interface HorizontalPillSliderProps {
+  value: number;
+  min?: number;
+  max?: number;
+  muted?: boolean;
+  label: string;
+  onChange: (next: number) => void;
+  onCommit?: (next: number) => void;
+}
+
+const HorizontalPillSlider: React.FC<HorizontalPillSliderProps> = ({
+  value,
+  min = 0,
+  max = 100,
+  muted = false,
+  label,
+  onChange,
+  onCommit,
+}) => {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+  const latestRef = useRef(value);
+  const [localVal, setLocalVal] = useState(value);
+
+  useEffect(() => {
+    if (!draggingRef.current) {
+      latestRef.current = value;
+      setLocalVal(value);
+    }
+  }, [value]);
+
+  const ratio = Math.max(0, Math.min(1, ((muted ? min : localVal) - min) / Math.max(1, max - min)));
+  const pct = ratio * 100;
+
+  const computeVal = (clientX: number) => {
+    const el = trackRef.current;
+    if (!el) return latestRef.current;
+    const rect = el.getBoundingClientRect();
+    const t = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    return Math.round(min + t * (max - min));
+  };
+
+  return (
+    <div
+      ref={trackRef}
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={muted ? 0 : localVal}
+      onPointerDown={(e) => {
+        draggingRef.current = true;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        const next = computeVal(e.clientX);
+        latestRef.current = next;
+        setLocalVal(next);
+        onChange(next);
+      }}
+      onPointerMove={(e) => {
+        if (!draggingRef.current) return;
+        const next = computeVal(e.clientX);
+        if (next !== latestRef.current) {
+          latestRef.current = next;
+          setLocalVal(next);
+          onChange(next);
+        }
+      }}
+      onPointerUp={(e) => {
+        if (!draggingRef.current) return;
+        draggingRef.current = false;
+        const next = computeVal(e.clientX);
+        latestRef.current = next;
+        setLocalVal(next);
+        onCommit?.(next);
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+      }}
+      onPointerCancel={() => {
+        draggingRef.current = false;
+      }}
+      className="relative w-full h-[28px] rounded-[11px] bg-white/[0.07] overflow-hidden cursor-pointer touch-none select-none flex items-center"
+    >
+      <div
+        className={`absolute inset-y-0 left-0 rounded-[11px] transition-[width] duration-75 ${
+          muted ? 'bg-white/[0.08]' : 'bg-[var(--accent-core)]/45'
+        }`}
+        style={{ width: `${pct}%` }}
+      />
+      {/* Draggable pill thumb — visibly smaller than the 28px track height */}
+      <div
+        className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-[5px] h-[14px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.45)] transition-[left] duration-75"
+        style={{ left: `clamp(6px, calc(${pct}% - 9px), calc(100% - 11px))` }}
+      />
+    </div>
+  );
+};
+
 export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   mode,
   session,
@@ -94,7 +200,25 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   onOpenMirror,
   onDisconnect,
 }) => {
-  const { illustrationMode } = useAppPreferences();
+  const { appTheme, accentColor } = useAppPreferences();
+  const isLightTheme = appTheme === 'light';
+  const isBlueAccent = accentColor === 'blue';
+  const cardArtScrim = isLightTheme
+    ? 'from-[#FFFFFF]/92 via-[#F6F8FC]/82 to-[#EEF2F7]/68'
+    : appTheme === 'ember'
+      ? 'from-[#170F0C]/92 via-[#1A120E]/82 to-[#130C0A]/74'
+      : appTheme === 'slate'
+        ? 'from-[#0E1522]/92 via-[#121B2B]/80 to-[#0C121D]/72'
+        : 'from-[#0E1016]/92 via-[#11131B]/82 to-[#0D0E14]/72';
+  const cardArtTone = isLightTheme
+    ? isBlueAccent
+      ? 'hue-rotate-[185deg] saturate-[0.65] brightness-[1.15] opacity-[0.22]'
+      : 'saturate-[0.8] brightness-[1.12] opacity-[0.24]'
+    : isBlueAccent
+      ? 'hue-rotate-[190deg] saturate-[0.75] opacity-[0.26]'
+      : appTheme === 'ember'
+        ? 'sepia-[0.2] saturate-[1.08] opacity-[0.28]'
+        : 'opacity-[0.24]';
   const telemetry = session.peerTelemetry;
   const pingMs = session.pingMs ?? telemetry?.pingMs ?? null;
   const targetRole: 'mobile' | 'pc' = mode === 'desktop' ? 'mobile' : 'pc';
@@ -178,25 +302,34 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           ? session.state.audio.brightness
           : null;
 
-  // Compact Mobile Home Card controlling connected PC
+  // Minimalist Full-Width Mobile Home Card controlling connected PC
   if (mode === 'mobile') {
     return (
-      <section className="rounded-[18px] surface-card p-3.5 mb-3 space-y-3">
-        <div className="flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <section className="relative overflow-hidden rounded-[20px] surface-card p-4 mb-3 space-y-3.5">
+        {/* Subtle theme-matched PC background artwork */}
+        <img
+          src="/src/assets/images/art_touchpad_deck_1797972792592.jpg"
+          alt=""
+          aria-hidden="true"
+          className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right ${cardArtTone}`}
+        />
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 bg-gradient-to-r ${cardArtScrim}`}
+        />
+
+        <div className="relative z-10 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
-              {illustrationMode ? (
-                <FluentIcon id="mirror" size={22} />
-              ) : (
-                <Laptop className="w-5 h-5" />
-              )}
+              <Laptop className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+              <p className="text-[15px] font-semibold text-[var(--text-primary)] tracking-tight truncate">
                 {deviceName}
               </p>
-              <p className="text-[11px] text-[var(--text-muted)] tabular-nums truncate">
-                Connected{pingMs !== null ? ` · ${pingMs} ms` : ''}
+              <p className="text-[11px] text-[var(--text-muted)] tabular-nums truncate mt-0.5">
+                {linkLabel}
+                {pingMs !== null ? ` · ${pingMs} ms` : ''}
                 {batteryPercent !== null ? ` · ${batteryPercent}%` : ''}
                 {storageUsed !== null && storageTotal !== null
                   ? ` · ${storageUsed}/${storageTotal} GB`
@@ -210,9 +343,9 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
               type="button"
               onClick={() => session.sendDeviceControl('lock_device', { targetRole: 'pc' })}
               aria-label="Lock PC"
-              className="w-8 h-8 rounded-lg bg-white/[0.05] text-[var(--text-secondary)] flex items-center justify-center"
+              className="w-9 h-9 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-[var(--text-secondary)] flex items-center justify-center transition-colors cursor-pointer"
             >
-              <Lock className="w-3.5 h-3.5" />
+              <Lock className="w-4 h-4" />
             </button>
             <button
               type="button"
@@ -222,7 +355,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                 })
               }
               aria-label={ringing ? 'Stop ringing PC' : 'Ring PC'}
-              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+              className={`h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                 ringing
                   ? 'bg-amber-500/20 text-amber-300'
                   : 'btn-primary-rust text-white'
@@ -234,73 +367,74 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           </div>
         </div>
 
-        {/* Bidirectional Live PC Volume Slider (compact horizontal on mobile) */}
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => session.updateMasterAudio({ volume: pcMasterVol, muted: !pcMuted })}
-            aria-label={pcMuted ? 'Unmute PC' : 'Mute PC'}
-            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-              pcMuted
-                ? 'bg-red-500/15 text-red-400'
-                : 'bg-white/[0.05] text-[var(--accent-core)]'
-            }`}
-          >
-            {pcMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-          </button>
-          <div className="flex-1 min-w-0 max-w-[220px]">
-            <div className="flex items-center justify-between text-[11px] mb-1">
-              <span className="text-[var(--text-muted)] font-medium">PC Volume</span>
-              <span className="text-[var(--text-primary)] font-semibold tabular-nums">
-                {pcMuted ? 'Muted' : `${pcMasterVol}%`}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={pcMasterVol}
-              onPointerDown={() => setDraggingChannel('master')}
-              onPointerUp={() => {
-                emitVolume('master', draftValues.master ?? pcMasterVol, true);
-                setDraggingChannel(null);
-              }}
-              onBlur={() => setDraggingChannel(null)}
-              onChange={(e) => emitVolume('master', Number(e.target.value))}
-              className="w-full h-1.5 accent-[var(--accent-core)] cursor-pointer"
-            />
-          </div>
-        </div>
-
-        {pcBrightness !== null && (
+        {/* Full-Width Tactile Horizontal Sliders (taller bar + smaller draggable handle) */}
+        <div className="relative z-10 space-y-2.5 pt-0.5">
           <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-lg bg-white/[0.05] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
-              <Sun className="w-4 h-4" />
-            </span>
-            <div className="flex-1 min-w-0 max-w-[220px]">
-              <div className="flex items-center justify-between text-[11px] mb-1">
-                <span className="text-[var(--text-muted)] font-medium">PC Brightness</span>
+            <button
+              type="button"
+              onClick={() => session.updateMasterAudio({ volume: pcMasterVol, muted: !pcMuted })}
+              aria-label={pcMuted ? 'Unmute PC' : 'Mute PC'}
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                pcMuted
+                  ? 'bg-red-500/15 text-red-400'
+                  : 'bg-white/[0.06] text-[var(--accent-core)]'
+              }`}
+            >
+              {pcMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+            <div className="flex-1 min-w-0 space-y-1">
+              <div className="flex items-center justify-between text-[11px] px-0.5">
+                <span className="text-[var(--text-muted)] font-medium">PC Volume</span>
                 <span className="text-[var(--text-primary)] font-semibold tabular-nums">
-                  {pcBrightness}%
+                  {pcMuted ? 'Muted' : `${pcMasterVol}%`}
                 </span>
               </div>
-              <input
-                type="range"
-                min={5}
-                max={100}
-                value={pcBrightness}
-                onPointerDown={() => setDraggingChannel('brightness')}
-                onPointerUp={() => {
-                  emitBrightness(draftValues.brightness ?? pcBrightness, true);
+              <HorizontalPillSlider
+                label="PC Volume"
+                value={pcMasterVol}
+                muted={pcMuted}
+                onChange={(next) => {
+                  setDraggingChannel('master');
+                  emitVolume('master', next);
+                }}
+                onCommit={(next) => {
+                  emitVolume('master', next, true);
                   setDraggingChannel(null);
                 }}
-                onBlur={() => setDraggingChannel(null)}
-                onChange={(e) => emitBrightness(Number(e.target.value))}
-                className="w-full h-1.5 accent-[var(--accent-core)] cursor-pointer"
               />
             </div>
           </div>
-        )}
+
+          {pcBrightness !== null && (
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-xl bg-white/[0.06] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+                <Sun className="w-4 h-4" />
+              </span>
+              <div className="flex-1 min-w-0 space-y-1">
+                <div className="flex items-center justify-between text-[11px] px-0.5">
+                  <span className="text-[var(--text-muted)] font-medium">PC Brightness</span>
+                  <span className="text-[var(--text-primary)] font-semibold tabular-nums">
+                    {pcBrightness}%
+                  </span>
+                </div>
+                <HorizontalPillSlider
+                  label="PC Brightness"
+                  min={5}
+                  max={100}
+                  value={pcBrightness}
+                  onChange={(next) => {
+                    setDraggingChannel('brightness');
+                    emitBrightness(next);
+                  }}
+                  onCommit={(next) => {
+                    emitBrightness(next, true);
+                    setDraggingChannel(null);
+                  }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
       </section>
     );
   }
@@ -308,13 +442,24 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   // Desktop Hero Device Status Card + Remote Controls & Vertical Volume Sliders
   return (
     <div className="space-y-4">
-      {/* Minimalist Borderless Hero Connected Phone Card */}
-      <section className="rounded-[20px] bg-white/[0.025] p-5 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+      {/* Minimalist Borderless Hero Connected Phone Card with theme-matched backdrop */}
+      <section className="relative overflow-hidden rounded-[20px] bg-white/[0.025] p-5 sm:p-6">
+        <img
+          src="/src/assets/images/art_mirror_screen_1797972790767.jpg"
+          alt=""
+          aria-hidden="true"
+          className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right ${cardArtTone}`}
+        />
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 bg-gradient-to-r ${cardArtScrim}`}
+        />
+
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           {/* Left: Phone Illustration + Identity + Battery + Actions (Primary on RIGHT) */}
           <div className="flex items-center gap-5 min-w-0">
             <div className="hidden sm:flex shrink-0 items-center justify-center">
-              <PhoneIllustration connected size={84} />
+              <PhoneIllustration connected size={94} />
             </div>
 
             <div className="min-w-0 space-y-2.5">
@@ -574,44 +719,19 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
               return (
                 <div
                   key={channel}
-                  className="rounded-2xl bg-white/[0.035] px-2.5 py-3 flex flex-col items-center justify-between gap-2.5"
+                  className="flex flex-col items-center gap-2 min-w-0"
                 >
-                  <span className="text-[11px] font-semibold text-[var(--text-secondary)] tabular-nums">
-                    {val}%
+                  <VerticalControlPill
+                    value={val}
+                    label={`${label} volume`}
+                    heightClass="h-[144px]"
+                    className="w-full"
+                    icon={<Icon className="w-4 h-4" />}
+                    onChange={(next) => emitVolume(channel, next, true)}
+                  />
+                  <span className="text-[11px] font-medium text-[var(--text-muted)] truncate max-w-full">
+                    {label}
                   </span>
-                  <div className="relative h-[108px] w-8 flex items-center justify-center">
-                    <div className="relative w-[6px] h-full rounded-full bg-white/[0.09] overflow-hidden">
-                      <div
-                        className="absolute inset-x-0 bottom-0 rounded-full bg-[var(--accent-core)] transition-[height] duration-100"
-                        style={{ height: `${val}%` }}
-                      />
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={val}
-                      aria-label={`${label} volume`}
-                      onPointerDown={() => setDraggingChannel(channel)}
-                      onPointerUp={() => {
-                        emitVolume(channel, draftValues[channel] ?? val, true);
-                        setDraggingChannel(null);
-                      }}
-                      onBlur={() => setDraggingChannel(null)}
-                      onChange={(e) => emitVolume(channel, Number(e.target.value))}
-                      className="absolute w-[108px] h-8 -rotate-90 opacity-0 cursor-pointer"
-                    />
-                    <div
-                      className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-md transition-[bottom] duration-100"
-                      style={{ bottom: `calc(${val}% - 7px)` }}
-                    />
-                  </div>
-                  <div className="flex flex-col items-center gap-1 min-w-0">
-                    <Icon className="w-3.5 h-3.5 text-[var(--accent-core)]" />
-                    <span className="text-[10.5px] font-medium text-[var(--text-muted)] truncate max-w-full">
-                      {label}
-                    </span>
-                  </div>
                 </div>
               );
             })}

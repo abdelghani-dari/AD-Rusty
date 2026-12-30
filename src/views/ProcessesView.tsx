@@ -222,7 +222,7 @@ export const ProcessesView: React.FC<ProcessesViewProps> = ({ session }) => {
     selectedProc?.windowTitle?.trim() || selectedProc?.name.replace(/\.exe$/i, '') || '';
 
   return (
-    <div className="max-w-3xl mx-auto space-y-3.5 pb-6">
+    <div className="max-w-5xl mx-auto space-y-3.5 pb-6">
       <div className="relative">
         <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input

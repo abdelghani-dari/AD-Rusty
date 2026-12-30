@@ -20,8 +20,6 @@ import { useBackHandler } from '../hooks/useBackStack';
 import type { PeerRole } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner } from '../components/CustomIcons';
-import { useAppPreferences } from '../hooks/useAppPreferences';
-import { FluentIcon } from '../components/FluentIllustrations';
 
 interface VideoPipViewProps {
   session: RustySessionApi;
@@ -35,7 +33,6 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
   autoStartCapture = false,
   onAutoStartHandled,
 }) => {
-  const { illustrationMode } = useAppPreferences();
   const {
     streaming,
     receiving,
@@ -280,8 +277,6 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
           <div className="w-full max-w-sm mx-auto flex flex-col items-center justify-center gap-4 px-5 py-7 text-center">
             {requestingFromPc ? (
               <ArcSpinner size={28} />
-            ) : illustrationMode ? (
-              <FluentIcon id="pip" size={46} />
             ) : (
               <div className="w-12 h-12 rounded-2xl bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
                 <PictureInPicture2 className="w-6 h-6" strokeWidth={1.7} />

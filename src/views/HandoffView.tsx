@@ -186,7 +186,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
   };
 
   return (
-    <div className="max-w-2xl mx-auto space-y-4 pb-6">
+    <div className="max-w-5xl mx-auto space-y-4 pb-6">
       {/* Ultra-Minimal Handoff Card */}
       <section className="surface-card rounded-[20px] p-4 sm:p-5 space-y-3.5">
         <div className="flex items-center justify-between gap-3">

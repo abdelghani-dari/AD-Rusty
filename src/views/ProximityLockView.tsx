@@ -230,7 +230,7 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
   };
 
   return (
-    <div className="max-w-md mx-auto space-y-3.5 py-2 pb-6 select-none">
+    <div className="max-w-5xl mx-auto space-y-3.5 py-2 pb-6 select-none">
       {/* Ultra-Minimal Lock / Unlock Card */}
       <section className="rounded-[20px] surface-card p-5 space-y-4">
         <div className="flex items-center justify-between gap-3">

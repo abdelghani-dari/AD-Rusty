@@ -34,8 +34,6 @@ import { ViewportModal } from '../components/ViewportModal';
 import { RustButton } from '../components/RustButton';
 import { ArcSpinner, OrangeCheckCircle } from '../components/CustomIcons';
 import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
-import { useAppPreferences } from '../hooks/useAppPreferences';
-import { FluentIcon } from '../components/FluentIllustrations';
 
 interface GalleryViewProps {
   session: RustySessionApi;
@@ -281,10 +279,9 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
     requestRemoteFile,
   } = useRemoteFiles();
 
-  const { illustrationMode } = useAppPreferences();
   const isMobile = selfRole === 'mobile';
 
-  const [scopeTab, setScopeTab] = useState<'remote' | 'shared'>('remote');
+  const [scopeTab] = useState<'remote' | 'shared'>('remote');
   const [layoutMode, setLayoutMode] = useState<FilesLayoutMode>('list');
   const [lightboxEntry, setLightboxEntry] = useState<RemoteFileEntry | null>(null);
   const [hdMode, setHdMode] = useState(false);
@@ -785,34 +782,9 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
 
   return (
     <div className={`max-w-5xl mx-auto space-y-3.5 ${selectMode || bulkTotal > 0 ? 'pb-20' : 'pb-4'}`}>
-      {/* Top Scope Switcher + All Files / Gallery Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="inline-flex p-1 rounded-[14px] bg-[var(--bg-input)]">
-          <button
-            type="button"
-            onClick={() => setScopeTab('remote')}
-            className={`h-9 px-3.5 rounded-[10px] text-xs font-semibold flex items-center transition-colors whitespace-nowrap ${
-              scopeTab === 'remote'
-                ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)] shadow-sm'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            {peerLabel} Files
-          </button>
-          <button
-            type="button"
-            onClick={() => setScopeTab('shared')}
-            className={`h-9 px-3.5 rounded-[10px] text-xs font-semibold flex items-center transition-colors whitespace-nowrap ${
-              scopeTab === 'shared'
-                ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)] shadow-sm'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            Shared by Me
-          </button>
-        </div>
-
-        {scopeTab === 'remote' && remoteAccessStatus === 'granted' && (
+      {/* All Files / Gallery Filter Toggle (only when peer folder access is granted) */}
+      {remoteAccessStatus === 'granted' && (
+        <div className="flex items-center justify-end gap-2.5">
           <div className="inline-flex p-1 rounded-[12px] bg-[var(--bg-input)]">
             <button
               type="button"
@@ -837,17 +809,15 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
               Gallery
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* TAB 1: Remote Peer Explorer */}
+      {/* Remote Peer Explorer */}
       {scopeTab === 'remote' ? (
         remoteAccessStatus !== 'granted' ? (
-          <div className="min-h-[52vh] px-6 py-12 flex flex-col items-center justify-center text-center gap-4">
+          <div className="min-h-[56vh] px-6 py-12 flex flex-col items-center justify-center text-center gap-4">
             {remoteAccessStatus === 'requesting' ? (
               <ArcSpinner size={28} className="opacity-65" />
-            ) : illustrationMode ? (
-              <FluentIcon id="gallery" size={46} />
             ) : (
               <div className="w-14 h-14 rounded-[18px] bg-white/[0.04] flex items-center justify-center text-[var(--text-primary)]">
                 <FolderOpen className="w-6 h-6" />

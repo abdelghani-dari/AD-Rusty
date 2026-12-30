@@ -266,27 +266,44 @@ const FrostedIconGlyph: React.FC<{
   badgeCount?: number;
   showBadgeDot?: boolean;
   illustrationMode?: boolean;
-}> = ({ toolId, Icon, size = 'sm', badgeCount, showBadgeDot, illustrationMode = false }) => (
+  isLightTheme?: boolean;
+}> = ({
+  toolId,
+  Icon,
+  size = 'sm',
+  badgeCount,
+  showBadgeDot,
+  illustrationMode = false,
+  isLightTheme = false,
+}) => (
   <span
     className={`relative flex items-center justify-center shrink-0 ${
       illustrationMode
         ? size === 'md'
-          ? 'w-9 h-9'
-          : 'w-8 h-8'
+          ? 'w-12 h-12'
+          : 'w-11 h-11'
         : size === 'md'
-          ? 'w-9 h-9 rounded-[11px] bg-white/[0.11] text-white backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
-          : 'w-8 h-8 rounded-[10px] bg-white/[0.11] text-white backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+          ? `w-10 h-10 rounded-[12px] backdrop-blur-md ${
+              isLightTheme
+                ? 'bg-slate-900/[0.08] text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]'
+                : 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+            }`
+          : `w-9 h-9 rounded-[11px] backdrop-blur-md ${
+              isLightTheme
+                ? 'bg-slate-900/[0.08] text-slate-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]'
+                : 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+            }`
     }`}
   >
     {illustrationMode ? (
-      <FluentIcon id={toolId as FluentIconId} size={size === 'md' ? 28 : 25} />
+      <FluentIcon id={toolId as FluentIconId} size={size === 'md' ? 40 : 36} />
     ) : (
-      <Icon className={size === 'md' ? 'w-[17px] h-[17px]' : 'w-[15.5px] h-[15.5px]'} strokeWidth={1.9} />
+      <Icon className={size === 'md' ? 'w-[19px] h-[19px]' : 'w-[17px] h-[17px]'} strokeWidth={1.9} />
     )}
     {typeof badgeCount === 'number' && badgeCount > 0 ? (
-      <TabCountBadge count={badgeCount} cutoutColor="#12131B" />
+      <TabCountBadge count={badgeCount} cutoutColor={isLightTheme ? '#F1F5F9' : '#12131B'} />
     ) : showBadgeDot ? (
-      <TabDotBadge show cutoutColor="#12131B" />
+      <TabDotBadge show cutoutColor={isLightTheme ? '#F1F5F9' : '#12131B'} />
     ) : null}
   </span>
 );
@@ -309,36 +326,98 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
   const spec = TOOL_CARD_SPECS[toolId];
   const Icon = spec.icon;
   const [imgFailed, setImgFailed] = useState(false);
-  const { hideCardDescriptions, illustrationMode, accentColor } = useAppPreferences();
+  const { hideCardDescriptions, illustrationMode, accentColor, appTheme } = useAppPreferences();
   const isBlueAccent = accentColor === 'blue';
+  const isLightTheme = appTheme === 'light';
+  const isEmberTheme = appTheme === 'ember';
+  const isSlateTheme = appTheme === 'slate';
   const showArtwork = Boolean(spec.artwork && !imgFailed);
   const showDesc = !hideCardDescriptions;
-  const effectiveGradient =
-    isBlueAccent &&
-    (toolId === 'drop' ||
-      toolId === 'keyboard' ||
-      toolId === 'apps' ||
-      toolId === 'network' ||
-      toolId === 'handoff' ||
-      toolId === 'boost' ||
-      toolId === 'touchpad' ||
-      toolId === 'lock')
-      ? 'from-[#2A3A63]/34 via-[#141A2B]/78 to-[#0D1018]/95'
-      : spec.glassGradient;
-  const effectiveOrb =
-    isBlueAccent &&
-    (toolId === 'drop' ||
-      toolId === 'keyboard' ||
-      toolId === 'apps' ||
-      toolId === 'network' ||
-      toolId === 'handoff' ||
-      toolId === 'boost' ||
-      toolId === 'touchpad' ||
-      toolId === 'lock')
+
+  const isWarmArtTool =
+    toolId === 'drop' ||
+    toolId === 'keyboard' ||
+    toolId === 'apps' ||
+    toolId === 'network' ||
+    toolId === 'handoff' ||
+    toolId === 'boost' ||
+    toolId === 'touchpad' ||
+    toolId === 'lock' ||
+    toolId === 'koora';
+
+  const effectiveGradient = isLightTheme
+    ? isBlueAccent
+      ? 'from-[#E6EEFB]/92 via-[#EEF3FA]/88 to-[#F7F9FC]/96'
+      : 'from-[#FBF0E8]/92 via-[#F7F3EF]/88 to-[#F8F9FB]/96'
+    : isEmberTheme
+      ? isBlueAccent
+        ? 'from-[#2A2338]/40 via-[#1C1414]/80 to-[#110C0B]/96'
+        : 'from-[#6B2D14]/38 via-[#26140E]/80 to-[#110B09]/96'
+      : isSlateTheme
+        ? isBlueAccent
+          ? 'from-[#294070]/42 via-[#131D30]/82 to-[#0C121D]/96'
+          : 'from-[#4E2E20]/34 via-[#151D2B]/82 to-[#0C121D]/96'
+        : isBlueAccent && isWarmArtTool
+          ? 'from-[#2A3A63]/36 via-[#141A2B]/80 to-[#0D1018]/95'
+          : spec.glassGradient;
+
+  const effectiveOrb = isLightTheme
+    ? isBlueAccent
+      ? 'bg-blue-400/20'
+      : 'bg-orange-400/20'
+    : isBlueAccent && isWarmArtTool
       ? 'bg-[var(--accent-soft)]'
       : spec.ambientOrb;
-  const artToneClass =
-    isBlueAccent && toolId === 'drop' ? 'hue-rotate-[195deg] saturate-[0.72]' : '';
+
+  const artToneClass = isLightTheme
+    ? isBlueAccent
+      ? isWarmArtTool
+        ? 'hue-rotate-[195deg] saturate-[0.68] brightness-[1.16] contrast-[0.94]'
+        : 'saturate-[0.78] brightness-[1.14] contrast-[0.94]'
+      : 'saturate-[0.9] brightness-[1.12] contrast-[0.94]'
+    : isEmberTheme
+      ? isBlueAccent
+        ? isWarmArtTool
+          ? 'hue-rotate-[175deg] saturate-[0.75] brightness-[0.92]'
+          : 'sepia-[0.14] saturate-[0.9] brightness-[0.94]'
+        : 'sepia-[0.26] saturate-[1.08] brightness-[0.94]'
+      : isSlateTheme
+        ? isBlueAccent
+          ? isWarmArtTool
+            ? 'hue-rotate-[195deg] saturate-[0.78] brightness-[0.96]'
+            : 'saturate-[0.88] brightness-[0.96]'
+          : 'saturate-[0.92] brightness-[0.95]'
+        : isBlueAccent && isWarmArtTool
+          ? 'hue-rotate-[195deg] saturate-[0.74]'
+          : '';
+
+  const scrimBottomClass = isLightTheme
+    ? 'from-[#F5F7FB]/92 via-[#F5F7FB]/48 to-[#F5F7FB]/22'
+    : isEmberTheme
+      ? 'from-[#120B09]/92 via-[#150D0A]/36 to-[#120B09]/20'
+      : isSlateTheme
+        ? 'from-[#0B111C]/92 via-[#0E1624]/34 to-[#0B111C]/18'
+        : 'from-[#090A10]/92 via-[#090A10]/28 to-[#090A10]/18';
+
+  const scrimLeftClass = isLightTheme
+    ? 'from-[#F6F8FC]/92 via-[#F6F8FC]/56 to-transparent'
+    : isEmberTheme
+      ? 'from-[#140C0A]/90 via-[#160E0B]/50 to-transparent'
+      : isSlateTheme
+        ? 'from-[#0D1320]/90 via-[#0F1726]/48 to-transparent'
+        : 'from-[#0E0F15]/88 via-[#0E0F15]/48 to-transparent';
+
+  const titleTextClass = isLightTheme ? 'text-slate-900' : 'text-white';
+  const subtitleTextClass = isLightTheme ? 'text-slate-600' : 'text-white/62';
+  const artOpacityTall = isLightTheme
+    ? 'opacity-[0.42] group-hover:opacity-[0.54]'
+    : 'opacity-[0.62] group-hover:opacity-[0.75]';
+  const artOpacityWide = isLightTheme
+    ? 'opacity-[0.44] group-hover:opacity-[0.56]'
+    : 'opacity-[0.68] group-hover:opacity-[0.8]';
+  const artOpacityCompact = isLightTheme
+    ? 'opacity-[0.38] group-hover:opacity-[0.5]'
+    : 'opacity-[0.58] group-hover:opacity-[0.72]';
   const triggerActivate = () => {
     if (onSelectTool) onSelectTool(toolId);
     else onClick?.();
@@ -442,24 +521,24 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
                 alt={spec.label}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
-                className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} ${artToneClass} opacity-[0.62] group-hover:opacity-[0.75] transition-opacity duration-300`}
+                className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} ${artToneClass} ${artOpacityTall} transition-opacity duration-300`}
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#090A10]/92 via-[#090A10]/28 to-[#090A10]/18" />
+              <div className={`absolute inset-0 bg-gradient-to-t ${scrimBottomClass}`} />
             </>
           ) : (
             <div className={`absolute -bottom-8 -right-8 w-28 h-28 rounded-full blur-2xl ${effectiveOrb}`} />
           )}
 
           <div className="relative z-10 flex items-center justify-between">
-            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} />
+            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="md" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} isLightTheme={isLightTheme} />
           </div>
 
           <div className="relative z-10 min-w-0 pt-2">
-            <p className="font-display text-[15px] font-semibold text-white tracking-tight leading-snug truncate">
+            <p className={`font-display text-[15px] font-semibold ${titleTextClass} tracking-tight leading-snug truncate`}>
               {spec.label}
             </p>
             {showDesc && (
-              <p className="text-[11px] text-white/65 leading-tight mt-0.5 truncate">
+              <p className={`text-[11px] ${subtitleTextClass} leading-tight mt-0.5 truncate`}>
                 {spec.subtitle}
               </p>
             )}
@@ -491,22 +570,22 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
                 alt={spec.label}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
-                className={`bento-art-motion absolute inset-y-0 right-0 w-[68%] h-full object-cover object-right art-fade-right ${artToneClass} opacity-[0.68] group-hover:opacity-[0.8] transition-opacity duration-300`}
+                className={`bento-art-motion absolute inset-y-0 right-0 w-[68%] h-full object-cover object-right art-fade-right ${artToneClass} ${artOpacityWide} transition-opacity duration-300`}
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#0E0F15]/88 via-[#0E0F15]/48 to-transparent" />
+              <div className={`absolute inset-0 bg-gradient-to-r ${scrimLeftClass}`} />
             </>
           ) : (
             <div className={`absolute -right-6 -bottom-6 w-28 h-28 rounded-full blur-2xl ${effectiveOrb}`} />
           )}
 
           <div className="relative z-10 flex items-center gap-3 min-w-0">
-            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="md" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} />
+            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="md" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} isLightTheme={isLightTheme} />
             <div className="min-w-0">
-              <p className="font-display text-[14.5px] font-semibold text-white tracking-tight leading-snug truncate">
+              <p className={`font-display text-[14.5px] font-semibold ${titleTextClass} tracking-tight leading-snug truncate`}>
                 {spec.label}
               </p>
             {showDesc && (
-              <p className="text-[11px] text-white/62 leading-tight mt-0.5 truncate">
+              <p className={`text-[11px] ${subtitleTextClass} leading-tight mt-0.5 truncate`}>
                 {spec.subtitle}
               </p>
             )}
@@ -530,7 +609,7 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
               triggerActivate();
             }
           }}
-          className={`group relative w-full h-[66px] overflow-hidden rounded-[14px] glass-bento-card bg-gradient-to-r ${effectiveGradient} px-3.5 flex items-center gap-3 text-left focus-visible:outline-none`}
+          className={`group relative w-full h-[68px] overflow-hidden rounded-[14px] glass-bento-card bg-gradient-to-r ${effectiveGradient} px-3.5 flex items-center gap-3 text-left focus-visible:outline-none`}
         >
           {showArtwork ? (
             <>
@@ -539,24 +618,24 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
                 alt={spec.label}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
-                className={`bento-art-motion absolute inset-y-0 right-0 w-[56%] h-full object-cover object-center art-fade-right ${artToneClass} opacity-[0.62] group-hover:opacity-[0.74] transition-opacity duration-300`}
+                className={`bento-art-motion absolute inset-y-0 right-0 w-[56%] h-full object-cover object-center art-fade-right ${artToneClass} ${artOpacityCompact} transition-opacity duration-300`}
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#0D0E14]/84 via-[#0D0E14]/45 to-transparent" />
+              <div className={`absolute inset-0 bg-gradient-to-r ${scrimLeftClass}`} />
             </>
           ) : (
             <div className={`absolute right-2 top-1/2 -translate-y-1/2 w-24 h-16 rounded-full blur-2xl ${effectiveOrb}`} />
           )}
 
           <div className="relative z-10">
-            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="md" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} />
+            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="md" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} isLightTheme={isLightTheme} />
           </div>
 
           <div className="relative z-10 min-w-0 flex-1 pr-4">
-            <p className="font-display text-[14px] font-semibold text-white tracking-tight leading-snug truncate">
+            <p className={`font-display text-[14px] font-semibold ${titleTextClass} tracking-tight leading-snug truncate`}>
               {spec.label}
             </p>
             {showDesc && (
-              <p className="text-[11px] text-white/60 leading-tight mt-0.5 truncate">
+              <p className={`text-[11px] ${subtitleTextClass} leading-tight mt-0.5 truncate`}>
                 {spec.subtitle}
               </p>
             )}
@@ -579,7 +658,7 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
               triggerActivate();
             }
           }}
-          className={`group relative w-full min-h-[108px] overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${effectiveGradient} p-3 flex flex-col justify-between text-left focus-visible:outline-none`}
+          className={`group relative w-full min-h-[112px] overflow-hidden rounded-[15px] glass-bento-card bg-gradient-to-br ${effectiveGradient} p-3 flex flex-col justify-between text-left focus-visible:outline-none`}
         >
           {showArtwork ? (
             <>
@@ -588,24 +667,24 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
                 alt={spec.label}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
-                className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} ${artToneClass} opacity-[0.55] group-hover:opacity-[0.68] transition-opacity duration-300`}
+                className={`bento-art-motion absolute inset-0 w-full h-full object-cover ${spec.artworkPosition || 'object-center'} ${artToneClass} ${artOpacityCompact} transition-opacity duration-300`}
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0A0B10]/92 via-[#0A0B10]/40 to-[#0A0B10]/18" />
+              <div className={`absolute inset-0 bg-gradient-to-t ${scrimBottomClass}`} />
             </>
           ) : (
             <div className={`absolute -bottom-6 -right-6 w-24 h-24 rounded-full blur-2xl ${effectiveOrb}`} />
           )}
 
           <div className="relative z-10 flex items-start gap-2.5">
-            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} />
+            <FrostedIconGlyph toolId={toolId} Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} isLightTheme={isLightTheme} />
           </div>
 
           <div className="relative z-10 min-w-0 pt-2.5">
-            <p className="font-display text-[13.5px] font-semibold text-white tracking-tight leading-snug truncate">
+            <p className={`font-display text-[13.5px] font-semibold ${titleTextClass} tracking-tight leading-snug truncate`}>
               {spec.label}
             </p>
             {showDesc && (
-              <p className="text-[10.5px] text-white/60 leading-tight mt-0.5 truncate">
+              <p className={`text-[10.5px] ${subtitleTextClass} leading-tight mt-0.5 truncate`}>
                 {spec.subtitle}
               </p>
             )}
@@ -637,24 +716,24 @@ const GlassToolCardInner: React.FC<GlassToolCardProps> = ({
               alt={spec.label}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className={`bento-art-motion absolute inset-y-0 right-0 w-[72%] h-full object-cover object-right art-fade-right ${artToneClass} opacity-[0.6] group-hover:opacity-[0.72] transition-opacity duration-300`}
+              className={`bento-art-motion absolute inset-y-0 right-0 w-[72%] h-full object-cover object-right art-fade-right ${artToneClass} ${artOpacityCompact} transition-opacity duration-300`}
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#0C0D14]/86 via-[#0C0D14]/45 to-transparent" />
+            <div className={`absolute inset-0 bg-gradient-to-r ${scrimLeftClass}`} />
           </>
         ) : (
           <div className={`absolute -bottom-6 -right-6 w-24 h-24 rounded-full blur-2xl ${effectiveOrb}`} />
         )}
 
         <div className="relative z-10">
-          <FrostedIconGlyph toolId={toolId} Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} />
+          <FrostedIconGlyph toolId={toolId} Icon={Icon} size="sm" badgeCount={badgeCount} showBadgeDot={showBadgeDot} illustrationMode={illustrationMode} isLightTheme={isLightTheme} />
         </div>
 
         <div className="relative z-10 min-w-0 flex-1">
-          <p className="font-display text-[13.5px] font-semibold text-white tracking-tight leading-snug truncate">
+          <p className={`font-display text-[13.5px] font-semibold ${titleTextClass} tracking-tight leading-snug truncate`}>
             {spec.label}
           </p>
           {showDesc && (
-            <p className="text-[10px] text-white/60 leading-tight mt-0.5 truncate">
+            <p className={`text-[10px] ${subtitleTextClass} leading-tight mt-0.5 truncate`}>
               {spec.subtitle}
             </p>
           )}

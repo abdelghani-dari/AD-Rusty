@@ -363,7 +363,7 @@ export const TouchpadView: React.FC<TouchpadViewProps> = ({
   };
 
   return (
-    <div className="max-w-lg mx-auto flex flex-col gap-3 pb-4 select-none">
+    <div className="max-w-5xl mx-auto flex flex-col gap-3 pb-4 select-none">
       {/* 1. TOP: Shortcuts Grid — Lock, Unlock (replaces Mute Mic), Keyboard, Screenshot, Desktop + Custom */}
       <div className="rounded-[16px] surface-card p-3.5 space-y-2.5">
         <div className="flex items-center justify-between px-0.5">

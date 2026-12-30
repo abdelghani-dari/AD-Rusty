@@ -33,8 +33,6 @@ import {
   openAndroidAccessibilitySettings,
   openAndroidAppInfoSettings,
 } from '../lib/nativePermissions';
-import { useAppPreferences } from '../hooks/useAppPreferences';
-import { FluentIcon } from '../components/FluentIllustrations';
 
 interface PhoneMirrorViewProps {
   session: RustySessionApi;
@@ -75,7 +73,6 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
     sendNav,
   } = useMirrorStream();
 
-  const { illustrationMode } = useAppPreferences();
   const [floating, setFloating] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
@@ -529,11 +526,9 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             onClick={(e) => e.stopPropagation()}
             className="relative z-10 w-full flex flex-col items-center justify-center gap-5 px-6 py-8 text-center"
           >
-            {illustrationMode ? (
-              <FluentIcon id="mirror" size={44} />
-            ) : (
-              <MonitorSmartphone className="w-10 h-10 text-zinc-400" strokeWidth={1.6} />
-            )}
+            <div className="w-14 h-14 rounded-2xl bg-white/[0.05] flex items-center justify-center text-zinc-300">
+              <MonitorSmartphone className="w-7 h-7" strokeWidth={1.6} />
+            </div>
             <div className="space-y-1 max-w-sm">
               <p className="text-sm font-semibold text-zinc-100">
                 {selfRole === 'pc' ? 'PC & Phone Screen Mirror' : 'Phone & PC Screen Mirror'}
