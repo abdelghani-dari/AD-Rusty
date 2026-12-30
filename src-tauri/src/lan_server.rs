@@ -7643,6 +7643,423 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
     .into_response()
 }
 
+#[derive(Deserialize)]
+struct MatchStreamsQuery {
+    home: Option<String>,
+    away: Option<String>,
+    league: Option<String>,
+}
+
+fn norm_arabic_and_latin(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        let mapped = match ch {
+            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+            'ة' => 'ه',
+            'ى' => 'ي',
+            'ؤ' => 'و',
+            'ئ' => 'ي',
+            '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}' => continue,
+            '_' | '-' | '.' | '/' | '\\' | ',' | ':' | '(' | ')' | '[' | ']' | '\'' => ' ',
+            other => other.to_lowercase().next().unwrap_or(other),
+        };
+        out.push(mapped);
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn team_arabic_aliases(eng: &str) -> Vec<String> {
+    let n = norm_arabic_and_latin(eng);
+    let mut out = vec![n.clone()];
+    let table: &[(&str, &[&str])] = &[
+        ("arsenal", &["ارسنال", "الارسنال"]),
+        ("aston villa", &["استون فيلا"]),
+        ("bournemouth", &["بورنموث"]),
+        ("brentford", &["برينتفورد", "برنتفورد"]),
+        ("brighton", &["برايتون"]),
+        ("burnley", &["بيرنلي"]),
+        ("chelsea", &["تشيلسي", "تشلسي"]),
+        ("crystal palace", &["كريستال بالاس", "بالاس"]),
+        ("c palace", &["كريستال بالاس", "بالاس"]),
+        ("everton", &["ايفرتون"]),
+        ("fulham", &["فولهام"]),
+        ("ipswich", &["ابسويتش", "ايبسويتش"]),
+        ("leeds", &["ليدز"]),
+        ("leicester", &["ليستر"]),
+        ("liverpool", &["ليفربول"]),
+        ("manchester city", &["مانشستر سيتي", "السيتي"]),
+        ("man city", &["مانشستر سيتي", "السيتي"]),
+        ("manchester united", &["مانشستر يونايتد", "اليونايتد"]),
+        ("man utd", &["مانشستر يونايتد", "اليونايتد"]),
+        ("newcastle", &["نيوكاسل"]),
+        ("nottingham", &["نوتينغهام", "نوتنجهام", "فورست"]),
+        ("southampton", &["ساوثهامبتون"]),
+        ("sunderland", &["سندرلاند"]),
+        ("tottenham", &["توتنهام"]),
+        ("west ham", &["وست هام"]),
+        ("wolverhampton", &["وولفرهامبتون", "ولفرهامبتون"]),
+        ("wolves", &["وولفرهامبتون", "ولفرهامبتون"]),
+        ("coventry", &["كوفنتري"]),
+        ("real madrid", &["ريال مدريد"]),
+        ("barcelona", &["برشلونه", "برشلونة"]),
+        ("atletico", &["اتلتيكو", "اتليتيكو"]),
+        ("sevilla", &["اشبيليه", "اشبيلية"]),
+        ("valencia", &["فالنسيا"]),
+        ("villarreal", &["فياريال"]),
+        ("betis", &["بيتيس"]),
+        ("sociedad", &["سوسيداد"]),
+        ("bilbao", &["بيلباو", "بلباو", "اتلتيك"]),
+        ("girona", &["جيرونا"]),
+        ("celta", &["سيلتا"]),
+        ("getafe", &["خيتافي"]),
+        ("osasuna", &["اوساسونا"]),
+        ("mallorca", &["مايوركا"]),
+        ("espanyol", &["اسبانيول"]),
+        ("paris", &["باريس"]),
+        ("psg", &["باريس سان جيرمان", "باريس"]),
+        ("marseille", &["مارسيليا", "مرسيليا"]),
+        ("lyon", &["ليون"]),
+        ("monaco", &["موناكو"]),
+        ("lille", &["ليل"]),
+        ("nice", &["نيس"]),
+        ("lens", &["لانس", "لينس"]),
+        ("rennes", &["رين"]),
+        ("strasbourg", &["ستراسبورغ", "ستراسبورج"]),
+        ("nantes", &["نانت"]),
+        ("toulouse", &["تولوز"]),
+        ("brest", &["بريست"]),
+        ("bayern", &["بايرن"]),
+        ("dortmund", &["دورتموند"]),
+        ("leverkusen", &["ليفركوزن"]),
+        ("leipzig", &["لايبزيغ", "لايبزيج"]),
+        ("stuttgart", &["شتوتغارت", "شتوتجارت"]),
+        ("frankfurt", &["فرانكفورت"]),
+        ("wolfsburg", &["فولفسبورغ", "فولفسبورج"]),
+        ("freiburg", &["فرايبورغ", "فرايبورج"]),
+        ("juventus", &["يوفنتوس"]),
+        ("inter", &["انتر"]),
+        ("milan", &["ميلان"]),
+        ("napoli", &["نابولي"]),
+        ("roma", &["روما"]),
+        ("lazio", &["لاتسيو"]),
+        ("atalanta", &["اتالانتا"]),
+        ("fiorentina", &["فيورنتينا"]),
+        ("bologna", &["بولونيا"]),
+        ("torino", &["تورينو"]),
+        ("udinese", &["اودينيزي"]),
+        ("como", &["كومو"]),
+        ("benfica", &["بنفيكا"]),
+        ("porto", &["بورتو"]),
+        ("sporting", &["سبورتينغ", "سبورتنج"]),
+        ("ajax", &["اياكس"]),
+        ("psv", &["ايندهوفن"]),
+        ("feyenoord", &["فينورد"]),
+        ("galatasaray", &["غلطة سراي", "غلطه سراي", "جالطة سراي"]),
+        ("fenerbahce", &["فنربخشة", "فنربخشه"]),
+        ("besiktas", &["بشكتاش"]),
+        ("celtic", &["سيلتيك"]),
+        ("rangers", &["رينجرز"]),
+        ("wydad", &["الوداد", "وداد"]),
+        ("raja", &["الرجاء", "رجاء"]),
+        ("berkane", &["بركان", "نهضه بركان"]),
+        ("far rabat", &["الجيش الملكي"]),
+        ("ahly", &["الاهلي", "اهلي"]),
+        ("zamalek", &["الزمالك", "زمالك"]),
+        ("pyramids", &["بيراميدز"]),
+        ("esperance", &["الترجي", "ترجي"]),
+        ("hilal", &["الهلال", "هلال"]),
+        ("nassr", &["النصر", "نصر"]),
+        ("ittihad", &["الاتحاد", "اتحاد"]),
+        ("shabab", &["الشباب", "شباب"]),
+        ("sadd", &["السد", "سد"]),
+        ("duhail", &["الدحيل", "دحيل"]),
+        ("ain", &["العين"]),
+        ("morocco", &["المغرب"]),
+        ("egypt", &["مصر"]),
+        ("algeria", &["الجزائر"]),
+        ("tunisia", &["تونس"]),
+        ("saudi", &["السعوديه", "السعودية"]),
+        ("france", &["فرنسا"]),
+        ("spain", &["اسبانيا"]),
+        ("england", &["انجلترا"]),
+        ("germany", &["المانيا"]),
+        ("italy", &["ايطاليا"]),
+        ("portugal", &["البرتغال"]),
+        ("brazil", &["البرازيل"]),
+        ("argentina", &["الارجنتين"]),
+        ("netherlands", &["هولندا"]),
+        ("belgium", &["بلجيكا"]),
+        ("croatia", &["كرواتيا"]),
+    ];
+    for (k, vals) in table {
+        if n.contains(k) {
+            for v in *vals {
+                out.push(norm_arabic_and_latin(v));
+            }
+        }
+    }
+    out
+}
+
+fn extract_m3u8_from_embed_html(html: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let unescaped = html.replace("\\/", "/").replace("&amp;", "&");
+    // Scan for direct http(s)://...m3u8... URLs
+    let bytes = unescaped.as_bytes();
+    let mut i = 0;
+    while i + 8 < bytes.len() {
+        if unescaped[i..].starts_with("https://") || unescaped[i..].starts_with("http://") {
+            let start = i;
+            let mut end = i;
+            while end < bytes.len() {
+                let c = bytes[end];
+                if matches!(c, b'"' | b'\'' | b'<' | b'>' | b' ' | b'\n' | b'\r' | b'\t' | b'`' | b')' | b']' | b'}' | b'\\') {
+                    break;
+                }
+                end += 1;
+            }
+            let cand = &unescaped[start..end];
+            if cand.contains(".m3u8") && !cand.contains("poster") && cand.len() >= 18 && cand.len() < 700 {
+                if !found.iter().any(|u| u == cand) {
+                    found.push(cand.to_string());
+                }
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    // Also scan for base64 atob("...") encoded m3u8 URLs
+    let mut pos = 0;
+    while let Some(idx) = unescaped[pos..].find("atob(") {
+        let after = pos + idx + 5;
+        if let Some(q_start) = unescaped[after..].find(|c| c == '"' || c == '\'') {
+            let quote_char = unescaped[after..].as_bytes()[q_start] as char;
+            let b64_start = after + q_start + 1;
+            if let Some(q_end) = unescaped[b64_start..].find(quote_char) {
+                let b64 = &unescaped[b64_start..b64_start + q_end];
+                if b64.len() >= 20 && b64.len() <= 900 {
+                    if let Ok(decoded_bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+                        if let Ok(decoded) = String::from_utf8(decoded_bytes) {
+                            let clean = decoded.trim();
+                            if (clean.starts_with("https://") || clean.starts_with("http://"))
+                                && clean.contains(".m3u8")
+                                && !found.iter().any(|u| u == clean)
+                            {
+                                found.push(clean.to_string());
+                            }
+                        }
+                    }
+                }
+                pos = b64_start + q_end + 1;
+                continue;
+            }
+        }
+        pos = after;
+    }
+    found
+}
+
+fn extract_iframe_srcs_from_html(html: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let lower = html.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(idx) = lower[pos..].find("<iframe") {
+        let tag_start = pos + idx;
+        let Some(tag_end_rel) = lower[tag_start..].find('>') else { break };
+        let tag = &html[tag_start..tag_start + tag_end_rel + 1];
+        let tag_low = &lower[tag_start..tag_start + tag_end_rel + 1];
+        if let Some(src_idx) = tag_low.find("src=") {
+            let rest = &tag[src_idx + 4..].trim_start();
+            let (val, _) = if rest.starts_with('"') || rest.starts_with('\'') {
+                let q = rest.as_bytes()[0] as char;
+                if let Some(end_q) = rest[1..].find(q) {
+                    (&rest[1..1 + end_q], end_q)
+                } else {
+                    ("", 0)
+                }
+            } else {
+                let end_sp = rest.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(rest.len());
+                (&rest[..end_sp], end_sp)
+            };
+            let clean = val.trim().replace("&amp;", "&");
+            if (clean.starts_with("https://") || clean.starts_with("http://"))
+                && !clean.contains("facebook.com")
+                && !clean.contains("twitter.com")
+                && !clean.contains("google")
+                && !out.iter().any(|u| u == &clean)
+            {
+                out.push(clean);
+            }
+        }
+        pos = tag_start + tag_end_rel + 1;
+    }
+    out
+}
+
+async fn api_koora_match_streams(Query(q): Query<MatchStreamsQuery>) -> Response {
+    let home = q.home.unwrap_or_default().trim().to_string();
+    let away = q.away.unwrap_or_default().trim().to_string();
+    let _league = q.league.unwrap_or_default();
+    if home.len() < 2 || away.len() < 2 {
+        return Json(json!({ "ok": false, "servers": [] })).into_response();
+    }
+
+    let browser_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
+    let home_aliases = team_arabic_aliases(&home);
+    let away_aliases = team_arabic_aliases(&away);
+
+    let mut servers: Vec<Value> = Vec::new();
+    let mut seen_urls = std::collections::HashSet::<String>::new();
+
+    // Source 1: beiinmatch.com live match directory -> server 1 & server 2 -> iframe -> direct .m3u8 HLS extraction
+    if let Ok(Ok(resp)) = tokio::time::timeout(
+        std::time::Duration::from_secs(6),
+        koora_http_client()
+            .get("https://beiinmatch.com/")
+            .header(reqwest::header::USER_AGENT, browser_ua)
+            .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml")
+            .header(reqwest::header::ACCEPT_LANGUAGE, "ar,en;q=0.9")
+            .send(),
+    )
+    .await
+    {
+        if resp.status().is_success() {
+            if let Ok(html) = resp.text().await {
+                // Parse onclick="gTmatch(21046,'أستون_فيلا_vs_ليفربول')" or goToMatch(...)
+                let mut matched_entry: Option<(String, String)> = None;
+                for marker in ["gTmatch(", "goToMatch("] {
+                    let mut pos = 0;
+                    while let Some(idx) = html[pos..].find(marker) {
+                        let start = pos + idx + marker.len();
+                        let Some(close_rel) = html[start..].find(')') else { break };
+                        let args = &html[start..start + close_rel];
+                        pos = start + close_rel + 1;
+                        let parts: Vec<&str> = args.split(',').collect();
+                        if parts.len() < 2 {
+                            continue;
+                        }
+                        let id_str = parts[0].trim().trim_matches(|c| c == '\'' || c == '"');
+                        if id_str.is_empty() || !id_str.chars().all(|c| c.is_ascii_digit()) {
+                            continue;
+                        }
+                        let slug_raw = parts
+                            .last()
+                            .copied()
+                            .unwrap_or("")
+                            .trim()
+                            .trim_matches(|c| c == '\'' || c == '"');
+                        let slug_norm = norm_arabic_and_latin(slug_raw);
+                        let home_hit = home_aliases.iter().any(|a| a.len() >= 3 && slug_norm.contains(a.as_str()));
+                        let away_hit = away_aliases.iter().any(|a| a.len() >= 3 && slug_norm.contains(a.as_str()));
+                        if home_hit && away_hit {
+                            matched_entry = Some((id_str.to_string(), slug_raw.to_string()));
+                            break;
+                        }
+                    }
+                    if matched_entry.is_some() {
+                        break;
+                    }
+                }
+
+                if let Some((match_id, slug_raw)) = matched_entry {
+                    let encoded_slug: String = url::form_urlencoded::byte_serialize(slug_raw.as_bytes()).collect();
+                    let page_urls = vec![
+                        (1u8, format!("https://beiinmatch.com/bein/live/{}/1/{}", match_id, encoded_slug)),
+                        (2u8, format!("https://beiinmatch.com/bein/live/{}/2/{}", match_id, encoded_slug)),
+                    ];
+                    let mut handles = Vec::new();
+                    for (srv_num, page_url) in page_urls {
+                        let ua_owned = browser_ua.to_string();
+                        handles.push(tokio::spawn(async move {
+                            let res = tokio::time::timeout(
+                                std::time::Duration::from_secs(6),
+                                koora_http_client()
+                                    .get(&page_url)
+                                    .header(reqwest::header::USER_AGENT, &ua_owned)
+                                    .header(reqwest::header::REFERER, "https://beiinmatch.com/")
+                                    .send(),
+                            )
+                            .await;
+                            let Ok(Ok(r)) = res else { return (srv_num, Vec::new(), Vec::new()) };
+                            if !r.status().is_success() {
+                                return (srv_num, Vec::new(), Vec::new());
+                            }
+                            let Ok(body) = r.text().await else { return (srv_num, Vec::new(), Vec::new()) };
+                            let iframes = extract_iframe_srcs_from_html(&body);
+                            let mut hls_urls: Vec<(String, String)> = Vec::new();
+                            for iframe_url in &iframes {
+                                let iframe_origin = reqwest::Url::parse(iframe_url)
+                                    .ok()
+                                    .map(|u| format!("{}://{}/", u.scheme(), u.host_str().unwrap_or("")))
+                                    .unwrap_or_else(|| "https://beiinmatch.com/".to_string());
+                                if let Ok(Ok(ir)) = tokio::time::timeout(
+                                    std::time::Duration::from_secs(5),
+                                    koora_http_client()
+                                        .get(iframe_url)
+                                        .header(reqwest::header::USER_AGENT, &ua_owned)
+                                        .header(reqwest::header::REFERER, "https://beiinmatch.com/")
+                                        .send(),
+                                )
+                                .await
+                                {
+                                    if ir.status().is_success() {
+                                        if let Ok(ibody) = ir.text().await {
+                                            for m3u8 in extract_m3u8_from_embed_html(&ibody) {
+                                                hls_urls.push((m3u8, iframe_origin.clone()));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            (srv_num, hls_urls, iframes)
+                        }));
+                    }
+
+                    for h in handles {
+                        let Ok((srv_num, hls_urls, iframes)) = h.await else { continue };
+                        for (m3u8, ref_origin) in hls_urls {
+                            let enc_ua: String = url::form_urlencoded::byte_serialize(browser_ua.as_bytes()).collect();
+                            let enc_ref: String = url::form_urlencoded::byte_serialize(ref_origin.as_bytes()).collect();
+                            let piped = format!("{}|User-Agent={}&Referer={}", m3u8, enc_ua, enc_ref);
+                            if seen_urls.insert(m3u8.clone()) {
+                                servers.push(json!({
+                                    "id": format!("bm-hls-{}-{}", srv_num, servers.len() + 1),
+                                    "label": if srv_num == 2 { "BeinMatch HD" } else { "BeinMatch Live" },
+                                    "url": piped,
+                                    "kind": "hls",
+                                    "sourceSiteLabel": "beiinmatch.com",
+                                    "languageCode": "AR"
+                                }));
+                            }
+                        }
+                        if servers.is_empty() {
+                            for iframe_url in iframes {
+                                if seen_urls.insert(iframe_url.clone()) {
+                                    servers.push(json!({
+                                        "id": format!("bm-if-{}-{}", srv_num, servers.len() + 1),
+                                        "label": if srv_num == 2 { "BeinMatch HD" } else { "BeinMatch Live" },
+                                        "url": iframe_url,
+                                        "kind": "iframe",
+                                        "sourceSiteLabel": "beiinmatch.com",
+                                        "languageCode": "AR"
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Json(json!({
+        "ok": !servers.is_empty(),
+        "servers": servers
+    }))
+    .into_response()
+}
+
     let app = Router::new()
         .route("/api/host/info", get(api_host_info))
         .route("/api/window/mirror-frame", post(api_window_mirror_frame))
@@ -8468,6 +8885,7 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         .route("/api/koora/proxy", get(api_koora_proxy))
         .route("/api/koora/probe", get(api_koora_probe))
         .route("/api/koora/matches", get(api_koora_matches))
+        .route("/api/koora/match-streams", get(api_koora_match_streams))
         .route("/api/koora/native-players", get(api_koora_native_players))
         .route("/api/koora/open-vlc", post(api_koora_open_vlc))
         .layer(koora_cors);

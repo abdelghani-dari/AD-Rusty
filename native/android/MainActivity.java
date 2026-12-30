@@ -3304,23 +3304,51 @@ public class MainActivity extends BridgeActivity {
                 BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
                 BluetoothAdapter adapter = bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
                 if (adapter == null) return false;
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                boolean currentlyOn = false;
+                try { currentlyOn = adapter.isEnabled(); } catch (Throwable ignored) {}
+                if (currentlyOn == enabled) return true;
+                try {
+                    @SuppressWarnings("deprecation")
                     boolean changed = enabled ? adapter.enable() : adapter.disable();
-                    if (changed) return true;
-                }
-                // Android 13+ restricts silent toggle by apps: open Bluetooth quick settings cleanly
-                runOnUiThread(() -> {
-                    try {
-                        Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(intent);
-                    } catch (Exception ignored) {
+                    if (changed) {
+                        scheduleTelemetryPush();
+                        return true;
                     }
-                });
-                return true;
+                } catch (Throwable ignored) {}
+                // Android 13+ direct API restricted: silently toggle Quick Settings tile via Accessibility (zero Settings hijack)
+                if (AdRustyAccessibilityService.isServiceConnected()) {
+                    return AdRustyAccessibilityService.toggleQuickSettingTile(
+                        new String[]{"bluetooth", "البلوتوث", "بلوتوث"},
+                        MainActivity.this::scheduleTelemetryPush
+                    );
+                }
+                return false;
             } catch (Exception e) {
                 return false;
             }
+        }
+
+        @JavascriptInterface
+        public boolean hasDndPolicyAccess() {
+            try {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                return nm != null && nm.isNotificationPolicyAccessGranted();
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void openDndPolicySettings() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Throwable ignored) {}
+            });
         }
 
         @JavascriptInterface
@@ -4085,19 +4113,24 @@ public class MainActivity extends BridgeActivity {
                                     }
                                 }
                             } catch (SecurityException se) {
-                                // Android 7+ requires DND Policy Access to enter true RINGER_MODE_SILENT
-                                if ("silent".equals(mode)) {
+                                // Android 7+ throws when entering or exiting RINGER_MODE_SILENT without DND policy access.
+                                // Handle EVERY mode directly without opening Settings!
+                                if ("normal".equals(mode)) {
+                                    try { am.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0); } catch (Throwable ignored) {}
+                                    try {
+                                        int maxRing = am.getStreamMaxVolume(AudioManager.STREAM_RING);
+                                        if (maxRing > 0) {
+                                            am.setStreamVolume(AudioManager.STREAM_RING, Math.max(1, maxRing / 2), 0);
+                                        }
+                                    } catch (Throwable ignored) {}
+                                    try { am.setRingerMode(AudioManager.RINGER_MODE_NORMAL); } catch (Throwable ignored) {}
+                                } else if ("vibrate".equals(mode)) {
+                                    try { am.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0); } catch (Throwable ignored) {}
+                                    try { am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE); } catch (Throwable ignored) {}
+                                } else if ("silent".equals(mode)) {
                                     try { am.setStreamVolume(AudioManager.STREAM_RING, 0, 0); } catch (Throwable ignored) {}
                                     try { am.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0); } catch (Throwable ignored) {}
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                        runOnUiThread(() -> {
-                                            try {
-                                                Intent intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
-                                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                                startActivity(intent);
-                                            } catch (Throwable ignored) {}
-                                        });
-                                    }
+                                    try { am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE); } catch (Throwable ignored) {}
                                 }
                             }
                         }
@@ -4113,43 +4146,40 @@ public class MainActivity extends BridgeActivity {
                                         ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
                                         : NotificationManager.INTERRUPTION_FILTER_ALL
                                 );
-                            } else {
-                                runOnUiThread(() -> {
-                                    try {
-                                        Intent intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
-                                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                        startActivity(intent);
-                                    } catch (Throwable ignored) {}
-                                });
+                            } else if (AdRustyAccessibilityService.isServiceConnected()) {
+                                AdRustyAccessibilityService.toggleQuickSettingTile(
+                                    new String[]{"do not disturb", "dnd", "عدم الإزعاج", "ne pas déranger"},
+                                    MainActivity.this::scheduleTelemetryPush
+                                );
+                            } else if (am != null) {
+                                try {
+                                    am.setRingerMode(en ? AudioManager.RINGER_MODE_VIBRATE : AudioManager.RINGER_MODE_NORMAL);
+                                } catch (Throwable ignored) {}
                             }
                         }
                         break;
                     }
                     case "toggle_wifi": {
                         boolean en = cmd.optBoolean("enabled", true);
+                        boolean directOk = false;
                         try {
                             android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-                            if (wm != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                                @SuppressWarnings("deprecation")
-                                boolean ignoredRes = wm.setWifiEnabled(en);
-                            } else {
-                                runOnUiThread(() -> {
-                                    try {
-                                        Intent panel = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                                            ? new Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
-                                            : new Intent(Settings.ACTION_WIFI_SETTINGS);
-                                        panel.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                        startActivity(panel);
-                                    } catch (Throwable t) {
-                                        try {
-                                            Intent fallback = new Intent(Settings.ACTION_WIFI_SETTINGS);
-                                            fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                            startActivity(fallback);
-                                        } catch (Throwable ignored) {}
-                                    }
-                                });
+                            if (wm != null) {
+                                if (wm.isWifiEnabled() == en) {
+                                    directOk = true;
+                                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                                    @SuppressWarnings("deprecation")
+                                    boolean res = wm.setWifiEnabled(en);
+                                    directOk = res;
+                                }
                             }
                         } catch (Throwable ignored) {}
+                        if (!directOk && AdRustyAccessibilityService.isServiceConnected()) {
+                            AdRustyAccessibilityService.toggleQuickSettingTile(
+                                new String[]{"wi-fi", "wifi", "wlan", "الواي فاي", "واي فاي"},
+                                MainActivity.this::scheduleTelemetryPush
+                            );
+                        }
                         break;
                     }
                     case "toggle_bluetooth": {
@@ -4158,25 +4188,21 @@ public class MainActivity extends BridgeActivity {
                         break;
                     }
                     case "toggle_airplane": {
-                        runOnUiThread(() -> {
-                            try {
-                                Intent intent = new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS);
-                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                startActivity(intent);
-                            } catch (Throwable ignored) {}
-                        });
+                        if (AdRustyAccessibilityService.isServiceConnected()) {
+                            AdRustyAccessibilityService.toggleQuickSettingTile(
+                                new String[]{"airplane", "flight mode", "وضع الطيران", "mode avion"},
+                                MainActivity.this::scheduleTelemetryPush
+                            );
+                        }
                         break;
                     }
                     case "toggle_power_saver": {
-                        runOnUiThread(() -> {
-                            try {
-                                Intent intent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
-                                    ? new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
-                                    : new Intent(Intent.ACTION_POWER_USAGE_SUMMARY);
-                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                startActivity(intent);
-                            } catch (Throwable ignored) {}
-                        });
+                        if (AdRustyAccessibilityService.isServiceConnected()) {
+                            AdRustyAccessibilityService.toggleQuickSettingTile(
+                                new String[]{"power saving", "battery saver", "power mode", "توفير الطاقة", "توفير البطارية", "économie d'énergie"},
+                                MainActivity.this::scheduleTelemetryPush
+                            );
+                        }
                         break;
                     }
                     case "ring_device": {
@@ -4787,10 +4813,197 @@ public class MainActivity extends BridgeActivity {
                     handleProbe(params, os);
                 } else if ("/api/koora/proxy".equals(path)) {
                     handleProxy(params, os);
+                } else if ("/api/koora/match-streams".equals(path)) {
+                    handleMatchStreams(params, os);
                 } else {
                     writeSimpleResponse(os, 404, "Not Found", "application/json", "{\"ok\":false}".getBytes(StandardCharsets.UTF_8));
                 }
             } catch (Throwable ignored) {}
+        }
+
+        private static String normTeamToken(String s) {
+            if (s == null) return "";
+            StringBuilder sb = new StringBuilder(s.length());
+            for (int i = 0; i < s.length(); i++) {
+                char ch = s.charAt(i);
+                if (ch >= '\u064B' && ch <= '\u065F' || ch == '\u0670' || ch == '\u0640') continue;
+                if (ch == 'أ' || ch == 'إ' || ch == 'آ' || ch == 'ٱ') ch = 'ا';
+                else if (ch == 'ة') ch = 'ه';
+                else if (ch == 'ى' || ch == 'ئ') ch = 'ي';
+                else if (ch == 'ؤ') ch = 'و';
+                else if (ch == '_' || ch == '-' || ch == '.' || ch == '/' || ch == ',' || ch == '\'') ch = ' ';
+                else ch = Character.toLowerCase(ch);
+                sb.append(ch);
+            }
+            return sb.toString().trim().replaceAll("\\s+", " ");
+        }
+
+        private static List<String> buildTeamAliases(String eng) {
+            String n = normTeamToken(eng);
+            List<String> out = new ArrayList<>();
+            if (!n.isEmpty()) out.add(n);
+            String[][] table = new String[][]{
+                {"arsenal", "ارسنال"}, {"aston villa", "استون فيلا"}, {"bournemouth", "بورنموث"},
+                {"brentford", "برينتفورد"}, {"brighton", "برايتون"}, {"chelsea", "تشيلسي"},
+                {"crystal palace", "كريستال بالاس"}, {"c palace", "كريستال بالاس"}, {"everton", "ايفرتون"},
+                {"fulham", "فولهام"}, {"ipswich", "ابسويتش"}, {"leeds", "ليدز"},
+                {"leicester", "ليستر"}, {"liverpool", "ليفربول"}, {"manchester city", "مانشستر سيتي"},
+                {"man city", "مانشستر سيتي"}, {"manchester united", "مانشستر يونايتد"}, {"man utd", "مانشستر يونايتد"},
+                {"newcastle", "نيوكاسل"}, {"nottingham", "نوتينغهام"}, {"sunderland", "سندرلاند"},
+                {"tottenham", "توتنهام"}, {"west ham", "وست هام"}, {"wolves", "وولفرهامبتون"},
+                {"real madrid", "ريال مدريد"}, {"barcelona", "برشلونه"}, {"atletico", "اتلتيكو"},
+                {"sevilla", "اشبيليه"}, {"valencia", "فالنسيا"}, {"villarreal", "فياريال"},
+                {"betis", "بيتيس"}, {"sociedad", "سوسيداد"}, {"bilbao", "بيلباو"},
+                {"girona", "جيرونا"}, {"paris", "باريس"}, {"psg", "باريس"},
+                {"marseille", "مارسيليا"}, {"lyon", "ليون"}, {"monaco", "موناكو"},
+                {"lille", "ليل"}, {"nice", "نيس"}, {"lens", "لانس"},
+                {"bayern", "بايرن"}, {"dortmund", "دورتموند"}, {"leverkusen", "ليفركوزن"},
+                {"leipzig", "لايبزيغ"}, {"stuttgart", "شتوتغارت"}, {"frankfurt", "فرانكفورت"},
+                {"juventus", "يوفنتوس"}, {"inter", "انتر"}, {"milan", "ميلان"},
+                {"napoli", "نابولي"}, {"roma", "روما"}, {"lazio", "لاتسيو"},
+                {"atalanta", "اتالانتا"}, {"fiorentina", "فيورنتينا"}, {"bologna", "بولونيا"},
+                {"wydad", "الوداد"}, {"raja", "الرجاء"}, {"berkane", "بركان"},
+                {"ahly", "الاهلي"}, {"zamalek", "الزمالك"}, {"hilal", "الهلال"},
+                {"nassr", "النصر"}, {"ittihad", "الاتحاد"}, {"morocco", "المغرب"},
+                {"egypt", "مصر"}, {"algeria", "الجزائر"}, {"tunisia", "تونس"},
+                {"france", "فرنسا"}, {"spain", "اسبانيا"}, {"england", "انجلترا"},
+                {"germany", "المانيا"}, {"italy", "ايطاليا"}, {"portugal", "البرتغال"},
+                {"brazil", "البرازيل"}, {"argentina", "الارجنتين"}
+            };
+            for (String[] pair : table) {
+                if (n.contains(pair[0])) out.add(normTeamToken(pair[1]));
+            }
+            return out;
+        }
+
+        private String fetchTextSimple(String urlStr, String ua, String referer) {
+            HttpURLConnection conn = null;
+            try {
+                URL u = validatePublicUrl(urlStr);
+                if (u == null) return "";
+                conn = openHop(u, ua, referer, 5000, 5000);
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) return "";
+                InputStream is = conn.getInputStream();
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                int total = 0;
+                while ((n = is.read(buf)) != -1 && total < 512 * 1024) {
+                    baos.write(buf, 0, n);
+                    total += n;
+                }
+                return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+            } catch (Throwable ignored) {
+                return "";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
+        private void handleMatchStreams(Map<String, String> params, OutputStream os) {
+            String home = params.get("home") != null ? params.get("home").trim() : "";
+            String away = params.get("away") != null ? params.get("away").trim() : "";
+            JSONArray outServers = new JSONArray();
+            if (home.length() >= 2 && away.length() >= 2) {
+                String ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
+                List<String> homeAliases = buildTeamAliases(home);
+                List<String> awayAliases = buildTeamAliases(away);
+                String indexHtml = fetchTextSimple("https://beiinmatch.com/", ua, "https://beiinmatch.com/");
+                String matchedId = null;
+                String matchedSlug = null;
+                if (!indexHtml.isEmpty()) {
+                    java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("(?:gTmatch|goToMatch)\\(\\s*['\"]?(\\d+)['\"]?\\s*,\\s*(?:\\d+\\s*,\\s*)?['\"]([^'\"]+)['\"]\\s*\\)")
+                        .matcher(indexHtml);
+                    while (m.find()) {
+                        String idStr = m.group(1);
+                        String slugRaw = m.group(2);
+                        String slugNorm = normTeamToken(slugRaw);
+                        boolean hHit = false;
+                        for (String a : homeAliases) { if (a.length() >= 3 && slugNorm.contains(a)) { hHit = true; break; } }
+                        boolean aHit = false;
+                        for (String a : awayAliases) { if (a.length() >= 3 && slugNorm.contains(a)) { aHit = true; break; } }
+                        if (hHit && aHit) {
+                            matchedId = idStr;
+                            matchedSlug = slugRaw;
+                            break;
+                        }
+                    }
+                }
+                if (matchedId != null && matchedSlug != null) {
+                    Set<String> seen = new HashSet<>();
+                    String encSlug = matchedSlug;
+                    try { encSlug = URLEncoder.encode(matchedSlug, "UTF-8"); } catch (Throwable ignored) {}
+                    for (int srvNum = 1; srvNum <= 2; srvNum++) {
+                        String pageUrl = "https://beiinmatch.com/bein/live/" + matchedId + "/" + srvNum + "/" + encSlug;
+                        String pageHtml = fetchTextSimple(pageUrl, ua, "https://beiinmatch.com/");
+                        if (pageHtml.isEmpty()) continue;
+                        java.util.regex.Matcher im = java.util.regex.Pattern
+                            .compile("<iframe[^>]+src=[\"']([^\"']+)[\"']", java.util.regex.Pattern.CASE_INSENSITIVE)
+                            .matcher(pageHtml);
+                        List<String> iframes = new ArrayList<>();
+                        while (im.find()) {
+                            String src = im.group(1).replace("&amp;", "&").trim();
+                            if ((src.startsWith("https://") || src.startsWith("http://"))
+                                && !src.contains("facebook.com") && !src.contains("google")) {
+                                iframes.add(src);
+                            }
+                        }
+                        for (String iframeUrl : iframes) {
+                            String refOrigin = "https://beiinmatch.com/";
+                            try {
+                                URL iu = new URL(iframeUrl);
+                                refOrigin = iu.getProtocol() + "://" + iu.getHost() + "/";
+                            } catch (Throwable ignored) {}
+                            String embedHtml = fetchTextSimple(iframeUrl, ua, "https://beiinmatch.com/");
+                            if (!embedHtml.isEmpty()) {
+                                String unesc = embedHtml.replace("\\/", "/").replace("&amp;", "&");
+                                java.util.regex.Matcher hm = java.util.regex.Pattern
+                                    .compile("https?://[^\"'<>\\s`\\)\\]\\}\\\\]+\\.m3u8[^\"'<>\\s`\\)\\]\\}\\\\]*")
+                                    .matcher(unesc);
+                                while (hm.find()) {
+                                    String m3u8 = hm.group();
+                                    if (seen.add(m3u8)) {
+                                        try {
+                                            String piped = m3u8 + "|User-Agent=" + URLEncoder.encode(ua, "UTF-8")
+                                                + "&Referer=" + URLEncoder.encode(refOrigin, "UTF-8");
+                                            JSONObject obj = new JSONObject();
+                                            obj.put("id", "bm-hls-" + srvNum + "-" + outServers.length());
+                                            obj.put("label", srvNum == 2 ? "BeinMatch HD" : "BeinMatch Live");
+                                            obj.put("url", piped);
+                                            obj.put("kind", "hls");
+                                            obj.put("sourceSiteLabel", "beiinmatch.com");
+                                            obj.put("languageCode", "AR");
+                                            outServers.put(obj);
+                                        } catch (Throwable ignored) {}
+                                    }
+                                }
+                            }
+                            if (outServers.length() == 0 && seen.add(iframeUrl)) {
+                                try {
+                                    JSONObject obj = new JSONObject();
+                                    obj.put("id", "bm-if-" + srvNum + "-" + outServers.length());
+                                    obj.put("label", srvNum == 2 ? "BeinMatch HD" : "BeinMatch Live");
+                                    obj.put("url", iframeUrl);
+                                    obj.put("kind", "iframe");
+                                    obj.put("sourceSiteLabel", "beiinmatch.com");
+                                    obj.put("languageCode", "AR");
+                                    outServers.put(obj);
+                                } catch (Throwable ignored) {}
+                            }
+                        }
+                    }
+                }
+            }
+            try {
+                JSONObject res = new JSONObject();
+                res.put("ok", outServers.length() > 0);
+                res.put("servers", outServers);
+                writeSimpleResponse(os, 200, "OK", "application/json", res.toString().getBytes(StandardCharsets.UTF_8));
+            } catch (Throwable ignored) {
+                writeSimpleResponse(os, 200, "OK", "application/json", "{\"ok\":false,\"servers\":[]}".getBytes(StandardCharsets.UTF_8));
+            }
         }
 
         private void handleProbe(Map<String, String> params, OutputStream os) {

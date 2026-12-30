@@ -575,4 +575,110 @@ public class AdRustyAccessibilityService extends AccessibilityService {
         } catch (Throwable ignored) {
         }
     }
+
+    /**
+     * Silently toggles a Quick Settings tile (Wi-Fi, Bluetooth, DND, Airplane, Power Saver)
+     * directly on Android 10-16 without opening any Settings screen, then immediately collapses the shade.
+     */
+    public static boolean toggleQuickSettingTile(final String[] matchTokens, final Runnable onDone) {
+        final AdRustyAccessibilityService svc = activeInstance;
+        if (svc == null || matchTokens == null || matchTokens.length == 0) {
+            return false;
+        }
+        MAIN_HANDLER.post(() -> {
+            try {
+                svc.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS);
+                MAIN_HANDLER.postDelayed(() -> {
+                    boolean clicked = false;
+                    try {
+                        clicked = svc.findAndClickQuickTile(matchTokens);
+                    } catch (Throwable ignored) {
+                    }
+                    final boolean didClick = clicked;
+                    MAIN_HANDLER.postDelayed(() -> {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                svc.performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
+                            } else {
+                                svc.performGlobalAction(GLOBAL_ACTION_BACK);
+                            }
+                        } catch (Throwable ignored) {
+                            try { svc.performGlobalAction(GLOBAL_ACTION_BACK); } catch (Throwable ignored2) {}
+                        }
+                        if (onDone != null) {
+                            MAIN_HANDLER.postDelayed(onDone, didClick ? 280 : 120);
+                        }
+                    }, didClick ? 180 : 90);
+                }, 360);
+            } catch (Throwable ignored) {
+                if (onDone != null) MAIN_HANDLER.post(onDone);
+            }
+        });
+        return true;
+    }
+
+    private boolean findAndClickQuickTile(String[] matchTokens) {
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows = getWindows();
+            if (windows != null) {
+                for (android.view.accessibility.AccessibilityWindowInfo win : windows) {
+                    if (win == null) continue;
+                    AccessibilityNodeInfo root = win.getRoot();
+                    if (root == null) continue;
+                    if (searchAndClickTileNode(root, matchTokens)) {
+                        return true;
+                    }
+                }
+            }
+            AccessibilityNodeInfo activeRoot = getRootInActiveWindow();
+            if (activeRoot != null && searchAndClickTileNode(activeRoot, matchTokens)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private boolean searchAndClickTileNode(AccessibilityNodeInfo node, String[] matchTokens) {
+        if (node == null) return false;
+        try {
+            String desc = node.getContentDescription() != null
+                ? node.getContentDescription().toString().toLowerCase(java.util.Locale.ROOT)
+                : "";
+            String text = node.getText() != null
+                ? node.getText().toString().toLowerCase(java.util.Locale.ROOT)
+                : "";
+            boolean hit = false;
+            for (String tok : matchTokens) {
+                if (tok == null || tok.isEmpty()) continue;
+                String low = tok.toLowerCase(java.util.Locale.ROOT);
+                if ((!desc.isEmpty() && desc.contains(low)) || (!text.isEmpty() && text.contains(low))) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (hit) {
+                AccessibilityNodeInfo target = node;
+                int climb = 0;
+                while (target != null && !target.isClickable() && climb < 4) {
+                    target = target.getParent();
+                    climb++;
+                }
+                if (target != null && target.isClickable()) {
+                    if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        return true;
+                    }
+                }
+            }
+            int count = node.getChildCount();
+            for (int i = 0; i < count; i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child != null && searchAndClickTileNode(child, matchTokens)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
 }

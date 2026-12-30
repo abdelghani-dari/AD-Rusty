@@ -1896,6 +1896,12 @@ function findSmartBroadcastChannels(
     }
   }
 
+  const beinChannels = channels.filter((c) => !c.isCustom && c.category === 'bein' && c.servers.length > 0);
+  const findBeinByNum = (num: number) =>
+    beinChannels.find((c) => {
+      const m = normalizeMatchToken(c.name).match(/\b(\d{1,2})\b/);
+      return m ? Number(m[1]) === num : false;
+    }) ?? null;
   const ad1 = channels.find((c) => c.id === 'ad-sports-1' || /ad sports 1|abu dhabi sports 1/i.test(c.name));
   const ad2 = channels.find((c) => c.id === 'ad-sports-2' || /ad sports 2|abu dhabi sports 2/i.test(c.name));
   const ak1 = channels.find((c) => c.id === 'alkass-1' || /alkass 1|al kass 1/i.test(c.name));
@@ -1904,15 +1910,39 @@ function findSmartBroadcastChannels(
   const alAoula = channels.find((c) => c.id === 'al-aoula' || /al aoula/i.test(c.name));
   const twoM = channels.find((c) => c.id === '2m-maroc' || /\b2m\b/i.test(c.name));
 
-  // 3. Strictly verified regional exclusive-rights fallback ONLY (no blind channel dumping)
+  // 3. Official League Rights Broadcaster Mapping (when ESPN US feed doesn't list Arabic beIN channel numbers)
   const isMoroccanFixture =
     /\b(botola|morocco|moroccan|raja|wydad|berkane|far rabat|fus rabat|hassania|ittihad tanger|mas fez|olympic safi|kawkab|difaa)\b/i.test(
       combinedText
     );
   const isItalianFixture =
-    /\b(serie a|coppa italia|supercoppa|italian)\b/i.test(leagueNorm);
+    /\b(serie a|coppa italia|supercoppa|italian|juventus|inter milan|internazionale|ac milan|milan|napoli|roma|lazio|atalanta|fiorentina|bologna|torino)\b/i.test(
+      combinedText
+    );
   const isAfcOrArabFixture =
-    /\b(afc|asian|qatar|gulf|arab cup)\b/i.test(leagueNorm);
+    /\b(afc|asian|qatar|saudi|uae|gulf|arab cup|al hilal|al nassr|al ittihad|al ahli|al sadd|al duhail|al ain)\b/i.test(
+      combinedText
+    );
+  const isEnglishFixture =
+    /\b(premier league|english premier|fa cup|efl|carabao|championship|arsenal|chelsea|liverpool|manchester|man utd|man city|tottenham|newcastle|aston villa|west ham|brighton|everton|fulham|wolves|crystal palace|c palace|bournemouth|brentford|nottingham|ipswich|sunderland|leeds|coventry)\b/i.test(
+      combinedText
+    );
+  const isSpanishFixture =
+    /\b(la liga|laliga|spanish|copa del rey|real madrid|barcelona|atletico|sevilla|valencia|villarreal|real sociedad|athletic bilbao|betis|girona)\b/i.test(
+      combinedText
+    );
+  const isFrenchFixture =
+    /\b(ligue 1|french|coupe de france|paris saint germain|psg|marseille|lyon|monaco|lille|nice|lens|rennes)\b/i.test(
+      combinedText
+    );
+  const isGermanFixture =
+    /\b(bundesliga|german|dfb|bayern|dortmund|leverkusen|leipzig|stuttgart|frankfurt)\b/i.test(
+      combinedText
+    );
+  const isEuropeanOrCafFixture =
+    /\b(champions league|ucl|europa league|conference league|uefa|afcon|caf|world cup|nations league|euro)\b/i.test(
+      combinedText
+    );
 
   if (picked.length === 0) {
     if (isMoroccanFixture) {
@@ -1922,9 +1952,28 @@ function findSmartBroadcastChannels(
     } else if (isItalianFixture) {
       addChannel(ad1);
       addChannel(ad2);
+      addChannel(findBeinByNum(3));
     } else if (isAfcOrArabFixture) {
       addChannel(ak1);
       addChannel(ak2);
+      addChannel(ad1);
+    } else if (isEnglishFixture) {
+      addChannel(findBeinByNum(1));
+      addChannel(findBeinByNum(2));
+      addChannel(findBeinByNum(3));
+    } else if (isSpanishFixture) {
+      addChannel(findBeinByNum(3));
+      addChannel(findBeinByNum(1));
+    } else if (isFrenchFixture) {
+      addChannel(findBeinByNum(4));
+      addChannel(findBeinByNum(2));
+    } else if (isGermanFixture) {
+      addChannel(findBeinByNum(5));
+      addChannel(findBeinByNum(3));
+    } else if (isEuropeanOrCafFixture) {
+      addChannel(findBeinByNum(1));
+      addChannel(findBeinByNum(2));
+      addChannel(findBeinByNum(3));
     }
   }
 
@@ -3172,6 +3221,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [matchCustomStreams, setMatchCustomStreams] = useState<Record<string, StreamServer[]>>(() =>
     readMatchStreams()
   );
+  const [resolvedLiveMatchStreams, setResolvedLiveMatchStreams] = useState<
+    Record<string, StreamServer[]>
+  >({});
+  const resolvedMatchFetchedAtRef = useRef<Record<string, number>>({});
 
   // One-time Apple FLIP transition refs (Desktop Centered Browse -> Docked Right Sidebar)
   const listPanelRef = useRef<HTMLElement | null>(null);
@@ -3730,8 +3783,53 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   const activeMatchResolution = useMemo(() => {
     if (!activeMatch) return { servers: [] as StreamServer[], matchedChannel: null as KooraChannel | null };
-    return buildMatchServers(activeMatch, allChannels, matchCustomStreams[activeMatch.id] || []);
-  }, [activeMatch, allChannels, matchCustomStreams]);
+    const mergedDirect = [
+      ...(matchCustomStreams[activeMatch.id] || []),
+      ...(resolvedLiveMatchStreams[activeMatch.id] || []),
+    ];
+    return buildMatchServers(activeMatch, allChannels, mergedDirect);
+  }, [activeMatch, allChannels, matchCustomStreams, resolvedLiveMatchStreams]);
+
+  // Auto-resolve real live match HLS streams from external match aggregators (beiinmatch.com -> barecrop HLS)
+  useEffect(() => {
+    if (!activeMatch || activeMatch.state === 'post') return;
+    const matchId = activeMatch.id;
+    const lastTs = resolvedMatchFetchedAtRef.current[matchId] || 0;
+    if (Date.now() - lastTs < 120_000) return;
+
+    const proxyBase = resolveStreamProxyBase(apiBase);
+    if (!proxyBase && !hasLocalBackend(apiBase)) return;
+
+    let cancelled = false;
+    resolvedMatchFetchedAtRef.current[matchId] = Date.now();
+    const qs = new URLSearchParams({
+      home: activeMatch.home.name,
+      away: activeMatch.away.name,
+      league: activeMatch.league || '',
+    });
+    const endpoint = proxyBase
+      ? `${proxyBase}/api/koora/match-streams?${qs.toString()}`
+      : `/api/koora/match-streams?${qs.toString()}`;
+
+    void fetch(endpoint)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ok?: boolean; servers?: StreamServer[] } | null) => {
+        if (cancelled || !data?.ok || !Array.isArray(data.servers) || data.servers.length === 0) {
+          return;
+        }
+        setResolvedLiveMatchStreams((prev) => ({
+          ...prev,
+          [matchId]: data.servers!,
+        }));
+      })
+      .catch(() => {
+        // Non-fatal — broadcaster channels still play cleanly
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMatch, apiBase]);
 
   const activeMatchServers = activeMatchResolution.servers;
   const activeMatchedChannel = activeMatchResolution.matchedChannel;
