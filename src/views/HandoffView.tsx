@@ -17,6 +17,7 @@ import {
 } from '../lib/smartDetectors';
 import { getAndroidNativeBridge } from '../lib/nativePermissions';
 import { RustButton } from '../components/RustButton';
+import { ThemedIcon } from '../components/FluentIllustrations';
 
 interface HandoffViewProps {
   session: RustySessionApi;
@@ -370,7 +371,7 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
                       aria-label="Open link"
                       className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
                     >
-                      <ExternalLink className="w-3.5 h-3.5" />
+                      <ThemedIcon kind="external" size={16} sub fallback={<ExternalLink className="w-3.5 h-3.5" />} />
                     </button>
                     <button
                       type="button"
@@ -380,9 +381,9 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
                       className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
                     >
                       {copiedId === item.id ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <ThemedIcon kind="check" size={16} fallback={<Check className="w-3.5 h-3.5 text-emerald-400" />} />
                       ) : (
-                        <Copy className="w-3.5 h-3.5" />
+                        <ThemedIcon kind="copy" size={16} sub fallback={<Copy className="w-3.5 h-3.5" />} />
                       )}
                     </button>
                     <button
@@ -401,15 +402,15 @@ export const HandoffView: React.FC<HandoffViewProps> = ({ session, selfRole }) =
                       aria-label={`Send to ${targetLabel}`}
                       className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
                     >
-                      <Send className="w-3.5 h-3.5" />
+                      <ThemedIcon kind="send" size={16} sub fallback={<Send className="w-3.5 h-3.5" />} />
                     </button>
                     <button
                       type="button"
                       onClick={() => session.deleteHandoff(item.id)}
                       aria-label="Delete link"
-                      className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-red-400 flex items-center justify-center transition-colors cursor-pointer"
+                      className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[#ECAAB4] flex items-center justify-center transition-colors cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <ThemedIcon kind="trash" size={16} sub fallback={<Trash2 className="w-3.5 h-3.5" />} />
                     </button>
                   </div>
                 </div>

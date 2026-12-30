@@ -333,6 +333,7 @@ public class MainActivity extends BridgeActivity {
         private static final String KEEP_ALIVE_CHANNEL = "ad_rusty_keep_alive_v1";
         private static final int KEEP_ALIVE_NOTIF_ID = 4108;
         private android.net.wifi.WifiManager.WifiLock wifiLock = null;
+        private android.os.PowerManager.WakeLock wakeLock = null;
 
         private Notification buildKeepAliveNotification(String peerName) {
             int iconRes = getApplicationInfo().icon;
@@ -395,6 +396,18 @@ public class MainActivity extends BridgeActivity {
                         wifiLock.acquire();
                     }
                 } catch (Throwable ignored) {}
+                try {
+                    if (wakeLock == null) {
+                        android.os.PowerManager pm = (android.os.PowerManager) getApplicationContext().getSystemService(Context.POWER_SERVICE);
+                        if (pm != null) {
+                            wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "ADRusty:KeepAliveCpu");
+                            wakeLock.setReferenceCounted(false);
+                        }
+                    }
+                    if (wakeLock != null && !wakeLock.isHeld()) {
+                        wakeLock.acquire();
+                    }
+                } catch (Throwable ignored) {}
             } catch (Throwable t) {
                 stopSelf();
             }
@@ -407,6 +420,9 @@ public class MainActivity extends BridgeActivity {
             try {
                 if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
             } catch (Throwable ignored) {}
+            try {
+                if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+            } catch (Throwable ignored) {}
             try { stopForeground(true); } catch (Throwable ignored) {}
             stopSelf();
             super.onTaskRemoved(rootIntent);
@@ -417,7 +433,11 @@ public class MainActivity extends BridgeActivity {
             try {
                 if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
             } catch (Throwable ignored) {}
+            try {
+                if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+            } catch (Throwable ignored) {}
             wifiLock = null;
+            wakeLock = null;
             try { stopForeground(true); } catch (Throwable ignored) {}
             super.onDestroy();
         }
@@ -431,7 +451,20 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         super.onPause();
-        // Keep Chromium WebView timers & WebSocket heartbeat alive while switching apps on Android
+        // Keep Chromium WebView timers & WebSocket heartbeat alive while switching apps or turning off screen
+        if (backgroundKeepAliveEnabled) {
+            try {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().onResume();
+                    getBridge().getWebView().resumeTimers();
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
         if (backgroundKeepAliveEnabled) {
             try {
                 if (getBridge() != null && getBridge().getWebView() != null) {

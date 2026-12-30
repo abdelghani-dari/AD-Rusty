@@ -42,6 +42,7 @@ import { LiquidSwitch } from '../components/LiquidSwitch';
 import { ViewportModal } from '../components/ViewportModal';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { ArcSpinner, ModernMenuIcon, RefreshArcIcon } from '../components/CustomIcons';
+import { ThemedIcon } from '../components/FluentIllustrations';
 
 interface AppsLauncherViewProps {
   session: RustySessionApi;
@@ -630,7 +631,9 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
       {/* Minimal Search Bar + Contextual Done (only while reordering) + Clean Menu Trigger */}
       <div className="flex items-center gap-2">
         <div className="relative flex-1 min-w-0">
-          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <span className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
+            <ThemedIcon kind="search" size={16} sub fallback={<Search className="w-4 h-4 text-[var(--text-muted)]" />} />
+          </span>
           <input
             type="text"
             value={query}
@@ -711,7 +714,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                 }}
                 className="w-full h-9 px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-2.5 transition-colors cursor-pointer"
               >
-                <Plus className="w-4 h-4 text-[var(--text-secondary)]" />
+                <ThemedIcon kind="plus" size={16} sub fallback={<Plus className="w-4 h-4 text-[var(--text-secondary)]" />} />
                 <span>Add Custom App</span>
               </button>
 
@@ -993,7 +996,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
               onClick={() => openUninstallConfirm(desktopMenu.app)}
               className="w-full h-9 px-3 rounded-[10px] hover:bg-red-500/12 text-xs font-medium text-red-400 flex items-center gap-2.5 transition-colors cursor-pointer"
             >
-              <Trash2 className="w-4 h-4" />
+              <ThemedIcon kind="trash" size={16} sub fallback={<Trash2 className="w-4 h-4" />} />
               <span>Uninstall App</span>
             </button>
           </div>,

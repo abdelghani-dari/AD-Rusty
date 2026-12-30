@@ -60,7 +60,7 @@ import {
   SharpSendIcon,
 } from '../components/CustomIcons';
 import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
-import { PcIllustration, PhoneIllustration } from '../components/FluentIllustrations';
+import { PcIllustration, PhoneIllustration, ThemedIcon } from '../components/FluentIllustrations';
 import { getAttachmentSource, toPlayableMediaUrl } from '../lib/mediaUrl';
 import { getAndroidNativeBridge } from '../lib/nativePermissions';
 
@@ -1422,7 +1422,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                   aria-label="Copy selected"
                   className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center transition-colors"
                 >
-                  <Copy className="w-[18px] h-[18px]" />
+                  <ThemedIcon kind="copy" size={18} sub fallback={<Copy className="w-[18px] h-[18px]" />} />
                 </button>
                 <button
                   type="button"
@@ -1430,7 +1430,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                   aria-label="Delete selected"
                   className="w-9 h-9 rounded-full bg-[#DC2626] hover:bg-[#EF4444] text-white flex items-center justify-center transition-colors"
                 >
-                  <Trash2 className="w-[17px] h-[17px]" />
+                  <ThemedIcon kind="trash" size={17} sub fallback={<Trash2 className="w-[17px] h-[17px]" />} />
                 </button>
               </div>
             </>
@@ -2311,7 +2311,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 }}
                 className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium flex items-center gap-2.5 text-left transition-colors"
               >
-                <Copy className="w-4 h-4 text-[var(--text-secondary)]" />
+                <ThemedIcon kind="copy" size={16} sub fallback={<Copy className="w-4 h-4 text-[var(--text-secondary)]" />} />
                 <span>Copy</span>
               </button>
             )}
@@ -2332,7 +2332,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 }}
                 className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] text-[13px] font-medium flex items-center gap-2.5 text-left transition-colors"
               >
-                <Download className="w-4 h-4 text-[var(--text-secondary)]" />
+                <ThemedIcon kind="download" size={16} sub fallback={<Download className="w-4 h-4 text-[var(--text-secondary)]" />} />
                 <span>Download</span>
               </button>
             )}
@@ -2357,9 +2357,9 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                 setDeleteTargetIds([desktopPopover.msg.id]);
                 setDesktopPopover(null);
               }}
-              className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[#EF4444]/12 text-[#EF4444] text-[13px] font-medium flex items-center gap-2.5 text-left transition-colors"
+              className="w-full h-9 px-2.5 rounded-[9px] hover:bg-[#8A3442]/24 text-[#E8A5AE] text-[13px] font-medium flex items-center gap-2.5 text-left transition-colors"
             >
-              <Trash2 className="w-4 h-4" />
+              <ThemedIcon kind="trash" size={16} sub fallback={<Trash2 className="w-4 h-4" />} />
               <span>Delete</span>
             </button>
           </div>
@@ -2486,7 +2486,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
             {getAttachmentSource(contextMsg.attachment) && (
               <SheetOptionRow
-                icon={<Download className="w-[18px] h-[18px]" />}
+                icon={<ThemedIcon kind="download" size={18} sub fallback={<Download className="w-[18px] h-[18px]" />} />}
                 label="Download"
                 onClick={() => {
                   const att = contextMsg.attachment!;
@@ -2504,7 +2504,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
             {contextMsg.text && (
               <SheetOptionRow
-                icon={<Copy className="w-[18px] h-[18px]" />}
+                icon={<ThemedIcon kind="copy" size={18} sub fallback={<Copy className="w-[18px] h-[18px]" />} />}
                 label="Copy Text"
                 onClick={() => {
                   void handleCopyText(contextMsg.text);
@@ -2677,7 +2677,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
           <div className="space-y-2">
             <SheetOptionRow
-              icon={<Search className="w-[18px] h-[18px]" />}
+              icon={<ThemedIcon kind="search" size={18} sub fallback={<Search className="w-[18px] h-[18px]" />} />}
               label="Search Messages"
               showChevron
               onClick={() => {

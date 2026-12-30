@@ -32,7 +32,8 @@ import { useBackHandler } from '../hooks/useBackStack';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { ViewportModal } from '../components/ViewportModal';
 import { RustButton } from '../components/RustButton';
-import { ArcSpinner, OrangeCheckCircle } from '../components/CustomIcons';
+import { ArcSpinner, LoadingButtonLabel, OrangeCheckCircle } from '../components/CustomIcons';
+import { ThemedIcon } from '../components/FluentIllustrations';
 import { ZoomableMediaStage } from '../components/ZoomableMediaStage';
 
 interface GalleryViewProps {
@@ -748,9 +749,9 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
               className="h-8 px-3 rounded-[10px] bg-[var(--bg-subtle)] hover:brightness-110 text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5"
             >
               {textCopied ? (
-                <Check className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                <ThemedIcon kind="check" size={16} fallback={<Check className="w-3.5 h-3.5 text-[var(--accent-core)]" />} />
               ) : (
-                <Copy className="w-3.5 h-3.5" />
+                <ThemedIcon kind="copy" size={16} sub fallback={<Copy className="w-3.5 h-3.5" />} />
               )}
               <span>{textCopied ? 'Copied' : 'Copy'}</span>
             </button>
@@ -816,13 +817,9 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
       {scopeTab === 'remote' ? (
         remoteAccessStatus !== 'granted' ? (
           <div className="min-h-[56vh] px-6 py-12 flex flex-col items-center justify-center text-center gap-4">
-            {remoteAccessStatus === 'requesting' ? (
-              <ArcSpinner size={28} className="opacity-65" />
-            ) : (
-              <div className="w-14 h-14 rounded-[18px] bg-white/[0.04] flex items-center justify-center text-[var(--text-primary)]">
-                <FolderOpen className="w-6 h-6" />
-              </div>
-            )}
+            <div className="w-14 h-14 rounded-[18px] bg-white/[0.04] flex items-center justify-center text-[var(--text-primary)]">
+              <ThemedIcon kind="folder" size={34} fallback={<FolderOpen className="w-6 h-6" />} />
+            </div>
 
             <div className="max-w-sm space-y-1.5">
               <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
@@ -856,10 +853,9 @@ export const GalleryView: React.FC<GalleryViewProps> = ({
                 onClick={requestRemoteAccess}
                 disabled={remoteAccessStatus === 'requesting'}
               >
-                {remoteAccessStatus === 'requesting' && <ArcSpinner size={15} />}
-                {remoteAccessStatus === 'requesting'
-                  ? 'Waiting'
-                  : `Request ${peerLabel} Access`}
+                <LoadingButtonLabel loading={remoteAccessStatus === 'requesting'} spinnerSize={16}>
+                  Request {peerLabel} Access
+                </LoadingButtonLabel>
               </RustButton>
             </div>
           </div>

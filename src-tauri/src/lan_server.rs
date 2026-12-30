@@ -7308,6 +7308,62 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
         }));
     }
 
+    // Secondary multi-source TV listing fetch (TheSportsDB daily soccer TV channels) in parallel with ESPN
+    let tsdb_date = valid_date
+        .as_deref()
+        .map(|d| format!("{}-{}-{}", &d[0..4], &d[4..6], &d[6..8]));
+    let tsdb_handle = tokio::spawn(async move {
+        let Some(date_iso) = tsdb_date else {
+            return Vec::<(String, String, Vec<String>)>::new();
+        };
+        let url = format!(
+            "https://www.thesportsdb.com/api/v1/json/3/eventsday.php?d={}&s=Soccer",
+            date_iso
+        );
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            koora_http_client()
+                .get(&url)
+                .header(reqwest::header::ACCEPT, "application/json")
+                .header(reqwest::header::USER_AGENT, "AD-Rusty/1.2")
+                .send(),
+        )
+        .await;
+        let Ok(Ok(r)) = res else {
+            return Vec::new();
+        };
+        if !r.status().is_success() {
+            return Vec::new();
+        }
+        let Ok(raw) = r.text().await else {
+            return Vec::new();
+        };
+        let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
+            return Vec::new();
+        };
+        let Some(events) = parsed.get("events").and_then(|v| v.as_array()) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for ev in events {
+            let home = ev.get("strHomeTeam").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let away = ev.get("strAwayTeam").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let tv_raw = ev.get("strTVStation").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if home.is_empty() || away.is_empty() || tv_raw.is_empty() {
+                continue;
+            }
+            let stations: Vec<String> = tv_raw
+                .split(|c| c == ',' || c == ';' || c == '/' || c == '|' || c == '\n')
+                .map(|s| s.trim().to_string())
+                .filter(|s| s.len() >= 2 && !s.eq_ignore_ascii_case("null") && !s.eq_ignore_ascii_case("tbd"))
+                .collect();
+            if !stations.is_empty() {
+                out.push((home.to_lowercase(), away.to_lowercase(), stations));
+            }
+        }
+        out
+    });
+
     let mut seen_ids = std::collections::HashSet::<String>::new();
     let mut matches: Vec<Value> = Vec::new();
 
@@ -7432,15 +7488,40 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
                 .and_then(|s| s.get("displayClock"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            let broadcast = comp
-                .and_then(|c| c.get("broadcasts"))
-                .and_then(|b| b.as_array())
-                .and_then(|arr| arr.first())
-                .and_then(|b| b.get("names"))
-                .and_then(|n| n.as_array())
-                .and_then(|n| n.first())
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
+            let mut broadcast_list: Vec<String> = Vec::new();
+            let mut push_broadcaster = |raw_name: &str| {
+                let clean = raw_name.trim();
+                if clean.len() < 2 {
+                    return;
+                }
+                if !broadcast_list.iter().any(|existing| existing.eq_ignore_ascii_case(clean)) {
+                    broadcast_list.push(clean.to_string());
+                }
+            };
+            if let Some(arr) = comp.and_then(|c| c.get("broadcasts")).and_then(|b| b.as_array()) {
+                for b in arr {
+                    if let Some(names) = b.get("names").and_then(|n| n.as_array()) {
+                        for n in names {
+                            if let Some(s) = n.as_str() {
+                                push_broadcaster(s);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(geo_arr) = comp.and_then(|c| c.get("geoBroadcasts")).and_then(|b| b.as_array()) {
+                for gb in geo_arr {
+                    if let Some(media) = gb.get("media") {
+                        if let Some(short_name) = media.get("shortName").and_then(|v| v.as_str()) {
+                            push_broadcaster(short_name);
+                        }
+                        if let Some(full_name) = media.get("name").and_then(|v| v.as_str()) {
+                            push_broadcaster(full_name);
+                        }
+                    }
+                }
+            }
+            let broadcast = broadcast_list.first().cloned().unwrap_or_default();
 
             matches.push(json!({
                 "id": id,
@@ -7450,6 +7531,7 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
                 "statusDetail": status_detail,
                 "clock": clock,
                 "broadcast": broadcast,
+                "broadcasts": broadcast_list,
                 "home": {
                     "name": home_name,
                     "logo": home_team.and_then(|t| t.get("logo")).and_then(|v| v.as_str()).unwrap_or(""),
@@ -7461,6 +7543,74 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
                     "score": away.get("score").and_then(|v| v.as_str()).unwrap_or(""),
                 }
             }));
+        }
+    }
+
+    // Merge multi-source TV station listings (beIN Sports / MENA / European channels) into matched fixtures
+    let tsdb_tv = tsdb_handle.await.unwrap_or_default();
+    if !tsdb_tv.is_empty() {
+        let norm_team = |s: &str| -> String {
+            s.to_lowercase()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
+                .collect::<String>()
+                .split_whitespace()
+                .filter(|w| !matches!(*w, "fc" | "cf" | "sc" | "ac" | "as" | "cd" | "ud" | "rc" | "club" | "de" | "the"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let teams_similar = |a: &str, b: &str| -> bool {
+            let na = norm_team(a);
+            let nb = norm_team(b);
+            if na.len() < 3 || nb.len() < 3 {
+                return false;
+            }
+            if na == nb || na.contains(&nb) || nb.contains(&na) {
+                return true;
+            }
+            let wa: Vec<&str> = na.split_whitespace().filter(|w| w.len() >= 4).collect();
+            let wb: Vec<&str> = nb.split_whitespace().filter(|w| w.len() >= 4).collect();
+            wa.iter().any(|w| wb.contains(w))
+        };
+
+        for m in &mut matches {
+            let h_name = m.get("home").and_then(|h| h.get("name")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let a_name = m.get("away").and_then(|a| a.get("name")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let mut merged: Vec<String> = m
+                .get("broadcasts")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+
+            for (th, ta, stations) in &tsdb_tv {
+                if teams_similar(&h_name, th) && teams_similar(&a_name, ta) {
+                    for st in stations {
+                        if !merged.iter().any(|ex| ex.eq_ignore_ascii_case(st)) {
+                            merged.push(st.clone());
+                        }
+                    }
+                }
+            }
+            // Prioritize verified beIN Sports (exact channel numbers first), then Arab/European broadcasters
+            merged.sort_by_key(|name| {
+                let low = name.to_lowercase();
+                if low.contains("bein") && low.chars().any(|c| c.is_ascii_digit()) {
+                    0
+                } else if low.contains("bein") {
+                    1
+                } else if low.contains("arryadia") || low.contains("ad sports") || low.contains("abu dhabi") || low.contains("alkass") || low.contains("al kass") || low.contains("ssc") {
+                    2
+                } else if low.contains("sky sport") || low.contains("tnt sport") || low.contains("canal") || low.contains("dazn") || low.contains("movistar") {
+                    3
+                } else {
+                    4
+                }
+            });
+            if let Some(obj) = m.as_object_mut() {
+                let primary = merged.first().cloned().unwrap_or_default();
+                obj.insert("broadcast".to_string(), json!(primary));
+                obj.insert("broadcasts".to_string(), json!(merged));
+            }
         }
     }
 
@@ -8319,7 +8469,7 @@ async fn api_koora_matches(Query(q): Query<MatchesQuery>) -> Response {
                     let stale_ids: Vec<String> = room
                         .clients
                         .iter()
-                        .filter(|(_, c)| now.saturating_sub(c.last_seen_at) > 10_000)
+                        .filter(|(_, c)| now.saturating_sub(c.last_seen_at) > 90_000)
                         .map(|(cid, _)| cid.clone())
                         .collect();
                     if stale_ids.is_empty() {

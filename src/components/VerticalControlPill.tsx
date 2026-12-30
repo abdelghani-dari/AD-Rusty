@@ -204,6 +204,12 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={clamped}
+      onTouchStart={(e) => {
+        if (!disabled) e.stopPropagation();
+      }}
+      onTouchMove={(e) => {
+        if (!disabled && e.cancelable) e.preventDefault();
+      }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}

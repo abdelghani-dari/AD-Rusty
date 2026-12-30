@@ -1934,14 +1934,22 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           if (ev.code === 4001) {
             if (role === 'pc') {
               void createFreshRoom();
-            } else {
-              setPhase('error');
-              setErrorMsg('Session expired. Scan the latest QR code on your PC.');
+              return;
             }
+            // During brief PC sleep/lock wakeups, LAN server may briefly reject before room reload; retry before failing
+            if (reconnectAttempt < 3) {
+              setPhase('reconnecting');
+              const delayMs = [600, 1400, 2600][reconnectAttempt] ?? 2600;
+              reconnectAttempt += 1;
+              reconnectTimerRef.current = window.setTimeout(connect, delayMs);
+              return;
+            }
+            setPhase('error');
+            setErrorMsg('Session expired. Scan the latest QR code on your PC.');
             return;
           }
           setPhase('reconnecting');
-          const backoffDelays = [180, 450, 900, 1500];
+          const backoffDelays = [180, 450, 900, 1500, 2500];
           const delayMs = backoffDelays[Math.min(reconnectAttempt, backoffDelays.length - 1)];
           reconnectAttempt += 1;
           reconnectTimerRef.current = window.setTimeout(connect, delayMs);
@@ -1979,9 +1987,10 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     };
 
     const handlePageHide = (ev: Event) => {
-      // On mobile Android WebView, switching to another app can fire pagehide with persisted=true —
-      // keep the background connection alive; only send offline when the app/tab is actually closing!
-      if (role === 'mobile' && (ev as PageTransitionEvent).persisted) {
+      // On mobile Android WebView, turning off the screen or switching apps fires `pagehide`
+      // (sometimes with persisted=false). Keep the paired socket & keep-alive service running
+      // until the user explicitly disconnects or swipes the app away from Recents!
+      if (role === 'mobile' && ev.type === 'pagehide') {
         return;
       }
       if (securityRef.current.disconnectOnExit && wsRef.current?.readyState === WebSocket.OPEN) {
@@ -2054,15 +2063,16 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     };
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeunload', handlePageHide);
+    window.addEventListener('pageshow', handleVisibilityOrOnline);
     window.addEventListener('online', handleVisibilityOrOnline);
     window.addEventListener('focus', handleVisibilityOrOnline);
     document.addEventListener('visibilitychange', handleVisibilityOrOnline);
 
-    // Fast 3s heartbeat; relaxed watchdog while backgrounded so app-switching on Android never drops the link
+    // Fast 3s heartbeat; relaxed watchdog while screen-off/locked/backgrounded so pairing never drops
     const pingInterval = window.setInterval(() => {
       const cur = wsRef.current;
       if (!cur || cur.readyState !== WebSocket.OPEN) return;
-      const staleLimitMs = document.hidden ? 30_000 : 10_000;
+      const staleLimitMs = document.hidden ? 85_000 : 12_000;
       if (Date.now() - lastWsActivityAt > staleLimitMs) {
         try {
           cur.close(4000, 'Heartbeat timeout');
@@ -2082,6 +2092,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       disposed = true;
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handlePageHide);
+      window.removeEventListener('pageshow', handleVisibilityOrOnline);
       window.removeEventListener('online', handleVisibilityOrOnline);
       window.removeEventListener('focus', handleVisibilityOrOnline);
       document.removeEventListener('visibilitychange', handleVisibilityOrOnline);

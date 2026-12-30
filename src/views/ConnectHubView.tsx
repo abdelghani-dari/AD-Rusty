@@ -25,6 +25,7 @@ import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { GlassToolCard, type ToolCardId } from '../components/GlassToolCard';
 import { DeviceControlDeck } from '../components/DeviceControlDeck';
 import { ArcSpinner, LoadingButtonLabel } from '../components/CustomIcons';
+import { ThemedIcon } from '../components/FluentIllustrations';
 import type { WorkspaceTabId } from '../types/rusty';
 
 interface ConnectHubViewProps {
@@ -387,7 +388,7 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
                   onClick={onOpenSettings}
                   className="mt-3.5 px-4 py-2 rounded-[11px] bg-[var(--bg-subtle)] hover:brightness-110 flex items-center gap-2.5 text-xs transition-all"
                 >
-                  <KeyRound className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                  <ThemedIcon kind="key" size={16} sub fallback={<KeyRound className="w-3.5 h-3.5 text-[var(--accent-core)]" />} />
                   <span className="text-[var(--text-muted)]">Code</span>
                   <span className="font-mono font-semibold tracking-[0.22em] tabular-nums text-[var(--text-primary)]">
                     {session.localPin}
@@ -402,7 +403,11 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
                   disabled={!pairingUrl}
                   onClick={handleCopy}
                 >
-                  {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                  {copied ? (
+                    <ThemedIcon kind="check" size={16} fallback={<Check className="w-4 h-4 text-emerald-500" />} />
+                  ) : (
+                    <ThemedIcon kind="copy" size={16} sub fallback={<Copy className="w-4 h-4" />} />
+                  )}
                   {copied ? 'Copied' : 'Copy Link'}
                 </RustButton>
 
@@ -422,7 +427,7 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
                   size="md"
                   onClick={() => setDownloadsOpen(true)}
                 >
-                  <Download className="w-4 h-4" />
+                  <ThemedIcon kind="download" size={16} fallback={<Download className="w-4 h-4" />} />
                   Install Apps
                 </RustButton>
               </div>

@@ -1654,7 +1654,27 @@ function parseEspnEventsToMatches(
       const broadcastsArr = Array.isArray(comp?.broadcasts)
         ? (comp.broadcasts as Array<{ names?: string[] }>)
         : [];
-      const broadcastNames = broadcastsArr.flatMap((b) => (Array.isArray(b.names) ? b.names : []));
+      const geoBroadcastsArr = Array.isArray(comp?.geoBroadcasts)
+        ? (comp.geoBroadcasts as Array<{ media?: { shortName?: string; name?: string } }>)
+        : [];
+      const broadcastNames = Array.from(
+        new Set([
+          ...broadcastsArr.flatMap((b) => (Array.isArray(b.names) ? b.names : [])),
+          ...geoBroadcastsArr.flatMap((gb) =>
+            [gb.media?.shortName, gb.media?.name].filter((x): x is string => Boolean(x && x.trim()))
+          ),
+        ])
+      ).sort((a, b) => {
+        const rank = (s: string) => {
+          const low = s.toLowerCase();
+          if (low.includes('bein') && /\d/.test(low)) return 0;
+          if (low.includes('bein')) return 1;
+          if (/arryadia|ad sports|abu dhabi|al\s*kass|ssc/.test(low)) return 2;
+          if (/sky sport|tnt sport|canal|dazn|movistar/.test(low)) return 3;
+          return 4;
+        };
+        return rank(a) - rank(b);
+      });
       const stateRaw = String(statusType.state || 'pre');
       const state: 'in' | 'pre' | 'post' =
         stateRaw === 'in' || stateRaw === 'post' ? stateRaw : 'pre';
@@ -1668,6 +1688,7 @@ function parseEspnEventsToMatches(
         statusDetail: String(statusType.shortDetail || ''),
         clock: String(statusObj.displayClock || ''),
         broadcast: broadcastNames[0] || '',
+        broadcasts: broadcastNames,
         home: {
           name: homeName,
           logo: String(homeTeam.logo || ''),
@@ -1799,7 +1820,6 @@ function findSmartBroadcastChannels(
     )
   );
   const broadcastNorms = allBroadcasts.map(normalizeMatchToken).filter((s) => s.length >= 2);
-  const broadcastNorm = broadcastNorms[0] || '';
   const broadcastPairs = extractBroadcasterTokens(allBroadcasts);
   const leagueNorm = normalizeMatchToken(match.league);
   const homeNorm = normalizeMatchToken(match.home.name);
@@ -1875,12 +1895,6 @@ function findSmartBroadcastChannels(
     }
   }
 
-  const beinChannels = channels.filter((c) => !c.isCustom && c.category === 'bein' && c.servers.length > 0);
-  const findBeinByNum = (num: number) =>
-    beinChannels.find((c) => {
-      const m = normalizeMatchToken(c.name).match(/\b(\d{1,2})\b/);
-      return m ? Number(m[1]) === num : false;
-    }) ?? null;
   const ad1 = channels.find((c) => c.id === 'ad-sports-1' || /ad sports 1|abu dhabi sports 1/i.test(c.name));
   const ad2 = channels.find((c) => c.id === 'ad-sports-2' || /ad sports 2|abu dhabi sports 2/i.test(c.name));
   const ak1 = channels.find((c) => c.id === 'alkass-1' || /alkass 1|al kass 1/i.test(c.name));
@@ -1889,39 +1903,15 @@ function findSmartBroadcastChannels(
   const alAoula = channels.find((c) => c.id === 'al-aoula' || /al aoula/i.test(c.name));
   const twoM = channels.find((c) => c.id === '2m-maroc' || /\b2m\b/i.test(c.name));
 
-  // 3. Competition & Team-Aware Broadcaster Order (only when no verified exact match exists)
+  // 3. Strictly verified regional exclusive-rights fallback ONLY (no blind channel dumping)
   const isMoroccanFixture =
     /\b(botola|morocco|moroccan|raja|wydad|berkane|far rabat|fus rabat|hassania|ittihad tanger|mas fez|olympic safi|kawkab|difaa)\b/i.test(
       combinedText
     );
   const isItalianFixture =
-    /\b(serie a|coppa italia|supercoppa|italian|juventus|inter milan|internazionale|ac milan|milan|napoli|roma|lazio|atalanta|fiorentina|bologna|torino)\b/i.test(
-      combinedText
-    );
+    /\b(serie a|coppa italia|supercoppa|italian)\b/i.test(leagueNorm);
   const isAfcOrArabFixture =
-    /\b(afc|asian|qatar|saudi|uae|gulf|arab cup|al hilal|al nassr|al ittihad|al ahli|al sadd|al duhail|al ain)\b/i.test(
-      combinedText
-    );
-  const isEnglishFixture =
-    /\b(premier league|fa cup|efl|carabao|championship|english|arsenal|chelsea|liverpool|manchester|tottenham|newcastle|aston villa|west ham|brighton|everton|fulham|wolves|crystal palace|brentford|nottingham|leeds|hull)\b/i.test(
-      combinedText
-    );
-  const isSpanishFixture =
-    /\b(la liga|laliga|spanish|copa del rey|real madrid|barcelona|atletico|sevilla|valencia|villarreal|real sociedad|athletic bilbao|betis|girona)\b/i.test(
-      combinedText
-    );
-  const isFrenchFixture =
-    /\b(ligue 1|french|coupe de france|paris saint germain|psg|marseille|lyon|monaco|lille|nice|lens|rennes)\b/i.test(
-      combinedText
-    );
-  const isGermanFixture =
-    /\b(bundesliga|german|dfb|bayern|dortmund|leverkusen|leipzig|stuttgart|frankfurt)\b/i.test(
-      combinedText
-    );
-  const isEuropeanOrCafFixture =
-    /\b(champions league|ucl|europa league|conference league|uefa|afcon|caf|world cup|nations league|euro)\b/i.test(
-      combinedText
-    );
+    /\b(afc|asian|qatar|gulf|arab cup)\b/i.test(leagueNorm);
 
   if (picked.length === 0) {
     if (isMoroccanFixture) {
@@ -1931,63 +1921,24 @@ function findSmartBroadcastChannels(
     } else if (isItalianFixture) {
       addChannel(ad1);
       addChannel(ad2);
-      addChannel(findBeinByNum(3));
     } else if (isAfcOrArabFixture) {
       addChannel(ak1);
       addChannel(ak2);
-      addChannel(ad1);
-    } else if (isEnglishFixture) {
-      addChannel(findBeinByNum(1));
-    } else if (isSpanishFixture) {
-      addChannel(findBeinByNum(3));
-    } else if (isFrenchFixture) {
-      addChannel(findBeinByNum(4));
-    } else if (isGermanFixture) {
-      addChannel(findBeinByNum(5));
-    } else if (isEuropeanOrCafFixture) {
-      addChannel(findBeinByNum(1));
     }
   }
 
-  // Fallback for Replays & live matches without explicit broadcast tags so streams remain playable
-  if (picked.length === 0 && (match.state === 'post' || match.state === 'in')) {
-    addChannel(findBeinByNum(1) ?? beinChannels[0]);
-    addChannel(ad1);
-    addChannel(ak1);
-  }
-
-  // 4. Only attach extra custom M3U channels when NOT strictly locked to an exact broadcaster number
-  if (!exactMatched) {
-    const customSports = channels.filter((c) => c.isCustom && isSportsChannelCandidate(c) && c.servers.length > 0);
-    if (customSports.length > 0) {
-      const scored = customSports
-        .map((ch) => {
-          const chNorm = normalizeMatchToken(`${ch.name} ${ch.subtitle || ''} ${ch.playlistName || ''}`);
-          let score = 0;
-          if (broadcastNorm && chNorm.includes(broadcastNorm)) score += 100;
-          if (isEnglishFixture && /\b(sky|tnt|bt|premier|epl|nbc|usa|peacock|optus|en|uk)\b/.test(chNorm)) score += 45;
-          if (isSpanishFixture && /\b(movistar|laliga|dazn|espn|gol|es|esp)\b/.test(chNorm)) score += 45;
-          if (isFrenchFixture && /\b(canal|rmc|ligue|dazn|fr|fra)\b/.test(chNorm)) score += 45;
-          if (isItalianFixture && /\b(serie|calcio|dazn|sky sport|it|ita|ad sports)\b/.test(chNorm)) score += 45;
-          if (isGermanFixture && /\b(bundesliga|sky|dazn|de|ger)\b/.test(chNorm)) score += 45;
-          if (isEuropeanOrCafFixture && /\b(champions|ucl|tnt|canal|sky|bein|cbs|movistar)\b/.test(chNorm)) score += 35;
-          if (/\b1\b|\bmain\b|\bevent\b|\bhd\b|\b4k\b/.test(chNorm)) score += 5;
-          return { ch, score };
-        })
-        .sort((a, b) => b.score - a.score);
-
-      const addedLangs = new Set<string>();
-      let customAdded = 0;
-      for (const item of scored) {
-        if (customAdded >= 4) break;
-        if (seenIds.has(item.ch.id)) continue;
-        const lang = item.ch.languageCode || detectChannelLanguageCode(item.ch.name, item.ch.subtitle, item.ch.playlistName) || '';
-        if (customAdded >= 2 && lang && addedLangs.has(lang) && item.score < 40) continue;
-        addChannel(item.ch);
-        if (lang) addedLangs.add(lang);
-        customAdded += 1;
-      }
-    }
+  // Strictly prioritize verified broadcaster channels (beIN Sports / exact channel numbers first)
+  // NEVER blindly dump unrelated server/M3U channels when no verified broadcast match exists!
+  if (picked.length > 1) {
+    const scorePriority = (ch: KooraChannel) => {
+      const pairs = extractBroadcasterTokens([ch.name, ...(ch.matchTokens || [])]);
+      const exactPairHit = broadcastPairs.some((bp) =>
+        pairs.some((cp) => cp.brand === bp.brand && cp.num === bp.num)
+      );
+      const isBein = pairs.some((cp) => cp.brand === 'bein') || ch.category === 'bein';
+      return (exactPairHit ? 200 : 0) + (isBein ? 50 : 0) + (ch.isCustom ? 10 : 0);
+    };
+    picked.sort((a, b) => scorePriority(b) - scorePriority(a));
   }
 
   return {
@@ -4234,6 +4185,78 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             }
           }
           nextMatches = merged;
+        }
+
+        if (nextMatches.length > 0) {
+          // Multi-source TV broadcaster enrichment (TheSportsDB daily soccer TV listings) for Web/Mobile/AD-Lite
+          try {
+            const isoDate = `${todayKey.slice(0, 4)}-${todayKey.slice(4, 6)}-${todayKey.slice(6, 8)}`;
+            const tsdbRes = await fetch(
+              `https://www.thesportsdb.com/api/v1/json/3/eventsday.php?d=${isoDate}&s=Soccer`
+            );
+            if (tsdbRes.ok) {
+              const tsdbJson = (await tsdbRes.json()) as {
+                events?: Array<{ strHomeTeam?: string; strAwayTeam?: string; strTVStation?: string }>;
+              };
+              const tvRows = (tsdbJson.events || [])
+                .filter((e) => e.strHomeTeam && e.strAwayTeam && e.strTVStation)
+                .map((e) => ({
+                  home: normalizeMatchToken(e.strHomeTeam || ''),
+                  away: normalizeMatchToken(e.strAwayTeam || ''),
+                  stations: String(e.strTVStation || '')
+                    .split(/[,;/|\n]+/)
+                    .map((s) => s.trim())
+                    .filter((s) => s.length >= 2 && !/^(null|tbd)$/i.test(s)),
+                }))
+                .filter((r) => r.stations.length > 0);
+              if (tvRows.length > 0) {
+                const stripClub = (s: string) =>
+                  s
+                    .split(/\s+/)
+                    .filter((w) => !['fc', 'cf', 'sc', 'ac', 'as', 'cd', 'ud', 'rc', 'club', 'de', 'the'].includes(w))
+                    .join(' ');
+                const teamSimilar = (a: string, b: string) => {
+                  const na = stripClub(a);
+                  const nb = stripClub(b);
+                  if (na.length < 3 || nb.length < 3) return false;
+                  if (na === nb || na.includes(nb) || nb.includes(na)) return true;
+                  const wa = na.split(/\s+/).filter((w) => w.length >= 4);
+                  const wb = nb.split(/\s+/).filter((w) => w.length >= 4);
+                  return wa.some((w) => wb.includes(w));
+                };
+                nextMatches = nextMatches.map((m) => {
+                  const mh = normalizeMatchToken(m.home.name);
+                  const ma = normalizeMatchToken(m.away.name);
+                  const merged = new Set<string>(
+                    [m.broadcast, ...(Array.isArray(m.broadcasts) ? m.broadcasts : [])].filter(Boolean)
+                  );
+                  for (const row of tvRows) {
+                    if (teamSimilar(mh, row.home) && teamSimilar(ma, row.away)) {
+                      row.stations.forEach((st) => merged.add(st));
+                    }
+                  }
+                  const ordered = Array.from(merged).sort((a, b) => {
+                    const rank = (s: string) => {
+                      const low = s.toLowerCase();
+                      if (low.includes('bein') && /\d/.test(low)) return 0;
+                      if (low.includes('bein')) return 1;
+                      if (/arryadia|ad sports|abu dhabi|al\s*kass|ssc/.test(low)) return 2;
+                      if (/sky sport|tnt sport|canal|dazn|movistar/.test(low)) return 3;
+                      return 4;
+                    };
+                    return rank(a) - rank(b);
+                  });
+                  return {
+                    ...m,
+                    broadcast: ordered[0] || '',
+                    broadcasts: ordered,
+                  };
+                });
+              }
+            }
+          } catch {
+            // Secondary TV listing source optional
+          }
         }
 
         if (nextMatches.length > 0 || dayRolledOver) {
@@ -7875,10 +7898,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                 >
                   <p className="text-[13px] font-medium text-white/70 tracking-tight drop-shadow-[0_1px_6px_rgba(0,0,0,0.65)]">
                     {activeMatch.state === 'post'
-                      ? 'Match finished · No stream available'
+                      ? 'Match finished · Not streamed'
                       : activeMatch.state === 'pre'
-                        ? 'Stream not live yet'
-                        : 'No stream available'}
+                        ? 'This match is not streamed yet'
+                        : 'This match is not streamed on available channels'}
                   </p>
                   {activeServersList.length > 0 && (
                     <button

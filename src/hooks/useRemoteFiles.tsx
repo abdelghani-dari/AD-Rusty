@@ -10,6 +10,7 @@ import { FolderOpen, Lock } from 'lucide-react';
 import type { RustySessionApi } from './useRustySession';
 import type { MediaKind, PeerRole, RemoteFileEntry, RemoteFilesSignal } from '../types/rusty';
 import { getAndroidNativeBridge } from '../lib/nativePermissions';
+import { notifyOutsideAppAccessRequest } from '../lib/accessNotifications';
 import { useAppPreferences } from './useAppPreferences';
 import { ActionSheet } from '../components/ActionSheet';
 import { ArcSpinner } from '../components/CustomIcons';
@@ -909,39 +910,16 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         case 'access_request': {
           const fromName = payload.fromName || peerLabel;
           setIncomingRequest({ fromName });
-          const isTauri =
-            typeof window !== 'undefined' &&
-            Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-          if (
-            selfRole === 'pc' &&
-            isTauri &&
-            showAccessNotificationsRef.current &&
-            (document.hidden || !document.hasFocus())
-          ) {
-            let useIsland = true;
-            try {
-              const rawPrefs = localStorage.getItem('ad_rusty_prefs_v2');
-              if (rawPrefs) {
-                const parsedPrefs = JSON.parse(rawPrefs) as { dynamicIslandEnabled?: boolean };
-                if (typeof parsedPrefs.dynamicIslandEnabled === 'boolean') {
-                  useIsland = parsedPrefs.dynamicIslandEnabled;
-                }
-              }
-            } catch {
-              // Default to island
-            }
-            void fetch('/api/window/prompt', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                action: 'open',
-                kind: 'files',
-                style: useIsland ? 'island' : 'toast',
-                title: `${fromName} requests file access`,
-                subtitle: 'Accept to share a PC folder or refuse',
-              }),
-            }).catch(() => {});
-          }
+          notifyOutsideAppAccessRequest({
+            selfRole,
+            kind: 'files',
+            title: `${fromName} requests file access`,
+            subtitle:
+              selfRole === 'pc'
+                ? 'Accept to share a PC folder or refuse'
+                : 'Tap to open AD Rusty and approve folder access',
+            enabled: showAccessNotificationsRef.current,
+          });
           break;
         }
 

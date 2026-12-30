@@ -30,6 +30,7 @@ import {
   MiniHomeIllustration,
   PcIllustration,
   PhoneIllustration,
+  ThemedIcon,
 } from './FluentIllustrations';
 import { VerticalControlPill } from './VerticalControlPill';
 import { HorizontalPillSlider } from './HorizontalPillSlider';
@@ -402,7 +403,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                   aria-label="Refresh device info"
                   className="w-9 h-9 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <ThemedIcon kind="refresh" size={16} sub fallback={<RefreshCw className="w-3.5 h-3.5" />} />
                 </button>
 
                 {onDisconnect && (
@@ -411,7 +412,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                     onClick={onDisconnect}
                     className="h-9 px-3.5 rounded-xl bg-[#8A3442]/14 hover:bg-[#9B3B4B]/24 ring-1 ring-inset ring-[#B44B5C]/18 text-[#E6A6B0] text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
                   >
-                    <Unlink2 className="w-3.5 h-3.5" />
+                    <ThemedIcon kind="unlink" size={15} sub fallback={<Unlink2 className="w-3.5 h-3.5" />} />
                     Disconnect
                   </button>
                 )}
@@ -429,7 +430,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                       : 'bg-white/[0.05] hover:bg-white/[0.09] text-[var(--text-primary)]'
                   }`}
                 >
-                  <Bell className="w-3.5 h-3.5" />
+                  <ThemedIcon kind="bell" size={15} sub fallback={<Bell className="w-3.5 h-3.5" />} />
                   {ringing ? 'Stop ring' : 'Ring'}
                 </button>
 
@@ -439,7 +440,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                     onClick={onOpenMirror}
                     className="btn-primary-rust h-9 px-4 rounded-xl text-white text-xs font-semibold inline-flex items-center gap-2 transition-all cursor-pointer"
                   >
-                    <MonitorSmartphone className="w-3.5 h-3.5" />
+                    <ThemedIcon kind="mirror" size={16} fallback={<MonitorSmartphone className="w-3.5 h-3.5" />} />
                     Show screen
                   </button>
                 )}
@@ -451,7 +452,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           <div className="lg:min-w-[260px] lg:pl-6 lg:border-l border-white/[0.05] grid grid-cols-2 lg:grid-cols-1 gap-x-6 gap-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <HardDrive className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />
+                <ThemedIcon kind="storageCard" size={16} sub fallback={<HardDrive className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />} />
                 Storage
               </span>
               <div className="text-right min-w-[104px]">
@@ -473,7 +474,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <Wifi className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />
+                <ThemedIcon kind="wifi" size={16} sub fallback={<Wifi className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />} />
                 Network
               </span>
               <span className="font-medium text-[var(--text-primary)] truncate max-w-[150px]">
@@ -483,7 +484,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <Signal className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />
+                <ThemedIcon kind="relay" size={16} sub fallback={<Signal className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />} />
                 Signal
               </span>
               <span className="font-medium text-[var(--text-primary)]">{signalQuality}</span>
@@ -491,7 +492,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <Link2 className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />
+                <ThemedIcon kind="link" size={16} sub fallback={<Link2 className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />} />
                 Link
               </span>
               <span className="font-medium text-[var(--text-primary)]">{linkLabel}</span>
@@ -499,7 +500,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <div className="flex items-center justify-between gap-4">
               <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
-                <Smartphone className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />
+                <ThemedIcon kind="smartphone" size={16} sub fallback={<Smartphone className="w-3.5 h-3.5 text-[var(--accent-core)] opacity-60" />} />
                 AD Rusty
               </span>
               <span className="font-medium text-[var(--text-primary)] tabular-nums">

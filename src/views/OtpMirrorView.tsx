@@ -15,6 +15,7 @@ import {
 } from '../lib/nativePermissions';
 import { RustButton } from '../components/RustButton';
 import { LiquidSwitch } from '../components/LiquidSwitch';
+import { ThemedIcon } from '../components/FluentIllustrations';
 
 interface OtpMirrorViewProps {
   session: RustySessionApi;
@@ -364,9 +365,9 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
                       className="h-8 px-2.5 rounded-lg bg-[var(--bg-subtle)] hover:brightness-110 font-mono text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 transition-all cursor-pointer"
                     >
                       {copiedId === item.id ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <ThemedIcon kind="check" size={15} fallback={<Check className="w-3.5 h-3.5 text-emerald-400" />} />
                       ) : (
-                        <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                        <ThemedIcon kind="copy" size={15} sub fallback={<Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />} />
                       )}
                       {item.code}
                     </button>
@@ -375,9 +376,9 @@ export const OtpMirrorView: React.FC<OtpMirrorViewProps> = ({ session, selfRole 
                     type="button"
                     onClick={() => session.deleteOtpItem(item.id)}
                     aria-label="Delete item"
-                    className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-red-400 flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-8 h-8 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[#ECAAB4] flex items-center justify-center transition-colors cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <ThemedIcon kind="trash" size={15} sub fallback={<Trash2 className="w-3.5 h-3.5" />} />
                   </button>
                 </div>
               </div>

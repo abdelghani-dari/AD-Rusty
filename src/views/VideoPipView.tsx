@@ -19,7 +19,8 @@ import { useVideoPip } from '../hooks/useVideoPip';
 import { useBackHandler } from '../hooks/useBackStack';
 import type { PeerRole } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
-import { ArcSpinner } from '../components/CustomIcons';
+import { LoadingButtonLabel } from '../components/CustomIcons';
+import { ThemedIcon } from '../components/FluentIllustrations';
 
 interface VideoPipViewProps {
   session: RustySessionApi;
@@ -275,13 +276,9 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
 
         {!hasVideo && (
           <div className="w-full max-w-sm mx-auto flex flex-col items-center justify-center gap-4 text-center">
-            {requestingFromPc ? (
-              <ArcSpinner size={28} />
-            ) : (
-              <div className="w-14 h-14 rounded-[18px] bg-white/[0.04] flex items-center justify-center text-[var(--text-primary)]">
-                <PictureInPicture2 className="w-6 h-6" strokeWidth={1.7} />
-              </div>
-            )}
+            <div className="w-14 h-14 rounded-[18px] bg-white/[0.04] flex items-center justify-center text-[var(--text-primary)]">
+              <ThemedIcon kind="pip" size={34} fallback={<PictureInPicture2 className="w-6 h-6" strokeWidth={1.7} />} />
+            </div>
 
             <div className="space-y-1">
               <p className="text-[15px] font-semibold text-[var(--text-primary)]">
@@ -330,8 +327,9 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
                   disabled={requestingFromPc}
                   className="w-full sm:w-auto"
                 >
-                  {requestingFromPc && <ArcSpinner size={15} />}
-                  {requestingFromPc ? 'Waiting for PC' : 'Watch PC Video'}
+                  <LoadingButtonLabel loading={requestingFromPc} spinnerSize={16}>
+                    Watch PC Video
+                  </LoadingButtonLabel>
                 </RustButton>
               ) : (
                 <RustButton

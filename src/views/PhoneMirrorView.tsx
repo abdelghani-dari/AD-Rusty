@@ -26,6 +26,8 @@ import type { RustySessionApi } from '../hooks/useRustySession';
 import type { PeerRole } from '../types/rusty';
 import { useMirrorStream } from '../hooks/useMirrorStream';
 import { RustButton } from '../components/RustButton';
+import { LoadingButtonLabel } from '../components/CustomIcons';
+import { ThemedIcon } from '../components/FluentIllustrations';
 import { useBackHandler } from '../hooks/useBackStack';
 import {
   hasAndroidPermissionBridge,
@@ -499,7 +501,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             className="relative z-10 w-full flex flex-col items-center justify-center gap-4 px-6 py-8 text-center"
           >
             <div className="w-11 h-11 rounded-2xl bg-white/[0.06] border border-white/10 text-zinc-200 flex items-center justify-center">
-              <MonitorSmartphone className="w-5 h-5" />
+              <ThemedIcon kind="mirror" size={28} fallback={<MonitorSmartphone className="w-5 h-5" />} />
             </div>
             <div className="space-y-1 max-w-sm">
               <p className="text-sm font-semibold text-zinc-100">
@@ -529,7 +531,7 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
             className="relative z-10 w-full flex flex-col items-center justify-center gap-4 text-center"
           >
             <div className="w-14 h-14 rounded-[18px] bg-white/[0.04] flex items-center justify-center text-[var(--text-primary)]">
-              <MonitorSmartphone className="w-6 h-6" strokeWidth={1.7} />
+              <ThemedIcon kind="mirror" size={34} fallback={<MonitorSmartphone className="w-6 h-6" strokeWidth={1.7} />} />
             </div>
             <div className="space-y-1 max-w-sm">
               <p className="text-sm font-semibold text-zinc-100">
@@ -544,12 +546,11 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
                 variant="secondary"
                 size="md"
                 onClick={requestPeerScreenShare}
+                disabled={outgoingShareRequestPending}
               >
-                {outgoingShareRequestPending
-                  ? 'Requested…'
-                  : selfRole === 'pc'
-                    ? 'Request Phone Screen'
-                    : 'Request PC Screen'}
+                <LoadingButtonLabel loading={outgoingShareRequestPending} spinnerSize={16}>
+                  {selfRole === 'pc' ? 'Request Phone Screen' : 'Request PC Screen'}
+                </LoadingButtonLabel>
               </RustButton>
               <RustButton variant="primary" size="md" onClick={() => void startScreenShare()}>
                 {selfRole === 'pc' ? 'Share PC Screen' : 'Share Phone Screen'}

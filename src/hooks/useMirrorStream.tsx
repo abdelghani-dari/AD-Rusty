@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import type { RustySessionApi } from './useRustySession';
 import type { PeerRole } from '../types/rusty';
 import { getAndroidNativeBridge } from '../lib/nativePermissions';
+import { notifyOutsideAppAccessRequest } from '../lib/accessNotifications';
 
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
@@ -312,13 +313,17 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
             senderRole: signal.senderRole,
             startedAt: Date.now(),
           });
-          if (selfRole === 'mobile') {
-            getAndroidNativeBridge()?.showMessageNotification?.(
-              'PC requested your screen',
-              'Tap to open AD Rusty and accept',
-              1
-            );
-          }
+          const requesterLabel = signal.senderRole === 'mobile' ? 'Phone' : 'PC';
+          notifyOutsideAppAccessRequest({
+            selfRole,
+            kind: 'mirror-request',
+            title: `${requesterLabel} requested your screen`,
+            subtitle:
+              selfRole === 'pc'
+                ? 'Accept to share your PC screen live or decline'
+                : 'Tap to open AD Rusty and accept',
+            forceMobile: selfRole === 'mobile',
+          });
           return;
         }
 
@@ -696,6 +701,38 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
       signalType: 'request-declined',
       senderRole: selfRole,
     });
+  }, [selfRole]);
+
+  const acceptPeerScreenRequestRef = useRef(acceptPeerScreenRequest);
+  acceptPeerScreenRequestRef.current = acceptPeerScreenRequest;
+  const declinePeerScreenRequestRef = useRef(declinePeerScreenRequest);
+  declinePeerScreenRequestRef.current = declinePeerScreenRequest;
+
+  // Handle outside-app Desktop Dynamic Island / Toast decisions for incoming screen share requests
+  useEffect(() => {
+    if (selfRole !== 'pc') return;
+    const onPromptDecision = (ev: Event) => {
+      try {
+        const raw = (ev as CustomEvent<string>).detail;
+        if (!raw) return;
+        const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+        const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+        const parsed = JSON.parse(atob(b64 + pad)) as {
+          kind?: string;
+          accepted?: boolean | null;
+        };
+        if (parsed.kind !== 'mirror-request' && parsed.kind !== 'mirror') return;
+        if (parsed.accepted === true) {
+          void acceptPeerScreenRequestRef.current();
+        } else if (parsed.accepted === false) {
+          declinePeerScreenRequestRef.current();
+        }
+      } catch {
+        // Ignore malformed prompt decision
+      }
+    };
+    window.addEventListener('ad-rusty-prompt-decision', onPromptDecision);
+    return () => window.removeEventListener('ad-rusty-prompt-decision', onPromptDecision);
   }, [selfRole]);
 
   return (

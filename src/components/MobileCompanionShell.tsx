@@ -119,6 +119,10 @@ const ElasticMobileMain: React.FC<{
     let startY = 0;
     let edge: 'top' | 'bottom' | null = null;
     let engaged = false;
+    let tracking = false;
+
+    const EXCLUDED_SELECTOR =
+      '[data-no-pull="true"], [data-no-pull], [data-touchpad="true"], [role="slider"], input, textarea, [role="dialog"], .touch-none';
 
     const applyY = (y: number, animate: boolean) => {
       inner.style.transition = animate ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
@@ -126,23 +130,27 @@ const ElasticMobileMain: React.FC<{
     };
 
     const onTouchStart = (e: TouchEvent) => {
+      tracking = false;
+      engaged = false;
+      edge = null;
       if (e.touches.length !== 1) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-no-pull="true"], input, textarea, [role="dialog"]')) return;
+      if (target?.closest(EXCLUDED_SELECTOR)) return;
       const atTop = scroller.scrollTop <= 1;
       const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
-      if (!atTop && !atBottom) {
-        edge = null;
-        return;
-      }
+      if (!atTop && !atBottom) return;
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
-      edge = null;
-      engaged = false;
+      tracking = true;
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return;
+      if (!tracking || e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (!engaged && target?.closest(EXCLUDED_SELECTOR)) {
+        tracking = false;
+        return;
+      }
       const t = e.touches[0];
       const dy = t.clientY - startY;
       const dx = Math.abs(t.clientX - startX);
@@ -179,6 +187,7 @@ const ElasticMobileMain: React.FC<{
 
     const onTouchEnd = () => {
       if (engaged) applyY(0, true);
+      tracking = false;
       engaged = false;
       edge = null;
     };
@@ -1213,11 +1222,13 @@ const PairedMobileWorkspaceInner: React.FC<
           </header>
 
           <ElasticMobileMain
-            enabled={activeTool !== 'koora'}
+            enabled={activeTool !== 'koora' && activeTool !== 'touchpad'}
             className={`flex-1 min-h-0 w-full max-w-full overflow-x-hidden ${
               activeTool === 'koora'
                 ? 'overflow-hidden flex flex-col px-2.5 pt-2 pb-0'
-                : 'overflow-y-auto no-scrollbar px-2.5 py-3'
+                : activeTool === 'touchpad'
+                  ? 'overflow-y-auto no-scrollbar overscroll-none px-2.5 py-3'
+                  : 'overflow-y-auto no-scrollbar px-2.5 py-3'
             }`}
           >
             <ActiveToolBody

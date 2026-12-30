@@ -11,6 +11,7 @@ import type { RustySessionApi } from '../hooks/useRustySession';
 import type { ClipboardEntry, PeerRole } from '../types/rusty';
 import { ActionSheet } from '../components/ActionSheet';
 import { LoadingButtonLabel } from '../components/CustomIcons';
+import { ThemedIcon } from '../components/FluentIllustrations';
 import { RustButton } from '../components/RustButton';
 import { LiquidSwitch } from '../components/LiquidSwitch';
 
@@ -219,7 +220,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
           className="flex-1 min-w-0 h-10 px-3 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
         <RustButton type="submit" variant="secondary" size="sm" disabled={!manualDraft.trim()}>
-          <Plus className="w-3.5 h-3.5" />
+          <ThemedIcon kind="plus" size={16} sub fallback={<Plus className="w-3.5 h-3.5" />} />
           Send
         </RustButton>
       </form>
@@ -228,7 +229,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
       {!currentEntry ? (
         <div className="min-h-[34vh] flex flex-col items-center justify-center gap-2.5 text-center px-4">
           <div className="w-12 h-12 rounded-2xl bg-white/[0.04] flex items-center justify-center text-[var(--text-secondary)]">
-            <Clipboard className="w-6 h-6" strokeWidth={1.6} />
+            <ThemedIcon kind="clipboard" size={32} fallback={<Clipboard className="w-6 h-6" strokeWidth={1.6} />} />
           </div>
           <p className="text-xs text-[var(--text-muted)]">
             No {sourceFilter === 'pc' ? 'PC' : 'Phone'} clipboard items yet
@@ -265,9 +266,9 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
                   onClick={() => void handleCopy(currentEntry.text, currentEntry.id)}
                 >
                   {copiedId === currentEntry.id ? (
-                    <Check className="w-3.5 h-3.5" />
+                    <ThemedIcon kind="check" size={16} fallback={<Check className="w-3.5 h-3.5" />} />
                   ) : (
-                    <Copy className="w-3.5 h-3.5" />
+                    <ThemedIcon kind="copy" size={16} sub fallback={<Copy className="w-3.5 h-3.5" />} />
                   )}
                   {copiedId === currentEntry.id ? 'Copied' : 'Copy'}
                 </RustButton>
@@ -288,9 +289,9 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
                 type="button"
                 onClick={() => session.deleteClipboardEntry(currentEntry.id)}
                 aria-label="Remove clipboard entry"
-                className="w-8 h-8 rounded-lg hover:bg-[#DC2626] text-[var(--text-muted)] hover:text-white flex items-center justify-center transition-colors"
+                className="w-8 h-8 rounded-lg hover:bg-[#8A3442]/30 text-[var(--text-muted)] hover:text-[#ECAAB4] flex items-center justify-center transition-colors"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <ThemedIcon kind="trash" size={16} sub fallback={<Trash2 className="w-3.5 h-3.5" />} />
               </button>
             </div>
           </div>
@@ -331,9 +332,9 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
                             onClick={() => void handleCopy(entry.text, entry.id)}
                           >
                             {isCopied ? (
-                              <Check className="w-3.5 h-3.5 text-[var(--accent-core)]" />
+                              <ThemedIcon kind="check" size={16} fallback={<Check className="w-3.5 h-3.5 text-[var(--accent-core)]" />} />
                             ) : (
-                              <Copy className="w-3.5 h-3.5" />
+                              <ThemedIcon kind="copy" size={16} sub fallback={<Copy className="w-3.5 h-3.5" />} />
                             )}
                             {isCopied ? 'Copied' : 'Copy'}
                           </RustButton>
@@ -354,9 +355,9 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
                           type="button"
                           onClick={() => session.deleteClipboardEntry(entry.id)}
                           aria-label="Remove clipboard entry"
-                          className="w-8 h-8 rounded-lg hover:bg-[#DC2626] text-[var(--text-muted)] hover:text-white flex items-center justify-center transition-colors"
+                          className="w-8 h-8 rounded-lg hover:bg-[#8A3442]/30 text-[var(--text-muted)] hover:text-[#ECAAB4] flex items-center justify-center transition-colors"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <ThemedIcon kind="trash" size={16} sub fallback={<Trash2 className="w-3.5 h-3.5" />} />
                         </button>
                       </div>
                     </div>
@@ -391,7 +392,7 @@ export const ClipboardView: React.FC<ClipboardViewProps> = ({ session, selfRole 
                 setViewingEntry(null);
               }}
             >
-              <Copy className="w-4 h-4" />
+              <ThemedIcon kind="copy" size={17} fallback={<Copy className="w-4 h-4" />} />
               Copy Full Text
             </RustButton>
           </div>

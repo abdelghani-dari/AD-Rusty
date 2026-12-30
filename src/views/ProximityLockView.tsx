@@ -10,6 +10,7 @@ import type { RustySessionApi } from '../hooks/useRustySession';
 import type { PcUnlockStatus, PeerRole } from '../types/rusty';
 import { RustButton } from '../components/RustButton';
 import { LoadingButtonLabel } from '../components/CustomIcons';
+import { ThemedIcon } from '../components/FluentIllustrations';
 import {
   checkBiometricAvailable,
   getBiometricAppLockEnabled,
@@ -419,9 +420,9 @@ export const ProximityLockView: React.FC<ProximityLockViewProps> = ({ session, s
                       type="button"
                       onClick={() => void handleClearPassword()}
                       aria-label="Clear saved password"
-                      className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-red-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                      className="w-9 h-9 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[#ECAAB4] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <ThemedIcon kind="trash" size={16} sub fallback={<Trash2 className="w-3.5 h-3.5" />} />
                     </button>
                   )}
                 </div>

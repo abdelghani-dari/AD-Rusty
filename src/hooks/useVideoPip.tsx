@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { RustySessionApi } from './useRustySession';
 import type { PeerRole } from '../types/rusty';
+import { notifyOutsideAppAccessRequest } from '../lib/accessNotifications';
 
 const LAN_RTC_CONFIG: RTCConfiguration = {
   iceServers: [],
@@ -309,9 +310,23 @@ export const VideoPipProvider: React.FC<VideoPipProviderProps> = ({
         }
         if (signal.signalType === 'request' && selfRole === 'pc') {
           setIncomingPhoneRequest(true);
+          notifyOutsideAppAccessRequest({
+            selfRole: 'pc',
+            kind: 'pip',
+            title: 'Phone requested Video PiP',
+            subtitle: 'Accept to cast a PC video tab or decline',
+          });
           return;
         }
         if (signal.signalType === 'offer' && signal.sdp) {
+          if (selfRole === 'mobile') {
+            notifyOutsideAppAccessRequest({
+              selfRole: 'mobile',
+              kind: 'pip',
+              title: 'PC started Video PiP',
+              subtitle: 'Tap to watch live in AD Rusty',
+            });
+          }
           cleanup();
           const pc = new RTCPeerConnection(getFastRtcConfig());
           pcRef.current = pc;
@@ -366,6 +381,35 @@ export const VideoPipProvider: React.FC<VideoPipProviderProps> = ({
     setFloatingOpen(false);
     cleanup();
   }, [cleanup, selfRole]);
+
+  const startTabCastRef = useRef(startTabCast);
+  startTabCastRef.current = startTabCast;
+
+  // Handle outside-app Desktop Dynamic Island / Toast decisions for incoming Video PiP requests
+  useEffect(() => {
+    if (selfRole !== 'pc') return;
+    const onPromptDecision = (ev: Event) => {
+      try {
+        const raw = (ev as CustomEvent<string>).detail;
+        if (!raw) return;
+        const b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+        const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+        const parsed = JSON.parse(atob(b64 + pad)) as {
+          kind?: string;
+          accepted?: boolean | null;
+        };
+        if (parsed.kind !== 'pip') return;
+        setIncomingPhoneRequest(false);
+        if (parsed.accepted === true) {
+          void startTabCastRef.current();
+        }
+      } catch {
+        // Ignore malformed prompt decision
+      }
+    };
+    window.addEventListener('ad-rusty-prompt-decision', onPromptDecision);
+    return () => window.removeEventListener('ad-rusty-prompt-decision', onPromptDecision);
+  }, [selfRole]);
 
   const hasVideo = streaming || receiving || Boolean(localVideoUrl);
 
