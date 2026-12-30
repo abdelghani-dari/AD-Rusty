@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Flashlight,
   HardDrive,
+  Info,
   Laptop,
   Link2,
   Lock,
@@ -220,10 +221,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   // Minimalist Full-Width Mobile Home Card controlling connected PC
   if (mode === 'mobile') {
     return (
-      <section className="relative overflow-hidden rounded-[20px] surface-card p-4 mb-3 space-y-3.5">
-        {/* Subtle theme-matched PC background artwork */}
+      <section
+        data-snow-frost="card"
+        className="relative overflow-hidden rounded-[20px] surface-card p-4 mb-3 space-y-3.5"
+      >
+        {/* Subtle theme-matched atmospheric wave artwork */}
         <img
-          src="/src/assets/images/art_touchpad_deck_1797972792592.jpg"
+          src="/src/assets/images/art_processes_pulse_1797975145665.jpg"
           alt=""
           aria-hidden="true"
           className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right ${cardArtTone}`}
@@ -248,8 +252,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
               <p className="text-[15px] font-semibold text-[var(--text-primary)] tracking-tight truncate">
                 {deviceName}
               </p>
-              <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                Connected
+              <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5 flex items-center gap-1">
+                <span>Connected</span>
+                {pingMs !== null && (
+                  <span className="font-mono tabular-nums text-[var(--accent-core)]/55">
+                    · {pingMs} ms
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -264,6 +273,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             )}
             <button
               type="button"
+              data-snow-frost="btn"
               onClick={() =>
                 session.sendDeviceControl(ringing ? 'stop_ring' : 'ring_device', {
                   targetRole: 'pc',
@@ -279,6 +289,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
               <ThemedIcon
                 kind="ring"
                 size={18}
+                tone="light"
                 fallback={
                   illustrationMode ? (
                     <MiniHomeIllustration kind="ring" size={17} />
@@ -297,12 +308,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           <div className="flex items-center gap-2.5">
             <button
               type="button"
+              data-snow-frost="btn"
               onClick={() => session.updateMasterAudio({ volume: pcMasterVol, muted: !pcMuted })}
               aria-label={pcMuted ? 'Unmute PC' : 'Mute PC'}
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                 pcMuted
                   ? 'bg-[#8A3442]/20 text-[#E8A5AE]'
-                  : 'bg-white/[0.06] text-[var(--accent-core)]'
+                  : 'bg-[color-mix(in_srgb,var(--bg-canvas)_74%,var(--accent-core)_8%)] backdrop-blur-md text-[var(--accent-core)]'
               }`}
             >
               {illustrationMode ? (
@@ -334,7 +346,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
           {pcBrightness !== null && (
             <div className="flex items-center gap-2.5">
-              <span className="w-10 h-10 rounded-xl bg-white/[0.06] text-[var(--text-secondary)] flex items-center justify-center shrink-0">
+              <span className="w-10 h-10 rounded-xl bg-[color-mix(in_srgb,var(--bg-canvas)_74%,var(--accent-core)_8%)] backdrop-blur-md text-[var(--text-secondary)] flex items-center justify-center shrink-0">
                 {illustrationMode ? (
                   <MiniHomeIllustration kind="brightness" size={19} />
                 ) : (
@@ -367,29 +379,39 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
         <div className="relative z-10 grid grid-cols-4 gap-2 pt-0.5">
           <button
             type="button"
+            data-snow-frost="btn"
             onClick={() => session.sendDeviceControl('toggle_wifi', { targetRole: 'pc', enabled: !wifiConnected })}
-            className={`rounded-[14px] px-2 py-2.5 flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            className={`rounded-[14px] px-2 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               wifiConnected
-                ? 'bg-[var(--accent-soft)]/55 text-[var(--text-primary)]'
-                : 'bg-white/[0.035] hover:bg-white/[0.06] text-[var(--text-muted)]'
+                ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
+                : 'bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] text-[var(--text-muted)]'
             }`}
           >
-            <ThemedIcon kind="wifi" size={21} sub={!wifiConnected} fallback={<Wifi className="w-[18px] h-[18px]" />} />
-            <span className="text-[10.5px] font-medium truncate max-w-full">
-              {pingMs !== null ? `${pingMs} ms` : 'Wi-Fi'}
-            </span>
+            <ThemedIcon
+              kind="wifi"
+              size={22}
+              tone={wifiConnected ? 'theme' : 'muted'}
+              fallback={<Wifi className="w-[18px] h-[18px]" />}
+            />
+            <span className="text-[10.5px] font-medium truncate max-w-full">Wi-Fi</span>
           </button>
 
           <button
             type="button"
+            data-snow-frost="btn"
             onClick={() => session.toggleBluetooth('pc', !pcBtOn)}
-            className={`rounded-[14px] px-2 py-2.5 flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            className={`rounded-[14px] px-2 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               pcBtOn
-                ? 'bg-[var(--accent-soft)]/55 text-[var(--text-primary)]'
-                : 'bg-white/[0.035] hover:bg-white/[0.06] text-[var(--text-muted)]'
+                ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
+                : 'bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] text-[var(--text-muted)]'
             }`}
           >
-            <ThemedIcon kind="bluetooth" size={21} sub={!pcBtOn} fallback={<Bluetooth className="w-[18px] h-[18px]" />} />
+            <ThemedIcon
+              kind="bluetooth"
+              size={22}
+              tone={pcBtOn ? 'theme' : 'muted'}
+              fallback={<Bluetooth className="w-[18px] h-[18px]" />}
+            />
             <span className="text-[10.5px] font-medium truncate max-w-full">
               {pcBtOn ? 'BT On' : 'BT Off'}
             </span>
@@ -397,36 +419,41 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
           <button
             type="button"
+            data-snow-frost="btn"
             onClick={() => session.sendDeviceControl('lock_device', { targetRole: 'pc' })}
-            className="rounded-[14px] px-2 py-2.5 bg-white/[0.035] hover:bg-white/[0.065] text-[var(--text-primary)] flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className="rounded-[14px] px-2 py-2.5 bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] hover:bg-[color-mix(in_srgb,var(--bg-canvas)_68%,var(--accent-core)_8%)] backdrop-blur-md text-[var(--text-primary)] flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
-            <ThemedIcon kind="lock" size={21} sub fallback={<Lock className="w-[18px] h-[18px]" />} />
+            <ThemedIcon kind="lock" size={22} tone="muted" fallback={<Lock className="w-[18px] h-[18px]" />} />
             <span className="text-[10.5px] font-medium truncate max-w-full">Lock PC</span>
           </button>
 
           <button
             type="button"
+            data-snow-frost="btn"
             onClick={() => setMobileSpecsOpen((v) => !v)}
-            className={`rounded-[14px] px-2 py-2.5 flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            className={`relative rounded-[14px] px-2 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               mobileSpecsOpen
-                ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
-                : 'bg-white/[0.035] hover:bg-white/[0.065] text-[var(--text-secondary)]'
+                ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
+                : 'bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] text-[var(--text-secondary)]'
             }`}
           >
-            <div className="flex items-center gap-0.5">
-              <ThemedIcon kind="storageCard" size={20} sub fallback={<HardDrive className="w-[17px] h-[17px]" />} />
-              <ChevronRight
-                className={`w-3 h-3 text-[var(--text-muted)] transition-transform duration-200 ${
-                  mobileSpecsOpen ? 'rotate-90' : ''
-                }`}
-              />
-            </div>
+            <ThemedIcon
+              kind="info"
+              size={22}
+              tone={mobileSpecsOpen ? 'theme' : 'muted'}
+              fallback={<Info className="w-[18px] h-[18px]" />}
+            />
             <span className="text-[10.5px] font-medium truncate max-w-full">Info</span>
+            <ChevronRight
+              className={`absolute right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 text-[var(--text-muted)]/75 transition-transform duration-200 ${
+                mobileSpecsOpen ? 'rotate-90' : ''
+              }`}
+            />
           </button>
         </div>
 
         {mobileSpecsOpen && (
-          <div className="relative z-10 grid grid-cols-2 gap-x-4 gap-y-1.5 px-3 py-2.5 rounded-xl bg-white/[0.03] text-[11px]">
+          <div className="relative z-10 grid grid-cols-2 gap-x-4 gap-y-1.5 px-3 py-2.5 rounded-xl bg-[color-mix(in_srgb,var(--bg-canvas)_78%,var(--accent-core)_5%)] backdrop-blur-md text-[11px]">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[var(--text-muted)]">Link</span>
               <span className="font-medium text-[var(--text-primary)] truncate">{linkLabel}</span>
@@ -454,10 +481,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   // Desktop Hero Device Status Card + Remote Controls & Vertical Volume Sliders
   return (
     <div className="space-y-4">
-      {/* Minimalist Borderless Hero Connected Phone Card with theme-matched backdrop */}
-      <section className="relative overflow-hidden rounded-[20px] bg-white/[0.025] p-5 sm:p-6">
+      {/* Minimalist Borderless Hero Connected Phone Card with refined atmospheric wave backdrop */}
+      <section
+        data-snow-frost="card"
+        className="relative overflow-hidden rounded-[20px] surface-card p-5 sm:p-6"
+      >
         <img
-          src="/src/assets/images/art_mirror_screen_1797972790767.jpg"
+          src="/src/assets/images/art_processes_pulse_1797975145665.jpg"
           alt=""
           aria-hidden="true"
           className={`pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-right ${cardArtTone}`}
@@ -532,10 +562,11 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                 {onOpenMirror && (
                   <button
                     type="button"
+                    data-snow-frost="btn"
                     onClick={onOpenMirror}
                     className="btn-primary-rust h-9 px-4 rounded-xl text-white text-xs font-semibold inline-flex items-center gap-2 transition-all cursor-pointer"
                   >
-                    <ThemedIcon kind="mirror" size={16} fallback={<MonitorSmartphone className="w-3.5 h-3.5" />} />
+                    <ThemedIcon kind="mirror" size={17} tone="light" fallback={<MonitorSmartphone className="w-3.5 h-3.5" />} />
                     Show screen
                   </button>
                 )}
@@ -610,7 +641,10 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
       {/* Phone Volumes (LEFT, left-aligned fixed-gap pills) + Quick Actions (RIGHT, minimalist tiles) */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* LEFT: Real-Time Bidirectional Vertical Volume Sliders (left-aligned with clean fixed gap) */}
-        <div className="lg:col-span-5 relative overflow-hidden rounded-[20px] bg-white/[0.025] p-5 flex flex-col justify-between gap-4">
+        <div
+          data-snow-frost="card"
+          className="lg:col-span-5 relative overflow-hidden rounded-[20px] surface-card p-5 flex flex-col justify-between gap-4"
+        >
           <img
             src="/src/assets/images/art_audio_waves_1797972793110.jpg"
             alt=""
@@ -643,7 +677,15 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                     value={val}
                     label={`${label} volume`}
                     heightClass="h-[144px]"
-                    icon={<ThemedIcon kind={glyph} size={18} fallback={<Icon className="w-4 h-4" />} />}
+                    icon={<Icon className="w-4 h-4" />}
+                    renderIcon={(filled) => (
+                      <ThemedIcon
+                        kind={glyph}
+                        size={19}
+                        tone={filled ? 'light' : 'theme'}
+                        fallback={<Icon className="w-4 h-4" />}
+                      />
+                    )}
                     onChange={(next) => emitVolume(channel, next, true)}
                   />
                   <span className="text-[11px] font-medium text-[var(--text-muted)] truncate max-w-[74px]">
@@ -656,7 +698,10 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
         </div>
 
         {/* RIGHT: Minimalist Quick Actions (Torch, DND, Wi-Fi, Bluetooth, Airplane, Power Saver + Ringer Mode) */}
-        <div className="lg:col-span-7 relative overflow-hidden rounded-[20px] bg-white/[0.025] p-5 flex flex-col justify-between gap-4">
+        <div
+          data-snow-frost="card"
+          className="lg:col-span-7 relative overflow-hidden rounded-[20px] surface-card p-5 flex flex-col justify-between gap-4"
+        >
           <img
             src="/src/assets/images/art_settings_dials_1797975147031.jpg"
             alt=""
@@ -678,23 +723,24 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           <div className="relative z-10 grid grid-cols-2 sm:grid-cols-3 gap-2">
             <button
               type="button"
+              data-snow-frost="btn"
               onClick={() =>
                 session.sendDeviceControl('toggle_torch', {
                   targetRole: 'mobile',
                   enabled: !torchOn,
                 })
               }
-              className={`h-12 px-3 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+              className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 torchOn
-                  ? 'bg-[var(--accent-soft)]/55 text-[var(--text-primary)]'
-                  : 'bg-white/[0.03] hover:bg-white/[0.06] text-[var(--text-primary)]'
+                  ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
+                  : 'bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] hover:bg-[color-mix(in_srgb,var(--bg-canvas)_68%,var(--accent-core)_8%)] text-[var(--text-primary)]'
               }`}
             >
               <ThemedIcon
                 kind="torch"
-                size={19}
-                sub={!torchOn}
-                fallback={<Flashlight className="w-[17px] h-[17px] text-[var(--text-secondary)] shrink-0" />}
+                size={22}
+                tone={torchOn ? 'theme' : 'muted'}
+                fallback={<Flashlight className="w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0" />}
               />
               <div className="min-w-0">
                 <p className="text-xs font-medium truncate leading-tight">Torch</p>
@@ -706,23 +752,24 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <button
               type="button"
+              data-snow-frost="btn"
               onClick={() =>
                 session.sendDeviceControl('set_dnd', {
                   targetRole: 'mobile',
                   enabled: !dndOn,
                 })
               }
-              className={`h-12 px-3 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+              className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 dndOn
-                  ? 'bg-[var(--accent-soft)]/55 text-[var(--text-primary)]'
-                  : 'bg-white/[0.03] hover:bg-white/[0.06] text-[var(--text-primary)]'
+                  ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
+                  : 'bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] hover:bg-[color-mix(in_srgb,var(--bg-canvas)_68%,var(--accent-core)_8%)] text-[var(--text-primary)]'
               }`}
             >
               <ThemedIcon
                 kind="dnd"
-                size={19}
-                sub={!dndOn}
-                fallback={<Moon className="w-[17px] h-[17px] text-[var(--text-secondary)] shrink-0" />}
+                size={22}
+                tone={dndOn ? 'theme' : 'muted'}
+                fallback={<Moon className="w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0" />}
               />
               <div className="min-w-0">
                 <p className="text-xs font-medium truncate leading-tight">Do not disturb</p>
@@ -734,23 +781,24 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <button
               type="button"
+              data-snow-frost="btn"
               onClick={() =>
                 session.sendDeviceControl('toggle_wifi', {
                   targetRole: 'mobile',
                   enabled: !wifiConnected,
                 })
               }
-              className={`h-12 px-3 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+              className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 wifiConnected
-                  ? 'bg-[var(--accent-soft)]/55 text-[var(--text-primary)]'
-                  : 'bg-white/[0.03] hover:bg-white/[0.06] text-[var(--text-primary)]'
+                  ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
+                  : 'bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] hover:bg-[color-mix(in_srgb,var(--bg-canvas)_68%,var(--accent-core)_8%)] text-[var(--text-primary)]'
               }`}
             >
               <ThemedIcon
                 kind="wifi"
-                size={19}
-                sub={!wifiConnected}
-                fallback={<Wifi className="w-[17px] h-[17px] text-[var(--text-secondary)] shrink-0" />}
+                size={22}
+                tone={wifiConnected ? 'theme' : 'muted'}
+                fallback={<Wifi className="w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0" />}
               />
               <div className="min-w-0">
                 <p className="text-xs font-medium truncate leading-tight">Wi-Fi</p>
@@ -762,18 +810,19 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <button
               type="button"
+              data-snow-frost="btn"
               onClick={() => session.toggleBluetooth('phone', !phoneBtOn)}
-              className={`h-12 px-3 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+              className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 phoneBtOn
-                  ? 'bg-[var(--accent-soft)]/55 text-[var(--text-primary)]'
-                  : 'bg-white/[0.03] hover:bg-white/[0.06] text-[var(--text-primary)]'
+                  ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
+                  : 'bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] hover:bg-[color-mix(in_srgb,var(--bg-canvas)_68%,var(--accent-core)_8%)] text-[var(--text-primary)]'
               }`}
             >
               <ThemedIcon
                 kind="bluetooth"
-                size={19}
-                sub={!phoneBtOn}
-                fallback={<Bluetooth className="w-[17px] h-[17px] text-[var(--text-secondary)] shrink-0" />}
+                size={22}
+                tone={phoneBtOn ? 'theme' : 'muted'}
+                fallback={<Bluetooth className="w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0" />}
               />
               <div className="min-w-0">
                 <p className="text-xs font-medium truncate leading-tight">Bluetooth</p>
@@ -785,6 +834,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <button
               type="button"
+              data-snow-frost="btn"
               onClick={() => {
                 const next = !airplaneLocal;
                 setAirplaneLocal(next);
@@ -793,17 +843,17 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                   enabled: next,
                 });
               }}
-              className={`h-12 px-3 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+              className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 airplaneLocal
-                  ? 'bg-[var(--accent-soft)]/55 text-[var(--text-primary)]'
-                  : 'bg-white/[0.03] hover:bg-white/[0.06] text-[var(--text-primary)]'
+                  ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
+                  : 'bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] hover:bg-[color-mix(in_srgb,var(--bg-canvas)_68%,var(--accent-core)_8%)] text-[var(--text-primary)]'
               }`}
             >
               <ThemedIcon
                 kind="airplane"
-                size={19}
-                sub={!airplaneLocal}
-                fallback={<Plane className="w-[17px] h-[17px] text-[var(--text-secondary)] shrink-0" />}
+                size={22}
+                tone={airplaneLocal ? 'theme' : 'muted'}
+                fallback={<Plane className="w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0" />}
               />
               <div className="min-w-0">
                 <p className="text-xs font-medium truncate leading-tight">Airplane</p>
@@ -815,6 +865,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
             <button
               type="button"
+              data-snow-frost="btn"
               onClick={() => {
                 const next = !powerSaverLocal;
                 setPowerSaverLocal(next);
@@ -823,17 +874,17 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                   enabled: next,
                 });
               }}
-              className={`h-12 px-3 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+              className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 powerSaverLocal
-                  ? 'bg-[var(--accent-soft)]/55 text-[var(--text-primary)]'
-                  : 'bg-white/[0.03] hover:bg-white/[0.06] text-[var(--text-primary)]'
+                  ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
+                  : 'bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] hover:bg-[color-mix(in_srgb,var(--bg-canvas)_68%,var(--accent-core)_8%)] text-[var(--text-primary)]'
               }`}
             >
               <ThemedIcon
                 kind="batterySaver"
-                size={19}
-                sub={!powerSaverLocal}
-                fallback={<Zap className="w-[17px] h-[17px] text-[var(--text-secondary)] shrink-0" />}
+                size={22}
+                tone={powerSaverLocal ? 'theme' : 'muted'}
+                fallback={<Zap className="w-[18px] h-[18px] text-[var(--text-secondary)] shrink-0" />}
               />
               <div className="min-w-0">
                 <p className="text-xs font-medium truncate leading-tight">Power Saver</p>
@@ -847,7 +898,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           {/* 3-Segment Ringer Selector */}
           <div className="relative z-10">
             <p className="text-[11px] font-medium text-[var(--text-muted)] mb-2">Ringer mode</p>
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.035]">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[color-mix(in_srgb,var(--bg-canvas)_76%,var(--accent-core)_4%)] backdrop-blur-md">
               {(
                 [
                   { id: 'normal', label: 'Ring', glyph: 'ring' as const, Icon: Bell },
@@ -868,11 +919,11 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                     }
                     className={`h-8 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent-core)]'
+                        ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_58%,var(--accent-core)_26%)] text-[var(--text-primary)]'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <ThemedIcon kind={glyph} size={17} sub={!active} fallback={<Icon className="w-3.5 h-3.5" />} />
+                    <ThemedIcon kind={glyph} size={18} tone={active ? 'theme' : 'muted'} fallback={<Icon className="w-3.5 h-3.5" />} />
                     <span>{label}</span>
                   </button>
                 );

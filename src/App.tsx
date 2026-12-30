@@ -906,7 +906,7 @@ const DesktopWorkspaceInner: React.FC<{
   }, []);
 
   const isFullBleedMessages = activeTab === 'drop';
-  const hasToolSheet = activeTab === 'apps' || activeTab === 'gallery';
+  const hasToolSheet = activeTab === 'gallery';
 
   const openConnectQr = () => {
     if (session.phase === 'disconnected' || session.phase === 'error') {
@@ -975,7 +975,6 @@ const DesktopWorkspaceInner: React.FC<{
 
       {/* Boxed Rounded Desktop Workspace Container (matches sidebar margins & rounded corners) */}
       <div
-        data-no-frost-cards={activeTab === 'apps' ? 'true' : undefined}
         className={`relative z-10 flex-1 min-w-0 h-[calc(100%-1.75rem)] my-3.5 mx-3.5 rounded-[24px] overflow-hidden flex flex-col ${
           activeTab === 'apps' ? 'bg-transparent' : 'desktop-workspace-box'
         }`}

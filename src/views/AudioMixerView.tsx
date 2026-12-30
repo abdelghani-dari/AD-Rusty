@@ -333,14 +333,17 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
     <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-start select-none pb-4">
       {/* Left Column: PC Master Horizontal Volume + Collapsible Vertical Apps Audio Accordion */}
       <div className="lg:col-span-7 space-y-4">
-        <section className="surface-card rounded-2xl p-5">
-          <div className="flex items-center gap-3">
+        <section className="surface-card rounded-2xl px-5 py-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--text-primary)]">PC Volume</span>
+          </div>
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               disabled={!controlsReady}
               onClick={() => session.updateMasterAudio({ muted: !audio.masterMuted })}
               aria-label="Toggle PC speaker mute"
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
                 usePageGlyphs ? 'bg-transparent hover:bg-white/[0.04]' : 'bg-[var(--bg-subtle)]'
               } ${
                 audio.masterMuted ? 'text-[#E49AA6]' : 'text-[var(--text-primary)]'
@@ -349,25 +352,21 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
               {audio.masterMuted ? (
                 <VolumeX className="w-[18px] h-[18px]" />
               ) : usePageGlyphs ? (
-                <MinimalPageGlyph kind="speaker" size={28} />
+                <MinimalPageGlyph kind="speaker" size={26} />
               ) : (
                 <Volume2 className="w-[18px] h-[18px]" />
               )}
             </button>
 
             <div className="flex-1 min-w-0">
-              <div className="flex justify-between items-baseline mb-2">
-                <span className="text-sm font-semibold">PC Volume</span>
-                <span className="text-xs font-mono font-semibold tabular-nums text-[var(--text-secondary)]">
-                  {controlsReady ? `${masterVal}%` : '—'}
-                </span>
-              </div>
               <HorizontalPillSlider
                 label="PC Volume"
                 value={controlsReady ? masterVal : 0}
                 muted={!masterActive}
                 disabled={!controlsReady}
-                heightClass="h-[34px]"
+                showInsideValue
+                formatValue={(v) => (controlsReady ? `${Math.round(v)}%` : '—')}
+                heightClass="h-[36px]"
                 onChange={(val) =>
                   session.updateMasterAudio({ volume: val, muted: false })
                 }
@@ -380,7 +379,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
               onClick={() => session.togglePcMicMute()}
               aria-label={micMuted ? 'Unmute PC microphone' : 'Mute PC microphone'}
               title={micMuted ? 'PC Mic Muted' : 'Mute PC Mic'}
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 interactive-card disabled:opacity-45 ${
                 usePageGlyphs ? 'bg-transparent hover:bg-white/[0.04]' : 'bg-[var(--bg-subtle)]'
               } ${
                 micMuted ? 'text-[#E49AA6]' : 'text-[var(--text-primary)]'
@@ -389,7 +388,7 @@ export const AudioMixerView: React.FC<AudioMixerViewProps> = ({ session, selfRol
               {micMuted ? (
                 <MicOff className="w-[18px] h-[18px]" />
               ) : usePageGlyphs ? (
-                <MinimalPageGlyph kind="mic" size={26} />
+                <MinimalPageGlyph kind="mic" size={24} />
               ) : (
                 <Mic className="w-[18px] h-[18px]" />
               )}

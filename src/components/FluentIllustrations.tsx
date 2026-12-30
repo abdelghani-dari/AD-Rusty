@@ -268,26 +268,47 @@ export type MinimalPageGlyphKind =
   | 'speed'
   | 'chat'
   | 'scanQr'
-  | 'pin';
+  | 'pin'
+  | 'info';
 
 /**
  * Meaningful minimalist theme-matched 2.5D page glyphs (distinct from sidebar FluentIcon set).
- * - Parent sections use rich primary theme gradient + frosted secondary planes.
+ * - `tone="theme"` (default): rich theme accent gradient + frosted secondary planes.
+ * - `tone="light"`: crisp white-to-frosted-white for icons seated inside filled buttons & sliders.
+ * - `tone="muted"`: calm neutral gray for inactive/off quick-action tiles.
  * - Submenu items (`sub={true}`) use a slightly deeper, shifted sister tone at calmer opacity.
  */
 export const MinimalPageGlyph: React.FC<{
   kind: MinimalPageGlyphKind;
   size?: number;
   sub?: boolean;
+  tone?: 'theme' | 'light' | 'muted';
   className?: string;
-}> = ({ kind, size = 26, sub = false, className = '' }) => {
+}> = ({ kind, size = 26, sub = false, tone = 'theme', className = '' }) => {
   const uid = React.useId().replace(/:/g, '');
   const s = { width: size, height: size };
-  const toneClass = sub ? 'opacity-80' : '';
+  const toneClass =
+    tone === 'light'
+      ? ''
+      : tone === 'muted'
+        ? 'opacity-70'
+        : sub
+          ? 'opacity-80'
+          : '';
   const gradDef = (
     <defs>
       <linearGradient id={`${uid}-g`} x1="2.5" y1="2.5" x2="21.5" y2="21.5" gradientUnits="userSpaceOnUse">
-        {sub ? (
+        {tone === 'light' ? (
+          <>
+            <stop stopColor="#FFFFFF" stopOpacity="0.98" />
+            <stop offset="1" stopColor="#E2E8F0" stopOpacity="0.82" />
+          </>
+        ) : tone === 'muted' ? (
+          <>
+            <stop stopColor="#A1A1AA" stopOpacity="0.85" />
+            <stop offset="1" stopColor="#71717A" stopOpacity="0.72" />
+          </>
+        ) : sub ? (
           <>
             <stop style={{ stopColor: 'color-mix(in srgb, var(--accent-core, #60A5FA) 58%, #94A3B8 42%)' }} />
             <stop offset="1" style={{ stopColor: 'color-mix(in srgb, var(--accent-btn-bottom, #384778) 62%, #1E293B 38%)' }} />
@@ -300,8 +321,22 @@ export const MinimalPageGlyph: React.FC<{
         )}
       </linearGradient>
       <linearGradient id={`${uid}-soft`} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-        <stop stopColor="#E2E8F0" stopOpacity={sub ? '0.52' : '0.68'} />
-        <stop offset="1" stopColor="#64748B" stopOpacity={sub ? '0.32' : '0.42'} />
+        {tone === 'light' ? (
+          <>
+            <stop stopColor="#FFFFFF" stopOpacity="0.72" />
+            <stop offset="1" stopColor="#CBD5E1" stopOpacity="0.48" />
+          </>
+        ) : tone === 'muted' ? (
+          <>
+            <stop stopColor="#A1A1AA" stopOpacity="0.48" />
+            <stop offset="1" stopColor="#52525B" stopOpacity="0.34" />
+          </>
+        ) : (
+          <>
+            <stop stopColor="#E2E8F0" stopOpacity={sub ? '0.52' : '0.68'} />
+            <stop offset="1" stopColor="#64748B" stopOpacity={sub ? '0.32' : '0.42'} />
+          </>
+        )}
       </linearGradient>
     </defs>
   );
@@ -889,6 +924,15 @@ export const MinimalPageGlyph: React.FC<{
           <path d="M12 14.4V20.6" stroke={`url(#${uid}-soft)`} strokeWidth="2.1" strokeLinecap="round" />
         </svg>
       );
+    case 'info':
+      return (
+        <svg {...s} viewBox="0 0 24 24" fill="none" className={`shrink-0 ${toneClass} ${className}`} aria-hidden="true">
+          {gradDef}
+          <circle cx="12" cy="12" r="8.8" fill={`url(#${uid}-g)`} />
+          <circle cx="12" cy="8.2" r="1.25" fill="#FFFFFF" fillOpacity="0.92" />
+          <path d="M12 11.4v4.8" stroke="#FFFFFF" strokeOpacity="0.92" strokeWidth="2.1" strokeLinecap="round" />
+        </svg>
+      );
   }
 };
 
@@ -1016,11 +1060,12 @@ export const ThemedIcon: React.FC<{
   fallback: React.ReactNode;
   size?: number;
   sub?: boolean;
+  tone?: 'theme' | 'light' | 'muted';
   className?: string;
-}> = ({ kind, fallback, size = 18, sub = false, className = '' }) => {
+}> = ({ kind, fallback, size = 18, sub = false, tone = 'theme', className = '' }) => {
   const { illustrationMode, illustrationScope } = useAppPreferences();
   if (illustrationMode && illustrationScope === 'all') {
-    return <MinimalPageGlyph kind={kind} size={size} sub={sub} className={className} />;
+    return <MinimalPageGlyph kind={kind} size={size} sub={sub} tone={tone} className={className} />;
   }
   return <>{fallback}</>;
 };

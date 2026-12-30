@@ -24,6 +24,7 @@ import { RustButton } from '../components/RustButton';
 import { ActionSheet, SheetOptionRow } from '../components/ActionSheet';
 import { GlassToolCard, type ToolCardId } from '../components/GlassToolCard';
 import { DeviceControlDeck } from '../components/DeviceControlDeck';
+import { DisconnectConfirmDialog } from '../components/DisconnectConfirmDialog';
 import { ArcSpinner, LoadingButtonLabel } from '../components/CustomIcons';
 import { ThemedIcon } from '../components/FluentIllustrations';
 import type { WorkspaceTabId } from '../types/rusty';
@@ -82,6 +83,7 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
   const { appTheme, setAppTheme } = useAppPreferences();
   const [copied, setCopied] = useState(false);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
+  const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const [cards, setCards] = useState<DesktopCardSlot[]>(() => loadDesktopCards());
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
@@ -262,9 +264,16 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
             session={session}
             peer={phonePeer}
             onOpenMirror={() => openTool('mirror')}
-            onDisconnect={() => session.disconnectSession()}
+            onDisconnect={() => setDisconnectConfirmOpen(true)}
           />
         )}
+
+        <DisconnectConfirmDialog
+          open={disconnectConfirmOpen}
+          onClose={() => setDisconnectConfirmOpen(false)}
+          onConfirm={() => session.disconnectSession()}
+          peerName={session.peerTelemetry?.deviceName || phonePeer?.name}
+        />
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* Left: Recent Activity (when paired) OR Crisp Flat Pairing Deck */}

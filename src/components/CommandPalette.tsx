@@ -21,7 +21,8 @@ import type { RustySessionApi } from '../hooks/useRustySession';
 import type { WorkspaceTabId } from '../types/rusty';
 import { WORKSPACE_TABS } from './HoverSidebar';
 import { useAppPreferences } from '../hooks/useAppPreferences';
-import { FluentIcon, type FluentIconId } from './FluentIllustrations';
+import { FluentIcon, ThemedIcon, type FluentIconId } from './FluentIllustrations';
+import { DisconnectConfirmDialog } from './DisconnectConfirmDialog';
 
 interface CommandItem {
   id: string;
@@ -53,6 +54,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const { setAppTheme, snowMode, setSnowMode, illustrationMode } = useAppPreferences();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const remoteConnected = Boolean(session.state?.peers.some((p) => p.role === 'mobile'));
@@ -147,11 +149,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       list.push({
         id: 'act-disconnect',
         label: `Disconnect ${peerName}`,
-        subtitle: 'End current paired session immediately',
+        subtitle: 'End current paired session',
         category: 'Device Controls',
         keywords: 'disconnect unlink unpair close session',
         icon: Unplug,
-        run: () => session.disconnectSession(),
+        run: () => setDisconnectConfirmOpen(true),
       });
     }
 
@@ -274,7 +276,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     setActiveIndex(0);
   }, [query]);
 
-  if (!open) return null;
+  if (!open) {
+    return (
+      <DisconnectConfirmDialog
+        open={disconnectConfirmOpen}
+        onClose={() => setDisconnectConfirmOpen(false)}
+        onConfirm={() => session.disconnectSession()}
+        peerName={peerName}
+      />
+    );
+  }
 
   const executeItem = (item: CommandItem) => {
     onClose();
@@ -321,7 +332,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       >
         {/* Search Input Row */}
         <div className="flex items-center gap-3 px-4 h-[52px] border-b border-[var(--border-hairline)]">
-          <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+          <ThemedIcon kind="search" size={19} sub fallback={<Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />} />
           <input
             ref={inputRef}
             type="text"
@@ -409,6 +420,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <span>Esc to close</span>
         </div>
       </div>
+      <DisconnectConfirmDialog
+        open={disconnectConfirmOpen}
+        onClose={() => setDisconnectConfirmOpen(false)}
+        onConfirm={() => session.disconnectSession()}
+        peerName={peerName}
+      />
     </div>
   );
 };

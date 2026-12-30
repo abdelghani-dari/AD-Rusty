@@ -4,6 +4,7 @@ interface VerticalControlPillProps {
   value: number; // 0..100
   onChange: (next: number) => void;
   icon: React.ReactNode;
+  renderIcon?: (filled: boolean) => React.ReactNode;
   onIconClick?: () => void;
   label: string;
   formatValue?: (pct: number) => string;
@@ -16,14 +17,15 @@ interface VerticalControlPillProps {
 
 /**
  * Lag-free 120fps vertical OS slider control:
- * - Translucent warm orange fill updated directly via GPU transform: scaleY() (zero reflow / zero parent stutter)
+ * - Translucent theme fill updated directly via GPU transform: scaleY() (zero reflow / zero parent stutter)
+ * - Tinted frosted dark backdrop prevents outer card artwork from bleeding through the track
  * - Caches track geometry on pointerDown so pointerMove never forces layout reads
- * - Normal pointer cursor on desktop, crisp semi-rounded corners (12px), and clean value + icon overlay
  */
 export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   value,
   onChange,
   icon,
+  renderIcon,
   onIconClick,
   label,
   formatValue,
@@ -232,7 +234,7 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
           emitThrottled(next, true);
         }
       }}
-      className={`relative w-[54px] ${heightClass} rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-hairline)] overflow-hidden select-none touch-none cursor-pointer flex flex-col items-center justify-between py-2.5 transition-opacity ${
+      className={`relative w-[54px] ${heightClass} rounded-[12px] bg-[color-mix(in_srgb,var(--bg-canvas)_74%,var(--accent-core)_7%)] backdrop-blur-md border border-[var(--border-hairline)] overflow-hidden select-none touch-none cursor-pointer flex flex-col items-center justify-between py-2.5 transition-opacity ${
         disabled ? 'opacity-45 cursor-not-allowed' : ''
       } ${className}`}
     >
@@ -275,7 +277,7 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
         {displayLabel}
       </span>
 
-      {/* Visual icon seated cleanly inside bottom */}
+      {/* Visual icon seated cleanly inside bottom — switches to crisp light tone when filled */}
       <span
         aria-hidden="true"
         className={`relative z-10 w-8 h-8 rounded-lg flex items-center justify-center pointer-events-none select-none transition-colors ${
@@ -286,7 +288,7 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
               : 'text-[var(--text-primary)] opacity-80'
         }`}
       >
-        {icon}
+        {renderIcon ? renderIcon(tone !== 'neutral' && clamped >= 22) : icon}
       </span>
     </div>
   );

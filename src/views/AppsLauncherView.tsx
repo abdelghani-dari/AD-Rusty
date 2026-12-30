@@ -669,36 +669,30 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
 
             {optionsMenuOpen && (
               <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-64 rounded-[15px] desktop-popover p-2 animate-popover space-y-1.5">
-                {/* Two Visual Layout Cards (Grid / List) */}
+                {/* Two Visual Layout Cards (Grid / List — no border outline, stays open while toggling) */}
                 <div className="grid grid-cols-2 gap-1.5 pb-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      updateLayoutMode('grid');
-                      setOptionsMenuOpen(false);
-                    }}
+                    onClick={() => updateLayoutMode('grid')}
                     className={`rounded-[11px] px-2.5 py-2.5 flex flex-col items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
                       layoutMode === 'grid'
-                        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent-core)]/35'
-                        : 'bg-white/[0.035] hover:bg-white/[0.06] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
+                        : 'bg-white/[0.03] hover:bg-white/[0.06] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <ThemedIcon kind="gridLayout" size={20} sub={layoutMode !== 'grid'} fallback={<LayoutGrid className="w-4 h-4" />} />
+                    <ThemedIcon kind="gridLayout" size={20} tone={layoutMode === 'grid' ? 'theme' : 'muted'} fallback={<LayoutGrid className="w-4 h-4" />} />
                     <span>Grid</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      updateLayoutMode('list');
-                      setOptionsMenuOpen(false);
-                    }}
+                    onClick={() => updateLayoutMode('list')}
                     className={`rounded-[11px] px-2.5 py-2.5 flex flex-col items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer ${
                       layoutMode === 'list'
-                        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent-core)]/35'
-                        : 'bg-white/[0.035] hover:bg-white/[0.06] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
+                        : 'bg-white/[0.03] hover:bg-white/[0.06] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <ThemedIcon kind="listLayout" size={20} sub={layoutMode !== 'list'} fallback={<Rows3 className="w-4 h-4" />} />
+                    <ThemedIcon kind="listLayout" size={20} tone={layoutMode === 'list' ? 'theme' : 'muted'} fallback={<Rows3 className="w-4 h-4" />} />
                     <span>List</span>
                   </button>
                 </div>
@@ -1044,32 +1038,26 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => {
-                updateLayoutMode('grid');
-                closeMobileOptions();
-              }}
+              onClick={() => updateLayoutMode('grid')}
               className={`rounded-[14px] px-3 py-3.5 flex flex-col items-center gap-2 text-xs font-semibold transition-all cursor-pointer ${
                 layoutMode === 'grid'
-                  ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent-core)]/40'
+                  ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
                   : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
               }`}
             >
-              <ThemedIcon kind="gridLayout" size={24} sub={layoutMode !== 'grid'} fallback={<LayoutGrid className="w-5 h-5" />} />
+              <ThemedIcon kind="gridLayout" size={24} tone={layoutMode === 'grid' ? 'theme' : 'muted'} fallback={<LayoutGrid className="w-5 h-5" />} />
               <span>Grid View</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                updateLayoutMode('list');
-                closeMobileOptions();
-              }}
+              onClick={() => updateLayoutMode('list')}
               className={`rounded-[14px] px-3 py-3.5 flex flex-col items-center gap-2 text-xs font-semibold transition-all cursor-pointer ${
                 layoutMode === 'list'
-                  ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent-core)]/40'
+                  ? 'bg-[var(--bg-active-row)] text-[var(--text-primary)]'
                   : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
               }`}
             >
-              <ThemedIcon kind="listLayout" size={24} sub={layoutMode !== 'list'} fallback={<Rows3 className="w-5 h-5" />} />
+              <ThemedIcon kind="listLayout" size={24} tone={layoutMode === 'list' ? 'theme' : 'muted'} fallback={<Rows3 className="w-5 h-5" />} />
               <span>List View</span>
             </button>
           </div>
