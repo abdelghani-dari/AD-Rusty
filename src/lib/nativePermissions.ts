@@ -89,6 +89,7 @@ export interface AndroidNativeBridge {
   getDeviceName?: () => string;
   getDeviceTelemetryJson?: () => string;
   executeDeviceControl?: (commandJson: string) => string;
+  setBackgroundKeepAlive?: (enabled: boolean, peerName: string) => void;
 }
 
 export const REQUIRED_NATIVE_BRIDGE_VERSION = 5;
@@ -860,6 +861,16 @@ export function executeAndroidDeviceControl(
     return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
     return null;
+  }
+}
+
+export function setAndroidBackgroundKeepAlive(enabled: boolean, peerName = 'PC'): void {
+  const bridge = getAndroidNativeBridge();
+  if (!bridge?.setBackgroundKeepAlive) return;
+  try {
+    bridge.setBackgroundKeepAlive(Boolean(enabled), peerName || 'PC');
+  } catch {
+    // Ignore
   }
 }
 

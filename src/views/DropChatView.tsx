@@ -15,6 +15,7 @@ import {
   Film,
   FolderOpen,
   Image as ImageIcon,
+  ImageOff,
   Laptop,
   MoreVertical,
   Music,
@@ -27,6 +28,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  VideoOff,
   X,
 } from 'lucide-react';
 import type { RustySessionApi } from '../hooks/useRustySession';
@@ -424,6 +426,7 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
   onDimensions,
 }) => {
   const [posterUrl, setPosterUrl] = useState<string>('');
+  const [failed, setFailed] = useState<boolean>(false);
   const playableSrc = useMemo(() => toPlayableMediaUrl(src), [src]);
   const onDimensionsRef = useRef(onDimensions);
   onDimensionsRef.current = onDimensions;
@@ -431,7 +434,11 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
   useEffect(() => {
     let cancelled = false;
     setPosterUrl('');
-    if (!playableSrc) return;
+    setFailed(false);
+    if (!playableSrc) {
+      setFailed(true);
+      return;
+    }
     const v = document.createElement('video');
     v.muted = true;
     v.playsInline = true;
@@ -479,6 +486,9 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
       }
     };
     v.onseeked = captureFrame;
+    v.onerror = () => {
+      if (!cancelled) setFailed(true);
+    };
 
     return () => {
       cancelled = true;
@@ -486,8 +496,19 @@ const VideoBubbleThumb: React.FC<VideoBubbleThumbProps> = ({
     };
   }, [playableSrc]);
 
+  if (failed) {
+    return (
+      <div
+        style={style}
+        className={`${className || ''} relative bg-black/25 flex items-center justify-center overflow-hidden`}
+      >
+        <VideoOff className="w-8 h-8 text-[var(--text-primary)]/20" strokeWidth={1.5} />
+      </div>
+    );
+  }
+
   if (posterUrl) {
-    return <img src={posterUrl} alt="Video preview" style={style} className={className} />;
+    return <img src={posterUrl} alt="" style={style} className={className} />;
   }
 
   return (
@@ -533,6 +554,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
   } = useAppPreferences();
 
   const [draft, setDraft] = useState('');
+  const [brokenMediaIds, setBrokenMediaIds] = useState<Record<string, true>>({});
   const [dragging, setDragging] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
@@ -1622,6 +1644,14 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
                         <div className={`relative overflow-hidden ${activeBubbleShape.mediaRadius}`}>
                           {m.attachment.isImage ? (
+                            brokenMediaIds[m.id] ? (
+                              <div
+                                style={{ width: '100%', height: `${lockedMediaBox.height}px` }}
+                                className="flex items-center justify-center bg-black/20"
+                              >
+                                <ImageOff className="w-8 h-8 text-[var(--text-primary)]/20" strokeWidth={1.5} />
+                              </div>
+                            ) : (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1638,12 +1668,17 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                             >
                                 <img
                                   src={attachmentSrc}
-                                  alt={m.attachment.name}
+                                  alt=""
                                   referrerPolicy="no-referrer"
                                   onLoad={(e) => {
                                     const img = e.currentTarget;
                                     recordMediaDimensions(m.id, img.naturalWidth, img.naturalHeight);
                                     handleInlineMediaLoaded();
+                                  }}
+                                  onError={() => {
+                                    setBrokenMediaIds((prev) =>
+                                      prev[m.id] ? prev : { ...prev, [m.id]: true }
+                                    );
                                   }}
                                   style={{
                                     width: '100%',
@@ -1652,6 +1687,14 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                                   className="block w-full object-cover"
                                 />
                               </button>
+                            )
+                            ) : brokenMediaIds[m.id] ? (
+                              <div
+                                style={{ width: '100%', height: `${lockedMediaBox.height}px` }}
+                                className="flex items-center justify-center bg-black/25"
+                              >
+                                <VideoOff className="w-8 h-8 text-[var(--text-primary)]/20" strokeWidth={1.5} />
+                              </div>
                             ) : (
                               <button
                                 type="button"
@@ -1735,6 +1778,18 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
 
                         {/* Captioned Image */}
                         {m.attachment && m.attachment.isImage && attachmentSrc && (
+                          brokenMediaIds[m.id] ? (
+                            <div
+                              style={
+                                lockedMediaBox
+                                  ? { width: '100%', height: `${lockedMediaBox.height}px` }
+                                  : { width: '100%', height: '160px' }
+                              }
+                              className={`flex items-center justify-center bg-black/20 ${activeBubbleShape.mediaRadius}`}
+                            >
+                              <ImageOff className="w-8 h-8 text-[var(--text-primary)]/20" strokeWidth={1.5} />
+                            </div>
+                          ) : (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1751,12 +1806,17 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                           >
                             <img
                               src={attachmentSrc}
-                              alt={m.attachment.name}
+                              alt=""
                               referrerPolicy="no-referrer"
                               onLoad={(e) => {
                                 const img = e.currentTarget;
                                 recordMediaDimensions(m.id, img.naturalWidth, img.naturalHeight);
                                 handleInlineMediaLoaded();
+                              }}
+                              onError={() => {
+                                setBrokenMediaIds((prev) =>
+                                  prev[m.id] ? prev : { ...prev, [m.id]: true }
+                                );
                               }}
                               style={
                                 lockedMediaBox
@@ -1766,6 +1826,7 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
                               className="block w-full object-cover"
                             />
                           </button>
+                          )
                         )}
 
                         {/* Captioned Video */}
@@ -2101,10 +2162,12 @@ export const DropChatView: React.FC<DropChatViewProps> = ({
           style={{
             backgroundColor:
               appTheme === 'light'
-                ? 'rgba(255, 255, 255, 0.96)'
-                : 'color-mix(in srgb, var(--bg-elevated) 82%, white 10%)',
+                ? 'rgba(255, 255, 255, 0.92)'
+                : 'color-mix(in srgb, var(--bg-elevated) 94%, var(--accent-core) 3.5%)',
           }}
-          className={`relative overflow-hidden flex-1 min-w-0 flex items-end gap-1 rounded-[24px] pl-4 pr-2 py-1.5 min-h-[46px] border border-[var(--text-primary)]/[0.1] shadow-[0_2px_12px_rgba(0,0,0,0.24)] transition-colors ${activeChatTheme.composerClass}`}
+          className={`relative overflow-hidden flex-1 min-w-0 flex items-end gap-1 rounded-[24px] pl-4 pr-2 py-1.5 min-h-[46px] ring-1 ${
+            appTheme === 'light' ? 'ring-black/[0.06]' : 'ring-white/[0.05]'
+          } shadow-[0_2px_10px_rgba(0,0,0,0.16)] transition-colors ${activeChatTheme.composerClass}`}
         >
           <textarea
             ref={composerInputRef}

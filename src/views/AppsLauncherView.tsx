@@ -78,6 +78,7 @@ function readSavedOrder(): string[] {
 interface SortableGridCardProps {
   app: DesktopAppItem;
   isOpening: boolean;
+  isUninstalling: boolean;
   reorderMode: boolean;
   isDesktop: boolean;
   onActivate: (app: DesktopAppItem) => void;
@@ -90,6 +91,7 @@ interface SortableGridCardProps {
 const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
   app,
   isOpening,
+  isUninstalling,
   reorderMode,
   isDesktop,
   onActivate,
@@ -101,7 +103,7 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
   void isDesktop;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: app.id,
-    disabled: !reorderMode,
+    disabled: !reorderMode || isUninstalling,
   });
 
   const style: React.CSSProperties = {
@@ -116,21 +118,26 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
       style={style}
       data-no-pull={reorderMode ? 'true' : undefined}
       className={`group relative rounded-[18px] min-w-0 ${reorderMode ? 'touch-none' : ''}`}
-      {...(reorderMode ? { ...attributes, ...listeners } : {})}
+      {...(reorderMode && !isUninstalling ? { ...attributes, ...listeners } : {})}
     >
       <button
         type="button"
+        disabled={isUninstalling}
         onClick={() => onActivate(app)}
         onContextMenu={(e) => onContextMenu(app, e)}
         onPointerDown={(e) => {
-          if (!reorderMode) onLongPressStart(app, e);
+          if (!reorderMode && !isUninstalling) onLongPressStart(app, e);
         }}
         onPointerMove={onLongPressMove}
         onPointerUp={onLongPressCancel}
         onPointerLeave={onLongPressCancel}
         onPointerCancel={onLongPressCancel}
-        className={`relative w-full h-[118px] rounded-[18px] p-4 flex flex-col items-start justify-between text-left active:scale-[0.985] overflow-hidden apps-card-dot-sheen ${
-          reorderMode ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-white/[0.1]' : 'cursor-pointer'
+        className={`relative w-full h-[118px] rounded-[18px] p-4 flex flex-col items-start justify-between text-left active:scale-[0.985] overflow-hidden apps-card-dot-sheen transition-colors ${
+          isUninstalling
+            ? 'bg-red-500/[0.08] ring-1 ring-inset ring-red-500/[0.2] cursor-default'
+            : reorderMode
+              ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-white/[0.1]'
+              : 'cursor-pointer'
         }`}
       >
         <div className="relative z-10 w-full flex items-center justify-between h-10">
@@ -148,18 +155,27 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
         </div>
         <div className="relative z-10 w-full min-w-0">
           <p className="text-[13.5px] font-medium truncate text-[var(--text-primary)]">{app.name}</p>
-          <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{app.executable}</p>
+          <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+            {isUninstalling ? 'Uninstalling…' : app.executable}
+          </p>
         </div>
       </button>
 
-      {reorderMode && (
+      {isUninstalling ? (
+        <span
+          aria-label="Uninstalling"
+          className="pointer-events-none absolute top-3 right-3 z-20 flex items-center justify-center"
+        >
+          <ArcSpinner size={15} className="text-[var(--text-primary)]/45" />
+        </span>
+      ) : reorderMode ? (
         <span
           aria-hidden="true"
           className="pointer-events-none absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-lg bg-black/35 flex items-center justify-center text-[var(--text-primary)]"
         >
           <GripVertical className="w-3.5 h-3.5" />
         </span>
-      )}
+      ) : null}
     </div>
   );
 };
@@ -167,6 +183,7 @@ const SortableAppGridCard: React.FC<SortableGridCardProps> = ({
 interface SortableListRowProps {
   app: DesktopAppItem;
   isOpening: boolean;
+  isUninstalling: boolean;
   reorderMode: boolean;
   isDesktop: boolean;
   onActivate: (app: DesktopAppItem) => void;
@@ -179,6 +196,7 @@ interface SortableListRowProps {
 const SortableAppListRow: React.FC<SortableListRowProps> = ({
   app,
   isOpening,
+  isUninstalling,
   reorderMode,
   isDesktop,
   onActivate,
@@ -187,9 +205,10 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
   onLongPressMove,
   onLongPressCancel,
 }) => {
+  void isDesktop;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: app.id,
-    disabled: !reorderMode,
+    disabled: !reorderMode || isUninstalling,
   });
 
   const style: React.CSSProperties = {
@@ -205,23 +224,26 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
       data-no-pull={reorderMode ? 'true' : undefined}
       onContextMenu={(e) => onContextMenu(app, e)}
       onPointerDown={(e) => {
-        if (!reorderMode) onLongPressStart(app, e);
+        if (!reorderMode && !isUninstalling) onLongPressStart(app, e);
       }}
       onPointerMove={onLongPressMove}
       onPointerUp={onLongPressCancel}
       onPointerLeave={onLongPressCancel}
       onPointerCancel={onLongPressCancel}
-      {...(reorderMode ? { ...attributes, ...listeners } : {})}
-      className={`px-3.5 py-2.5 flex items-center justify-between gap-3 rounded-[14px] apps-card-dot-sheen min-w-0 ${
-        reorderMode
-          ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-inset ring-white/[0.12]'
-          : ''
+      {...(reorderMode && !isUninstalling ? { ...attributes, ...listeners } : {})}
+      className={`px-3.5 py-2.5 flex items-center justify-between gap-3 rounded-[14px] apps-card-dot-sheen min-w-0 transition-colors ${
+        isUninstalling
+          ? 'bg-red-500/[0.08] ring-1 ring-inset ring-red-500/[0.2]'
+          : reorderMode
+            ? 'touch-none cursor-grab active:cursor-grabbing ring-1 ring-inset ring-white/[0.12]'
+            : ''
       }`}
     >
       <button
         type="button"
+        disabled={isUninstalling}
         onClick={() => onActivate(app)}
-        className="flex-1 min-w-0 text-left flex items-center gap-3.5 cursor-pointer"
+        className="flex-1 min-w-0 text-left flex items-center gap-3.5 cursor-pointer disabled:cursor-default"
       >
         <div className="w-10 h-10 flex items-center justify-center shrink-0">
           {isOpening ? (
@@ -238,18 +260,24 @@ const SortableAppListRow: React.FC<SortableListRowProps> = ({
         </div>
         <div className="min-w-0">
           <p className="text-sm font-medium truncate text-[var(--text-primary)]">{app.name}</p>
-          <p className="text-[11px] text-[var(--text-muted)] truncate">{app.executable}</p>
+          <p className="text-[11px] text-[var(--text-muted)] truncate">
+            {isUninstalling ? 'Uninstalling…' : app.executable}
+          </p>
         </div>
       </button>
 
-      {reorderMode && (
+      {isUninstalling ? (
+        <span aria-label="Uninstalling" className="w-8 h-8 flex items-center justify-center shrink-0">
+          <ArcSpinner size={15} className="text-[var(--text-primary)]/45" />
+        </span>
+      ) : reorderMode ? (
         <span
           aria-hidden="true"
           className="pointer-events-none w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] shrink-0"
         >
           <GripVertical className="w-4 h-4" />
         </span>
-      )}
+      ) : null}
     </div>
   );
 };
@@ -280,6 +308,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
   const [uninstallTarget, setUninstallTarget] = useState<DesktopAppItem | null>(null);
   const [removeLeftovers, setRemoveLeftovers] = useState(false);
   const [uninstalling, setUninstalling] = useState(false);
+  const [uninstallingAppIds, setUninstallingAppIds] = useState<Record<string, true>>({});
   const [listWidth, setListWidth] = useState<number>(0);
   const [desktopMenu, setDesktopMenu] = useState<{
     app: DesktopAppItem;
@@ -542,7 +571,9 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
 
   const confirmUninstall = () => {
     if (!uninstallTarget) return;
+    const targetId = uninstallTarget.id;
     setUninstalling(true);
+    setUninstallingAppIds((prev) => ({ ...prev, [targetId]: true }));
     session.uninstallApp(
       uninstallTarget.id,
       uninstallTarget.name,
@@ -552,7 +583,15 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     window.setTimeout(() => {
       setUninstalling(false);
       setUninstallTarget(null);
-    }, 450);
+    }, 320);
+    window.setTimeout(() => {
+      setUninstallingAppIds((prev) => {
+        if (!prev[targetId]) return prev;
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
+    }, 45_000);
   };
 
   const handleStreamWindow = (app: DesktopAppItem) => {
@@ -803,6 +842,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                       key={app.id}
                       app={app}
                       isOpening={openingId === app.id}
+                      isUninstalling={Boolean(uninstallingAppIds[app.id])}
                       reorderMode={reorderMode}
                       isDesktop={isDesktop}
                       onActivate={handleActivateApp}
@@ -820,6 +860,7 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
                       key={app.id}
                       app={app}
                       isOpening={openingId === app.id}
+                      isUninstalling={Boolean(uninstallingAppIds[app.id])}
                       reorderMode={reorderMode}
                       isDesktop={isDesktop}
                       onActivate={handleActivateApp}

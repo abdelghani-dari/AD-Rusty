@@ -137,7 +137,7 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
             ? 'fixed inset-0 z-[70] bg-black flex items-center justify-center overflow-hidden'
             : hasVideo
               ? 'relative flex-1 min-h-0 w-full rounded-[20px] overflow-hidden flex items-center justify-center bg-black'
-              : 'relative flex-1 min-h-0 w-full rounded-[20px] overflow-hidden flex items-center justify-center bg-transparent'
+              : 'relative w-full max-w-5xl mx-auto min-h-[56vh] px-6 py-12 flex flex-col items-center justify-center text-center bg-transparent'
         }
       >
         <video
@@ -274,11 +274,11 @@ export const VideoPipView: React.FC<VideoPipViewProps> = ({
         )}
 
         {!hasVideo && (
-          <div className="w-full max-w-sm mx-auto flex flex-col items-center justify-center gap-4 px-5 py-7 text-center">
+          <div className="w-full max-w-sm mx-auto flex flex-col items-center justify-center gap-4 text-center">
             {requestingFromPc ? (
               <ArcSpinner size={28} />
             ) : (
-              <div className="w-12 h-12 rounded-2xl bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
+              <div className="w-14 h-14 rounded-[18px] bg-white/[0.04] flex items-center justify-center text-[var(--text-primary)]">
                 <PictureInPicture2 className="w-6 h-6" strokeWidth={1.7} />
               </div>
             )}

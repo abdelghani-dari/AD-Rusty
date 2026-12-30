@@ -1080,10 +1080,10 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
           </button>
         </div>
 
-        {/* Centered Vertical Stack: Big Hero Half-Circle Gauge + Action, then Telemetry & Modules Below */}
-        <div className="space-y-6">
-          {/* Top Centered Hero Ring Section — big, clean, borderless */}
-          <div className="relative flex flex-col items-center text-center pt-1 pb-2">
+        {/* 2-Column Desktop Split (Bigger Left Hero Gauge + Right Telemetry & Modules) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Hero Ring Section — larger & centered cleanly */}
+          <div className="lg:col-span-6 relative flex flex-col items-center text-center pt-1 pb-2">
             <div
               className="pointer-events-none absolute inset-x-0 top-0 h-44 opacity-50 transition-opacity duration-500"
               style={{
@@ -1328,8 +1328,8 @@ export const DeviceBoostView: React.FC<DeviceBoostViewProps> = ({
             </div>
           </div>
 
-          {/* Below Hero: Full-Width Live Telemetry Strip + Deep Clean Checklist */}
-          <div className="space-y-4">
+          {/* Right Column: Live Telemetry Strip + Deep Clean Checklist */}
+          <div className="lg:col-span-6 space-y-4">
             {/* 3-Tile Live Telemetry Strip */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="rounded-2xl bg-white/[0.028] p-4">

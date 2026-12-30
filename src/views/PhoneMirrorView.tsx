@@ -408,9 +408,11 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
         onTouchStart={handleStageTouchStart}
         onTouchMove={handleStageTouchMove}
         onTouchEnd={handleStageTouchEnd}
-        className={`relative flex-1 min-h-0 w-full rounded-[20px] overflow-hidden flex items-center justify-center cursor-pointer touch-none ${
-          active ? 'bg-[#0B0C10]' : 'bg-transparent'
-        }`}
+        className={
+          active
+            ? 'relative flex-1 min-h-0 w-full rounded-[20px] overflow-hidden flex items-center justify-center cursor-pointer touch-none bg-[#0B0C10]'
+            : 'relative w-full max-w-5xl mx-auto min-h-[56vh] px-6 py-12 flex flex-col items-center justify-center text-center bg-transparent'
+        }
       >
         <div
           style={{
@@ -520,14 +522,14 @@ export const PhoneMirrorView: React.FC<PhoneMirrorViewProps> = ({ session, selfR
           </div>
         )}
 
-        {/* Perfectly Centered Empty State — 2 Clean Minimalist Buttons (Primary on RIGHT) */}
+        {/* Perfectly Centered Empty State — exact same placement & style as Files & Gallery */}
         {!active && !incomingScreenRequest && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative z-10 w-full flex flex-col items-center justify-center gap-5 px-6 py-8 text-center"
+            className="relative z-10 w-full flex flex-col items-center justify-center gap-4 text-center"
           >
-            <div className="w-14 h-14 rounded-2xl bg-white/[0.05] flex items-center justify-center text-zinc-300">
-              <MonitorSmartphone className="w-7 h-7" strokeWidth={1.6} />
+            <div className="w-14 h-14 rounded-[18px] bg-white/[0.04] flex items-center justify-center text-[var(--text-primary)]">
+              <MonitorSmartphone className="w-6 h-6" strokeWidth={1.7} />
             </div>
             <div className="space-y-1 max-w-sm">
               <p className="text-sm font-semibold text-zinc-100">

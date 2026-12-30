@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -211,8 +212,10 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
 
   const handleCardContextMenu = (cardId: ToolCardId, e: React.MouseEvent) => {
     e.preventDefault();
-    const x = Math.min(e.clientX, window.innerWidth - 220);
-    const y = Math.min(e.clientY, window.innerHeight - 250);
+    const menuW = 216;
+    const menuH = 250;
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 12);
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 12);
     setCtxMenu({ x: Math.max(12, x), y: Math.max(12, y), cardId });
   };
 
@@ -458,71 +461,74 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
       </div>
     </div>
 
-      {/* Desktop Right-Click Context Menu for Home Cards */}
-      {ctxMenu && (
-        <div
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 w-[205px] rounded-xl surface-elevated border border-[var(--border-hairline)] p-1.5 shadow-2xl animate-backdrop"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              const target = ctxMenu.cardId;
-              setCtxMenu(null);
-              openTool(target);
-            }}
-            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors"
+      {/* Desktop Right-Click Context Menu for Home Cards — portaled to body so never clipped */}
+      {ctxMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            style={{ left: ctxMenu.x, top: ctxMenu.y }}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-[150] w-[212px] rounded-[15px] desktop-popover p-1.5 shadow-2xl animate-popover"
           >
-            <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            Open Tool
-          </button>
-          <button
-            type="button"
-            onClick={() => cycleCardSpan(ctxMenu.cardId)}
-            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors"
-          >
-            <Maximize2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            Resize Card
-          </button>
-          <button
-            type="button"
-            onClick={() => moveCard(ctxMenu.cardId, -1)}
-            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            Move Earlier
-          </button>
-          <button
-            type="button"
-            onClick={() => moveCard(ctxMenu.cardId, 1)}
-            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors"
-          >
-            <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            Move Later
-          </button>
-          <div className="my-1 h-px bg-[var(--border-hairline)]" />
-          <button
-            type="button"
-            onClick={cycleTheme}
-            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors"
-          >
-            <Palette className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            Switch Theme
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setCards(DEFAULT_DESKTOP_CARDS);
-              setCtxMenu(null);
-            }}
-            className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset Home Layout
-          </button>
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() => {
+                const target = ctxMenu.cardId;
+                setCtxMenu(null);
+                openTool(target);
+              }}
+              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              Open Tool
+            </button>
+            <button
+              type="button"
+              onClick={() => cycleCardSpan(ctxMenu.cardId)}
+              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              Resize Card
+            </button>
+            <button
+              type="button"
+              onClick={() => moveCard(ctxMenu.cardId, -1)}
+              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              Move Earlier
+            </button>
+            <button
+              type="button"
+              onClick={() => moveCard(ctxMenu.cardId, 1)}
+              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+            >
+              <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              Move Later
+            </button>
+            <div className="my-1 h-px bg-[var(--border-hairline)]" />
+            <button
+              type="button"
+              onClick={cycleTheme}
+              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+            >
+              <Palette className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              Switch Theme
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCards(DEFAULT_DESKTOP_CARDS);
+                setCtxMenu(null);
+              }}
+              className="w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset Home Layout
+            </button>
+          </div>,
+          document.body
+        )}
 
       <ActionSheet open={downloadsOpen} onClose={() => setDownloadsOpen(false)}>
         <div className="space-y-2.5">

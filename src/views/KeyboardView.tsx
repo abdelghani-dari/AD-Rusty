@@ -298,6 +298,25 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
     [emitKey, isMobile]
   );
 
+  const syncLiveDiffRef = useRef<(nextVal: string, el?: HTMLTextAreaElement | null) => void>(() => {});
+  syncLiveDiffRef.current = syncLiveDiff;
+
+  // Native DOM `input` + `compositionupdate` listeners bypass React's synthetic IME buffering on Android
+  // so Arabic letters stream letter-by-letter in real time without waiting for Space or a Latin character!
+  useEffect(() => {
+    const el = hiddenInputRef.current;
+    if (!el) return;
+    const onNativeLiveInput = () => {
+      syncLiveDiffRef.current(el.value, el);
+    };
+    el.addEventListener('compositionupdate', onNativeLiveInput);
+    el.addEventListener('input', onNativeLiveInput);
+    return () => {
+      el.removeEventListener('compositionupdate', onNativeLiveInput);
+      el.removeEventListener('input', onNativeLiveInput);
+    };
+  }, []);
+
   const handleBeforeInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
     const native = e.nativeEvent as InputEvent | undefined;
     if (!native) return;
@@ -431,6 +450,9 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ session, selfRole })
         enterKeyHint="send"
         onCompositionStart={() => {
           isComposingRef.current = true;
+        }}
+        onCompositionUpdate={(e) => {
+          syncLiveDiff(e.currentTarget.value, e.currentTarget);
         }}
         onCompositionEnd={(e) => {
           isComposingRef.current = false;

@@ -680,7 +680,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {illustrationMode && (
             <div className="flex items-center justify-between gap-2 pl-3">
               <span className="text-[11.5px] text-[var(--text-secondary)]">Apply to</span>
-              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-subtle)]">
+              <div className="inline-flex p-1 rounded-[12px] bg-[var(--bg-input)]">
                 {([
                   { id: 'sidebar' as const, label: 'Sidebar only' },
                   { id: 'all' as const, label: 'Full website' },
@@ -691,10 +691,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => setIllustrationScope(opt.id)}
-                      className={`h-7 px-2.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                      className={`h-8 px-3 rounded-[9px] text-[11.5px] flex items-center transition-colors cursor-pointer whitespace-nowrap ${
                         active
-                          ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          ? 'bg-[var(--text-primary)]/[0.14] text-[var(--text-primary)] font-semibold shadow-sm'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium'
                       }`}
                     >
                       {opt.label}

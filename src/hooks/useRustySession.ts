@@ -27,6 +27,7 @@ import {
   getAndroidDeviceTelemetry,
   getAndroidNativeBridge,
   sanitizeServerOrigin,
+  setAndroidBackgroundKeepAlive,
   syncAndroidRemoteKeyboardEndpoint,
 } from '../lib/nativePermissions';
 import type {
@@ -1977,7 +1978,12 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
       }
     };
 
-    const handlePageHide = () => {
+    const handlePageHide = (ev: Event) => {
+      // On mobile Android WebView, switching to another app can fire pagehide with persisted=true —
+      // keep the background connection alive; only send offline when the app/tab is actually closing!
+      if (role === 'mobile' && (ev as PageTransitionEvent).persisted) {
+        return;
+      }
       if (securityRef.current.disconnectOnExit && wsRef.current?.readyState === WebSocket.OPEN) {
         try {
           wsRef.current.send(JSON.stringify({ type: 'session:disconnect' }));
@@ -1985,7 +1991,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           // Ignore
         }
       }
-      // Always notify relay immediately when app/tab closes so paired peer sees offline right away
+      // Notify relay when app/tab actually closes so paired peer sees offline right away
       sendOfflineBeacon();
       try {
         wsRef.current?.close(1001, 'Page closing');
@@ -1996,6 +2002,8 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     const handleVisibilityOrOnline = () => {
       if (disposed) return;
       if (document.visibilityState === 'hidden') return;
+      // Returning to foreground: refresh watchdog timestamp so a sleeping mobile tab never self-kills a live socket
+      lastWsActivityAt = Date.now();
       const cur = wsRef.current;
       if (cur && cur.readyState === WebSocket.OPEN) {
         try {
@@ -2050,11 +2058,12 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     window.addEventListener('focus', handleVisibilityOrOnline);
     document.addEventListener('visibilitychange', handleVisibilityOrOnline);
 
-    // Fast 3s heartbeat + 8.5s dead-peer watchdog so background-closed peers drop offline quickly
+    // Fast 3s heartbeat; relaxed watchdog while backgrounded so app-switching on Android never drops the link
     const pingInterval = window.setInterval(() => {
       const cur = wsRef.current;
       if (!cur || cur.readyState !== WebSocket.OPEN) return;
-      if (Date.now() - lastWsActivityAt > 8_500) {
+      const staleLimitMs = document.hidden ? 30_000 : 10_000;
+      if (Date.now() - lastWsActivityAt > staleLimitMs) {
         try {
           cur.close(4000, 'Heartbeat timeout');
         } catch {
@@ -3529,6 +3538,14 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     },
     [collectLocalTelemetry, publishTelemetryIfChanged, role, sendRaw]
   );
+
+  // Keep Android foreground service + Wi-Fi lock active while paired so app-switching never drops connection
+  useEffect(() => {
+    if (role === 'mobile') {
+      const pcPeer = state?.peers?.find((p) => p.role === 'pc' || p.role === 'bridge');
+      setAndroidBackgroundKeepAlive(phase === 'connected' && Boolean(pcPeer), pcPeer?.name || 'PC');
+    }
+  }, [phase, role, state?.peers]);
 
   // Real-time bidirectional telemetry sync & incoming remote control execution
   useEffect(() => {

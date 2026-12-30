@@ -654,7 +654,7 @@ mod win {
             return false;
         }
 
-        std::thread::sleep(std::time::Duration::from_millis(6));
+        std::thread::sleep(std::time::Duration::from_millis(4));
         let paste_seq = [
             make_vk_event(0x10, KEYEVENTF_KEYUP),
             make_vk_event(0x12, KEYEVENTF_KEYUP),
@@ -674,7 +674,7 @@ mod win {
             }
         }
         // Let the target Windows app consume CF_UNICODETEXT cleanly before next event
-        std::thread::sleep(std::time::Duration::from_millis(38));
+        std::thread::sleep(std::time::Duration::from_millis(22));
         true
     }
 

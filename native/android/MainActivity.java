@@ -322,6 +322,126 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private static volatile boolean backgroundKeepAliveEnabled = false;
+
+    /**
+     * Lightweight silent foreground service that keeps the LAN WebSocket & hardware telemetry alive
+     * while the user switches to other Android apps, and stops immediately when AD Rusty is swiped
+     * away from Recent Apps (`onTaskRemoved`).
+     */
+    public static class ConnectionKeepAliveService extends Service {
+        private static final String KEEP_ALIVE_CHANNEL = "ad_rusty_keep_alive_v1";
+        private static final int KEEP_ALIVE_NOTIF_ID = 4108;
+        private android.net.wifi.WifiManager.WifiLock wifiLock = null;
+
+        private Notification buildKeepAliveNotification(String peerName) {
+            int iconRes = getApplicationInfo().icon;
+            if (iconRes == 0) iconRes = android.R.drawable.stat_sys_data_bluetooth;
+            String label = !TextUtils.isEmpty(peerName) ? ("Connected to " + peerName) : "Connected to PC";
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    NotificationChannel ch = new NotificationChannel(
+                        KEEP_ALIVE_CHANNEL,
+                        "AD Rusty Connection",
+                        NotificationManager.IMPORTANCE_MIN
+                    );
+                    ch.setShowBadge(false);
+                    ch.enableLights(false);
+                    ch.enableVibration(false);
+                    ch.setSound(null, null);
+                    nm.createNotificationChannel(ch);
+                }
+                return new Notification.Builder(this, KEEP_ALIVE_CHANNEL)
+                    .setContentTitle("AD Rusty")
+                    .setContentText(label)
+                    .setSmallIcon(iconRes)
+                    .setOngoing(true)
+                    .setShowWhen(false)
+                    .setBadgeIconType(Notification.BADGE_ICON_NONE)
+                    .build();
+            }
+            @SuppressWarnings("deprecation")
+            Notification.Builder legacy = new Notification.Builder(this)
+                .setContentTitle("AD Rusty")
+                .setContentText(label)
+                .setSmallIcon(iconRes)
+                .setOngoing(true);
+            return legacy.build();
+        }
+
+        @Override
+        public int onStartCommand(Intent intent, int flags, int startId) {
+            String peerName = intent != null ? intent.getStringExtra("peerName") : "PC";
+            try {
+                Notification notif = buildKeepAliveNotification(peerName);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(KEEP_ALIVE_NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                } else {
+                    startForeground(KEEP_ALIVE_NOTIF_ID, notif);
+                }
+                try {
+                    if (wifiLock == null) {
+                        android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                        if (wm != null) {
+                            int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                                ? android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                                : android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                            wifiLock = wm.createWifiLock(mode, "ADRusty:KeepAliveWifi");
+                            wifiLock.setReferenceCounted(false);
+                        }
+                    }
+                    if (wifiLock != null && !wifiLock.isHeld()) {
+                        wifiLock.acquire();
+                    }
+                } catch (Throwable ignored) {}
+            } catch (Throwable t) {
+                stopSelf();
+            }
+            return START_STICKY;
+        }
+
+        @Override
+        public void onTaskRemoved(Intent rootIntent) {
+            backgroundKeepAliveEnabled = false;
+            try {
+                if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+            } catch (Throwable ignored) {}
+            try { stopForeground(true); } catch (Throwable ignored) {}
+            stopSelf();
+            super.onTaskRemoved(rootIntent);
+        }
+
+        @Override
+        public void onDestroy() {
+            try {
+                if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+            } catch (Throwable ignored) {}
+            wifiLock = null;
+            try { stopForeground(true); } catch (Throwable ignored) {}
+            super.onDestroy();
+        }
+
+        @Override
+        public IBinder onBind(Intent intent) {
+            return null;
+        }
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        // Keep Chromium WebView timers & WebSocket heartbeat alive while switching apps on Android
+        if (backgroundKeepAliveEnabled) {
+            try {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().onResume();
+                    getBridge().getWebView().resumeTimers();
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -720,6 +840,8 @@ public class MainActivity extends BridgeActivity {
         if (activeInstance == this) {
             activeInstance = null;
         }
+        backgroundKeepAliveEnabled = false;
+        try { stopService(new Intent(this, ConnectionKeepAliveService.class)); } catch (Throwable ignored) {}
         cleanupDeviceTelemetryMonitors();
         if (screenOffReceiver != null) {
             try { unregisterReceiver(screenOffReceiver); } catch (Throwable ignored) {}
@@ -3788,6 +3910,26 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public String getDeviceName() {
             return getRealAndroidDeviceName();
+        }
+
+        @JavascriptInterface
+        public void setBackgroundKeepAlive(boolean enabled, String peerName) {
+            backgroundKeepAliveEnabled = enabled;
+            runOnUiThread(() -> {
+                try {
+                    Intent svc = new Intent(MainActivity.this, ConnectionKeepAliveService.class);
+                    if (enabled) {
+                        svc.putExtra("peerName", peerName != null ? peerName : "PC");
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(svc);
+                        } else {
+                            startService(svc);
+                        }
+                    } else {
+                        stopService(svc);
+                    }
+                } catch (Throwable ignored) {}
+            });
         }
 
         @JavascriptInterface
