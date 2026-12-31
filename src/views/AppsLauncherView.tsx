@@ -632,9 +632,9 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
     <div className="max-w-5xl mx-auto space-y-4 select-none">
       {/* Sticky Search Bar + Contextual Done (only while reordering) + Desktop-Only Menu Trigger */}
       <div
-        className={`sticky top-0 z-20 -mx-2 px-2 ${
-          isDesktop ? 'pt-5 pb-2.5' : 'py-1.5'
-        } bg-[var(--bg-canvas)]/92 backdrop-blur-xl rounded-b-2xl flex items-center gap-2`}
+        className={`sticky top-0 z-30 -mx-2 px-2 ${
+          isDesktop ? 'pt-3 pb-3' : 'py-1.5'
+        } bg-[var(--bg-canvas)]/94 backdrop-blur-md rounded-b-2xl flex items-center gap-2`}
       >
         <div className="relative flex-1 min-w-0">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
@@ -844,11 +844,132 @@ export const AppsLauncherView: React.FC<AppsLauncherViewProps> = ({
             </div>
           )}
         </div>
+      ) : !reorderMode ? (
+        <div ref={listContainerRef} className="px-[1px] py-[1px]">
+          {layoutMode === 'list' ? (
+            <div className="space-y-1.5">
+              {pinned.map((app) => {
+                const isOpening = openingId === app.id;
+                const isUninstalling = Boolean(uninstallingAppIds[app.id]);
+                return (
+                  <div
+                    key={app.id}
+                    data-snow-frost="row"
+                    onContextMenu={(e) => handleContextMenuApp(app, e)}
+                    onPointerDown={(e) => {
+                      if (!isUninstalling) handleLongPressStart(app, e);
+                    }}
+                    onPointerMove={handleLongPressMove}
+                    onPointerUp={cancelLongPress}
+                    onPointerLeave={cancelLongPress}
+                    onPointerCancel={cancelLongPress}
+                    className={`px-3.5 py-2.5 flex items-center justify-between gap-3 rounded-[14px] apps-card-dot-sheen min-w-0 transition-colors ${
+                      isUninstalling
+                        ? 'bg-red-500/[0.08] ring-1 ring-inset ring-red-500/[0.2]'
+                        : 'hover:brightness-110'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      disabled={isUninstalling}
+                      onClick={() => handleActivateApp(app)}
+                      className="flex-1 min-w-0 text-left flex items-center gap-3.5 cursor-pointer disabled:cursor-default"
+                    >
+                      <div className="w-10 h-10 flex items-center justify-center shrink-0">
+                        {isOpening ? (
+                          <ArcSpinner size={22} className="text-[var(--text-primary)]" />
+                        ) : (
+                          <DesktopAppIcon
+                            executable={app.executable}
+                            name={app.name}
+                            iconDataUrl={app.iconDataUrl}
+                            size={30}
+                            isRunning={app.isRunning}
+                          />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate text-[var(--text-primary)]">{app.name}</p>
+                        <p className="text-[11px] text-[var(--text-muted)] truncate">
+                          {isUninstalling ? 'Uninstalling…' : app.executable}
+                        </p>
+                      </div>
+                    </button>
+                    {isUninstalling && (
+                      <ArcSpinner size={15} className="text-[var(--text-primary)]/45 shrink-0" />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+              {pinned.map((app) => {
+                const isOpening = openingId === app.id;
+                const isUninstalling = Boolean(uninstallingAppIds[app.id]);
+                return (
+                  <div
+                    key={app.id}
+                    data-snow-frost="card"
+                    className="group relative rounded-[18px] min-w-0 apps-card-perf"
+                  >
+                    <button
+                      type="button"
+                      disabled={isUninstalling}
+                      onClick={() => handleActivateApp(app)}
+                      onContextMenu={(e) => handleContextMenuApp(app, e)}
+                      onPointerDown={(e) => {
+                        if (!isUninstalling) handleLongPressStart(app, e);
+                      }}
+                      onPointerMove={handleLongPressMove}
+                      onPointerUp={cancelLongPress}
+                      onPointerLeave={cancelLongPress}
+                      onPointerCancel={cancelLongPress}
+                      className={`relative w-full h-[118px] rounded-[18px] p-4 flex flex-col items-start justify-between text-left active:scale-[0.985] overflow-hidden apps-card-dot-sheen transition-colors ${
+                        isUninstalling
+                          ? 'bg-red-500/[0.08] ring-1 ring-inset ring-red-500/[0.2] cursor-default'
+                          : 'cursor-pointer'
+                      }`}
+                    >
+                      <div className="relative z-10 w-full flex items-center justify-between h-10">
+                        {isOpening ? (
+                          <ArcSpinner size={26} className="text-[var(--text-primary)]" />
+                        ) : (
+                          <DesktopAppIcon
+                            executable={app.executable}
+                            name={app.name}
+                            iconDataUrl={app.iconDataUrl}
+                            size={40}
+                            isRunning={app.isRunning}
+                          />
+                        )}
+                      </div>
+                      <div className="relative z-10 w-full min-w-0">
+                        <p className="text-[13.5px] font-medium truncate text-[var(--text-primary)]">{app.name}</p>
+                        <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                          {isUninstalling ? 'Uninstalling…' : app.executable}
+                        </p>
+                      </div>
+                    </button>
+                    {isUninstalling && (
+                      <span
+                        aria-label="Uninstalling"
+                        className="pointer-events-none absolute top-3 right-3 z-20 flex items-center justify-center"
+                      >
+                        <ArcSpinner size={15} className="text-[var(--text-primary)]/45" />
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       ) : (
         <div
           ref={listContainerRef}
-          data-no-pull={reorderMode ? 'true' : undefined}
-          className={`px-[1px] py-[1px] ${reorderMode ? 'touch-none' : ''}`}
+          data-no-pull="true"
+          className="px-[1px] py-[1px] touch-none"
         >
           <DndContext
             sensors={sensors}

@@ -1,4 +1,5 @@
 import React, { useId, useState } from 'react';
+import { useAppPreferences } from '../hooks/useAppPreferences';
 
 interface BrandLogoProps {
   size?: number;
@@ -35,6 +36,8 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   const gradA = `ad-rust-a-${uid}`;
   const gradD = `ad-silver-d-${uid}`;
   const [burstKey, setBurstKey] = useState(0);
+  const { snowMode } = useAppPreferences();
+  const animateSnowParticles = animated || snowMode;
 
   const triggerSnowBurst = () => {
     setBurstKey((k) => k + 1);
@@ -101,13 +104,15 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         fillOpacity="0.72"
       />
 
-      {/* Visible animated falling winter snow particles */}
-      <g className="pointer-events-none">
-        <circle cx="19" cy="4" r="2.6" fill="#FFFFFF" className="animate-logo-snow-1" />
-        <circle cx="78" cy="6" r="2.8" fill="#FFFFFF" className="animate-logo-snow-2" />
-        <circle cx="51" cy="2" r="2.3" style={{ fill: 'var(--accent-grad-from, #8ea5e6)' }} className="animate-logo-snow-3" />
-        <circle cx="34" cy="9" r="2.0" fill="#FFFFFF" className="animate-logo-snow-4" />
-      </g>
+      {/* Visible animated falling winter snow particles (active only when snow mode or splash is on to save idle GPU/CPU) */}
+      {animateSnowParticles && (
+        <g className="pointer-events-none">
+          <circle cx="19" cy="4" r="2.6" fill="#FFFFFF" className="animate-logo-snow-1" />
+          <circle cx="78" cy="6" r="2.8" fill="#FFFFFF" className="animate-logo-snow-2" />
+          <circle cx="51" cy="2" r="2.3" style={{ fill: 'var(--accent-grad-from, #8ea5e6)' }} className="animate-logo-snow-3" />
+          <circle cx="34" cy="9" r="2.0" fill="#FFFFFF" className="animate-logo-snow-4" />
+        </g>
+      )}
 
       {/* Interactive click-to-spread snow burst */}
       {burstKey > 0 && (

@@ -1084,8 +1084,12 @@ textarea:focus {
 
 /* Gated by user's Settings -> Animations switches (instant GPU-composited transition without trapping fixed modals) */
 [data-animate-transitions="on"] .section-transition {
-  will-change: transform, opacity;
   animation: sectionEnter 110ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.apps-card-perf {
+  content-visibility: auto;
+  contain-intrinsic-size: 118px;
 }
 
 /* Hard scroll lock on all background scroll containers when any modal or sheet is open */

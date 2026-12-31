@@ -103,6 +103,41 @@ const KooraLiveView = React.lazy(() =>
   import('../views/KooraLiveView').then((m) => ({ default: m.KooraLiveView }))
 );
 
+class MobileToolErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="w-full max-w-sm mx-auto my-10 rounded-[20px] surface-card p-5 space-y-3 text-center">
+        <p className="font-display text-sm font-semibold text-[var(--text-primary)]">
+          This page hit an error
+        </p>
+        <p className="text-[11.5px] text-[var(--text-muted)] break-words">
+          {this.state.error.message || 'An unexpected rendering issue occurred.'}
+        </p>
+        <button
+          type="button"
+          onClick={() => this.setState({ error: null })}
+          className="h-9 px-4 rounded-xl btn-primary-rust text-white text-xs font-semibold"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+}
+
 const ElasticMobileMain: React.FC<{
   className: string;
   enabled?: boolean;
@@ -1235,20 +1270,22 @@ const PairedMobileWorkspaceInner: React.FC<
                   : 'overflow-y-auto no-scrollbar px-2.5 py-3'
             }`}
           >
-            <ActiveToolBody
-              tool={activeTool}
-              session={session}
-              menuOpen={menuOpen}
-              onCloseMenu={() => setMenuOpen(false)}
-              onOpenMirror={() => setActiveTool('mirror', true)}
-              onOpenKeyboard={() => setActiveTool('keyboard', true)}
-              onOpenConnectQr={onOpenScanner}
-              kooraSubTab={kooraSubTab}
-              onChangeKooraSubTab={setKooraSubTab}
-              onKooraMobileDetailChange={setKooraMobileDetail}
-              pwa={pwa}
-              onReplayWalkthrough={onReplayWalkthrough}
-            />
+            <MobileToolErrorBoundary key={`mob-eb-${activeTool}`}>
+              <ActiveToolBody
+                tool={activeTool}
+                session={session}
+                menuOpen={menuOpen}
+                onCloseMenu={() => setMenuOpen(false)}
+                onOpenMirror={() => setActiveTool('mirror', true)}
+                onOpenKeyboard={() => setActiveTool('keyboard', true)}
+                onOpenConnectQr={onOpenScanner}
+                kooraSubTab={kooraSubTab}
+                onChangeKooraSubTab={setKooraSubTab}
+                onKooraMobileDetailChange={setKooraMobileDetail}
+                pwa={pwa}
+                onReplayWalkthrough={onReplayWalkthrough}
+              />
+            </MobileToolErrorBoundary>
           </ElasticMobileMain>
 
           {!usesBuiltInSheet && (

@@ -152,6 +152,41 @@ function useIsMobileViewport() {
   return isMobile;
 }
 
+class TabErrorBoundary extends React.Component<
+  { children: React.ReactNode; tabLabel?: string },
+  { error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode; tabLabel?: string }) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="w-full max-w-md mx-auto my-12 rounded-[20px] surface-card p-5 space-y-3 text-center">
+        <p className="font-display text-sm font-semibold text-[var(--text-primary)]">
+          {this.props.tabLabel ? `${this.props.tabLabel} encountered an error` : 'Page error'}
+        </p>
+        <p className="text-[11.5px] text-[var(--text-muted)] break-words">
+          {this.state.error.message || 'An unexpected rendering issue occurred.'}
+        </p>
+        <button
+          type="button"
+          onClick={() => this.setState({ error: null })}
+          className="h-9 px-4 rounded-xl btn-primary-rust text-white text-xs font-semibold cursor-pointer"
+        >
+          Retry Page
+        </button>
+      </div>
+    );
+  }
+}
+
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { error: Error | null; updating: boolean; statusText: string }
@@ -1164,6 +1199,7 @@ const DesktopWorkspaceInner: React.FC<{
                   : 'overflow-hidden px-5 py-4 flex flex-col'
               }`}
             >
+              <TabErrorBoundary key={`tb-${activeTab}`} tabLabel={ALL_TAB_LABELS[activeTab]}>
               {activeTab === 'pip' && (
                 <VideoPipView
                   session={session}
@@ -1189,6 +1225,7 @@ const DesktopWorkspaceInner: React.FC<{
                   />
                 </React.Suspense>
               )}
+              </TabErrorBoundary>
             </main>
           ) : (
             <OverlayScrollArea
@@ -1196,11 +1233,12 @@ const DesktopWorkspaceInner: React.FC<{
               className="flex-1 min-h-0 section-transition"
               viewportClassName={
                 activeTab === 'apps'
-                  ? 'desktop-scroll-pane px-7 pt-0 pb-6'
-                  : 'desktop-scroll-pane px-7 py-6'
+                  ? 'px-7 pt-0 pb-6'
+                  : 'px-7 py-6'
               }
               containOverscroll={false}
             >
+              <TabErrorBoundary key={`tb-${activeTab}`} tabLabel={ALL_TAB_LABELS[activeTab]}>
               {activeTab === 'connect' && (
                 <ConnectHubView
                   session={session}
@@ -1250,6 +1288,7 @@ const DesktopWorkspaceInner: React.FC<{
                   onOpenConnectQr={openConnectQr}
                 />
               )}
+              </TabErrorBoundary>
             </OverlayScrollArea>
           )}
           </>
