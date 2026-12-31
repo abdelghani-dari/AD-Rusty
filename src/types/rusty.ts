@@ -319,9 +319,11 @@ export interface PeerDeviceTelemetry {
   torchAvailable: boolean;
   dndOn: boolean;
   dndAccessGranted?: boolean;
+  accessibilityEnabled?: boolean;
   ringerMode: 'normal' | 'vibrate' | 'silent';
   ringing: boolean;
   brightness?: number | null;
+  lastControlResult?: DeviceControlResult | null;
   volumes: {
     media: number;
     ring: number;
@@ -332,6 +334,16 @@ export interface PeerDeviceTelemetry {
   };
   appVersion?: string;
   updatedAt: number;
+}
+
+export interface DeviceControlResult {
+  action: DeviceControlAction;
+  targetRole: 'pc' | 'mobile';
+  ok: boolean;
+  pending?: boolean;
+  reason?: string;
+  permissionNeeded?: 'dnd' | 'accessibility' | null;
+  timestamp: number;
 }
 
 export type DeviceControlAction =
@@ -349,6 +361,7 @@ export type DeviceControlAction =
   | 'toggle_bluetooth'
   | 'toggle_airplane'
   | 'toggle_power_saver'
+  | 'open_permission_settings'
   | 'request_state';
 
 export interface DeviceControlCommand {
@@ -358,6 +371,7 @@ export interface DeviceControlCommand {
   value?: number;
   enabled?: boolean;
   mode?: 'normal' | 'vibrate' | 'silent';
+  permission?: 'dnd' | 'accessibility';
   timestamp: number;
 }
 

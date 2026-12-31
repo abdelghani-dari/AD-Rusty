@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { AppWindow, CheckSquare, Command, Info, Minus, MonitorSmartphone, MoreVertical, Play, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
+import { CheckSquare, Command, Info, Minus, MonitorSmartphone, MoreVertical, QrCode, Radio, Square, Tv, WifiOff, X } from 'lucide-react';
 import { ArcSpinner, RefreshArcIcon } from './components/CustomIcons';
 import { patchKooraSession, readKooraSession } from './lib/kooraSession';
 import { streamDiagnostics } from './lib/streamEngine';
@@ -51,6 +51,7 @@ import { LiveBridgeToasts } from './components/LiveBridgeToasts';
 import { PhoneFramePopout } from './components/PhoneFramePopout';
 import { DesktopPermissionToastWindow } from './components/DesktopPermissionToastWindow';
 import { DesktopDynamicIslandWindow } from './components/DesktopDynamicIslandWindow';
+import { DynamicIsland, type DynamicIslandEvent } from './components/DynamicIsland';
 import { DisconnectConfirmDialog } from './components/DisconnectConfirmDialog';
 import { FloatingPipWindow } from './components/FloatingPipWindow';
 import { OverlayScrollArea } from './components/OverlayScrollArea';
@@ -795,33 +796,75 @@ const DesktopWorkspaceInner: React.FC<{
     });
   }, [accentColor, activeTab, appTheme, dynamicIslandEnabled, isNativeDesktop, showAccessNotifications, subscribeWebRtc, triggerNativeScrcpy]);
 
-  // Background desktop message notification in bottom-right corner when unfocused
-  const lastDesktopNotifiedMsgIdRef = React.useRef<string | null>(null);
+  // Sync desktop Dynamic Island & notification preferences to Rust so background/tray alerts match theme & settings
   useEffect(() => {
-    if (!isNativeDesktop || !showMessageNotifications) return;
+    if (!isNativeDesktop) return;
+    void fetch('/api/window/prefs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        dynamicIslandEnabled,
+        showMessageNotifications,
+        showMessagePreviewInNotification,
+        showAccessNotifications,
+        theme: appTheme,
+        accent: accentColor,
+      }),
+    }).catch(() => {});
+  }, [
+    accentColor,
+    appTheme,
+    dynamicIslandEnabled,
+    isNativeDesktop,
+    showAccessNotifications,
+    showMessageNotifications,
+    showMessagePreviewInNotification,
+  ]);
+
+  // Background + in-app message notification (OS Dynamic Island outside app, compact top-center when open on non-Messages tabs)
+  const lastDesktopNotifiedMsgIdRef = React.useRef<string | null>(null);
+  const [inAppMessageIsland, setInAppMessageIsland] = useState<DynamicIslandEvent | null>(null);
+  useEffect(() => {
+    if (!showMessageNotifications) return;
     const mobileMessages = messages.filter(
       (m) => m.senderRole === 'mobile' && m.createdAt > lastSeenChatTs
     );
     if (mobileMessages.length === 0) return;
-    const isUnfocused = document.hidden || !document.hasFocus();
-    if (!isUnfocused) return;
     const latest = mobileMessages[mobileMessages.length - 1];
     if (!latest || lastDesktopNotifiedMsgIdRef.current === latest.id) return;
     lastDesktopNotifiedMsgIdRef.current = latest.id;
 
+    const isUnfocused = document.hidden || !document.hasFocus();
     const count = mobileMessages.length;
     const countText = `${count} new ${count === 1 ? 'message' : 'messages'}`;
     const senderTitle = latest.senderName || 'Phone';
+    const previewText = showMessagePreviewInNotification
+      ? latest.text?.trim() ||
+        (latest.attachment ? `Sent ${latest.attachment.name}` : 'New message')
+      : 'You have a new message';
+
+    if (!isUnfocused) {
+      if (activeTab !== 'drop') {
+        setInAppMessageIsland({
+          id: `msg-${latest.id}`,
+          kind: 'message',
+          title: showMessagePreviewInNotification ? senderTitle : 'New message',
+          detail: previewText.slice(0, 120),
+          tone: 'accent',
+        });
+      }
+      return;
+    }
+
+    if (!isNativeDesktop) return;
 
     const sendPopup = (thumbDataUrl = '') => {
-      const previewText = showMessagePreviewInNotification
-        ? latest.text?.trim() ||
-          (latest.attachment ? `Sent ${latest.attachment.name}` : 'New message')
-        : 'You have a new message';
-      void fetch('/api/window/prompt', {
+      const endpoint = dynamicIslandEnabled ? '/api/window/island' : '/api/window/prompt';
+      void fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          id: latest.id,
           action: 'open',
           kind: 'message',
           style: dynamicIslandEnabled ? 'island' : 'toast',
@@ -831,6 +874,7 @@ const DesktopWorkspaceInner: React.FC<{
           thumbDataUrl: showMessagePreviewInNotification ? thumbDataUrl : '',
           theme: appTheme,
           accent: accentColor,
+          interactive: false,
         }),
       }).catch(() => {});
     };
@@ -1319,109 +1363,70 @@ const DesktopWorkspaceInner: React.FC<{
         <FloatingUpdateBadge updater={updater} positionClass="fixed bottom-6 right-6 z-40" />
       )}
 
-      {/* Floating Desktop Prompt when Phone requests PC Screen Share (Accept / Decline from ANY tab) */}
-      {mirror.incomingScreenRequest && (
-        <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated border border-[var(--border-hairline)] px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
-          <span className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
-            <MonitorSmartphone className="w-4 h-4" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold truncate">Phone requested PC Screen</p>
-            <p className="text-[11px] text-[var(--text-muted)] truncate">
-              Accept to share your PC screen live
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('mirror');
-              void mirror.acceptPeerScreenRequest();
-            }}
-            className="btn-primary-rust h-8 px-3 rounded-lg text-xs font-semibold text-white flex items-center gap-1 shrink-0 cursor-pointer"
-          >
-            <Play className="w-3 h-3" />
-            Accept
-          </button>
-          <button
-            type="button"
-            onClick={() => mirror.declinePeerScreenRequest()}
-            aria-label="Decline screen share"
-            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Floating Desktop Prompt when Phone requests Live App Window Control */}
-      {windowStreamReq && !mirror.incomingShareRequest && (
-        <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated border border-[var(--border-hairline)] px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
-          <span className="w-9 h-9 rounded-xl bg-emerald-500/14 text-emerald-500 flex items-center justify-center shrink-0">
-            <AppWindow className="w-4 h-4" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold truncate">Stream {windowStreamReq}</p>
-            <p className="text-[11px] text-[var(--text-muted)] truncate">
-              Phone wants to view &amp; control this window
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setWindowStreamReq(null);
-              setActiveTab('mirror');
-              void mirror.startScreenShare();
-            }}
-            className="btn-primary-rust h-8 px-3 rounded-lg text-xs font-semibold text-white flex items-center gap-1 shrink-0"
-          >
-            <Play className="w-3 h-3" />
-            Share
-          </button>
-          <button
-            type="button"
-            onClick={() => setWindowStreamReq(null)}
-            aria-label="Dismiss"
-            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center shrink-0"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Floating Desktop Prompt when Phone requests Video PiP from another tab */}
-      {pipRequestBanner && activeTab !== 'pip' && !windowStreamReq && (
-        <div className="fixed top-4 right-5 z-50 rounded-2xl surface-elevated border border-[var(--border-hairline)] px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm animate-backdrop">
-          <span className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-core)] flex items-center justify-center shrink-0">
-            <Tv className="w-4 h-4" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold truncate">Phone requested Video PiP</p>
-            <p className="text-[11px] text-[var(--text-muted)] truncate">
-              Pick a playing video tab to cast
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setPipRequestBanner(false);
-              setAutoStartPip(true);
-              setActiveTab('pip');
-            }}
-            className="btn-primary-rust h-8 px-3 rounded-lg text-xs font-semibold text-white flex items-center gap-1 shrink-0"
-          >
-            <Play className="w-3 h-3" />
-            Pick Tab
-          </button>
-          <button
-            type="button"
-            onClick={() => setPipRequestBanner(false)}
-            aria-label="Dismiss"
-            className="w-7 h-7 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] flex items-center justify-center shrink-0"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+      {/* Compact Top-Center In-App Dynamic Island (requests + incoming messages on non-Messages tabs) */}
+      <DynamicIsland
+        enabled={dynamicIslandEnabled}
+        allowWhenFocused
+        connectedPeerName={remotePeer?.name}
+        latestEvent={
+          mirror.incomingScreenRequest
+            ? {
+                id: 'req-mirror-screen',
+                kind: 'mirror',
+                title: 'Phone requested PC Screen',
+                detail: 'Accept to share your PC screen live',
+                tone: 'accent',
+                sticky: true,
+                primaryLabel: 'Accept',
+                onPrimary: () => {
+                  setActiveTab('mirror');
+                  void mirror.acceptPeerScreenRequest();
+                },
+                onDismiss: () => mirror.declinePeerScreenRequest(),
+              }
+            : windowStreamReq && !mirror.incomingShareRequest
+              ? {
+                  id: `req-window-${windowStreamReq}`,
+                  kind: 'window',
+                  title: `Stream ${windowStreamReq}`,
+                  detail: 'Phone wants to view & control this window',
+                  tone: 'accent',
+                  sticky: true,
+                  primaryLabel: 'Share',
+                  onPrimary: () => {
+                    setWindowStreamReq(null);
+                    setActiveTab('mirror');
+                    void mirror.startScreenShare();
+                  },
+                  onDismiss: () => setWindowStreamReq(null),
+                }
+              : pipRequestBanner && activeTab !== 'pip'
+                ? {
+                    id: 'req-pip',
+                    kind: 'pip',
+                    title: 'Phone requested Video PiP',
+                    detail: 'Pick a playing video tab to cast',
+                    tone: 'accent',
+                    sticky: true,
+                    primaryLabel: 'Pick Tab',
+                    onPrimary: () => {
+                      setPipRequestBanner(false);
+                      setAutoStartPip(true);
+                      setActiveTab('pip');
+                    },
+                    onDismiss: () => setPipRequestBanner(false),
+                  }
+                : activeTab !== 'drop'
+                  ? inAppMessageIsland
+                  : null
+        }
+        onAction={(ev) => {
+          if (ev.kind === 'message') {
+            setInAppMessageIsland(null);
+            setActiveTab('drop');
+          }
+        }}
+      />
 
       {/* Per-Tool QR Popover */}
       <TabQrPopover

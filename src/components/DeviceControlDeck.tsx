@@ -120,10 +120,15 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   const [optimisticToggles, setOptimisticToggles] = useState<
     Record<string, { value: boolean | string; until: number }>
   >({});
+  const [setupPrompt, setSetupPrompt] = useState<{
+    permission: 'dnd' | 'accessibility';
+    reason: string;
+  } | null>(null);
   const lastEmitRef = useRef<Record<string, number>>({});
   const holdUntilRef = useRef<Record<string, number>>({});
   const trailingTimersRef = useRef<Record<string, number>>({});
   const pendingValsRef = useRef<Record<string, number>>({});
+  const lastHandledResultTsRef = useRef<number>(0);
 
   // Request fresh peer telemetry snapshot on mount
   useEffect(() => {
@@ -387,22 +392,76 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   const airplaneOn = resolveToggleBool('airplaneOn', Boolean(telemetry?.airplaneMode));
   const powerSaverOn = resolveToggleBool('powerSaverOn', Boolean(telemetry?.powerSaverOn));
 
-  // Drop draft values as soon as incoming telemetry catches up (prevents lingering stale overrides)
+  // Immediately revert optimistic toggles & surface 1-tap guided setup prompt when Android reports failure
   useEffect(() => {
+    const res = telemetry?.lastControlResult;
+    if (!res || typeof res.timestamp !== 'number') return;
+    if (res.timestamp <= lastHandledResultTsRef.current) return;
+    lastHandledResultTsRef.current = res.timestamp;
+    if (res.ok || res.pending) {
+      if (res.ok && res.action === 'set_dnd') setSetupPrompt(null);
+      return;
+    }
+    const actionKeyMap: Record<string, string | null> = {
+      set_dnd: 'dndOn',
+      set_ringer: 'ringerMode',
+      toggle_wifi: 'wifiConnected',
+      toggle_bluetooth: 'phoneBtOn',
+      toggle_airplane: 'airplaneOn',
+      toggle_power_saver: 'powerSaverOn',
+      toggle_torch: 'torchOn',
+      set_torch: 'torchOn',
+    };
+    const key = actionKeyMap[res.action] ?? null;
+    if (key) {
+      setOptimisticToggles((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+    if (res.permissionNeeded === 'dnd' || res.permissionNeeded === 'accessibility') {
+      setSetupPrompt({
+        permission: res.permissionNeeded,
+        reason:
+          res.reason ||
+          (res.permissionNeeded === 'dnd'
+            ? 'Enable Do Not Disturb Access on your phone for Silent & DND.'
+            : 'Enable AD Rusty Accessibility on your phone for silent Quick Settings toggles.'),
+      });
+    }
+  }, [telemetry?.lastControlResult]);
+
+  // Clear setup prompt once Accessibility is actually enabled on phone
+  useEffect(() => {
+    if (setupPrompt?.permission === 'accessibility' && telemetry?.accessibilityEnabled) {
+      setSetupPrompt(null);
+    }
+  }, [setupPrompt, telemetry?.accessibilityEnabled]);
+
+  // Drop draft values as soon as incoming telemetry catches up or a genuinely newer snapshot arrives
+  useEffect(() => {
+    const telTs = telemetry?.updatedAt || 0;
     setDraftValues((prev) => {
       if (Object.keys(prev).length === 0) return prev;
       let changed = false;
       const next = { ...prev };
       for (const ch of Object.keys(next)) {
         if (draggingChannel === ch) continue;
+        const sentAt = lastEmitRef.current[ch] || 0;
+        const freshHardwareReply = sentAt > 0 && telTs > sentAt + 450;
         if (ch === 'brightness') {
-          if (serverPcBrightness !== null && Math.abs(serverPcBrightness - next[ch]) <= 1) {
+          if (
+            (serverPcBrightness !== null && Math.abs(serverPcBrightness - next[ch]) <= 1) ||
+            freshHardwareReply
+          ) {
             delete next[ch];
             changed = true;
           }
         } else {
           const sv = getServerVolumeValue(ch as PhoneVolumeChannel | 'master');
-          if (Math.abs(sv - next[ch]) <= 1) {
+          if (Math.abs(sv - next[ch]) <= 1 || freshHardwareReply) {
             delete next[ch];
             changed = true;
           }
@@ -415,6 +474,7 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
     draggingChannel,
     serverPcBrightness,
     session.state?.audio?.masterVolume,
+    telemetry?.updatedAt,
     telemetry?.volumes?.master,
     telemetry?.volumes?.media,
     telemetry?.volumes?.ring,
@@ -869,36 +929,43 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
           <div className="relative z-10 flex items-end justify-start gap-3 sm:gap-3.5 flex-wrap pt-1">
             {PHONE_VOLUME_ROWS.map(({ channel, label, glyph, icon: Icon }) => {
-              const val = getVolumeValue(channel);
+              const isRingLocked = channel === 'ring' && ringerMode === 'silent';
+              const val = isRingLocked ? 0 : getVolumeValue(channel);
               return (
                 <div
                   key={channel}
-                  className="flex flex-col items-center gap-2 shrink-0"
+                  className={`flex flex-col items-center gap-2 shrink-0 transition-opacity ${
+                    isRingLocked ? 'opacity-55' : ''
+                  }`}
                 >
                   <VerticalControlPill
                     value={val}
                     label={`${label} volume`}
                     heightClass="h-[144px]"
+                    disabled={isRingLocked}
+                    muted={isRingLocked}
                     icon={<Icon className="w-4 h-4" />}
                     renderIcon={(filled) => (
                       <ThemedIcon
-                        kind={glyph}
+                        kind={isRingLocked ? 'silent' : glyph}
                         size={19}
-                        tone={filled ? 'light' : 'theme'}
+                        tone={filled && !isRingLocked ? 'light' : 'theme'}
                         fallback={<Icon className="w-4 h-4" />}
                       />
                     )}
                     onChange={(next) => {
+                      if (isRingLocked) return;
                       setDraggingChannel(channel);
                       emitVolume(channel, next);
                     }}
                     onCommit={(next) => {
+                      if (isRingLocked) return;
                       emitVolume(channel, next, true);
                       setDraggingChannel(null);
                     }}
                   />
                   <span className="text-[11px] font-medium text-[var(--text-muted)] truncate max-w-[74px]">
-                    {label}
+                    {isRingLocked ? 'Silent' : label}
                   </span>
                 </div>
               );
@@ -1027,7 +1094,6 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                   targetRole: 'mobile',
                   enabled: next,
                 });
-                session.toggleBluetooth('phone', next);
               }}
               className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 phoneBtOn
@@ -1148,6 +1214,38 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
               })}
             </div>
           </div>
+
+          {setupPrompt && (
+            <div className="relative z-10 flex items-center justify-between gap-2.5 rounded-xl bg-[color-mix(in_srgb,var(--bg-canvas)_74%,var(--accent-core)_10%)] px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-medium text-[var(--text-primary)] leading-snug">
+                  {setupPrompt.reason}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    session.sendDeviceControl('open_permission_settings', {
+                      targetRole: 'mobile',
+                      permission: setupPrompt.permission,
+                    });
+                  }}
+                  className="btn-primary-rust h-7 px-2.5 rounded-lg text-[11px] font-semibold text-white whitespace-nowrap cursor-pointer"
+                >
+                  Open on Phone
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss prompt"
+                  onClick={() => setSetupPrompt(null)}
+                  className="h-7 w-7 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </section>
     </div>

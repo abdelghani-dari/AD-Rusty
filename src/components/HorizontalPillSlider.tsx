@@ -46,6 +46,8 @@ export const HorizontalPillSlider: React.FC<HorizontalPillSliderProps> = ({
   const rectRef = useRef<DOMRect | null>(null);
   const draggingRef = useRef(false);
   const latestValRef = useRef(value);
+  const commitHoldUntilRef = useRef(0);
+  const commitHoldValRef = useRef<number | null>(null);
   const onChangeRef = useRef(onChange);
   const onCommitRef = useRef(onCommit);
   const formatRef = useRef(formatValue);
@@ -92,12 +94,22 @@ export const HorizontalPillSlider: React.FC<HorizontalPillSliderProps> = ({
   };
 
   useEffect(() => {
-    if (!draggingRef.current) {
-      latestValRef.current = value;
-      paintDirect(value, muted, true);
+    if (draggingRef.current) return;
+    const now = Date.now();
+    if (commitHoldValRef.current !== null && now < commitHoldUntilRef.current) {
+      if (Math.abs(value - commitHoldValRef.current) <= Math.max(1, step * 1.5)) {
+        commitHoldValRef.current = null;
+        commitHoldUntilRef.current = 0;
+        latestValRef.current = value;
+        paintDirect(value, muted, true);
+      }
+      return;
     }
+    commitHoldValRef.current = null;
+    latestValRef.current = value;
+    paintDirect(value, muted, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, muted, min, max]);
+  }, [value, muted, min, max, step]);
 
   const computeFromClientX = (clientX: number) => {
     const el = trackRef.current;
@@ -155,10 +167,12 @@ export const HorizontalPillSlider: React.FC<HorizontalPillSliderProps> = ({
       onPointerUp={(e) => {
         if (!draggingRef.current) return;
         e.stopPropagation();
-        draggingRef.current = false;
         const next = computeFromClientX(e.clientX);
         latestValRef.current = next;
+        commitHoldValRef.current = next;
+        commitHoldUntilRef.current = Date.now() + 650;
         paintDirect(next, false, false);
+        draggingRef.current = false;
         rectRef.current = null;
         onCommitRef.current?.(next);
         try {

@@ -334,6 +334,110 @@ public class MainActivity extends BridgeActivity {
         private static final int KEEP_ALIVE_NOTIF_ID = 4108;
         private android.net.wifi.WifiManager.WifiLock wifiLock = null;
         private android.os.PowerManager.WakeLock wakeLock = null;
+        private volatile boolean pingLoopRunning = false;
+        private Thread pingThread = null;
+
+        private void startNativeKeepAlivePingLoop() {
+            if (pingLoopRunning && pingThread != null && pingThread.isAlive()) return;
+            pingLoopRunning = true;
+            pingThread = new Thread(() -> {
+                while (pingLoopRunning && backgroundKeepAliveEnabled && !Thread.currentThread().isInterrupted()) {
+                    HttpURLConnection conn = null;
+                    try {
+                        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                        String origin = prefs.getString("remote_kb_origin", "");
+                        String roomId = prefs.getString("remote_kb_room", "");
+                        String token = prefs.getString("remote_kb_token", "");
+                        if (!TextUtils.isEmpty(origin) && !TextUtils.isEmpty(roomId) && !TextUtils.isEmpty(token)) {
+                            String base = origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
+                            String urlStr = base + "/api/rooms/" + URLEncoder.encode(roomId, "UTF-8")
+                                + "/verify?token=" + URLEncoder.encode(token, "UTF-8")
+                                + "&keepalive=1";
+                            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                            conn.setRequestMethod("GET");
+                            conn.setConnectTimeout(2500);
+                            conn.setReadTimeout(2500);
+                            conn.setUseCaches(false);
+                            conn.getResponseCode();
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (conn != null) {
+                            try { conn.disconnect(); } catch (Throwable ignored) {}
+                        }
+                    }
+                    try {
+                        Thread.sleep(15_000L);
+                    } catch (InterruptedException ie) {
+                        break;
+                    }
+                }
+                pingLoopRunning = false;
+            }, "AdRustyKeepAlivePing");
+            pingThread.setDaemon(true);
+            pingThread.start();
+        }
+
+        private void stopNativeKeepAlivePingLoop() {
+            pingLoopRunning = false;
+            if (pingThread != null) {
+                pingThread.interrupt();
+                pingThread = null;
+            }
+        }
+
+        private void notifyPcOfflineOnTaskRemoved() {
+            try {
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                final String origin = prefs.getString("remote_kb_origin", "");
+                final String roomId = prefs.getString("remote_kb_room", "");
+                final String token = prefs.getString("remote_kb_token", "");
+                if (TextUtils.isEmpty(origin)) return;
+                final String base = origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
+                new Thread(() -> {
+                    if (!TextUtils.isEmpty(roomId) && !TextUtils.isEmpty(token)) {
+                        HttpURLConnection offlineConn = null;
+                        try {
+                            offlineConn = (HttpURLConnection) new URL(base + "/api/rooms/" + roomId + "/peer-offline").openConnection();
+                            offlineConn.setRequestMethod("POST");
+                            offlineConn.setDoOutput(true);
+                            offlineConn.setConnectTimeout(1200);
+                            offlineConn.setReadTimeout(1200);
+                            offlineConn.setRequestProperty("Content-Type", "application/json");
+                            String safeToken = token.replace("\\", "\\\\").replace("\"", "\\\"");
+                            String body = "{\"token\":\"" + safeToken + "\",\"role\":\"mobile\"}";
+                            try (java.io.OutputStream os = offlineConn.getOutputStream()) {
+                                os.write(body.getBytes(StandardCharsets.UTF_8));
+                            }
+                            offlineConn.getResponseCode();
+                        } catch (Throwable ignored) {
+                        } finally {
+                            if (offlineConn != null) {
+                                try { offlineConn.disconnect(); } catch (Throwable ignored) {}
+                            }
+                        }
+                    }
+                    HttpURLConnection restoreConn = null;
+                    try {
+                        restoreConn = (HttpURLConnection) new URL(base + "/api/network/restore-all").openConnection();
+                        restoreConn.setRequestMethod("POST");
+                        restoreConn.setDoOutput(true);
+                        restoreConn.setConnectTimeout(1200);
+                        restoreConn.setReadTimeout(1200);
+                        restoreConn.setRequestProperty("Content-Type", "application/json");
+                        try (java.io.OutputStream os = restoreConn.getOutputStream()) {
+                            os.write("{}".getBytes(StandardCharsets.UTF_8));
+                        }
+                        restoreConn.getResponseCode();
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (restoreConn != null) {
+                            try { restoreConn.disconnect(); } catch (Throwable ignored) {}
+                        }
+                    }
+                }, "AdRustyTaskRemovedOffline").start();
+            } catch (Throwable ignored) {}
+        }
 
         private Notification buildKeepAliveNotification(String peerName) {
             int iconRes = getApplicationInfo().icon;
@@ -408,6 +512,7 @@ public class MainActivity extends BridgeActivity {
                         wakeLock.acquire();
                     }
                 } catch (Throwable ignored) {}
+                startNativeKeepAlivePingLoop();
             } catch (Throwable t) {
                 stopSelf();
             }
@@ -417,6 +522,8 @@ public class MainActivity extends BridgeActivity {
         @Override
         public void onTaskRemoved(Intent rootIntent) {
             backgroundKeepAliveEnabled = false;
+            stopNativeKeepAlivePingLoop();
+            notifyPcOfflineOnTaskRemoved();
             try {
                 if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
             } catch (Throwable ignored) {}
@@ -430,6 +537,7 @@ public class MainActivity extends BridgeActivity {
 
         @Override
         public void onDestroy() {
+            stopNativeKeepAlivePingLoop();
             try {
                 if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
             } catch (Throwable ignored) {}
@@ -888,6 +996,7 @@ public class MainActivity extends BridgeActivity {
             root.put("torchAvailable", torchSupported);
             root.put("dndOn", dndOn);
             root.put("dndAccessGranted", dndAccess);
+            root.put("accessibilityEnabled", AdRustyAccessibilityService.isServiceConnected());
             root.put("ringerMode", ringerMode);
             root.put("ringing", phoneCurrentlyRinging);
             root.put("volumes", volumes);
@@ -904,8 +1013,6 @@ public class MainActivity extends BridgeActivity {
         if (activeInstance == this) {
             activeInstance = null;
         }
-        backgroundKeepAliveEnabled = false;
-        try { stopService(new Intent(this, ConnectionKeepAliveService.class)); } catch (Throwable ignored) {}
         cleanupDeviceTelemetryMonitors();
         if (screenOffReceiver != null) {
             try { unregisterReceiver(screenOffReceiver); } catch (Throwable ignored) {}
@@ -917,8 +1024,12 @@ public class MainActivity extends BridgeActivity {
             try { localKooraProxyServer.stop(); } catch (Throwable ignored) {}
             localKooraProxyServer = null;
         }
-        // Safety guarantee: when the mobile app is fully closed, ask paired PC to restore any cut Wi-Fi devices
-        notifyPcRestoreNetworkOnClose();
+        // Only send peer-offline when the user actually swipes AD Rusty from Recent Apps (onTaskRemoved)
+        // or when background keep-alive is disabled (explicit close / disconnect).
+        if (!backgroundKeepAliveEnabled) {
+            try { stopService(new Intent(this, ConnectionKeepAliveService.class)); } catch (Throwable ignored) {}
+            notifyPcRestoreNetworkOnClose();
+        }
         super.onDestroy();
     }
 
@@ -4085,15 +4196,39 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public String executeDeviceControl(String commandJson) {
+            boolean ok = true;
+            boolean pendingAsync = false;
+            String permissionNeeded = null;
+            String reason = null;
+            String actionName = "";
             try {
                 if (TextUtils.isEmpty(commandJson)) {
                     return buildDeviceTelemetryJson();
                 }
                 JSONObject cmd = new JSONObject(commandJson);
                 String action = cmd.optString("action", "");
+                actionName = action;
                 AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                NotificationManager nm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)
+                    : null;
+                boolean hasDndAccess = nm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || nm.isNotificationPolicyAccessGranted();
 
                 switch (action) {
+                    case "open_permission_settings": {
+                        String perm = cmd.optString("permission", "accessibility");
+                        runOnUiThread(() -> {
+                            try {
+                                Intent intent = "dnd".equals(perm) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                                    ? new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                                    : new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(intent);
+                            } catch (Throwable ignored) {}
+                        });
+                        break;
+                    }
                     case "toggle_torch":
                     case "set_torch": {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -4121,7 +4256,13 @@ public class MainActivity extends BridgeActivity {
                                     try {
                                         cm.setTorchMode(backFlashCameraId, next);
                                         torchCurrentlyOn = next;
-                                    } catch (Throwable ignored) {}
+                                    } catch (Throwable t) {
+                                        ok = false;
+                                        reason = "Camera flash is busy or unavailable";
+                                    }
+                                } else {
+                                    ok = false;
+                                    reason = "Flashlight not supported";
                                 }
                             }
                         }
@@ -4134,45 +4275,63 @@ public class MainActivity extends BridgeActivity {
                         if ("ring".equals(channel)) streamType = AudioManager.STREAM_RING;
                         else if ("notification".equals(channel)) streamType = AudioManager.STREAM_NOTIFICATION;
                         else if ("alarm".equals(channel)) streamType = AudioManager.STREAM_ALARM;
-                        setStreamVolumePercent(am, streamType, value);
+
+                        if (am != null && "ring".equals(channel) && am.getRingerMode() == AudioManager.RINGER_MODE_SILENT) {
+                            ok = false;
+                            reason = "Switch from Silent to Ring or Vibrate to adjust ring volume";
+                        } else if (am != null && "ring".equals(channel) && am.getRingerMode() == AudioManager.RINGER_MODE_VIBRATE && value > 0) {
+                            if (hasDndAccess) {
+                                try { am.setRingerMode(AudioManager.RINGER_MODE_NORMAL); } catch (Throwable ignored) {}
+                                setStreamVolumePercent(am, streamType, value);
+                            } else {
+                                setStreamVolumePercent(am, streamType, value);
+                            }
+                        } else {
+                            setStreamVolumePercent(am, streamType, value);
+                        }
                         break;
                     }
                     case "set_ringer": {
                         if (am != null) {
                             String mode = cmd.optString("mode", "normal");
-                            try {
-                                if ("vibrate".equals(mode)) {
-                                    am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE);
-                                } else if ("silent".equals(mode)) {
-                                    am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
-                                } else {
-                                    am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
-                                    if (am.getStreamVolume(AudioManager.STREAM_RING) == 0) {
-                                        int maxRing = am.getStreamMaxVolume(AudioManager.STREAM_RING);
-                                        if (maxRing > 0) {
-                                            am.setStreamVolume(AudioManager.STREAM_RING, Math.max(1, maxRing / 2), 0);
+                            int currentMode = am.getRingerMode();
+                            boolean needsDnd = "silent".equals(mode) || currentMode == AudioManager.RINGER_MODE_SILENT;
+                            if (needsDnd && !hasDndAccess) {
+                                ok = false;
+                                permissionNeeded = "dnd";
+                                reason = "Allow Do Not Disturb access on your phone to toggle Silent mode";
+                            } else {
+                                try {
+                                    if ("vibrate".equals(mode)) {
+                                        am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE);
+                                    } else if ("silent".equals(mode)) {
+                                        am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
+                                    } else {
+                                        am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
+                                        if (am.getStreamVolume(AudioManager.STREAM_RING) == 0) {
+                                            int maxRing = am.getStreamMaxVolume(AudioManager.STREAM_RING);
+                                            if (maxRing > 0) {
+                                                am.setStreamVolume(AudioManager.STREAM_RING, Math.max(1, maxRing / 2), 0);
+                                            }
                                         }
                                     }
-                                }
-                            } catch (SecurityException se) {
-                                // Android 7+ throws when entering or exiting RINGER_MODE_SILENT without DND policy access.
-                                // Handle EVERY mode directly without opening Settings!
-                                if ("normal".equals(mode)) {
-                                    try { am.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0); } catch (Throwable ignored) {}
-                                    try {
-                                        int maxRing = am.getStreamMaxVolume(AudioManager.STREAM_RING);
-                                        if (maxRing > 0) {
-                                            am.setStreamVolume(AudioManager.STREAM_RING, Math.max(1, maxRing / 2), 0);
-                                        }
-                                    } catch (Throwable ignored) {}
-                                    try { am.setRingerMode(AudioManager.RINGER_MODE_NORMAL); } catch (Throwable ignored) {}
-                                } else if ("vibrate".equals(mode)) {
-                                    try { am.adjustStreamVolume(AudioManager.STREAM_RING, AudioManager.ADJUST_UNMUTE, 0); } catch (Throwable ignored) {}
-                                    try { am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE); } catch (Throwable ignored) {}
-                                } else if ("silent".equals(mode)) {
-                                    try { am.setStreamVolume(AudioManager.STREAM_RING, 0, 0); } catch (Throwable ignored) {}
-                                    try { am.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0); } catch (Throwable ignored) {}
-                                    try { am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE); } catch (Throwable ignored) {}
+                                    int verified = am.getRingerMode();
+                                    int expected = "vibrate".equals(mode)
+                                        ? AudioManager.RINGER_MODE_VIBRATE
+                                        : "silent".equals(mode)
+                                            ? AudioManager.RINGER_MODE_SILENT
+                                            : AudioManager.RINGER_MODE_NORMAL;
+                                    if (verified != expected) {
+                                        ok = false;
+                                        permissionNeeded = !hasDndAccess ? "dnd" : null;
+                                        reason = !hasDndAccess
+                                            ? "Allow Do Not Disturb access on your phone to change ringer mode"
+                                            : "Phone OS blocked changing ringer mode";
+                                    }
+                                } catch (SecurityException se) {
+                                    ok = false;
+                                    permissionNeeded = "dnd";
+                                    reason = "Allow Do Not Disturb access on your phone to change ringer mode";
                                 }
                             }
                         }
@@ -4180,7 +4339,6 @@ public class MainActivity extends BridgeActivity {
                     }
                     case "set_dnd": {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
                             boolean en = cmd.optBoolean("enabled", false);
                             if (nm != null && nm.isNotificationPolicyAccessGranted()) {
                                 nm.setInterruptionFilter(
@@ -4189,14 +4347,15 @@ public class MainActivity extends BridgeActivity {
                                         : NotificationManager.INTERRUPTION_FILTER_ALL
                                 );
                             } else if (AdRustyAccessibilityService.isServiceConnected()) {
+                                pendingAsync = true;
                                 AdRustyAccessibilityService.toggleQuickSettingTile(
-                                    new String[]{"do not disturb", "dnd", "عدم الإزعاج", "ne pas déranger"},
+                                    new String[]{"do not disturb", "dnd", "عدم الإزعاج", "ne pas déranger", "no molestar"},
                                     MainActivity.this::scheduleTelemetryPush
                                 );
-                            } else if (am != null) {
-                                try {
-                                    am.setRingerMode(en ? AudioManager.RINGER_MODE_VIBRATE : AudioManager.RINGER_MODE_NORMAL);
-                                } catch (Throwable ignored) {}
+                            } else {
+                                ok = false;
+                                permissionNeeded = "dnd";
+                                reason = "Allow Do Not Disturb access on your phone to toggle DND";
                             }
                         }
                         break;
@@ -4216,34 +4375,58 @@ public class MainActivity extends BridgeActivity {
                                 }
                             }
                         } catch (Throwable ignored) {}
-                        if (!directOk && AdRustyAccessibilityService.isServiceConnected()) {
-                            AdRustyAccessibilityService.toggleQuickSettingTile(
-                                new String[]{"wi-fi", "wifi", "wlan", "الواي فاي", "واي فاي"},
-                                MainActivity.this::scheduleTelemetryPush
-                            );
+                        if (!directOk) {
+                            if (AdRustyAccessibilityService.isServiceConnected()) {
+                                pendingAsync = true;
+                                AdRustyAccessibilityService.toggleQuickSettingTile(
+                                    new String[]{"wi-fi", "wifi", "internet", "wlan", "الواي فاي", "واي فاي", "إنترنت"},
+                                    MainActivity.this::scheduleTelemetryPush
+                                );
+                            } else {
+                                ok = false;
+                                permissionNeeded = "accessibility";
+                                reason = "Enable AD Rusty Accessibility on your phone to toggle Wi-Fi silently";
+                            }
                         }
                         break;
                     }
                     case "toggle_bluetooth": {
                         boolean en = cmd.optBoolean("enabled", true);
-                        setBluetoothEnabled(en);
+                        boolean changed = setBluetoothEnabled(en);
+                        if (!changed) {
+                            ok = false;
+                            permissionNeeded = "accessibility";
+                            reason = "Enable AD Rusty Accessibility on your phone to toggle Bluetooth silently";
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            pendingAsync = true;
+                        }
                         break;
                     }
                     case "toggle_airplane": {
                         if (AdRustyAccessibilityService.isServiceConnected()) {
+                            pendingAsync = true;
                             AdRustyAccessibilityService.toggleQuickSettingTile(
-                                new String[]{"airplane", "flight mode", "وضع الطيران", "mode avion"},
+                                new String[]{"airplane", "flight mode", "flight", "وضع الطيران", "طيران", "mode avion"},
                                 MainActivity.this::scheduleTelemetryPush
                             );
+                        } else {
+                            ok = false;
+                            permissionNeeded = "accessibility";
+                            reason = "Enable AD Rusty Accessibility on your phone to toggle Airplane Mode silently";
                         }
                         break;
                     }
                     case "toggle_power_saver": {
                         if (AdRustyAccessibilityService.isServiceConnected()) {
+                            pendingAsync = true;
                             AdRustyAccessibilityService.toggleQuickSettingTile(
-                                new String[]{"power saving", "battery saver", "power mode", "توفير الطاقة", "توفير البطارية", "économie d'énergie"},
+                                new String[]{"power saving", "power saver", "battery saver", "power mode", "low power", "توفير الطاقة", "توفير البطارية", "économie d'énergie"},
                                 MainActivity.this::scheduleTelemetryPush
                             );
+                        } else {
+                            ok = false;
+                            permissionNeeded = "accessibility";
+                            reason = "Enable AD Rusty Accessibility on your phone to toggle Power Saver silently";
                         }
                         break;
                     }
@@ -4259,9 +4442,30 @@ public class MainActivity extends BridgeActivity {
                     default:
                         break;
                 }
-                scheduleTelemetryPush();
-            } catch (Throwable ignored) {}
-            return buildDeviceTelemetryJson();
+                if (!pendingAsync) {
+                    scheduleTelemetryPush();
+                }
+            } catch (Throwable t) {
+                ok = false;
+                reason = t.getMessage();
+            }
+            try {
+                JSONObject out = new JSONObject(buildDeviceTelemetryJson());
+                if (!TextUtils.isEmpty(actionName) && !"request_state".equals(actionName)) {
+                    JSONObject res = new JSONObject();
+                    res.put("action", actionName);
+                    res.put("targetRole", "mobile");
+                    res.put("ok", ok);
+                    res.put("pending", pendingAsync);
+                    if (reason != null) res.put("reason", reason);
+                    if (permissionNeeded != null) res.put("permissionNeeded", permissionNeeded);
+                    res.put("timestamp", System.currentTimeMillis());
+                    out.put("lastControlResult", res);
+                }
+                return out.toString();
+            } catch (Throwable ignored) {
+                return buildDeviceTelemetryJson();
+            }
         }
 
         @JavascriptInterface

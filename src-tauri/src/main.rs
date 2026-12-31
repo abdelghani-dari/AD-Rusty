@@ -281,6 +281,7 @@ fn main() {
                                 if let Some(existing) = handle_for_win.get_webview_window("desktop-prompt") {
                                     let _ = existing.set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)));
                                     let _ = existing.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(px, py)));
+                                    let _ = existing.set_always_on_top(true);
                                     let _ = existing.navigate(parsed_prompt);
                                     let _ = existing.show();
                                 } else {
@@ -337,7 +338,19 @@ fn main() {
                     }
 
                     if let Some(island_cmd) = action.strip_prefix("island:") {
-                        if let Some(encoded_data) = island_cmd.strip_prefix("open:") {
+                        if let Some(raw_open) = island_cmd.strip_prefix("open:") {
+                            let (bg_only, encoded_data) = if let Some(rest) = raw_open.strip_prefix("bg:") {
+                                (true, rest)
+                            } else {
+                                (false, raw_open)
+                            };
+                            if bg_only {
+                                if let Some(mwin) = handle_for_win.get_webview_window("main") {
+                                    if mwin.is_visible().unwrap_or(false) && mwin.is_focused().unwrap_or(false) {
+                                        continue;
+                                    }
+                                }
+                            }
                             let w = 460.0_f64;
                             let h = 112.0_f64;
                             let (px, py) = if let Some(Ok(Some(mon))) = handle_for_win

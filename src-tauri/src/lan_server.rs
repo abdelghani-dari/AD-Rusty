@@ -257,6 +257,83 @@ struct PersistedFile {
     pairs: Vec<PersistedPair>,
 }
 
+#[derive(Clone)]
+struct DesktopIslandPrefs {
+    dynamic_island_enabled: bool,
+    msg_notifs: bool,
+    msg_preview: bool,
+    access_notifs: bool,
+    theme: String,
+    accent: String,
+}
+
+impl Default for DesktopIslandPrefs {
+    fn default() -> Self {
+        Self {
+            dynamic_island_enabled: true,
+            msg_notifs: true,
+            msg_preview: true,
+            access_notifs: true,
+            theme: "slate".to_string(),
+            accent: "blue".to_string(),
+        }
+    }
+}
+
+fn push_desktop_alert_if_background(
+    state: &Arc<AppState>,
+    id: &str,
+    kind: &str,
+    title: &str,
+    subtitle: &str,
+    count_text: &str,
+    tone: &str,
+    interactive: bool,
+) {
+    let prefs = state
+        .desktop_prefs
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    if kind == "message" && !prefs.msg_notifs {
+        return;
+    }
+    if kind != "message" && !prefs.access_notifs {
+        return;
+    }
+    let clean_title = if kind == "message" && !prefs.msg_preview {
+        "New message"
+    } else {
+        title
+    };
+    let clean_sub = if kind == "message" && !prefs.msg_preview {
+        "You have a new message"
+    } else {
+        subtitle
+    };
+    let payload_json = json!({
+        "id": id,
+        "kind": kind,
+        "style": if prefs.dynamic_island_enabled { "island" } else { "toast" },
+        "title": clean_title,
+        "subtitle": clean_sub,
+        "countText": count_text,
+        "tone": tone,
+        "theme": prefs.theme,
+        "accent": prefs.accent,
+        "interactive": interactive,
+        "thumbDataUrl": ""
+    })
+    .to_string();
+    let encoded = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());
+    let cmd = if prefs.dynamic_island_enabled {
+        format!("island:open:bg:{encoded}")
+    } else {
+        format!("prompt:open:toast:{encoded}")
+    };
+    let _ = state.win_tx.send(cmd);
+}
+
 struct AppState {
     port: u16,
     rooms: RwLock<HashMap<String, ActiveRoom>>,
@@ -266,6 +343,7 @@ struct AppState {
     last_clipboard: Arc<RwLock<String>>,
     installed_apps_cache: Arc<RwLock<Vec<Value>>>,
     win_tx: std::sync::mpsc::Sender<String>,
+    desktop_prefs: Arc<RwLock<DesktopIslandPrefs>>,
     keyboard_queue: Arc<RwLock<std::collections::VecDeque<(u64, String, Value)>>>,
     keyboard_seq: std::sync::atomic::AtomicU64,
     keyboard_notify: Arc<tokio::sync::Notify>,
@@ -986,6 +1064,7 @@ async fn api_create_room(
 #[derive(Deserialize)]
 struct VerifyQuery {
     token: Option<String>,
+    keepalive: Option<String>,
 }
 
 async fn api_verify_room(
@@ -995,6 +1074,39 @@ async fn api_verify_room(
 ) -> Response {
     let upper = room_id.to_ascii_uppercase();
     let provided = q.token.unwrap_or_default();
+    let is_keepalive = q.keepalive.as_deref() == Some("1");
+    if is_keepalive {
+        let Ok(mut guard) = state.rooms.write() else {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "valid": false }))).into_response();
+        };
+        let Some(room) = guard.get_mut(&upper) else {
+            return (StatusCode::NOT_FOUND, Json(json!({ "valid": false }))).into_response();
+        };
+        if !safe_eq(&room.token, &provided) {
+            return (StatusCode::NOT_FOUND, Json(json!({ "valid": false }))).into_response();
+        }
+        let ts = now_ms();
+        room.last_activity_at = ts;
+        for client in room.clients.values_mut() {
+            if client.role == "mobile" {
+                client.last_seen_at = ts;
+            }
+        }
+        let require_pin = room
+            .state
+            .get("security")
+            .and_then(|s| s.get("requirePin"))
+            .and_then(|b| b.as_bool())
+            .unwrap_or(true);
+        return Json(json!({
+            "valid": true,
+            "roomId": room.room_id,
+            "peerCount": room.clients.len(),
+            "requirePin": require_pin,
+            "lanOrigin": state.lan_origin()
+        }))
+        .into_response();
+    }
     let guard = match state.rooms.read() {
         Ok(g) => g,
         Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "valid": false }))).into_response(),
@@ -2071,6 +2183,31 @@ fn handle_ws_message(
                             }
                         }
                         broadcast_room(room, &json!({ "type": "chat:message", "message": sanitized }), None);
+                        if role == "mobile" {
+                            let preview: String = if has_env {
+                                "New encrypted message".to_string()
+                            } else if !text.trim().is_empty() {
+                                text.trim().chars().take(120).collect()
+                            } else if let Some(att_name) = incoming
+                                .get("attachment")
+                                .and_then(|a| a.get("name"))
+                                .and_then(|n| n.as_str())
+                            {
+                                format!("Sent {att_name}")
+                            } else {
+                                "New message".to_string()
+                            };
+                            push_desktop_alert_if_background(
+                                state,
+                                &id_clean,
+                                "message",
+                                if peer_name.is_empty() { "Phone" } else { &peer_name },
+                                &preview,
+                                "New",
+                                "accent",
+                                false,
+                            );
+                        }
                         persist = true;
                     }
                 }
@@ -3172,9 +3309,62 @@ fn handle_ws_message(
             );
         }
         "webrtc:signal" | "files:signal" => {
+            let payload_val = msg.get("payload").cloned().unwrap_or(Value::Null);
+            if role == "mobile" {
+                let alert_id = format!("{msg_type}-{now}");
+                if msg_type == "webrtc:signal" {
+                    let channel = payload_val.get("channel").and_then(|v| v.as_str()).unwrap_or("");
+                    let signal_type = payload_val
+                        .get("signalType")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if channel == "mirror" && signal_type == "request-screen" {
+                        push_desktop_alert_if_background(
+                            state,
+                            &alert_id,
+                            "mirror-request",
+                            "Phone requested PC Screen",
+                            "Accept to share your PC screen live",
+                            "",
+                            "accent",
+                            true,
+                        );
+                    } else if channel == "pip" && signal_type == "request" {
+                        push_desktop_alert_if_background(
+                            state,
+                            &alert_id,
+                            "pip",
+                            "Phone requested Video PiP",
+                            "Accept to pick a playing tab or video",
+                            "",
+                            "accent",
+                            true,
+                        );
+                    }
+                } else if msg_type == "files:signal" {
+                    let action = payload_val.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                    if action == "access_request" {
+                        let from_name = payload_val
+                            .get("fromName")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(if peer_name.is_empty() { "Phone" } else { &peer_name });
+                        let req_title = format!("{from_name} requests file access");
+                        push_desktop_alert_if_background(
+                            state,
+                            &alert_id,
+                            "files",
+                            &req_title,
+                            "Accept to share a PC folder or refuse",
+                            "",
+                            "accent",
+                            true,
+                        );
+                    }
+                }
+            }
             broadcast_room(
                 room,
-                &json!({ "type": msg_type, "payload": msg.get("payload").cloned().unwrap_or(Value::Null) }),
+                &json!({ "type": msg_type, "payload": payload_val }),
                 Some(client_id),
             );
         }
@@ -3352,6 +3542,7 @@ fn handle_ws_message(
                         | "toggle_bluetooth"
                         | "toggle_airplane"
                         | "toggle_power_saver"
+                        | "open_permission_settings"
                         | "request_state"
                 );
                 if allowed {
@@ -3600,6 +3791,7 @@ pub async fn run_lan_server(
         last_clipboard: Arc::new(RwLock::new(String::new())),
         installed_apps_cache: Arc::new(RwLock::new(Vec::new())),
         win_tx,
+        desktop_prefs: Arc::new(RwLock::new(DesktopIslandPrefs::default())),
         keyboard_queue: Arc::new(RwLock::new(std::collections::VecDeque::with_capacity(256))),
         keyboard_seq: std::sync::atomic::AtomicU64::new(0),
         keyboard_notify: Arc::new(tokio::sync::Notify::new()),
@@ -5129,18 +5321,49 @@ async fn api_window_prompt(
         .get("thumbDataUrl")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    let theme = body.get("theme").and_then(|v| v.as_str()).unwrap_or("slate");
+    let accent = body.get("accent").and_then(|v| v.as_str()).unwrap_or("blue");
     let payload_json = json!({
         "kind": kind,
         "style": style,
         "title": title,
         "subtitle": subtitle,
         "countText": count_text,
-        "thumbDataUrl": thumb_data_url
+        "thumbDataUrl": thumb_data_url,
+        "theme": theme,
+        "accent": accent
     })
     .to_string();
     let encoded = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());
     let mode_prefix = if style == "toast" { "toast" } else { "island" };
     let _ = state.win_tx.send(format!("prompt:open:{mode_prefix}:{encoded}"));
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn api_window_prefs(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Ok(mut prefs) = state.desktop_prefs.write() {
+        if let Some(b) = body.get("dynamicIslandEnabled").and_then(|v| v.as_bool()) {
+            prefs.dynamic_island_enabled = b;
+        }
+        if let Some(b) = body.get("showMessageNotifications").and_then(|v| v.as_bool()) {
+            prefs.msg_notifs = b;
+        }
+        if let Some(b) = body.get("showMessagePreviewInNotification").and_then(|v| v.as_bool()) {
+            prefs.msg_preview = b;
+        }
+        if let Some(b) = body.get("showAccessNotifications").and_then(|v| v.as_bool()) {
+            prefs.access_notifs = b;
+        }
+        if let Some(s) = body.get("theme").and_then(|v| v.as_str()) {
+            prefs.theme = s.chars().take(32).collect();
+        }
+        if let Some(s) = body.get("accent").and_then(|v| v.as_str()) {
+            prefs.accent = s.chars().take(32).collect();
+        }
+    }
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -8309,6 +8532,7 @@ async fn api_koora_match_streams(Query(q): Query<MatchStreamsQuery>) -> Response
         .route("/api/window/mirror-frame", post(api_window_mirror_frame))
         .route("/api/window/prompt", post(api_window_prompt))
         .route("/api/window/island", post(api_window_island))
+        .route("/api/window/prefs", post(api_window_prefs))
         .route("/api/window/:action", post(api_window_action))
         .route("/api/mirror/frame", post(api_mirror_push_frame))
         .route("/api/mirror/stream", get(api_mirror_mjpeg_stream))
@@ -9146,7 +9370,7 @@ async fn api_koora_match_streams(Query(q): Query<MatchStreamsQuery>) -> Response
                     let stale_ids: Vec<String> = room
                         .clients
                         .iter()
-                        .filter(|(_, c)| now.saturating_sub(c.last_seen_at) > 90_000)
+                        .filter(|(_, c)| now.saturating_sub(c.last_seen_at) > 600_000)
                         .map(|(cid, _)| cid.clone())
                         .collect();
                     if stale_ids.is_empty() {

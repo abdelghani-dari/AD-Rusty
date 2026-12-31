@@ -578,7 +578,8 @@ public class AdRustyAccessibilityService extends AccessibilityService {
 
     /**
      * Silently toggles a Quick Settings tile (Wi-Fi, Bluetooth, DND, Airplane, Power Saver)
-     * directly on Android 10-16 without opening any Settings screen, then immediately collapses the shade.
+     * directly on Android 10-16 without opening any Settings screen, checks page 2 if needed,
+     * waits for the radio state to settle, then collapses the shade cleanly.
      */
     public static boolean toggleQuickSettingTile(final String[] matchTokens, final Runnable onDone) {
         final AdRustyAccessibilityService svc = activeInstance;
@@ -594,27 +595,50 @@ public class AdRustyAccessibilityService extends AccessibilityService {
                         clicked = svc.findAndClickQuickTile(matchTokens);
                     } catch (Throwable ignored) {
                     }
-                    final boolean didClick = clicked;
+                    if (clicked) {
+                        svc.dismissShadeAndNotify(true, onDone);
+                        return;
+                    }
+                    // Not on Quick Settings page 1 — swipe left once to inspect page 2 (common on Honor MagicOS / OneUI / MIUI)
+                    try {
+                        svc.performRemoteSwipe(0.84f, 0.28f, 0.14f, 0.28f, 220);
+                    } catch (Throwable ignored) {
+                    }
                     MAIN_HANDLER.postDelayed(() -> {
+                        boolean clickedPage2 = false;
                         try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                svc.performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
-                            } else {
-                                svc.performGlobalAction(GLOBAL_ACTION_BACK);
-                            }
+                            clickedPage2 = svc.findAndClickQuickTile(matchTokens);
                         } catch (Throwable ignored) {
-                            try { svc.performGlobalAction(GLOBAL_ACTION_BACK); } catch (Throwable ignored2) {}
                         }
-                        if (onDone != null) {
-                            MAIN_HANDLER.postDelayed(onDone, didClick ? 280 : 120);
-                        }
-                    }, didClick ? 180 : 90);
-                }, 360);
+                        svc.dismissShadeAndNotify(clickedPage2, onDone);
+                    }, 380);
+                }, 420);
             } catch (Throwable ignored) {
                 if (onDone != null) MAIN_HANDLER.post(onDone);
             }
         });
         return true;
+    }
+
+    private void dismissShadeAndNotify(final boolean didClick, final Runnable onDone) {
+        MAIN_HANDLER.postDelayed(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
+                } else {
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                }
+            } catch (Throwable ignored) {
+                try { performGlobalAction(GLOBAL_ACTION_BACK); } catch (Throwable ignored2) {}
+            }
+            if (onDone != null) {
+                // Give Android radios/state enough time to finish flipping before pushing telemetry
+                MAIN_HANDLER.postDelayed(onDone, didClick ? 520 : 180);
+                if (didClick) {
+                    MAIN_HANDLER.postDelayed(onDone, 1250);
+                }
+            }
+        }, didClick ? 300 : 100);
     }
 
     private boolean findAndClickQuickTile(String[] matchTokens) {
@@ -625,14 +649,24 @@ public class AdRustyAccessibilityService extends AccessibilityService {
                     if (win == null) continue;
                     AccessibilityNodeInfo root = win.getRoot();
                     if (root == null) continue;
-                    if (searchAndClickTileNode(root, matchTokens)) {
-                        return true;
+                    try {
+                        if (searchAndClickTileNode(root, matchTokens)) {
+                            return true;
+                        }
+                    } finally {
+                        try { root.recycle(); } catch (Throwable ignored) {}
                     }
                 }
             }
             AccessibilityNodeInfo activeRoot = getRootInActiveWindow();
-            if (activeRoot != null && searchAndClickTileNode(activeRoot, matchTokens)) {
-                return true;
+            if (activeRoot != null) {
+                try {
+                    if (searchAndClickTileNode(activeRoot, matchTokens)) {
+                        return true;
+                    }
+                } finally {
+                    try { activeRoot.recycle(); } catch (Throwable ignored) {}
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -648,11 +682,17 @@ public class AdRustyAccessibilityService extends AccessibilityService {
             String text = node.getText() != null
                 ? node.getText().toString().toLowerCase(java.util.Locale.ROOT)
                 : "";
+            String stateDesc = "";
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && node.getStateDescription() != null) {
+                stateDesc = node.getStateDescription().toString().toLowerCase(java.util.Locale.ROOT);
+            }
             boolean hit = false;
             for (String tok : matchTokens) {
                 if (tok == null || tok.isEmpty()) continue;
                 String low = tok.toLowerCase(java.util.Locale.ROOT);
-                if ((!desc.isEmpty() && desc.contains(low)) || (!text.isEmpty() && text.contains(low))) {
+                if ((!desc.isEmpty() && desc.contains(low))
+                        || (!text.isEmpty() && text.contains(low))
+                        || (!stateDesc.isEmpty() && stateDesc.contains(low))) {
                     hit = true;
                     break;
                 }
@@ -660,7 +700,7 @@ public class AdRustyAccessibilityService extends AccessibilityService {
             if (hit) {
                 AccessibilityNodeInfo target = node;
                 int climb = 0;
-                while (target != null && !target.isClickable() && climb < 4) {
+                while (target != null && !target.isClickable() && climb < 5) {
                     target = target.getParent();
                     climb++;
                 }
@@ -673,7 +713,10 @@ public class AdRustyAccessibilityService extends AccessibilityService {
             int count = node.getChildCount();
             for (int i = 0; i < count; i++) {
                 AccessibilityNodeInfo child = node.getChild(i);
-                if (child != null && searchAndClickTileNode(child, matchTokens)) {
+                if (child == null) continue;
+                boolean found = searchAndClickTileNode(child, matchTokens);
+                try { child.recycle(); } catch (Throwable ignored) {}
+                if (found) {
                     return true;
                 }
             }

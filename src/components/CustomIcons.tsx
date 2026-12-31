@@ -112,12 +112,12 @@ export const TabCountBadge: React.FC<{
     <span
       aria-label={`${label} unread`}
       style={{
-        boxShadow: `0 0 0 2px ${ring}`,
+        boxShadow: `0 0 0 1.5px ${ring}`,
         background: 'var(--badge-count-bg)',
         color: 'var(--badge-count-text)',
         border: '1px solid var(--badge-count-border)',
       }}
-      className={`pointer-events-none absolute -top-1.5 -right-2 min-w-[18px] h-[18px] px-1 rounded-full text-[9.5px] font-bold font-mono leading-none inline-flex items-center justify-center tracking-tight z-20 ${className}`}
+      className={`pointer-events-none absolute -top-1 -right-1.5 min-w-[14px] h-[14px] px-[3.5px] rounded-full text-[8.5px] font-bold font-mono leading-none inline-flex items-center justify-center tracking-tight z-20 ${className}`}
     >
       {label}
     </span>

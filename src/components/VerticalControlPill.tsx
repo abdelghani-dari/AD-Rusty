@@ -50,6 +50,8 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   const pendingValRef = useRef<number | null>(null);
   const trailingTimerRef = useRef<number | null>(null);
   const latestValRef = useRef<number>(Math.max(0, Math.min(100, Math.round(muted ? 0 : value))));
+  const commitHoldUntilRef = useRef(0);
+  const commitHoldValRef = useRef<number | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onCommitRef = useRef(onCommit);
@@ -62,13 +64,22 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
     Math.max(0, Math.min(100, Math.round(muted ? 0 : value)))
   );
 
-  // Sync from external state only when the user is not actively sliding
+  // Sync from external state only when the user is not actively sliding or inside commit-hold window
   useEffect(() => {
-    if (!draggingRef.current) {
-      const next = Math.max(0, Math.min(100, Math.round(muted ? 0 : value)));
-      latestValRef.current = next;
-      setLocalVal(next);
+    if (draggingRef.current) return;
+    const next = Math.max(0, Math.min(100, Math.round(muted ? 0 : value)));
+    if (commitHoldValRef.current !== null && Date.now() < commitHoldUntilRef.current) {
+      if (Math.abs(next - commitHoldValRef.current) <= 1) {
+        commitHoldValRef.current = null;
+        commitHoldUntilRef.current = 0;
+        latestValRef.current = next;
+        setLocalVal(next);
+      }
+      return;
     }
+    commitHoldValRef.current = null;
+    latestValRef.current = next;
+    setLocalVal(next);
   }, [value, muted]);
 
   useEffect(() => {
@@ -183,17 +194,23 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
     const rect = dragRectRef.current || trackRef.current?.getBoundingClientRect() || null;
     const wasTap = !movedRef.current;
     const wasIconTap = iconTapCandidateRef.current;
-    draggingRef.current = false;
-    dragRectRef.current = null;
     iconTapCandidateRef.current = false;
-    setDragging(false);
 
     if (wasTap && onIconClick && (wasIconTap || (rect && e.clientY >= rect.bottom - 44))) {
+      draggingRef.current = false;
+      dragRectRef.current = null;
+      setDragging(false);
       onIconClick();
       return;
     }
     updateFromClientY(e.clientY, true);
-    onCommitRef.current?.(latestValRef.current);
+    const committed = latestValRef.current;
+    commitHoldValRef.current = committed;
+    commitHoldUntilRef.current = Date.now() + 650;
+    draggingRef.current = false;
+    dragRectRef.current = null;
+    setDragging(false);
+    onCommitRef.current?.(committed);
   };
 
   const clamped = Math.max(0, Math.min(100, localVal));
