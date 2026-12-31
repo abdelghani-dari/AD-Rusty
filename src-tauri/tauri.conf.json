@@ -23,12 +23,12 @@
     ],
     "windows": {
       "webviewInstallMode": {
-        "type": "downloadBootstrapper"
+        "type": "skip"
       },
       "nsis": {
         "displayLanguageSelector": false,
         "installMode": "currentUser",
-        "compression": "lzma",
+        "compression": "zlib",
         "installerIcon": "icons/icon.ico"
       }
     }
