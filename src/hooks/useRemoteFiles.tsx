@@ -910,16 +910,18 @@ export const RemoteFilesProvider: React.FC<RemoteFilesProviderProps> = ({
         case 'access_request': {
           const fromName = payload.fromName || peerLabel;
           setIncomingRequest({ fromName });
-          notifyOutsideAppAccessRequest({
-            selfRole,
-            kind: 'files',
-            title: `${fromName} requests file access`,
-            subtitle:
-              selfRole === 'pc'
-                ? 'Accept to share a PC folder or refuse'
-                : 'Tap to open AD Rusty and approve folder access',
-            enabled: showAccessNotificationsRef.current,
-          });
+          if (selfRole === 'pc' || selfRole === 'mobile') {
+            notifyOutsideAppAccessRequest({
+              selfRole,
+              kind: 'files',
+              title: `${fromName} requests file access`,
+              subtitle:
+                selfRole === 'pc'
+                  ? 'Accept to share a PC folder or refuse'
+                  : 'Tap to open AD Rusty and approve folder access',
+              enabled: showAccessNotificationsRef.current,
+            });
+          }
           break;
         }
 

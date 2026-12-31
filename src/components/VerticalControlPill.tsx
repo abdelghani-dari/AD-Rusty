@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 interface VerticalControlPillProps {
   value: number; // 0..100
   onChange: (next: number) => void;
+  onCommit?: (next: number) => void;
   icon: React.ReactNode;
   renderIcon?: (filled: boolean) => React.ReactNode;
   onIconClick?: () => void;
@@ -24,6 +25,7 @@ interface VerticalControlPillProps {
 export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   value,
   onChange,
+  onCommit,
   icon,
   renderIcon,
   onIconClick,
@@ -50,6 +52,8 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
   const latestValRef = useRef<number>(Math.max(0, Math.min(100, Math.round(muted ? 0 : value))));
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
   const formatValueRef = useRef(formatValue);
   formatValueRef.current = formatValue;
 
@@ -189,6 +193,7 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
       return;
     }
     updateFromClientY(e.clientY, true);
+    onCommitRef.current?.(latestValRef.current);
   };
 
   const clamped = Math.max(0, Math.min(100, localVal));
@@ -245,7 +250,7 @@ export const VerticalControlPill: React.FC<VerticalControlPillProps> = ({
         style={{
           transform: `scaleY(${(clamped / 100).toFixed(4)})`,
           transformOrigin: 'bottom',
-          transition: dragging ? 'none' : 'transform 120ms cubic-bezier(0.22, 1, 0.36, 1)',
+          transition: dragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
           background:
             tone === 'neutral'
               ? undefined

@@ -314,16 +314,18 @@ const SHARE_AUDIO_ON_CAST_KEY = 'ad_rusty_mirror_share_audio_v1';
             startedAt: Date.now(),
           });
           const requesterLabel = signal.senderRole === 'mobile' ? 'Phone' : 'PC';
-          notifyOutsideAppAccessRequest({
-            selfRole,
-            kind: 'mirror-request',
-            title: `${requesterLabel} requested your screen`,
-            subtitle:
-              selfRole === 'pc'
-                ? 'Accept to share your PC screen live or decline'
-                : 'Tap to open AD Rusty and accept',
-            forceMobile: selfRole === 'mobile',
-          });
+          if (selfRole === 'pc' || selfRole === 'mobile') {
+            notifyOutsideAppAccessRequest({
+              selfRole,
+              kind: 'mirror-request',
+              title: `${requesterLabel} requested your screen`,
+              subtitle:
+                selfRole === 'pc'
+                  ? 'Accept to share your PC screen live or decline'
+                  : 'Tap to open AD Rusty and accept',
+              forceMobile: selfRole === 'mobile',
+            });
+          }
           return;
         }
 

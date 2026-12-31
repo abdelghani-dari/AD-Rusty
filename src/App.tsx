@@ -50,6 +50,7 @@ const KooraLiveView = React.lazy(() =>
 import { LiveBridgeToasts } from './components/LiveBridgeToasts';
 import { PhoneFramePopout } from './components/PhoneFramePopout';
 import { DesktopPermissionToastWindow } from './components/DesktopPermissionToastWindow';
+import { DesktopDynamicIslandWindow } from './components/DesktopDynamicIslandWindow';
 import { DisconnectConfirmDialog } from './components/DisconnectConfirmDialog';
 import { FloatingPipWindow } from './components/FloatingPipWindow';
 import { OverlayScrollArea } from './components/OverlayScrollArea';
@@ -282,6 +283,14 @@ export default function App() {
     return (
       <AppErrorBoundary>
         <DesktopPermissionToastWindow />
+      </AppErrorBoundary>
+    );
+  }
+
+  if (popout === 'island') {
+    return (
+      <AppErrorBoundary>
+        <DesktopDynamicIslandWindow />
       </AppErrorBoundary>
     );
   }
@@ -632,6 +641,8 @@ const DesktopWorkspaceInner: React.FC<{
   const mirror = useMirrorStream();
   const updater = useSharedUpdater('pc');
   const {
+    appTheme,
+    accentColor,
     snowMode,
     dynamicIslandEnabled,
     showMessageNotifications,
@@ -748,6 +759,8 @@ const DesktopWorkspaceInner: React.FC<{
               style: dynamicIslandEnabled ? 'island' : 'toast',
               title: 'Phone requested Video PiP',
               subtitle: 'Accept to pick a playing browser tab or video',
+              theme: appTheme,
+              accent: accentColor,
             }),
           }).catch(() => {});
         }
@@ -768,6 +781,8 @@ const DesktopWorkspaceInner: React.FC<{
               style: dynamicIslandEnabled ? 'island' : 'toast',
               title: 'Phone requested PC Screen',
               subtitle: 'Accept to share your PC screen live',
+              theme: appTheme,
+              accent: accentColor,
             }),
           }).catch(() => {});
         }
@@ -778,7 +793,7 @@ const DesktopWorkspaceInner: React.FC<{
         setWindowStreamReq(signal.appName || signal.windowTitle || 'Desktop Window');
       }
     });
-  }, [activeTab, dynamicIslandEnabled, isNativeDesktop, showAccessNotifications, subscribeWebRtc, triggerNativeScrcpy]);
+  }, [accentColor, activeTab, appTheme, dynamicIslandEnabled, isNativeDesktop, showAccessNotifications, subscribeWebRtc, triggerNativeScrcpy]);
 
   // Background desktop message notification in bottom-right corner when unfocused
   const lastDesktopNotifiedMsgIdRef = React.useRef<string | null>(null);
@@ -814,6 +829,8 @@ const DesktopWorkspaceInner: React.FC<{
           countText,
           subtitle: previewText.slice(0, 120),
           thumbDataUrl: showMessagePreviewInNotification ? thumbDataUrl : '',
+          theme: appTheme,
+          accent: accentColor,
         }),
       }).catch(() => {});
     };
@@ -845,7 +862,9 @@ const DesktopWorkspaceInner: React.FC<{
       sendPopup('');
     }
   }, [
+    accentColor,
     activeTab,
+    appTheme,
     isNativeDesktop,
     lastSeenChatTs,
     messages,

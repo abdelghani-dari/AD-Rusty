@@ -3361,6 +3361,57 @@ fn handle_ws_message(
                         let val = cmd.get("value").and_then(|v| v.as_u64()).map(|v| v.min(100));
                         let enabled = cmd.get("enabled").and_then(|v| v.as_bool());
                         let mode = cmd.get("mode").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        if matches!(act.as_str(), "set_volume" | "set_ringer" | "set_brightness") {
+                            LAST_AUDIO_WRITE_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+                            if let Some(audio) = room.state.get_mut("audio").and_then(|v| v.as_object_mut()) {
+                                match act.as_str() {
+                                    "set_volume" => {
+                                        if let Some(v) = val {
+                                            audio.insert("masterVolume".to_string(), json!(v));
+                                        }
+                                        if let Some(m) = enabled {
+                                            audio.insert("masterMuted".to_string(), Value::Bool(m));
+                                        }
+                                    }
+                                    "set_ringer" => {
+                                        let mute = matches!(mode.as_deref(), Some("silent"));
+                                        audio.insert("masterMuted".to_string(), Value::Bool(mute));
+                                    }
+                                    "set_brightness" => {
+                                        if let Some(b) = val {
+                                            audio.insert("brightness".to_string(), json!(b));
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            if let Some(tel_pc) = room
+                                .state
+                                .get_mut("deviceTelemetry")
+                                .and_then(|t| t.get_mut("pc"))
+                                .and_then(|v| v.as_object_mut())
+                            {
+                                match act.as_str() {
+                                    "set_volume" => {
+                                        if let Some(vols) = tel_pc.get_mut("volumes").and_then(|v| v.as_object_mut()) {
+                                            if let Some(v) = val {
+                                                vols.insert("master".to_string(), json!(v));
+                                                vols.insert("media".to_string(), json!(v));
+                                            }
+                                            if let Some(m) = enabled {
+                                                vols.insert("muted".to_string(), Value::Bool(m));
+                                            }
+                                        }
+                                    }
+                                    "set_brightness" => {
+                                        if let Some(b) = val {
+                                            tel_pc.insert("brightness".to_string(), json!(b));
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
                         std::thread::spawn(move || match act.as_str() {
                             "set_volume" => {
                                 windows_host::set_master_volume(val, enabled);
@@ -4212,6 +4263,10 @@ async fn api_device_control(Json(body): Json<Value>) -> Response {
     let val = body.get("value").and_then(|v| v.as_u64()).map(|v| v.min(100));
     let enabled = body.get("enabled").and_then(|v| v.as_bool());
     let mode = body.get("mode").and_then(|v| v.as_str()).map(|s| s.to_string());
+
+    if matches!(action.as_str(), "set_volume" | "set_ringer" | "set_brightness") {
+        LAST_AUDIO_WRITE_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+    }
 
     let result = tokio::task::spawn_blocking(move || {
         match action.as_str() {
@@ -5086,6 +5141,67 @@ async fn api_window_prompt(
     let encoded = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());
     let mode_prefix = if style == "toast" { "toast" } else { "island" };
     let _ = state.win_tx.send(format!("prompt:open:{mode_prefix}:{encoded}"));
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn api_window_island(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<Value>,
+) -> Response {
+    let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("open");
+    if action == "hide" || action == "close" {
+        let _ = state.win_tx.send("island:hide".to_string());
+        return Json(json!({ "ok": true })).into_response();
+    }
+    if action == "decide" {
+        let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("message");
+        let accepted = body.get("accepted").and_then(|v| v.as_bool());
+        let decision_json = json!({ "kind": kind, "accepted": accepted }).to_string();
+        let encoded = URL_SAFE_NO_PAD.encode(decision_json.as_bytes());
+        let show_suffix = if accepted == Some(true) { ":show" } else { "" };
+        let _ = state
+            .win_tx
+            .send(format!("island:decide:{encoded}{show_suffix}"));
+        return Json(json!({ "ok": true })).into_response();
+    }
+
+    let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("message");
+    let title = body
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("AD Rusty");
+    let subtitle = body
+        .get("subtitle")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let count_text = body.get("countText").and_then(|v| v.as_str()).unwrap_or("");
+    let tone = body.get("tone").and_then(|v| v.as_str()).unwrap_or("accent");
+    let theme = body.get("theme").and_then(|v| v.as_str()).unwrap_or("slate");
+    let accent = body.get("accent").and_then(|v| v.as_str()).unwrap_or("blue");
+    let interactive = body
+        .get("interactive")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let thumb_data_url = body
+        .get("thumbDataUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let payload_json = json!({
+        "id": id,
+        "kind": kind,
+        "title": title,
+        "subtitle": subtitle,
+        "countText": count_text,
+        "tone": tone,
+        "theme": theme,
+        "accent": accent,
+        "interactive": interactive,
+        "thumbDataUrl": thumb_data_url
+    })
+    .to_string();
+    let encoded = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());
+    let _ = state.win_tx.send(format!("island:open:{encoded}"));
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -8192,6 +8308,7 @@ async fn api_koora_match_streams(Query(q): Query<MatchStreamsQuery>) -> Response
         .route("/api/host/info", get(api_host_info))
         .route("/api/window/mirror-frame", post(api_window_mirror_frame))
         .route("/api/window/prompt", post(api_window_prompt))
+        .route("/api/window/island", post(api_window_island))
         .route("/api/window/:action", post(api_window_action))
         .route("/api/mirror/frame", post(api_mirror_push_frame))
         .route("/api/mirror/stream", get(api_mirror_mjpeg_stream))

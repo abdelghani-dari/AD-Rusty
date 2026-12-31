@@ -114,16 +114,90 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   const pingMs = session.pingMs ?? telemetry?.pingMs ?? null;
   const targetRole: 'mobile' | 'pc' = mode === 'desktop' ? 'mobile' : 'pc';
 
-  // Local optimistic drag states so sliders stay silky-smooth while hardware key changes still sync live
+  // Local optimistic drag/hold states so sliders and toggles stay silky-smooth with zero blink/snap-back
   const [draggingChannel, setDraggingChannel] = useState<string | null>(null);
   const [draftValues, setDraftValues] = useState<Record<string, number>>({});
+  const [optimisticToggles, setOptimisticToggles] = useState<
+    Record<string, { value: boolean | string; until: number }>
+  >({});
   const lastEmitRef = useRef<Record<string, number>>({});
+  const holdUntilRef = useRef<Record<string, number>>({});
+  const trailingTimersRef = useRef<Record<string, number>>({});
+  const pendingValsRef = useRef<Record<string, number>>({});
 
   // Request fresh peer telemetry snapshot on mount
   useEffect(() => {
     session.refreshDeviceTelemetry();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [peer.id]);
+
+  // Cleanup any pending trailing emit timers on unmount
+  useEffect(() => {
+    const timers = trailingTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  const setOptimisticToggle = (key: string, value: boolean | string, ttlMs = 3000) => {
+    setOptimisticToggles((prev) => ({
+      ...prev,
+      [key]: { value, until: Date.now() + ttlMs },
+    }));
+  };
+
+  const resolveToggleBool = (key: string, serverVal: boolean): boolean => {
+    const lock = optimisticToggles[key];
+    if (lock && Date.now() < lock.until && typeof lock.value === 'boolean') {
+      return lock.value;
+    }
+    return serverVal;
+  };
+
+  const resolveToggleString = (key: string, serverVal: string): string => {
+    const lock = optimisticToggles[key];
+    if (lock && Date.now() < lock.until && typeof lock.value === 'string') {
+      return lock.value;
+    }
+    return serverVal;
+  };
+
+  // Clear expired optimistic toggle locks and slider drafts when incoming telemetry matches or TTL expires
+  useEffect(() => {
+    const hasDrafts = Object.keys(draftValues).length > 0;
+    const hasToggles = Object.keys(optimisticToggles).length > 0;
+    if (!hasDrafts && !hasToggles) return;
+
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setDraftValues((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const ch of Object.keys(next)) {
+          if (draggingChannel === ch) continue;
+          const holdUntil = holdUntilRef.current[ch] || 0;
+          if (now >= holdUntil) {
+            delete next[ch];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      setOptimisticToggles((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const k of Object.keys(next)) {
+          if (now >= next[k].until) {
+            delete next[k];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 350);
+
+    return () => window.clearInterval(timer);
+  }, [draggingChannel, draftValues, optimisticToggles]);
 
   const deviceName = telemetry?.deviceName?.trim() || peer.name || (mode === 'desktop' ? 'Phone' : 'PC');
   const batteryPercent = telemetry?.batteryPercent ?? null;
@@ -139,17 +213,18 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
   const linkLabel = telemetry?.networkType || 'Wi-Fi';
   const peerVersion = telemetry?.appVersion || APP_VERSION;
 
-  const torchOn = Boolean(telemetry?.torchOn);
-  const dndOn = Boolean(telemetry?.dndOn);
-  const ringerMode = telemetry?.ringerMode || 'normal';
-  const ringing = Boolean(telemetry?.ringing);
+  const torchOn = resolveToggleBool('torchOn', Boolean(telemetry?.torchOn));
+  const dndOn = resolveToggleBool('dndOn', Boolean(telemetry?.dndOn));
+  const ringerMode = resolveToggleString('ringerMode', telemetry?.ringerMode || 'normal');
+  const ringing = resolveToggleBool('ringing', Boolean(telemetry?.ringing));
 
-  const emitVolume = (channel: PhoneVolumeChannel | 'master', value: number, force = false) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(value)));
-    setDraftValues((prev) => ({ ...prev, [channel]: clamped }));
-    const now = Date.now();
-    if (!force && now - (lastEmitRef.current[channel] || 0) < 75) return;
-    lastEmitRef.current[channel] = now;
+  const dispatchVolume = (channel: PhoneVolumeChannel | 'master', clamped: number) => {
+    lastEmitRef.current[channel] = Date.now();
+    holdUntilRef.current[channel] = Date.now() + 2200;
+    if (mode === 'mobile' && channel === 'master') {
+      session.updateMasterAudio({ volume: clamped, muted: clamped <= 0 });
+      return;
+    }
     session.sendDeviceControl('set_volume', {
       targetRole,
       channel,
@@ -157,23 +232,92 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
     });
   };
 
-  const emitBrightness = (value: number, force = false) => {
-    const clamped = Math.max(5, Math.min(100, Math.round(value)));
-    setDraftValues((prev) => ({ ...prev, brightness: clamped }));
+  const emitVolume = (channel: PhoneVolumeChannel | 'master', value: number, force = false) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(value)));
+    setDraftValues((prev) => ({ ...prev, [channel]: clamped }));
+    pendingValsRef.current[channel] = clamped;
+    holdUntilRef.current[channel] = Date.now() + 2200;
+
+    if (force) {
+      if (trailingTimersRef.current[channel]) {
+        window.clearTimeout(trailingTimersRef.current[channel]);
+        delete trailingTimersRef.current[channel];
+      }
+      dispatchVolume(channel, clamped);
+      return;
+    }
+
     const now = Date.now();
-    if (!force && now - (lastEmitRef.current.brightness || 0) < 90) return;
-    lastEmitRef.current.brightness = now;
+    const elapsed = now - (lastEmitRef.current[channel] || 0);
+    if (elapsed >= 65) {
+      if (trailingTimersRef.current[channel]) {
+        window.clearTimeout(trailingTimersRef.current[channel]);
+        delete trailingTimersRef.current[channel];
+      }
+      dispatchVolume(channel, clamped);
+    } else if (!trailingTimersRef.current[channel]) {
+      trailingTimersRef.current[channel] = window.setTimeout(() => {
+        delete trailingTimersRef.current[channel];
+        const latest = pendingValsRef.current[channel];
+        if (typeof latest === 'number') {
+          dispatchVolume(channel, latest);
+        }
+      }, 65 - elapsed);
+    }
+  };
+
+  const dispatchBrightness = (clamped: number) => {
+    lastEmitRef.current.brightness = Date.now();
+    holdUntilRef.current.brightness = Date.now() + 2400;
+    if (mode === 'mobile') {
+      session.setPcBrightness(clamped);
+      return;
+    }
     session.sendDeviceControl('set_brightness', {
       targetRole,
       value: clamped,
     });
   };
 
-  const getVolumeValue = (channel: PhoneVolumeChannel | 'master'): number => {
-    if (draggingChannel === channel && typeof draftValues[channel] === 'number') {
-      return draftValues[channel];
+  const emitBrightness = (value: number, force = false) => {
+    const clamped = Math.max(5, Math.min(100, Math.round(value)));
+    setDraftValues((prev) => ({ ...prev, brightness: clamped }));
+    pendingValsRef.current.brightness = clamped;
+    holdUntilRef.current.brightness = Date.now() + 2400;
+
+    if (force) {
+      if (trailingTimersRef.current.brightness) {
+        window.clearTimeout(trailingTimersRef.current.brightness);
+        delete trailingTimersRef.current.brightness;
+      }
+      dispatchBrightness(clamped);
+      return;
     }
+
+    const now = Date.now();
+    const elapsed = now - (lastEmitRef.current.brightness || 0);
+    if (elapsed >= 75) {
+      if (trailingTimersRef.current.brightness) {
+        window.clearTimeout(trailingTimersRef.current.brightness);
+        delete trailingTimersRef.current.brightness;
+      }
+      dispatchBrightness(clamped);
+    } else if (!trailingTimersRef.current.brightness) {
+      trailingTimersRef.current.brightness = window.setTimeout(() => {
+        delete trailingTimersRef.current.brightness;
+        const latest = pendingValsRef.current.brightness;
+        if (typeof latest === 'number') {
+          dispatchBrightness(latest);
+        }
+      }, 75 - elapsed);
+    }
+  };
+
+  const getServerVolumeValue = (channel: PhoneVolumeChannel | 'master'): number => {
     if (channel === 'master') {
+      if (mode === 'mobile' && typeof session.state?.audio?.masterVolume === 'number') {
+        return session.state.audio.masterVolume;
+      }
       const fromTelemetry = telemetry?.volumes?.master ?? telemetry?.volumes?.media;
       if (typeof fromTelemetry === 'number') return fromTelemetry;
       return session.state?.audio?.masterVolume ?? 50;
@@ -182,32 +326,101 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
     return typeof v === 'number' ? v : 50;
   };
 
-  const pcMuted = Boolean(telemetry?.volumes?.muted ?? session.state?.audio?.masterMuted);
+  const getVolumeValue = (channel: PhoneVolumeChannel | 'master'): number => {
+    const draft = draftValues[channel];
+    if (typeof draft === 'number') {
+      if (draggingChannel === channel) return draft;
+      const holdUntil = holdUntilRef.current[channel] || 0;
+      const serverVal = getServerVolumeValue(channel);
+      if (Date.now() < holdUntil && Math.abs(serverVal - draft) > 1) {
+        return draft;
+      }
+    }
+    return getServerVolumeValue(channel);
+  };
+
+  const serverPcMuted =
+    mode === 'mobile' && typeof session.state?.audio?.masterMuted === 'boolean'
+      ? session.state.audio.masterMuted
+      : Boolean(telemetry?.volumes?.muted ?? session.state?.audio?.masterMuted);
+  const pcMuted = resolveToggleBool('pcMuted', serverPcMuted);
   const pcMasterVol = getVolumeValue('master');
-  const pcBrightness =
-    draggingChannel === 'brightness' && typeof draftValues.brightness === 'number'
-      ? draftValues.brightness
+  const serverPcBrightness =
+    mode === 'mobile' && typeof session.state?.audio?.brightness === 'number'
+      ? session.state.audio.brightness
       : typeof telemetry?.brightness === 'number'
         ? telemetry.brightness
         : typeof session.state?.audio?.brightness === 'number'
           ? session.state.audio.brightness
           : null;
+  const pcBrightness = (() => {
+    const draft = draftValues.brightness;
+    if (typeof draft === 'number') {
+      if (draggingChannel === 'brightness') return draft;
+      const holdUntil = holdUntilRef.current.brightness || 0;
+      if (
+        Date.now() < holdUntil &&
+        (serverPcBrightness === null || Math.abs(serverPcBrightness - draft) > 1)
+      ) {
+        return draft;
+      }
+    }
+    return serverPcBrightness;
+  })();
 
   const [mobileSpecsOpen, setMobileSpecsOpen] = useState(false);
-  const pcBtOn =
+  const serverPcBtOn =
     typeof telemetry?.bluetoothEnabled === 'boolean'
       ? telemetry.bluetoothEnabled
       : Boolean(session.state?.audio?.pcBluetoothEnabled ?? false);
-  const phoneBtOn =
+  const serverPhoneBtOn =
     typeof telemetry?.bluetoothEnabled === 'boolean'
       ? telemetry.bluetoothEnabled
       : Boolean(session.state?.audio?.phoneBluetoothEnabled ?? false);
-  const wifiConnected =
+  const serverWifiConnected =
     typeof telemetry?.wifiEnabled === 'boolean'
       ? telemetry.wifiEnabled
       : networkLabel.toLowerCase() !== 'offline';
-  const airplaneOn = Boolean(telemetry?.airplaneMode);
-  const powerSaverOn = Boolean(telemetry?.powerSaverOn);
+  const pcBtOn = resolveToggleBool('pcBtOn', serverPcBtOn);
+  const phoneBtOn = resolveToggleBool('phoneBtOn', serverPhoneBtOn);
+  const wifiConnected = resolveToggleBool('wifiConnected', serverWifiConnected);
+  const airplaneOn = resolveToggleBool('airplaneOn', Boolean(telemetry?.airplaneMode));
+  const powerSaverOn = resolveToggleBool('powerSaverOn', Boolean(telemetry?.powerSaverOn));
+
+  // Drop draft values as soon as incoming telemetry catches up (prevents lingering stale overrides)
+  useEffect(() => {
+    setDraftValues((prev) => {
+      if (Object.keys(prev).length === 0) return prev;
+      let changed = false;
+      const next = { ...prev };
+      for (const ch of Object.keys(next)) {
+        if (draggingChannel === ch) continue;
+        if (ch === 'brightness') {
+          if (serverPcBrightness !== null && Math.abs(serverPcBrightness - next[ch]) <= 1) {
+            delete next[ch];
+            changed = true;
+          }
+        } else {
+          const sv = getServerVolumeValue(ch as PhoneVolumeChannel | 'master');
+          if (Math.abs(sv - next[ch]) <= 1) {
+            delete next[ch];
+            changed = true;
+          }
+        }
+      }
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    draggingChannel,
+    serverPcBrightness,
+    session.state?.audio?.masterVolume,
+    telemetry?.volumes?.master,
+    telemetry?.volumes?.media,
+    telemetry?.volumes?.ring,
+    telemetry?.volumes?.notification,
+    telemetry?.volumes?.alarm,
+  ]);
 
   // Minimalist Full-Width Mobile Home Card controlling connected PC
   if (mode === 'mobile') {
@@ -258,11 +471,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             <button
               type="button"
               data-snow-frost="btn"
-              onClick={() =>
-                session.sendDeviceControl(ringing ? 'stop_ring' : 'ring_device', {
+              onClick={() => {
+                const next = !ringing;
+                setOptimisticToggle('ringing', next);
+                session.sendDeviceControl(next ? 'ring_device' : 'stop_ring', {
                   targetRole: 'pc',
-                })
-              }
+                });
+              }}
               aria-label={ringing ? 'Stop ringing PC' : 'Ring PC'}
               className={`h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                 ringing
@@ -293,7 +508,11 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             <button
               type="button"
               data-snow-frost="btn"
-              onClick={() => session.updateMasterAudio({ volume: pcMasterVol, muted: !pcMuted })}
+              onClick={() => {
+                const next = !pcMuted;
+                setOptimisticToggle('pcMuted', next);
+                session.updateMasterAudio({ volume: pcMasterVol, muted: next });
+              }}
               aria-label={pcMuted ? 'Unmute PC' : 'Mute PC'}
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                 pcMuted
@@ -364,7 +583,11 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
           <button
             type="button"
             data-snow-frost="btn"
-            onClick={() => session.sendDeviceControl('toggle_wifi', { targetRole: 'pc', enabled: !wifiConnected })}
+            onClick={() => {
+              const next = !wifiConnected;
+              setOptimisticToggle('wifiConnected', next, 4000);
+              session.sendDeviceControl('toggle_wifi', { targetRole: 'pc', enabled: next });
+            }}
             className={`rounded-[14px] px-2 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               wifiConnected
                 ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
@@ -384,8 +607,10 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             type="button"
             data-snow-frost="btn"
             onClick={() => {
-              session.sendDeviceControl('toggle_bluetooth', { targetRole: 'pc', enabled: !pcBtOn });
-              session.toggleBluetooth('pc', !pcBtOn);
+              const next = !pcBtOn;
+              setOptimisticToggle('pcBtOn', next, 4000);
+              session.sendDeviceControl('toggle_bluetooth', { targetRole: 'pc', enabled: next });
+              session.toggleBluetooth('pc', next);
             }}
             className={`rounded-[14px] px-2 py-2.5 backdrop-blur-md flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               pcBtOn
@@ -525,11 +750,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
 
                 <button
                   type="button"
-                  onClick={() =>
-                    session.sendDeviceControl(ringing ? 'stop_ring' : 'ring_device', {
+                  onClick={() => {
+                    const next = !ringing;
+                    setOptimisticToggle('ringing', next);
+                    session.sendDeviceControl(next ? 'ring_device' : 'stop_ring', {
                       targetRole: 'mobile',
-                    })
-                  }
+                    });
+                  }}
                   className={`h-9 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer ${
                     ringing
                       ? 'bg-amber-500/20 text-amber-300'
@@ -661,7 +888,14 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                         fallback={<Icon className="w-4 h-4" />}
                       />
                     )}
-                    onChange={(next) => emitVolume(channel, next, true)}
+                    onChange={(next) => {
+                      setDraggingChannel(channel);
+                      emitVolume(channel, next);
+                    }}
+                    onCommit={(next) => {
+                      emitVolume(channel, next, true);
+                      setDraggingChannel(null);
+                    }}
                   />
                   <span className="text-[11px] font-medium text-[var(--text-muted)] truncate max-w-[74px]">
                     {label}
@@ -693,12 +927,14 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             <button
               type="button"
               data-snow-frost="btn"
-              onClick={() =>
+              onClick={() => {
+                const next = !torchOn;
+                setOptimisticToggle('torchOn', next);
                 session.sendDeviceControl('toggle_torch', {
                   targetRole: 'mobile',
-                  enabled: !torchOn,
-                })
-              }
+                  enabled: next,
+                });
+              }}
               className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 torchOn
                   ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
@@ -722,12 +958,14 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             <button
               type="button"
               data-snow-frost="btn"
-              onClick={() =>
+              onClick={() => {
+                const next = !dndOn;
+                setOptimisticToggle('dndOn', next);
                 session.sendDeviceControl('set_dnd', {
                   targetRole: 'mobile',
-                  enabled: !dndOn,
-                })
-              }
+                  enabled: next,
+                });
+              }}
               className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 dndOn
                   ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
@@ -751,12 +989,14 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             <button
               type="button"
               data-snow-frost="btn"
-              onClick={() =>
+              onClick={() => {
+                const next = !wifiConnected;
+                setOptimisticToggle('wifiConnected', next, 4000);
                 session.sendDeviceControl('toggle_wifi', {
                   targetRole: 'mobile',
-                  enabled: !wifiConnected,
-                })
-              }
+                  enabled: next,
+                });
+              }}
               className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 wifiConnected
                   ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
@@ -781,11 +1021,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
               type="button"
               data-snow-frost="btn"
               onClick={() => {
+                const next = !phoneBtOn;
+                setOptimisticToggle('phoneBtOn', next, 4000);
                 session.sendDeviceControl('toggle_bluetooth', {
                   targetRole: 'mobile',
-                  enabled: !phoneBtOn,
+                  enabled: next,
                 });
-                session.toggleBluetooth('phone', !phoneBtOn);
+                session.toggleBluetooth('phone', next);
               }}
               className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 phoneBtOn
@@ -810,12 +1052,14 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             <button
               type="button"
               data-snow-frost="btn"
-              onClick={() =>
+              onClick={() => {
+                const next = !airplaneOn;
+                setOptimisticToggle('airplaneOn', next, 4000);
                 session.sendDeviceControl('toggle_airplane', {
                   targetRole: 'mobile',
-                  enabled: !airplaneOn,
-                })
-              }
+                  enabled: next,
+                });
+              }}
               className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 airplaneOn
                   ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
@@ -839,12 +1083,14 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
             <button
               type="button"
               data-snow-frost="btn"
-              onClick={() =>
+              onClick={() => {
+                const next = !powerSaverOn;
+                setOptimisticToggle('powerSaverOn', next, 4000);
                 session.sendDeviceControl('toggle_power_saver', {
                   targetRole: 'mobile',
-                  enabled: !powerSaverOn,
-                })
-              }
+                  enabled: next,
+                });
+              }}
               className={`h-[52px] px-3 rounded-xl backdrop-blur-md flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
                 powerSaverOn
                   ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_62%,var(--accent-core)_24%)] text-[var(--text-primary)]'
@@ -882,12 +1128,13 @@ export const DeviceControlDeck: React.FC<DeviceControlDeckProps> = ({
                   <button
                     key={id}
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      setOptimisticToggle('ringerMode', id);
                       session.sendDeviceControl('set_ringer', {
                         targetRole: 'mobile',
                         mode: id,
-                      })
-                    }
+                      });
+                    }}
                     className={`h-8 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       active
                         ? 'bg-[color-mix(in_srgb,var(--bg-canvas)_58%,var(--accent-core)_26%)] text-[var(--text-primary)]'

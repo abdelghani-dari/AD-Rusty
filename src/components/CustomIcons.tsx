@@ -113,9 +113,11 @@ export const TabCountBadge: React.FC<{
       aria-label={`${label} unread`}
       style={{
         boxShadow: `0 0 0 2px ${ring}`,
-        background: 'linear-gradient(180deg, var(--accent-btn-top) 0%, var(--accent-btn-bottom) 100%)',
+        background: 'var(--badge-count-bg)',
+        color: 'var(--badge-count-text)',
+        border: '1px solid var(--badge-count-border)',
       }}
-      className={`pointer-events-none absolute -top-1.5 -right-2 min-w-[18px] h-[18px] px-1 rounded-full text-white text-[9.5px] font-bold font-mono leading-none inline-flex items-center justify-center tracking-tight z-20 ${className}`}
+      className={`pointer-events-none absolute -top-1.5 -right-2 min-w-[18px] h-[18px] px-1 rounded-full text-[9.5px] font-bold font-mono leading-none inline-flex items-center justify-center tracking-tight z-20 ${className}`}
     >
       {label}
     </span>

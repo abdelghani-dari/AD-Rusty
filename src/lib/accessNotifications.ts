@@ -52,6 +52,8 @@ export function notifyOutsideAppAccessRequest(opts: OutsideAppAccessNotification
         style: useIsland ? 'island' : 'toast',
         title: opts.title,
         subtitle: opts.subtitle,
+        theme: document.documentElement.dataset.theme || 'slate',
+        accent: document.documentElement.dataset.accent || 'blue',
       }),
     }).catch(() => {});
     return;

@@ -300,6 +300,7 @@ fn main() {
                                         wb = wb
                                             .transparent(true)
                                             .shadow(false)
+                                            .focused(false)
                                             .background_color(Color(0, 0, 0, 0));
                                     } else {
                                         wb = wb.background_color(Color(13, 15, 22, 255));
@@ -318,6 +319,84 @@ fn main() {
                         if let Some(decide_b64) = prompt_cmd.strip_prefix("decide:") {
                             if let Some(pwin) = handle_for_win.get_webview_window("desktop-prompt") {
                                 let _ = pwin.close();
+                            }
+                            let show_main = decide_b64.contains(":show");
+                            let clean_payload = decide_b64.trim_end_matches(":show");
+                            if show_main {
+                                show_main_window(&handle_for_win);
+                            }
+                            if let Some(mwin) = handle_for_win.get_webview_window("main") {
+                                let js = format!(
+                                    "window.dispatchEvent(new CustomEvent('ad-rusty-prompt-decision',{{detail:'{}'}}));",
+                                    clean_payload
+                                );
+                                let _ = mwin.eval(&js);
+                            }
+                            continue;
+                        }
+                    }
+
+                    if let Some(island_cmd) = action.strip_prefix("island:") {
+                        if let Some(encoded_data) = island_cmd.strip_prefix("open:") {
+                            let w = 460.0_f64;
+                            let h = 112.0_f64;
+                            let (px, py) = if let Some(Ok(Some(mon))) = handle_for_win
+                                .get_webview_window("main")
+                                .map(|mw| mw.primary_monitor())
+                            {
+                                let sf = mon.scale_factor();
+                                let sw = (mon.size().width as f64) / sf;
+                                let mx = (mon.position().x as f64) / sf;
+                                let my = (mon.position().y as f64) / sf;
+                                (mx + (sw - w) * 0.5, my + 8.0)
+                            } else {
+                                (420.0, 8.0)
+                            };
+                            if let Some(existing) = handle_for_win.get_webview_window("desktop-island") {
+                                let _ = existing.set_position(tauri::Position::Logical(
+                                    tauri::LogicalPosition::new(px, py),
+                                ));
+                                let _ = existing.set_always_on_top(true);
+                                let _ = existing.show();
+                                let js = format!(
+                                    "window.dispatchEvent(new CustomEvent('ad-rusty-island-event',{{detail:'{}'}}));",
+                                    encoded_data
+                                );
+                                let _ = existing.eval(&js);
+                            } else {
+                                let island_url = format!(
+                                    "http://127.0.0.1:{port}/?native_app=desktop&popout=island&data={encoded_data}"
+                                );
+                                if let Ok(parsed_island) = url::Url::parse(&island_url) {
+                                    let _ = WebviewWindowBuilder::new(
+                                        &handle_for_win,
+                                        "desktop-island",
+                                        WebviewUrl::External(parsed_island),
+                                    )
+                                    .title("AD Rusty Dynamic Island")
+                                    .inner_size(w, h)
+                                    .position(px, py)
+                                    .decorations(false)
+                                    .transparent(true)
+                                    .resizable(false)
+                                    .skip_taskbar(true)
+                                    .always_on_top(true)
+                                    .focused(false)
+                                    .background_color(Color(0, 0, 0, 0))
+                                    .build();
+                                }
+                            }
+                            continue;
+                        }
+                        if island_cmd == "hide" {
+                            if let Some(iwin) = handle_for_win.get_webview_window("desktop-island") {
+                                let _ = iwin.hide();
+                            }
+                            continue;
+                        }
+                        if let Some(decide_b64) = island_cmd.strip_prefix("decide:") {
+                            if let Some(iwin) = handle_for_win.get_webview_window("desktop-island") {
+                                let _ = iwin.hide();
                             }
                             let show_main = decide_b64.contains(":show");
                             let clean_payload = decide_b64.trim_end_matches(":show");
@@ -411,6 +490,9 @@ fn main() {
                         }
                         if let Some(pwin) = app.get_webview_window("desktop-prompt") {
                             let _ = pwin.close();
+                        }
+                        if let Some(iwin) = app.get_webview_window("desktop-island") {
+                            let _ = iwin.close();
                         }
                         audio_bridge::stop_receiver();
                         windows_host::stop_wasapi_loopback_relay();

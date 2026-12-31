@@ -10,6 +10,8 @@ interface PromptPayload {
   subtitle: string;
   countText?: string;
   thumbDataUrl?: string;
+  theme?: string;
+  accent?: string;
 }
 
 function decodePromptPayload(): PromptPayload {
@@ -30,6 +32,8 @@ function decodePromptPayload(): PromptPayload {
           subtitle: decoded.subtitle || 'Connected phone sent a request',
           countText: decoded.countText || undefined,
           thumbDataUrl: decoded.thumbDataUrl || undefined,
+          theme: decoded.theme || undefined,
+          accent: decoded.accent || undefined,
         };
       }
     }
@@ -83,6 +87,34 @@ export const DesktopPermissionToastWindow: React.FC = () => {
   const dragStartRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const decidedRef = useRef(false);
 
+  const [activeTheme, setActiveTheme] = useState<string>(payload.theme || 'slate');
+
+  // Sync active theme & accent from payload or saved prefs so Dynamic Island/Toast match the main app
+  useEffect(() => {
+    let resolvedTheme = payload.theme || '';
+    let resolvedAccent = payload.accent || '';
+    try {
+      const rawPrefs = localStorage.getItem('ad_rusty_prefs_v2');
+      if (rawPrefs) {
+        const parsed = JSON.parse(rawPrefs) as { appTheme?: string; accentColor?: string };
+        if (!resolvedTheme && parsed.appTheme) resolvedTheme = parsed.appTheme;
+        if (!resolvedAccent && parsed.accentColor) resolvedAccent = parsed.accentColor;
+      }
+    } catch {
+      // Fallback to defaults
+    }
+    const finalTheme = resolvedTheme || 'slate';
+    const finalAccent = resolvedAccent || 'blue';
+    setActiveTheme(finalTheme);
+    document.documentElement.dataset.theme = finalTheme;
+    document.documentElement.dataset.accent = finalAccent;
+    if (finalTheme === 'light') {
+      document.documentElement.classList.remove('dark');
+    } else {
+      document.documentElement.classList.add('dark');
+    }
+  }, [payload.accent, payload.theme]);
+
   // Ensure transparent canvas when rendered as a floating Dynamic Island outside the app
   useEffect(() => {
     if (!isIsland) return;
@@ -135,6 +167,7 @@ export const DesktopPermissionToastWindow: React.FC = () => {
     const pageIconId = iconIdForPromptKind(payload.kind);
     const isCollapsed = stage === 'enter' || stage === 'closing';
     const isExpandingToApp = stage === 'opening-app';
+    const isLight = activeTheme === 'light';
 
     return (
       <div className="w-screen h-screen bg-transparent flex items-start justify-center pt-2 px-3 overflow-hidden select-none">
@@ -202,32 +235,48 @@ export const DesktopPermissionToastWindow: React.FC = () => {
             transition: dragging
               ? 'none'
               : 'width 360ms cubic-bezier(0.22, 1, 0.36, 1), transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease',
-            background:
-              'linear-gradient(145deg, color-mix(in srgb, var(--accent-core, #60A5FA) 18%, rgba(12, 15, 24, 0.92)) 0%, rgba(10, 12, 20, 0.94) 100%)',
+            background: isLight
+              ? 'linear-gradient(145deg, color-mix(in srgb, var(--accent-core, #3B82F6) 10%, rgba(255, 255, 255, 0.94)) 0%, rgba(245, 247, 252, 0.95) 100%)'
+              : 'linear-gradient(145deg, color-mix(in srgb, var(--accent-core, #60A5FA) 18%, rgba(12, 15, 24, 0.92)) 0%, rgba(10, 12, 20, 0.94) 100%)',
             backdropFilter: 'blur(26px) saturate(160%)',
             WebkitBackdropFilter: 'blur(26px) saturate(160%)',
-            boxShadow:
-              'inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.08), 0 16px 36px -8px rgba(0, 0, 0, 0.65)',
+            boxShadow: isLight
+              ? 'inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(15, 23, 42, 0.1), 0 16px 34px -8px rgba(15, 23, 42, 0.22)'
+              : 'inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.08), 0 16px 36px -8px rgba(0, 0, 0, 0.65)',
           }}
-          className="rounded-[28px] px-3.5 py-2.5 text-white cursor-pointer overflow-hidden touch-none"
+          className={`rounded-[28px] px-3.5 py-2.5 cursor-pointer overflow-hidden touch-none ${
+            isLight ? 'text-slate-900' : 'text-white'
+          }`}
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-full bg-white/[0.08] flex items-center justify-center shrink-0">
+            <div
+              className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                isLight ? 'bg-slate-900/[0.06]' : 'bg-white/[0.08]'
+              }`}
+            >
               <FluentIcon id={pageIconId} size={24} />
             </div>
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 min-w-0">
-                <p className="text-[13px] font-semibold text-white truncate leading-tight">
+                <p
+                  className={`text-[13px] font-semibold truncate leading-tight ${
+                    isLight ? 'text-slate-900' : 'text-white'
+                  }`}
+                >
                   {payload.title}
                 </p>
                 {payload.countText && (
-                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--accent-soft,rgba(96,165,250,0.18))] text-[var(--accent-grad-from,#93C5FD)] shrink-0">
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--accent-soft,rgba(96,165,250,0.18))] text-[var(--accent-core,#60A5FA)] shrink-0">
                     {payload.countText}
                   </span>
                 )}
               </div>
-              <p className="text-[11.5px] text-white/68 truncate leading-tight mt-0.5">
+              <p
+                className={`text-[11.5px] truncate leading-tight mt-0.5 ${
+                  isLight ? 'text-slate-600' : 'text-white/68'
+                }`}
+              >
                 {payload.subtitle}
               </p>
             </div>
@@ -246,7 +295,11 @@ export const DesktopPermissionToastWindow: React.FC = () => {
                     e.stopPropagation();
                     sendDecision(false);
                   }}
-                  className="h-8 px-2.5 rounded-full bg-white/[0.1] hover:bg-white/[0.18] text-[11px] font-medium text-white/85 transition-colors cursor-pointer"
+                  className={`h-8 px-2.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                    isLight
+                      ? 'bg-slate-900/[0.08] hover:bg-slate-900/[0.14] text-slate-700'
+                      : 'bg-white/[0.1] hover:bg-white/[0.18] text-white/85'
+                  }`}
                 >
                   Decline
                 </button>

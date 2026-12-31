@@ -225,7 +225,7 @@ const CustomLightboxVideo: React.FC<CustomLightboxVideoProps> = ({
             heightClass="h-[22px]"
             className="flex-1 bg-white/15"
             onChange={(val) => {
-              const v = videoRef.current;
+              const v = elRef.current;
               if (v && Number.isFinite(val)) {
                 v.currentTime = val;
                 setCurrentTime(val);

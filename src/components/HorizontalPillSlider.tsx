@@ -67,13 +67,19 @@ export const HorizontalPillSlider: React.FC<HorizontalPillSliderProps> = ({
     return Math.max(0, Math.min(1, (v - min) / Math.max(0.0001, max - min)));
   };
 
-  const paintDirect = (v: number, isMuted: boolean) => {
+  const paintDirect = (v: number, isMuted: boolean, smooth = false) => {
     const ratio = toRatio(v, isMuted);
     const pct = ratio * 100;
     if (fillRef.current) {
+      fillRef.current.style.transition = smooth
+        ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+        : 'none';
       fillRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
     }
     if (thumbRef.current) {
+      thumbRef.current.style.transition = smooth
+        ? 'left 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+        : 'none';
       thumbRef.current.style.left = `clamp(7px, calc(${pct.toFixed(2)}% - 9px), calc(100% - 12px))`;
     }
     if (valueTextRef.current) {
@@ -88,7 +94,7 @@ export const HorizontalPillSlider: React.FC<HorizontalPillSliderProps> = ({
   useEffect(() => {
     if (!draggingRef.current) {
       latestValRef.current = value;
-      paintDirect(value, muted);
+      paintDirect(value, muted, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, muted, min, max]);
@@ -133,7 +139,7 @@ export const HorizontalPillSlider: React.FC<HorizontalPillSliderProps> = ({
         }
         const next = computeFromClientX(e.clientX);
         latestValRef.current = next;
-        paintDirect(next, false);
+        paintDirect(next, false, false);
         onChangeRef.current(next);
       }}
       onPointerMove={(e) => {
@@ -142,7 +148,7 @@ export const HorizontalPillSlider: React.FC<HorizontalPillSliderProps> = ({
         const next = computeFromClientX(e.clientX);
         if (next !== latestValRef.current) {
           latestValRef.current = next;
-          paintDirect(next, false);
+          paintDirect(next, false, false);
           onChangeRef.current(next);
         }
       }}
@@ -152,7 +158,7 @@ export const HorizontalPillSlider: React.FC<HorizontalPillSliderProps> = ({
         draggingRef.current = false;
         const next = computeFromClientX(e.clientX);
         latestValRef.current = next;
-        paintDirect(next, false);
+        paintDirect(next, false, false);
         rectRef.current = null;
         onCommitRef.current?.(next);
         try {
@@ -172,14 +178,14 @@ export const HorizontalPillSlider: React.FC<HorizontalPillSliderProps> = ({
           e.preventDefault();
           const next = clampAndSnap(latestValRef.current + delta);
           latestValRef.current = next;
-          paintDirect(next, false);
+          paintDirect(next, false, true);
           onChangeRef.current(next);
           onCommitRef.current?.(next);
         } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
           e.preventDefault();
           const next = clampAndSnap(latestValRef.current - delta);
           latestValRef.current = next;
-          paintDirect(next, false);
+          paintDirect(next, false, true);
           onChangeRef.current(next);
           onCommitRef.current?.(next);
         }

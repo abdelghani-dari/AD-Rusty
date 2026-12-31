@@ -574,9 +574,21 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const audioOptimisticLockRef = useRef<{
     masterMutedUntil: number;
     masterMutedVal?: boolean;
+    masterVolumeUntil: number;
+    masterVolumeVal?: number;
+    brightnessUntil: number;
+    brightnessVal?: number;
     micMutedUntil: number;
     micMutedVal?: boolean;
-  }>({ masterMutedUntil: 0, micMutedUntil: 0 });
+  }>({
+    masterMutedUntil: 0,
+    masterVolumeUntil: 0,
+    brightnessUntil: 0,
+    micMutedUntil: 0,
+  });
+  const telemetryOptimisticRef = useRef<
+    Record<string, { value: number | boolean | string; until: number }>
+  >({});
 
   const pushToast = useCallback((title: string, detail?: string, tone: ActivityToast['tone'] = 'neutral') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1564,14 +1576,56 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 }
                 const mergedAudio = {
                   ...incoming,
-                  masterMuted:
-                    nowMs < lock.masterMutedUntil && typeof lock.masterMutedVal === 'boolean'
-                      ? lock.masterMutedVal
-                      : incoming.masterMuted,
-                  micMuted:
-                    nowMs < lock.micMutedUntil && typeof lock.micMutedVal === 'boolean'
-                      ? lock.micMutedVal
-                      : incoming.micMuted,
+                  masterVolume: (() => {
+                    if (
+                      nowMs < lock.masterVolumeUntil &&
+                      typeof lock.masterVolumeVal === 'number'
+                    ) {
+                      if (
+                        typeof incoming.masterVolume === 'number' &&
+                        Math.abs(incoming.masterVolume - lock.masterVolumeVal) <= 1
+                      ) {
+                        lock.masterVolumeUntil = 0;
+                        return incoming.masterVolume;
+                      }
+                      return lock.masterVolumeVal;
+                    }
+                    return incoming.masterVolume;
+                  })(),
+                  brightness: (() => {
+                    if (nowMs < lock.brightnessUntil && typeof lock.brightnessVal === 'number') {
+                      if (
+                        typeof incoming.brightness === 'number' &&
+                        Math.abs(incoming.brightness - lock.brightnessVal) <= 1
+                      ) {
+                        lock.brightnessUntil = 0;
+                        return incoming.brightness;
+                      }
+                      return lock.brightnessVal;
+                    }
+                    return incoming.brightness;
+                  })(),
+                  masterMuted: (() => {
+                    if (
+                      nowMs < lock.masterMutedUntil &&
+                      typeof lock.masterMutedVal === 'boolean'
+                    ) {
+                      if (incoming.masterMuted === lock.masterMutedVal) {
+                        lock.masterMutedUntil = 0;
+                      }
+                      return lock.masterMutedVal;
+                    }
+                    return incoming.masterMuted;
+                  })(),
+                  micMuted: (() => {
+                    if (nowMs < lock.micMutedUntil && typeof lock.micMutedVal === 'boolean') {
+                      if (incoming.micMuted === lock.micMutedVal) {
+                        lock.micMutedUntil = 0;
+                      }
+                      return lock.micMutedVal;
+                    }
+                    return incoming.micMuted;
+                  })(),
                 };
                 setState((prev) => (prev ? { ...prev, audio: mergedAudio } : prev));
                 if (msg.bluetoothChange && msg.bluetoothChange.host === 'phone' && role === 'mobile') {
@@ -1883,13 +1937,112 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
                 const telRole = msg.role === 'mobile' ? 'mobile' : 'pc';
                 const tel = msg.telemetry as PeerDeviceTelemetry | undefined;
                 if (tel && typeof tel === 'object') {
+                  const nowMs = Date.now();
+                  const optMap = telemetryOptimisticRef.current;
+                  const mergedTel: PeerDeviceTelemetry = {
+                    ...tel,
+                    volumes: { ...(tel.volumes || { media: 50, ring: 50, notification: 50, alarm: 50 }) },
+                  };
+                  const resolveField = <T extends number | boolean | string>(
+                    key: string,
+                    incoming: T,
+                    tolerance = 0
+                  ): T => {
+                    const entry = optMap[key];
+                    if (!entry || nowMs >= entry.until) {
+                      if (entry) delete optMap[key];
+                      return incoming;
+                    }
+                    if (typeof incoming === 'number' && typeof entry.value === 'number') {
+                      if (Math.abs(incoming - entry.value) <= tolerance) {
+                        delete optMap[key];
+                        return incoming;
+                      }
+                      return entry.value as T;
+                    }
+                    if (incoming === entry.value) {
+                      delete optMap[key];
+                      return incoming;
+                    }
+                    return entry.value as T;
+                  };
+
+                  mergedTel.torchOn = resolveField(`${telRole}:torchOn`, Boolean(mergedTel.torchOn));
+                  mergedTel.dndOn = resolveField(`${telRole}:dndOn`, Boolean(mergedTel.dndOn));
+                  mergedTel.ringing = resolveField(`${telRole}:ringing`, Boolean(mergedTel.ringing));
+                  mergedTel.ringerMode = resolveField(
+                    `${telRole}:ringerMode`,
+                    mergedTel.ringerMode || 'normal'
+                  ) as PeerDeviceTelemetry['ringerMode'];
+                  if (typeof mergedTel.wifiEnabled === 'boolean' || optMap[`${telRole}:wifiEnabled`]) {
+                    mergedTel.wifiEnabled = resolveField(
+                      `${telRole}:wifiEnabled`,
+                      Boolean(mergedTel.wifiEnabled)
+                    );
+                  }
+                  if (typeof mergedTel.bluetoothEnabled === 'boolean' || optMap[`${telRole}:bluetoothEnabled`]) {
+                    mergedTel.bluetoothEnabled = resolveField(
+                      `${telRole}:bluetoothEnabled`,
+                      Boolean(mergedTel.bluetoothEnabled)
+                    );
+                  }
+                  if (typeof mergedTel.airplaneMode === 'boolean' || optMap[`${telRole}:airplaneMode`]) {
+                    mergedTel.airplaneMode = resolveField(
+                      `${telRole}:airplaneMode`,
+                      Boolean(mergedTel.airplaneMode)
+                    );
+                  }
+                  if (typeof mergedTel.powerSaverOn === 'boolean' || optMap[`${telRole}:powerSaverOn`]) {
+                    mergedTel.powerSaverOn = resolveField(
+                      `${telRole}:powerSaverOn`,
+                      Boolean(mergedTel.powerSaverOn)
+                    );
+                  }
+                  if (typeof mergedTel.brightness === 'number') {
+                    mergedTel.brightness = resolveField(
+                      `${telRole}:brightness`,
+                      mergedTel.brightness,
+                      1
+                    );
+                  } else if (
+                    optMap[`${telRole}:brightness`] &&
+                    nowMs < optMap[`${telRole}:brightness`].until
+                  ) {
+                    mergedTel.brightness = optMap[`${telRole}:brightness`].value as number;
+                  }
+                  for (const ch of ['media', 'ring', 'notification', 'alarm', 'master'] as const) {
+                    if (typeof mergedTel.volumes[ch] === 'number') {
+                      mergedTel.volumes[ch] = resolveField(
+                        `${telRole}:vol.${ch}`,
+                        mergedTel.volumes[ch] as number,
+                        1
+                      );
+                    } else if (
+                      optMap[`${telRole}:vol.${ch}`] &&
+                      nowMs < optMap[`${telRole}:vol.${ch}`].until
+                    ) {
+                      mergedTel.volumes[ch] = optMap[`${telRole}:vol.${ch}`].value as number;
+                    }
+                  }
+                  if (typeof mergedTel.volumes.muted === 'boolean') {
+                    mergedTel.volumes.muted = resolveField(
+                      `${telRole}:vol.muted`,
+                      mergedTel.volumes.muted
+                    );
+                  } else if (
+                    optMap[`${telRole}:vol.muted`] &&
+                    nowMs < optMap[`${telRole}:vol.muted`].until
+                  ) {
+                    mergedTel.volumes.muted = optMap[`${telRole}:vol.muted`].value as boolean;
+                  }
+
                   setState((prev) =>
                     prev
                       ? {
                           ...prev,
                           deviceTelemetry: {
                             ...(prev.deviceTelemetry || {}),
-                            [telRole]: tel,
+                            [telRole]: mergedTel,
                           },
                         }
                       : prev
@@ -2791,13 +2944,31 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         resolvedPatch.volume = Math.max(10, lastNonZeroVolRef.current || 50);
       }
 
+      const nowMs = Date.now();
+      if (typeof resolvedPatch.volume === 'number') {
+        audioOptimisticLockRef.current.masterVolumeUntil = nowMs + 1600;
+        audioOptimisticLockRef.current.masterVolumeVal = resolvedPatch.volume;
+        telemetryOptimisticRef.current['pc:vol.master'] = {
+          value: resolvedPatch.volume,
+          until: nowMs + 1800,
+        };
+        telemetryOptimisticRef.current['pc:vol.media'] = {
+          value: resolvedPatch.volume,
+          until: nowMs + 1800,
+        };
+      }
       if (typeof resolvedPatch.muted === 'boolean') {
-        audioOptimisticLockRef.current.masterMutedUntil = Date.now() + 750;
+        audioOptimisticLockRef.current.masterMutedUntil = nowMs + 1200;
         audioOptimisticLockRef.current.masterMutedVal = resolvedPatch.muted;
+        telemetryOptimisticRef.current['pc:vol.muted'] = {
+          value: resolvedPatch.muted,
+          until: nowMs + 1400,
+        };
       }
 
       setState((prev) => {
         if (!prev) return prev;
+        const pcTel = prev.deviceTelemetry?.pc;
         return {
           ...prev,
           audio: {
@@ -2805,6 +2976,23 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
             masterVolume: resolvedPatch.volume ?? prev.audio.masterVolume,
             masterMuted: resolvedPatch.muted ?? prev.audio.masterMuted,
           },
+          deviceTelemetry: pcTel
+            ? {
+                ...prev.deviceTelemetry,
+                pc: {
+                  ...pcTel,
+                  volumes: {
+                    ...pcTel.volumes,
+                    ...(typeof resolvedPatch.volume === 'number'
+                      ? { master: resolvedPatch.volume, media: resolvedPatch.volume }
+                      : {}),
+                    ...(typeof resolvedPatch.muted === 'boolean'
+                      ? { muted: resolvedPatch.muted }
+                      : {}),
+                  },
+                },
+              }
+            : prev.deviceTelemetry,
         };
       });
       sendRaw({ type: 'audio:master_update', ...resolvedPatch });
@@ -3055,9 +3243,27 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
   const setPcBrightness = useCallback(
     (brightness: number) => {
       const clamped = Math.max(0, Math.min(100, Math.round(brightness)));
-      setState((prev) =>
-        prev ? { ...prev, audio: { ...prev.audio, brightness: clamped } } : prev
-      );
+      const nowMs = Date.now();
+      audioOptimisticLockRef.current.brightnessUntil = nowMs + 1800;
+      audioOptimisticLockRef.current.brightnessVal = clamped;
+      telemetryOptimisticRef.current['pc:brightness'] = {
+        value: clamped,
+        until: nowMs + 2000,
+      };
+      setState((prev) => {
+        if (!prev) return prev;
+        const pcTel = prev.deviceTelemetry?.pc;
+        return {
+          ...prev,
+          audio: { ...prev.audio, brightness: clamped },
+          deviceTelemetry: pcTel
+            ? {
+                ...prev.deviceTelemetry,
+                pc: { ...pcTel, brightness: clamped },
+              }
+            : prev.deviceTelemetry,
+        };
+      });
       sendRaw({ type: 'system:brightness', brightness: clamped });
     },
     [sendRaw]
@@ -3625,13 +3831,13 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
           void collectLocalTelemetry().then((tel) => {
             if (active) publishTelemetryIfChanged(tel, true);
           });
-        }, 250);
+        }, 650);
         if (cmd.action === 'toggle_wifi' || cmd.action === 'toggle_bluetooth') {
           window.setTimeout(() => {
             void collectLocalTelemetry().then((tel) => {
               if (active) publishTelemetryIfChanged(tel, true);
             });
-          }, 900);
+          }, 1250);
         }
       } else {
         void collectLocalTelemetry().then((tel) => {
@@ -3644,7 +3850,7 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
     window.addEventListener('ad-rusty-incoming-device-control', onIncomingControl);
 
     // Lightweight periodic poll so hardware volume buttons on PC or battery % changes sync in real time
-    const pollMs = role === 'pc' ? 2500 : 12000;
+    const pollMs = role === 'pc' ? 1400 : 8000;
     const pollTimer = window.setInterval(() => {
       if (!active || document.hidden) return;
       void collectLocalTelemetry().then((tel) => {
@@ -3695,6 +3901,58 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         timestamp: Date.now(),
       };
 
+      // Record optimistic locks so delayed telemetry/echo packets never snap sliders or blink toggles
+      const nowMs = Date.now();
+      const optMap = telemetryOptimisticRef.current;
+      const curTel = stateRef.current?.deviceTelemetry?.[targetRole];
+      if (action === 'toggle_torch') {
+        const nextVal = typeof command.enabled === 'boolean' ? command.enabled : !curTel?.torchOn;
+        optMap[`${targetRole}:torchOn`] = { value: nextVal, until: nowMs + 1800 };
+      } else if (action === 'set_torch' && typeof command.enabled === 'boolean') {
+        optMap[`${targetRole}:torchOn`] = { value: command.enabled, until: nowMs + 1800 };
+      } else if (action === 'set_dnd' && typeof command.enabled === 'boolean') {
+        optMap[`${targetRole}:dndOn`] = { value: command.enabled, until: nowMs + 1800 };
+      } else if (action === 'set_ringer' && command.mode) {
+        optMap[`${targetRole}:ringerMode`] = { value: command.mode, until: nowMs + 1800 };
+      } else if (action === 'toggle_wifi' && typeof command.enabled === 'boolean') {
+        optMap[`${targetRole}:wifiEnabled`] = { value: command.enabled, until: nowMs + 2400 };
+      } else if (action === 'toggle_bluetooth' && typeof command.enabled === 'boolean') {
+        optMap[`${targetRole}:bluetoothEnabled`] = { value: command.enabled, until: nowMs + 2400 };
+      } else if (action === 'toggle_airplane' && typeof command.enabled === 'boolean') {
+        optMap[`${targetRole}:airplaneMode`] = { value: command.enabled, until: nowMs + 2200 };
+      } else if (action === 'toggle_power_saver' && typeof command.enabled === 'boolean') {
+        optMap[`${targetRole}:powerSaverOn`] = { value: command.enabled, until: nowMs + 2200 };
+      } else if (action === 'ring_device') {
+        optMap[`${targetRole}:ringing`] = { value: true, until: nowMs + 2200 };
+      } else if (action === 'stop_ring') {
+        optMap[`${targetRole}:ringing`] = { value: false, until: nowMs + 2200 };
+      } else if (action === 'set_brightness' && typeof command.value === 'number') {
+        optMap[`${targetRole}:brightness`] = { value: command.value, until: nowMs + 1800 };
+        if (targetRole === 'pc') {
+          audioOptimisticLockRef.current.brightnessUntil = nowMs + 1800;
+          audioOptimisticLockRef.current.brightnessVal = command.value;
+        }
+      } else if (action === 'set_volume') {
+        if (typeof command.value === 'number') {
+          const ch = command.channel || 'media';
+          optMap[`${targetRole}:vol.${ch}`] = { value: command.value, until: nowMs + 1800 };
+          if (ch === 'master') {
+            optMap[`${targetRole}:vol.media`] = { value: command.value, until: nowMs + 1800 };
+            if (targetRole === 'pc') {
+              audioOptimisticLockRef.current.masterVolumeUntil = nowMs + 1800;
+              audioOptimisticLockRef.current.masterVolumeVal = command.value;
+            }
+          }
+        }
+        if (typeof command.enabled === 'boolean') {
+          optMap[`${targetRole}:vol.muted`] = { value: command.enabled, until: nowMs + 1500 };
+          if (targetRole === 'pc') {
+            audioOptimisticLockRef.current.masterMutedUntil = nowMs + 1500;
+            audioOptimisticLockRef.current.masterMutedVal = command.enabled;
+          }
+        }
+      }
+
       // Optimistic local state update so sliders & toggles feel zero-latency
       setState((prev) => {
         if (!prev?.deviceTelemetry?.[targetRole]) return prev;
@@ -3702,10 +3960,11 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         const next: PeerDeviceTelemetry = {
           ...cur,
           volumes: { ...cur.volumes },
-          updatedAt: Date.now(),
+          updatedAt: nowMs,
         };
-        if (action === 'toggle_torch') next.torchOn = !cur.torchOn;
-        else if (action === 'set_torch' && typeof command.enabled === 'boolean') {
+        if (action === 'toggle_torch') {
+          next.torchOn = typeof command.enabled === 'boolean' ? command.enabled : !cur.torchOn;
+        } else if (action === 'set_torch' && typeof command.enabled === 'boolean') {
           next.torchOn = command.enabled;
         } else if (action === 'set_dnd' && typeof command.enabled === 'boolean') {
           next.dndOn = command.enabled;
@@ -3737,6 +3996,21 @@ export function useRustySession(role: PeerRole, initialCreds?: StoredRoomCreds |
         }
         return {
           ...prev,
+          audio:
+            targetRole === 'pc' && (action === 'set_volume' || action === 'set_brightness')
+              ? {
+                  ...prev.audio,
+                  ...(action === 'set_brightness' && typeof command.value === 'number'
+                    ? { brightness: command.value }
+                    : {}),
+                  ...(action === 'set_volume' && typeof command.value === 'number' && (command.channel || 'master') === 'master'
+                    ? { masterVolume: command.value }
+                    : {}),
+                  ...(action === 'set_volume' && typeof command.enabled === 'boolean'
+                    ? { masterMuted: command.enabled }
+                    : {}),
+                }
+              : prev.audio,
           deviceTelemetry: {
             ...prev.deviceTelemetry,
             [targetRole]: next,

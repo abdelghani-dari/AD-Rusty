@@ -886,10 +886,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="space-y-2">
           {(
             [
-              { key: 'camera', label: 'Camera', Icon: Camera, glyph: 'camera' as const },
-              { key: 'microphone', label: 'Microphone', Icon: Mic, glyph: 'mic' as const },
+              { key: 'camera' as PermissionKey, label: 'Camera', Icon: Camera, glyph: 'camera' as const },
+              { key: 'microphone' as PermissionKey, label: 'Microphone', Icon: Mic, glyph: 'mic' as const },
               ...(isMobile ? [{ key: 'media' as PermissionKey, label: 'Photos & Media', Icon: FolderOpen, glyph: 'media' as const }] : []),
-              { key: 'notifications', label: 'Notifications', Icon: Bell, glyph: 'bell' as const },
+              { key: 'notifications' as PermissionKey, label: 'Notifications', Icon: Bell, glyph: 'bell' as const },
             ]
           ).map(({ key, label, Icon, glyph }) => {
             const st = permissions.statuses[key];
