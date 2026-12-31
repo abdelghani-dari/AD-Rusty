@@ -742,56 +742,64 @@ const DesktopWorkspaceInner: React.FC<{
   // Global listener so phone can summon PC Video PiP or live App Window Stream from ANY desktop tab
   useEffect(() => {
     return subscribeWebRtc((signal) => {
+      const sendDesktopAlert = (
+        id: string,
+        kind: 'pip' | 'mirror-request' | 'window',
+        title: string,
+        subtitle: string
+      ) => {
+        if (!isNativeDesktop || !showAccessNotifications) return;
+        const isUnfocused = document.hidden || !document.hasFocus();
+        if (!dynamicIslandEnabled && !isUnfocused) return;
+        const endpoint = dynamicIslandEnabled ? '/api/window/island' : '/api/window/prompt';
+        void fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id,
+            action: 'open',
+            kind,
+            style: dynamicIslandEnabled ? 'island' : 'toast',
+            title,
+            subtitle,
+            theme: appTheme,
+            accent: accentColor,
+            interactive: true,
+          }),
+        }).catch(() => {});
+      };
+
       if (signal.channel === 'pip' && signal.signalType === 'request') {
         if (activeTab !== 'pip') {
           setPipRequestBanner(true);
         }
-        if (
-          isNativeDesktop &&
-          showAccessNotifications &&
-          (document.hidden || !document.hasFocus())
-        ) {
-          void fetch('/api/window/prompt', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'open',
-              kind: 'pip',
-              style: dynamicIslandEnabled ? 'island' : 'toast',
-              title: 'Phone requested Video PiP',
-              subtitle: 'Accept to pick a playing browser tab or video',
-              theme: appTheme,
-              accent: accentColor,
-            }),
-          }).catch(() => {});
-        }
+        sendDesktopAlert(
+          `pip-${Date.now()}`,
+          'pip',
+          'Phone requested Video PiP',
+          'Accept to pick a playing tab or video'
+        );
       } else if (signal.channel === 'pip' && signal.signalType === 'stop') {
         setPipRequestBanner(false);
       } else if (signal.channel === 'mirror' && signal.signalType === 'request-screen' && signal.senderRole === 'mobile') {
-        if (
-          isNativeDesktop &&
-          showAccessNotifications &&
-          (document.hidden || !document.hasFocus())
-        ) {
-          void fetch('/api/window/prompt', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'open',
-              kind: 'mirror-request',
-              style: dynamicIslandEnabled ? 'island' : 'toast',
-              title: 'Phone requested PC Screen',
-              subtitle: 'Accept to share your PC screen live',
-              theme: appTheme,
-              accent: accentColor,
-            }),
-          }).catch(() => {});
-        }
+        sendDesktopAlert(
+          `mirror-req-${Date.now()}`,
+          'mirror-request',
+          'Phone requested PC Screen',
+          'Accept to share your PC screen live'
+        );
       } else if (signal.channel === 'mirror' && signal.signalType === 'request-phone-mirror' && signal.senderRole === 'mobile') {
         setActiveTab('mirror');
         triggerNativeScrcpy();
       } else if (signal.channel === 'mirror' && signal.signalType === 'request' && signal.senderRole === 'mobile') {
-        setWindowStreamReq(signal.appName || signal.windowTitle || 'Desktop Window');
+        const winName = signal.appName || signal.windowTitle || 'Desktop Window';
+        setWindowStreamReq(winName);
+        sendDesktopAlert(
+          `win-req-${Date.now()}`,
+          'window',
+          `Stream ${winName}`,
+          'Phone wants to view & control this window'
+        );
       }
     });
   }, [accentColor, activeTab, appTheme, dynamicIslandEnabled, isNativeDesktop, showAccessNotifications, subscribeWebRtc, triggerNativeScrcpy]);
@@ -843,8 +851,8 @@ const DesktopWorkspaceInner: React.FC<{
         (latest.attachment ? `Sent ${latest.attachment.name}` : 'New message')
       : 'You have a new message';
 
-    if (!isUnfocused) {
-      if (activeTab !== 'drop') {
+    if (!isNativeDesktop) {
+      if (!isUnfocused && activeTab !== 'drop') {
         setInAppMessageIsland({
           id: `msg-${latest.id}`,
           kind: 'message',
@@ -856,7 +864,8 @@ const DesktopWorkspaceInner: React.FC<{
       return;
     }
 
-    if (!isNativeDesktop) return;
+    // On native desktop, ALWAYS route Dynamic Island alerts outside the app to the OS top-center window
+    if (!dynamicIslandEnabled && !isUnfocused) return;
 
     const sendPopup = (thumbDataUrl = '') => {
       const endpoint = dynamicIslandEnabled ? '/api/window/island' : '/api/window/prompt';
@@ -945,6 +954,15 @@ const DesktopWorkspaceInner: React.FC<{
             }, 150);
           } else if (parsed.accepted === false) {
             mirror.declinePeerScreenRequest();
+          }
+        } else if (parsed.kind === 'window') {
+          setWindowStreamReq(null);
+          if (parsed.accepted === true) {
+            void fetch('/api/window/show', { method: 'POST' }).catch(() => {});
+            setActiveTab('mirror');
+            window.setTimeout(() => {
+              void mirror.startScreenShare();
+            }, 150);
           }
         } else if (parsed.kind === 'pip') {
           setPipRequestBanner(false);
@@ -1308,6 +1326,7 @@ const DesktopWorkspaceInner: React.FC<{
                   pwa={pwa}
                   onOpenSettings={() => setActiveTab('settings')}
                   onSelectTab={setActiveTab}
+                  onRequestPhoneScreen={() => mirror.requestPeerScreenShare()}
                 />
               )}
               {activeTab === 'clipboard' && <ClipboardView session={session} selfRole="pc" />}
@@ -1363,70 +1382,72 @@ const DesktopWorkspaceInner: React.FC<{
         <FloatingUpdateBadge updater={updater} positionClass="fixed bottom-6 right-6 z-40" />
       )}
 
-      {/* Compact Top-Center In-App Dynamic Island (requests + incoming messages on non-Messages tabs) */}
-      <DynamicIsland
-        enabled={dynamicIslandEnabled}
-        allowWhenFocused
-        connectedPeerName={remotePeer?.name}
-        latestEvent={
-          mirror.incomingScreenRequest
-            ? {
-                id: 'req-mirror-screen',
-                kind: 'mirror',
-                title: 'Phone requested PC Screen',
-                detail: 'Accept to share your PC screen live',
-                tone: 'accent',
-                sticky: true,
-                primaryLabel: 'Accept',
-                onPrimary: () => {
-                  setActiveTab('mirror');
-                  void mirror.acceptPeerScreenRequest();
-                },
-                onDismiss: () => mirror.declinePeerScreenRequest(),
-              }
-            : windowStreamReq && !mirror.incomingShareRequest
+      {/* Web-only fallback Dynamic Island (on native desktop, alerts ALWAYS float outside via OS desktop-island window) */}
+      {!isNativeDesktop && (
+        <DynamicIsland
+          enabled={dynamicIslandEnabled}
+          allowWhenFocused
+          connectedPeerName={remotePeer?.name}
+          latestEvent={
+            mirror.incomingScreenRequest
               ? {
-                  id: `req-window-${windowStreamReq}`,
-                  kind: 'window',
-                  title: `Stream ${windowStreamReq}`,
-                  detail: 'Phone wants to view & control this window',
+                  id: 'req-mirror-screen',
+                  kind: 'mirror',
+                  title: 'Phone requested PC Screen',
+                  detail: 'Accept to share your PC screen live',
                   tone: 'accent',
                   sticky: true,
-                  primaryLabel: 'Share',
+                  primaryLabel: 'Accept',
                   onPrimary: () => {
-                    setWindowStreamReq(null);
                     setActiveTab('mirror');
-                    void mirror.startScreenShare();
+                    void mirror.acceptPeerScreenRequest();
                   },
-                  onDismiss: () => setWindowStreamReq(null),
+                  onDismiss: () => mirror.declinePeerScreenRequest(),
                 }
-              : pipRequestBanner && activeTab !== 'pip'
+              : windowStreamReq && !mirror.incomingShareRequest
                 ? {
-                    id: 'req-pip',
-                    kind: 'pip',
-                    title: 'Phone requested Video PiP',
-                    detail: 'Pick a playing video tab to cast',
+                    id: `req-window-${windowStreamReq}`,
+                    kind: 'window',
+                    title: `Stream ${windowStreamReq}`,
+                    detail: 'Phone wants to view & control this window',
                     tone: 'accent',
                     sticky: true,
-                    primaryLabel: 'Pick Tab',
+                    primaryLabel: 'Share',
                     onPrimary: () => {
-                      setPipRequestBanner(false);
-                      setAutoStartPip(true);
-                      setActiveTab('pip');
+                      setWindowStreamReq(null);
+                      setActiveTab('mirror');
+                      void mirror.startScreenShare();
                     },
-                    onDismiss: () => setPipRequestBanner(false),
+                    onDismiss: () => setWindowStreamReq(null),
                   }
-                : activeTab !== 'drop'
-                  ? inAppMessageIsland
-                  : null
-        }
-        onAction={(ev) => {
-          if (ev.kind === 'message') {
-            setInAppMessageIsland(null);
-            setActiveTab('drop');
+                : pipRequestBanner && activeTab !== 'pip'
+                  ? {
+                      id: 'req-pip',
+                      kind: 'pip',
+                      title: 'Phone requested Video PiP',
+                      detail: 'Pick a playing video tab to cast',
+                      tone: 'accent',
+                      sticky: true,
+                      primaryLabel: 'Pick Tab',
+                      onPrimary: () => {
+                        setPipRequestBanner(false);
+                        setAutoStartPip(true);
+                        setActiveTab('pip');
+                      },
+                      onDismiss: () => setPipRequestBanner(false),
+                    }
+                  : activeTab !== 'drop'
+                    ? inAppMessageIsland
+                    : null
           }
-        }}
-      />
+          onAction={(ev) => {
+            if (ev.kind === 'message') {
+              setInAppMessageIsland(null);
+              setActiveTab('drop');
+            }
+          }}
+        />
+      )}
 
       {/* Per-Tool QR Popover */}
       <TabQrPopover

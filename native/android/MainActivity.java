@@ -750,6 +750,47 @@ public class MainActivity extends BridgeActivity {
         telemetryHandler.postDelayed(debouncedTelemetryPush, 120);
     }
 
+    private boolean hasWriteSecureSettings() {
+        try {
+            return checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS)
+                    == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void pushControlResultTelemetry(
+            final String actionName,
+            final boolean ok,
+            final boolean pending,
+            final String permissionNeeded,
+            final String reason
+    ) {
+        try {
+            JSONObject out = new JSONObject(buildDeviceTelemetryJson());
+            if (!TextUtils.isEmpty(actionName) && !"request_state".equals(actionName)) {
+                JSONObject res = new JSONObject();
+                res.put("action", actionName);
+                res.put("targetRole", "mobile");
+                res.put("ok", ok);
+                res.put("pending", pending);
+                if (reason != null) res.put("reason", reason);
+                if (permissionNeeded != null) res.put("permissionNeeded", permissionNeeded);
+                res.put("timestamp", System.currentTimeMillis());
+                out.put("lastControlResult", res);
+            }
+            final String payloadJson = out.toString();
+            runOnUiThread(() -> {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('ad-rusty-device-telemetry',{detail:" + payloadJson + "}));",
+                        null
+                    );
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
     private String getRealAndroidDeviceName() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
@@ -4339,18 +4380,27 @@ public class MainActivity extends BridgeActivity {
                     }
                     case "set_dnd": {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            boolean en = cmd.optBoolean("enabled", false);
+                            final boolean en = cmd.optBoolean("enabled", false);
                             if (nm != null && nm.isNotificationPolicyAccessGranted()) {
                                 nm.setInterruptionFilter(
                                     en
                                         ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
                                         : NotificationManager.INTERRUPTION_FILTER_ALL
                                 );
+                            } else if (hasWriteSecureSettings()) {
+                                try {
+                                    Settings.Global.putInt(getContentResolver(), "zen_mode", en ? 1 : 0);
+                                } catch (Throwable t) {
+                                    ok = false;
+                                    permissionNeeded = "dnd";
+                                    reason = "Allow Do Not Disturb access on your phone to toggle DND";
+                                }
                             } else if (AdRustyAccessibilityService.isServiceConnected()) {
                                 pendingAsync = true;
                                 AdRustyAccessibilityService.toggleQuickSettingTile(
                                     new String[]{"do not disturb", "dnd", "عدم الإزعاج", "ne pas déranger", "no molestar"},
-                                    MainActivity.this::scheduleTelemetryPush
+                                    en,
+                                    (didOk, detail) -> pushControlResultTelemetry("set_dnd", didOk, false, didOk ? null : "dnd", didOk ? null : (detail != null ? detail : "Allow Do Not Disturb access on your phone"))
                                 );
                             } else {
                                 ok = false;
@@ -4361,7 +4411,7 @@ public class MainActivity extends BridgeActivity {
                         break;
                     }
                     case "toggle_wifi": {
-                        boolean en = cmd.optBoolean("enabled", true);
+                        final boolean en = cmd.optBoolean("enabled", true);
                         boolean directOk = false;
                         try {
                             android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
@@ -4375,12 +4425,23 @@ public class MainActivity extends BridgeActivity {
                                 }
                             }
                         } catch (Throwable ignored) {}
+                        if (!directOk && hasWriteSecureSettings()) {
+                            try {
+                                android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                                Settings.Global.putInt(getContentResolver(), "wifi_on", en ? 1 : 0);
+                                try { Thread.sleep(220); } catch (InterruptedException ignored) {}
+                                if (wm != null && wm.isWifiEnabled() == en) {
+                                    directOk = true;
+                                }
+                            } catch (Throwable ignored) {}
+                        }
                         if (!directOk) {
                             if (AdRustyAccessibilityService.isServiceConnected()) {
                                 pendingAsync = true;
                                 AdRustyAccessibilityService.toggleQuickSettingTile(
-                                    new String[]{"wi-fi", "wifi", "internet", "wlan", "الواي فاي", "واي فاي", "إنترنت"},
-                                    MainActivity.this::scheduleTelemetryPush
+                                    new String[]{"wi-fi", "wifi", "wlan", "internet", "الواي فاي", "واي فاي", "إنترنت"},
+                                    en,
+                                    (didOk, detail) -> pushControlResultTelemetry("toggle_wifi", didOk, false, didOk ? null : "accessibility", didOk ? null : (detail != null ? detail : "Could not find Wi-Fi tile on your phone"))
                                 );
                             } else {
                                 ok = false;
@@ -4391,42 +4452,103 @@ public class MainActivity extends BridgeActivity {
                         break;
                     }
                     case "toggle_bluetooth": {
-                        boolean en = cmd.optBoolean("enabled", true);
-                        boolean changed = setBluetoothEnabled(en);
-                        if (!changed) {
-                            ok = false;
-                            permissionNeeded = "accessibility";
-                            reason = "Enable AD Rusty Accessibility on your phone to toggle Bluetooth silently";
-                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            pendingAsync = true;
+                        final boolean en = cmd.optBoolean("enabled", true);
+                        boolean directOk = false;
+                        boolean hasBtPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                                || checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+                        BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                        BluetoothAdapter adapter = bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
+                        if (hasBtPerm && adapter != null) {
+                            try {
+                                if (adapter.isEnabled() == en) {
+                                    directOk = true;
+                                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                    @SuppressWarnings("deprecation")
+                                    boolean res = en ? adapter.enable() : adapter.disable();
+                                    directOk = res;
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                        if (!directOk && hasWriteSecureSettings()) {
+                            try {
+                                Settings.Global.putInt(getContentResolver(), "bluetooth_on", en ? 1 : 0);
+                                try { Thread.sleep(220); } catch (InterruptedException ignored) {}
+                                if (hasBtPerm && adapter != null && adapter.isEnabled() == en) {
+                                    directOk = true;
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                        if (!directOk) {
+                            if (AdRustyAccessibilityService.isServiceConnected()) {
+                                pendingAsync = true;
+                                AdRustyAccessibilityService.toggleQuickSettingTile(
+                                    new String[]{"bluetooth", "البلوتوث", "بلوتوث"},
+                                    en,
+                                    (didOk, detail) -> pushControlResultTelemetry("toggle_bluetooth", didOk, false, didOk ? null : "accessibility", didOk ? null : (detail != null ? detail : "Could not find Bluetooth tile on your phone"))
+                                );
+                            } else {
+                                ok = false;
+                                permissionNeeded = "accessibility";
+                                reason = "Enable AD Rusty Accessibility on your phone to toggle Bluetooth silently";
+                            }
                         }
                         break;
                     }
                     case "toggle_airplane": {
-                        if (AdRustyAccessibilityService.isServiceConnected()) {
-                            pendingAsync = true;
-                            AdRustyAccessibilityService.toggleQuickSettingTile(
-                                new String[]{"airplane", "flight mode", "flight", "وضع الطيران", "طيران", "mode avion"},
-                                MainActivity.this::scheduleTelemetryPush
-                            );
-                        } else {
-                            ok = false;
-                            permissionNeeded = "accessibility";
-                            reason = "Enable AD Rusty Accessibility on your phone to toggle Airplane Mode silently";
+                        final boolean en = cmd.optBoolean("enabled", true);
+                        boolean directOk = false;
+                        if (hasWriteSecureSettings()) {
+                            try {
+                                boolean wrote = Settings.Global.putInt(getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, en ? 1 : 0);
+                                if (wrote) {
+                                    try {
+                                        Intent intent = new Intent(Intent.ACTION_AIRPLANE_MODE_CHANGED);
+                                        intent.putExtra("state", en);
+                                        sendBroadcast(intent);
+                                        directOk = true;
+                                    } catch (SecurityException se) {
+                                        directOk = false;
+                                    }
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                        if (!directOk) {
+                            if (AdRustyAccessibilityService.isServiceConnected()) {
+                                pendingAsync = true;
+                                AdRustyAccessibilityService.toggleQuickSettingTile(
+                                    new String[]{"airplane mode", "airplane", "flight mode", "flight", "وضع الطيران", "طيران", "mode avion"},
+                                    en,
+                                    (didOk, detail) -> pushControlResultTelemetry("toggle_airplane", didOk, false, didOk ? null : "accessibility", didOk ? null : (detail != null ? detail : "Could not find Airplane tile on your phone"))
+                                );
+                            } else {
+                                ok = false;
+                                permissionNeeded = "accessibility";
+                                reason = "Enable AD Rusty Accessibility on your phone to toggle Airplane Mode silently";
+                            }
                         }
                         break;
                     }
                     case "toggle_power_saver": {
-                        if (AdRustyAccessibilityService.isServiceConnected()) {
-                            pendingAsync = true;
-                            AdRustyAccessibilityService.toggleQuickSettingTile(
-                                new String[]{"power saving", "power saver", "battery saver", "power mode", "low power", "توفير الطاقة", "توفير البطارية", "économie d'énergie"},
-                                MainActivity.this::scheduleTelemetryPush
-                            );
-                        } else {
-                            ok = false;
-                            permissionNeeded = "accessibility";
-                            reason = "Enable AD Rusty Accessibility on your phone to toggle Power Saver silently";
+                        final boolean en = cmd.optBoolean("enabled", true);
+                        boolean directOk = false;
+                        if (hasWriteSecureSettings()) {
+                            try {
+                                directOk = Settings.Global.putInt(getContentResolver(), "low_power", en ? 1 : 0);
+                            } catch (Throwable ignored) {}
+                        }
+                        if (!directOk) {
+                            if (AdRustyAccessibilityService.isServiceConnected()) {
+                                pendingAsync = true;
+                                AdRustyAccessibilityService.toggleQuickSettingTile(
+                                    new String[]{"power saving mode", "power saving", "power saver", "battery saver", "power mode", "low power", "save power", "توفير الطاقة", "توفير البطارية", "économie d'énergie"},
+                                    en,
+                                    (didOk, detail) -> pushControlResultTelemetry("toggle_power_saver", didOk, false, didOk ? null : "accessibility", didOk ? null : (detail != null ? detail : "Could not find Power Saver tile on your phone"))
+                                );
+                            } else {
+                                ok = false;
+                                permissionNeeded = "accessibility";
+                                reason = "Enable AD Rusty Accessibility on your phone to toggle Power Saver silently";
+                            }
                         }
                         break;
                     }

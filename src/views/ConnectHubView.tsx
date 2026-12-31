@@ -39,6 +39,7 @@ interface ConnectHubViewProps {
   };
   onOpenSettings?: () => void;
   onSelectTab?: (tab: WorkspaceTabId) => void;
+  onRequestPhoneScreen?: () => void;
 }
 
 interface DesktopCardSlot {
@@ -79,6 +80,7 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
   pwa,
   onOpenSettings,
   onSelectTab,
+  onRequestPhoneScreen,
 }) => {
   const { appTheme, setAppTheme } = useAppPreferences();
   const [copied, setCopied] = useState(false);
@@ -263,7 +265,7 @@ export const ConnectHubView: React.FC<ConnectHubViewProps> = ({
             mode="desktop"
             session={session}
             peer={phonePeer}
-            onOpenMirror={() => openTool('mirror')}
+            onOpenMirror={() => (onRequestPhoneScreen ? onRequestPhoneScreen() : openTool('mirror'))}
             onDisconnect={() => setDisconnectConfirmOpen(true)}
           />
         )}

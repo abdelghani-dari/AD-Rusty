@@ -172,6 +172,45 @@ fn main() {
             }
             builder.build()?;
 
+            // Pre-warm the transparent OS-level Dynamic Island window hidden at startup for instant 0ms alerts
+            let island_w = 480.0_f64;
+            let island_h = 84.0_f64;
+            let (ix, iy) = if let Some(Ok(Some(mon))) = app
+                .get_webview_window("main")
+                .map(|mw| mw.primary_monitor())
+            {
+                let sf = mon.scale_factor();
+                let sw = (mon.size().width as f64) / sf;
+                let mx = (mon.position().x as f64) / sf;
+                let my = (mon.position().y as f64) / sf;
+                (mx + (sw - island_w) * 0.5, my + 8.0)
+            } else {
+                (420.0, 8.0)
+            };
+            let warm_island_url = format!(
+                "http://127.0.0.1:{port}/?native_app=desktop&popout=island"
+            );
+            if let Ok(parsed_island) = url::Url::parse(&warm_island_url) {
+                let _ = WebviewWindowBuilder::new(
+                    app,
+                    "desktop-island",
+                    WebviewUrl::External(parsed_island),
+                )
+                .title("AD Rusty Dynamic Island")
+                .inner_size(island_w, island_h)
+                .position(ix, iy)
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .resizable(false)
+                .skip_taskbar(true)
+                .always_on_top(true)
+                .focused(false)
+                .visible(false)
+                .background_color(Color(0, 0, 0, 0))
+                .build();
+            }
+
             let handle_for_win = app.handle().clone();
             std::thread::spawn(move || {
                 while let Ok(action) = win_rx.recv() {
@@ -339,20 +378,9 @@ fn main() {
 
                     if let Some(island_cmd) = action.strip_prefix("island:") {
                         if let Some(raw_open) = island_cmd.strip_prefix("open:") {
-                            let (bg_only, encoded_data) = if let Some(rest) = raw_open.strip_prefix("bg:") {
-                                (true, rest)
-                            } else {
-                                (false, raw_open)
-                            };
-                            if bg_only {
-                                if let Some(mwin) = handle_for_win.get_webview_window("main") {
-                                    if mwin.is_visible().unwrap_or(false) && mwin.is_focused().unwrap_or(false) {
-                                        continue;
-                                    }
-                                }
-                            }
-                            let w = 460.0_f64;
-                            let h = 112.0_f64;
+                            let encoded_data = raw_open.strip_prefix("bg:").unwrap_or(raw_open);
+                            let w = 480.0_f64;
+                            let h = 84.0_f64;
                             let (px, py) = if let Some(Ok(Some(mon))) = handle_for_win
                                 .get_webview_window("main")
                                 .map(|mw| mw.primary_monitor())
@@ -366,10 +394,14 @@ fn main() {
                                 (420.0, 8.0)
                             };
                             if let Some(existing) = handle_for_win.get_webview_window("desktop-island") {
+                                let _ = existing.set_size(tauri::Size::Logical(
+                                    tauri::LogicalSize::new(w, h),
+                                ));
                                 let _ = existing.set_position(tauri::Position::Logical(
                                     tauri::LogicalPosition::new(px, py),
                                 ));
                                 let _ = existing.set_always_on_top(true);
+                                let _ = existing.set_ignore_cursor_events(false);
                                 let _ = existing.show();
                                 let js = format!(
                                     "window.dispatchEvent(new CustomEvent('ad-rusty-island-event',{{detail:'{}'}}));",
@@ -391,6 +423,7 @@ fn main() {
                                     .position(px, py)
                                     .decorations(false)
                                     .transparent(true)
+                                    .shadow(false)
                                     .resizable(false)
                                     .skip_taskbar(true)
                                     .always_on_top(true)

@@ -576,12 +576,24 @@ public class AdRustyAccessibilityService extends AccessibilityService {
         }
     }
 
+    public interface ToggleCallback {
+        void onResult(boolean ok, String detail);
+    }
+
     /**
-     * Silently toggles a Quick Settings tile (Wi-Fi, Bluetooth, DND, Airplane, Power Saver)
-     * directly on Android 10-16 without opening any Settings screen, checks page 2 if needed,
-     * waits for the radio state to settle, then collapses the shade cleanly.
+     * Silently toggles a Quick Settings / Control Center tile (Wi-Fi, Bluetooth, DND, Airplane, Power Saver)
+     * directly on Android 10-16 without opening Settings:
+     * - Checks standard Quick Settings (page 1 & page 2), then falls back to top-right split Control Center
+     *   pull-down (Honor MagicOS, Huawei EMUI, Xiaomi HyperOS, OneUI).
+     * - Uses 2-pass word-boundary then substring matching + desired-state guard.
+     * - Clicks via ACTION_CLICK first, falling back to real dispatchGesture center-tap for custom OEM capsules.
+     * - Reports honest boolean result so callers revert immediately if a tile wasn't found.
      */
-    public static boolean toggleQuickSettingTile(final String[] matchTokens, final Runnable onDone) {
+    public static boolean toggleQuickSettingTile(
+            final String[] matchTokens,
+            final Boolean desiredEnabled,
+            final ToggleCallback callback
+    ) {
         final AdRustyAccessibilityService svc = activeInstance;
         if (svc == null || matchTokens == null || matchTokens.length == 0) {
             return false;
@@ -590,69 +602,119 @@ public class AdRustyAccessibilityService extends AccessibilityService {
             try {
                 svc.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS);
                 MAIN_HANDLER.postDelayed(() -> {
-                    boolean clicked = false;
-                    try {
-                        clicked = svc.findAndClickQuickTile(matchTokens);
-                    } catch (Throwable ignored) {
-                    }
-                    if (clicked) {
-                        svc.dismissShadeAndNotify(true, onDone);
+                    int outcome = svc.tryClickQuickTileWithState(matchTokens, desiredEnabled);
+                    if (outcome != 0) {
+                        svc.dismissShadeAndReport(outcome == 1, outcome == 2, null, callback);
                         return;
                     }
-                    // Not on Quick Settings page 1 — swipe left once to inspect page 2 (common on Honor MagicOS / OneUI / MIUI)
-                    try {
-                        svc.performRemoteSwipe(0.84f, 0.28f, 0.14f, 0.28f, 220);
-                    } catch (Throwable ignored) {
-                    }
+                    // Try Quick Settings page 2
+                    svc.performRemoteSwipe(0.84f, 0.28f, 0.14f, 0.28f, 220);
                     MAIN_HANDLER.postDelayed(() -> {
-                        boolean clickedPage2 = false;
-                        try {
-                            clickedPage2 = svc.findAndClickQuickTile(matchTokens);
-                        } catch (Throwable ignored) {
+                        int outcome2 = svc.tryClickQuickTileWithState(matchTokens, desiredEnabled);
+                        if (outcome2 != 0) {
+                            svc.dismissShadeAndReport(outcome2 == 1, outcome2 == 2, null, callback);
+                            return;
                         }
-                        svc.dismissShadeAndNotify(clickedPage2, onDone);
-                    }, 380);
-                }, 420);
-            } catch (Throwable ignored) {
-                if (onDone != null) MAIN_HANDLER.post(onDone);
+                        // Collapse and try Honor MagicOS / HyperOS / OneUI top-right split Control Center pull-down
+                        svc.collapseShade();
+                        MAIN_HANDLER.postDelayed(() -> {
+                            svc.performRemoteSwipe(0.86f, 0.01f, 0.86f, 0.44f, 240);
+                            MAIN_HANDLER.postDelayed(() -> {
+                                int ccOutcome = svc.tryClickQuickTileWithState(matchTokens, desiredEnabled);
+                                if (ccOutcome != 0) {
+                                    svc.dismissShadeAndReport(ccOutcome == 1, ccOutcome == 2, null, callback);
+                                    return;
+                                }
+                                svc.performRemoteSwipe(0.84f, 0.30f, 0.14f, 0.30f, 220);
+                                MAIN_HANDLER.postDelayed(() -> {
+                                    int ccOutcome2 = svc.tryClickQuickTileWithState(matchTokens, desiredEnabled);
+                                    svc.dismissShadeAndReport(
+                                            ccOutcome2 == 1,
+                                            ccOutcome2 == 2,
+                                            ccOutcome2 == 0 ? "Tile not visible in Quick Settings or Control Center" : null,
+                                            callback
+                                    );
+                                }, 420);
+                            }, 460);
+                        }, 300);
+                    }, 400);
+                }, 460);
+            } catch (Throwable t) {
+                if (callback != null) {
+                    MAIN_HANDLER.post(() -> callback.onResult(false, "Quick Settings toggle failed"));
+                }
             }
         });
         return true;
     }
 
-    private void dismissShadeAndNotify(final boolean didClick, final Runnable onDone) {
-        MAIN_HANDLER.postDelayed(() -> {
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
-                } else {
-                    performGlobalAction(GLOBAL_ACTION_BACK);
-                }
-            } catch (Throwable ignored) {
-                try { performGlobalAction(GLOBAL_ACTION_BACK); } catch (Throwable ignored2) {}
-            }
-            if (onDone != null) {
-                // Give Android radios/state enough time to finish flipping before pushing telemetry
-                MAIN_HANDLER.postDelayed(onDone, didClick ? 520 : 180);
-                if (didClick) {
-                    MAIN_HANDLER.postDelayed(onDone, 1250);
-                }
-            }
-        }, didClick ? 300 : 100);
+    // Backwards-compatible overload
+    public static boolean toggleQuickSettingTile(final String[] matchTokens, final Runnable onDone) {
+        return toggleQuickSettingTile(matchTokens, null, (ok, detail) -> {
+            if (onDone != null) onDone.run();
+        });
     }
 
-    private boolean findAndClickQuickTile(String[] matchTokens) {
+    private void collapseShade() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
+            } else {
+                performGlobalAction(GLOBAL_ACTION_BACK);
+            }
+        } catch (Throwable ignored) {
+            try { performGlobalAction(GLOBAL_ACTION_BACK); } catch (Throwable ignored2) {}
+        }
+    }
+
+    private void dismissShadeAndReport(
+            final boolean didClick,
+            final boolean alreadyMatched,
+            final String failDetail,
+            final ToggleCallback callback
+    ) {
+        MAIN_HANDLER.postDelayed(() -> {
+            collapseShade();
+            if (callback != null) {
+                final boolean ok = didClick || alreadyMatched;
+                MAIN_HANDLER.postDelayed(
+                        () -> callback.onResult(ok, ok ? null : failDetail),
+                        didClick ? 560 : 200
+                );
+                if (didClick) {
+                    MAIN_HANDLER.postDelayed(() -> callback.onResult(true, null), 1400);
+                }
+            }
+        }, didClick ? 360 : 120);
+    }
+
+    /**
+     * Returns: 1 = clicked tile, 2 = already in desired state, 0 = not found.
+     */
+    private int tryClickQuickTileWithState(String[] matchTokens, Boolean desiredEnabled) {
         try {
             java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows = getWindows();
+            // Pass 1: exact / word-boundary match across all interactive windows (avoids hitting "Wi-Fi Hotspot")
             if (windows != null) {
                 for (android.view.accessibility.AccessibilityWindowInfo win : windows) {
                     if (win == null) continue;
                     AccessibilityNodeInfo root = win.getRoot();
                     if (root == null) continue;
                     try {
-                        if (searchAndClickTileNode(root, matchTokens)) {
-                            return true;
-                        }
+                        int res = searchAndClickTileNode(root, matchTokens, desiredEnabled, true);
+                        if (res != 0) return res;
+                    } finally {
+                        try { root.recycle(); } catch (Throwable ignored) {}
+                    }
+                }
+                // Pass 2: substring fallback
+                for (android.view.accessibility.AccessibilityWindowInfo win : windows) {
+                    if (win == null) continue;
+                    AccessibilityNodeInfo root = win.getRoot();
+                    if (root == null) continue;
+                    try {
+                        int res = searchAndClickTileNode(root, matchTokens, desiredEnabled, false);
+                        if (res != 0) return res;
                     } finally {
                         try { root.recycle(); } catch (Throwable ignored) {}
                     }
@@ -661,38 +723,106 @@ public class AdRustyAccessibilityService extends AccessibilityService {
             AccessibilityNodeInfo activeRoot = getRootInActiveWindow();
             if (activeRoot != null) {
                 try {
-                    if (searchAndClickTileNode(activeRoot, matchTokens)) {
-                        return true;
-                    }
+                    int res = searchAndClickTileNode(activeRoot, matchTokens, desiredEnabled, true);
+                    if (res != 0) return res;
+                    return searchAndClickTileNode(activeRoot, matchTokens, desiredEnabled, false);
                 } finally {
                     try { activeRoot.recycle(); } catch (Throwable ignored) {}
                 }
             }
         } catch (Throwable ignored) {
         }
+        return 0;
+    }
+
+    private static boolean tokenMatchesText(String hay, String token, boolean strict) {
+        if (hay.isEmpty() || token.isEmpty()) return false;
+        if (hay.equals(token)) return true;
+        if (!strict) return hay.contains(token);
+        // Word-boundary or comma/newline separated match (e.g. "wi-fi, on")
+        int idx = hay.indexOf(token);
+        while (idx >= 0) {
+            boolean startOk = idx == 0 || !Character.isLetterOrDigit(hay.charAt(idx - 1));
+            int end = idx + token.length();
+            boolean endOk = end == hay.length() || !Character.isLetterOrDigit(hay.charAt(end));
+            if (startOk && endOk) return true;
+            idx = hay.indexOf(token, idx + 1);
+        }
         return false;
     }
 
-    private boolean searchAndClickTileNode(AccessibilityNodeInfo node, String[] matchTokens) {
-        if (node == null) return false;
+    private static Boolean inferTileEnabled(AccessibilityNodeInfo node, String desc, String stateDesc) {
+        try {
+            if (node.isCheckable()) return node.isChecked();
+        } catch (Throwable ignored) {}
+        String combined = (stateDesc + " " + desc).toLowerCase(java.util.Locale.ROOT);
+        if (combined.contains(", on") || combined.endsWith(" on") || combined.contains("enabled")
+                || combined.contains("active") || combined.contains("مفعل") || combined.contains("قيد التشغيل")) {
+            return true;
+        }
+        if (combined.contains(", off") || combined.endsWith(" off") || combined.contains("disabled")
+                || combined.contains("معطل") || combined.contains("متوقف")) {
+            return false;
+        }
+        return null;
+    }
+
+    private boolean tapNodeCenter(AccessibilityNodeInfo node) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false;
+        try {
+            android.graphics.Rect rect = new android.graphics.Rect();
+            node.getBoundsInScreen(rect);
+            if (rect.width() <= 4 || rect.height() <= 4) return false;
+            float cx = rect.exactCenterX();
+            float cy = rect.exactCenterY();
+            if (cx <= 2f || cy <= 2f) return false;
+            Path path = new Path();
+            path.moveTo(cx, cy);
+            GestureDescription gesture = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(path, 0, 50))
+                    .build();
+            return dispatchGesture(gesture, null, null);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private int searchAndClickTileNode(
+            AccessibilityNodeInfo node,
+            String[] matchTokens,
+            Boolean desiredEnabled,
+            boolean strict
+    ) {
+        if (node == null) return 0;
         try {
             String desc = node.getContentDescription() != null
-                ? node.getContentDescription().toString().toLowerCase(java.util.Locale.ROOT)
-                : "";
+                    ? node.getContentDescription().toString().toLowerCase(java.util.Locale.ROOT)
+                    : "";
             String text = node.getText() != null
-                ? node.getText().toString().toLowerCase(java.util.Locale.ROOT)
-                : "";
+                    ? node.getText().toString().toLowerCase(java.util.Locale.ROOT)
+                    : "";
             String stateDesc = "";
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && node.getStateDescription() != null) {
                 stateDesc = node.getStateDescription().toString().toLowerCase(java.util.Locale.ROOT);
+            }
+            // Skip own app window nodes so we never click our own UI
+            CharSequence pkg = node.getPackageName();
+            if (pkg != null && getPackageName().equals(pkg.toString())) {
+                return 0;
             }
             boolean hit = false;
             for (String tok : matchTokens) {
                 if (tok == null || tok.isEmpty()) continue;
                 String low = tok.toLowerCase(java.util.Locale.ROOT);
-                if ((!desc.isEmpty() && desc.contains(low))
-                        || (!text.isEmpty() && text.contains(low))
-                        || (!stateDesc.isEmpty() && stateDesc.contains(low))) {
+                if (tokenMatchesText(desc, low, strict)
+                        || tokenMatchesText(text, low, strict)
+                        || tokenMatchesText(stateDesc, low, strict)) {
+                    // Reject obvious false positives for Wi-Fi
+                    if ((low.equals("wi-fi") || low.equals("wifi"))
+                            && (desc.contains("hotspot") || text.contains("hotspot")
+                                    || desc.contains("calling") || text.contains("calling"))) {
+                        continue;
+                    }
                     hit = true;
                     break;
                 }
@@ -700,28 +830,40 @@ public class AdRustyAccessibilityService extends AccessibilityService {
             if (hit) {
                 AccessibilityNodeInfo target = node;
                 int climb = 0;
-                while (target != null && !target.isClickable() && climb < 5) {
+                while (target != null && !target.isClickable() && climb < 7) {
                     target = target.getParent();
                     climb++;
                 }
+                if (desiredEnabled != null) {
+                    Boolean curState = inferTileEnabled(target != null ? target : node, desc, stateDesc);
+                    if (curState != null && curState.booleanValue() == desiredEnabled.booleanValue()) {
+                        return 2;
+                    }
+                }
                 if (target != null && target.isClickable()) {
                     if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                        return true;
+                        return 1;
                     }
+                    if (tapNodeCenter(target)) {
+                        return 1;
+                    }
+                }
+                if (tapNodeCenter(node)) {
+                    return 1;
                 }
             }
             int count = node.getChildCount();
             for (int i = 0; i < count; i++) {
                 AccessibilityNodeInfo child = node.getChild(i);
                 if (child == null) continue;
-                boolean found = searchAndClickTileNode(child, matchTokens);
+                int found = searchAndClickTileNode(child, matchTokens, desiredEnabled, strict);
                 try { child.recycle(); } catch (Throwable ignored) {}
-                if (found) {
-                    return true;
+                if (found != 0) {
+                    return found;
                 }
             }
         } catch (Throwable ignored) {
         }
-        return false;
+        return 0;
     }
 }

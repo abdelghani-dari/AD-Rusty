@@ -327,7 +327,7 @@ fn push_desktop_alert_if_background(
     .to_string();
     let encoded = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());
     let cmd = if prefs.dynamic_island_enabled {
-        format!("island:open:bg:{encoded}")
+        format!("island:open:{encoded}")
     } else {
         format!("prompt:open:toast:{encoded}")
     };
@@ -3336,6 +3336,23 @@ fn handle_ws_message(
                             "pip",
                             "Phone requested Video PiP",
                             "Accept to pick a playing tab or video",
+                            "",
+                            "accent",
+                            true,
+                        );
+                    } else if channel == "mirror" && signal_type == "request" {
+                        let win_name = payload_val
+                            .get("appName")
+                            .or_else(|| payload_val.get("windowTitle"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Desktop Window");
+                        let title = format!("Stream {win_name}");
+                        push_desktop_alert_if_background(
+                            state,
+                            &alert_id,
+                            "window",
+                            &title,
+                            "Phone wants to view & control this window",
                             "",
                             "accent",
                             true,
