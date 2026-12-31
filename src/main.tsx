@@ -2,7 +2,26 @@ import React, { Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 
-if (import.meta.env.DEV && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+const isLocalOrNativeShell = (() => {
+  if (import.meta.env.DEV) return true;
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as {
+    __TAURI__?: unknown;
+    __TAURI_INTERNALS__?: unknown;
+    AdRustyAndroid?: unknown;
+    Capacitor?: { isNativePlatform?: () => boolean };
+  };
+  const h = window.location.hostname;
+  return (
+    Boolean(w.__TAURI__ || w.__TAURI_INTERNALS__ || w.AdRustyAndroid) ||
+    Boolean(w.Capacitor?.isNativePlatform?.()) ||
+    window.location.search.includes('native_app=desktop') ||
+    h === '127.0.0.1' ||
+    h === 'localhost'
+  );
+})();
+
+if (isLocalOrNativeShell && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker
     .getRegistrations()
     .then((regs) => {

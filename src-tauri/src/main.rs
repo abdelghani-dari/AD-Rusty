@@ -36,6 +36,22 @@ fn hide_main_to_tray(app: &tauri::AppHandle) {
     windows_host::trim_process_working_set();
 }
 
+/// Removes stale Workbox Service Worker cache BEFORE WebView2 launches so embedded
+/// Rust assets (and OTA updates) always load fresh and never get trapped on an old bundle.
+fn purge_stale_webview_service_worker_sync() {
+    let Ok(local_app) = std::env::var("LOCALAPPDATA") else {
+        return;
+    };
+    let sw_dir = std::path::PathBuf::from(local_app)
+        .join("com.adrusty.desktop")
+        .join("EBWebView")
+        .join("Default")
+        .join("Service Worker");
+    if sw_dir.exists() {
+        let _ = std::fs::remove_dir_all(&sw_dir);
+    }
+}
+
 fn prune_bloated_webview_cache_async() {
     std::thread::spawn(|| {
         let Ok(local_app) = std::env::var("LOCALAPPDATA") else {
@@ -103,6 +119,7 @@ fn main() {
     }
 
     windows_host::run_post_update_self_heal(lan_server::APP_VERSION);
+    purge_stale_webview_service_worker_sync();
     prune_bloated_webview_cache_async();
 
     let (port_tx, port_rx) = std::sync::mpsc::channel::<u16>();

@@ -3432,6 +3432,33 @@ async fn static_embed_handler(uri: Uri) -> Response {
     let raw = uri.path().trim_start_matches('/');
     let path = if raw.is_empty() { "index.html" } else { raw };
 
+    // Native embedded Rust server must NEVER register a Workbox Service Worker:
+    // assets are already served from memory in <1ms, and a cached SW can trap upgrades on old bundles.
+    if path == "registerSW.js" {
+        let js = "if('serviceWorker'in navigator){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});}).catch(function(){});}";
+        return (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/javascript; charset=utf-8".to_string()),
+                (header::CACHE_CONTROL, "no-cache, no-store, must-revalidate".to_string()),
+            ],
+            js.as_bytes().to_vec(),
+        )
+            .into_response();
+    }
+    if path == "sw.js" {
+        let js = "self.addEventListener('install',function(){self.skipWaiting();});self.addEventListener('activate',function(e){e.waitUntil(caches.keys().then(function(ks){return Promise.all(ks.map(function(k){return caches.delete(k);}));}).then(function(){return self.registration.unregister();}));});";
+        return (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/javascript; charset=utf-8".to_string()),
+                (header::CACHE_CONTROL, "no-cache, no-store, must-revalidate".to_string()),
+            ],
+            js.as_bytes().to_vec(),
+        )
+            .into_response();
+    }
+
     // 1. Prefer live in-app OTA web bundle when it is semver-newer than compiled DistAssets
     if active_web_ota_version().is_some() {
         if let Some(candidate) = safe_ota_file_path(path) {
