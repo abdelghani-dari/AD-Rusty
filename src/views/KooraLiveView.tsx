@@ -1792,6 +1792,9 @@ interface S365GameLite {
   away: string;
 }
 
+const EMPTY_STRING_LIST: string[] = [];
+const EMPTY_SERVER_LIST: StreamServer[] = [];
+
 const s365DailyIndexCache = new Map<string, Promise<S365GameLite[]>>();
 const s365GameTvCache = new Map<number, Promise<string[]>>();
 
@@ -3920,7 +3923,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   );
 
   const activeMatch365Entry = activeMatch ? resolved365Broadcasts[activeMatch.id] : undefined;
-  const activeMatchVerifiedChannels = activeMatch365Entry?.channels ?? [];
+  const activeMatchVerifiedChannels = activeMatch365Entry?.channels ?? EMPTY_STRING_LIST;
+  const activeMatchDirectStreams = activeMatch
+    ? resolvedLiveMatchStreams[activeMatch.id] ?? EMPTY_SERVER_LIST
+    : EMPTY_SERVER_LIST;
 
   const activeMatchResolution = useMemo(() => {
     if (!activeMatch) return { servers: [] as StreamServer[], matchedChannel: null as KooraChannel | null };
@@ -4109,7 +4115,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         pushChannel(name, 'ESPN');
       }
     }
-    const directStreams = resolvedLiveMatchStreams[activeMatch.id] || [];
+    const directStreams = activeMatchDirectStreams;
     for (const srv of directStreams) {
       pushChannel(
         srv.label || 'Live Stream',
@@ -4141,7 +4147,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     activeMatchedChannel,
     activeMatchVerifiedChannels,
     activeMatch365Entry?.loading,
-    resolvedLiveMatchStreams,
+    activeMatchDirectStreams,
   ]);
 
   useEffect(() => {

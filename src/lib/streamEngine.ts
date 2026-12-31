@@ -475,6 +475,11 @@ class StreamDiagnosticsBus {
   public getSnapshot = (): StreamDiagnosticSnapshot => this.snapshot;
 
   public setActiveMatchInfo(info: ActiveMatchDiagnosticInfo | null): void {
+    const prev = this.snapshot.activeMatchInfo;
+    if (prev === null && info === null) return;
+    if (prev !== null && info !== null && JSON.stringify(prev) === JSON.stringify(info)) {
+      return;
+    }
     this.snapshot = {
       ...this.snapshot,
       activeMatchInfo: info,
@@ -488,14 +493,24 @@ class StreamDiagnosticsBus {
     url: string;
     engine?: string;
   }): void {
+    const cleanUrl = sanitizeDiagUrl(info.url);
+    const nextEngine = info.engine ?? this.snapshot.activeEngine;
+    if (
+      this.snapshot.activeChannel === info.channelName &&
+      this.snapshot.activeServer === info.serverLabel &&
+      this.snapshot.activeUrl === cleanUrl &&
+      this.snapshot.activeEngine === nextEngine
+    ) {
+      return;
+    }
     this.snapshot = {
       ...this.snapshot,
       platform: detectRuntimePlatform(),
       hevcMse: detectHevcSupport(),
       activeChannel: info.channelName,
       activeServer: info.serverLabel,
-      activeUrl: sanitizeDiagUrl(info.url),
-      activeEngine: info.engine ?? this.snapshot.activeEngine,
+      activeUrl: cleanUrl,
+      activeEngine: nextEngine,
     };
     this.emit();
   }
