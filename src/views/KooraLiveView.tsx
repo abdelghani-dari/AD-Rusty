@@ -66,11 +66,16 @@ import { MatchDetailsPanel, type MatchDetailData } from '../components/MatchDeta
 import { OverlayScrollArea } from '../components/OverlayScrollArea';
 import { useBackHandler } from '../hooks/useBackStack';
 import { BUILTIN_BEIN_CHANNELS } from '../data/beinCatalog';
+import { BUILTIN_POPULAR_SPORTS_CHANNELS } from '../data/popularSportsCatalog';
 import { patchKooraSession, readKooraSession } from '../lib/kooraSession';
 import {
   MoroccoChannelEmblem,
   resolveMoroccoChannelKey,
 } from '../components/MoroccoChannelEmblem';
+import {
+  SportsChannelEmblem,
+  hasSportsChannelEmblem,
+} from '../components/SportsChannelEmblem';
 
 let hlsLightPromise: Promise<typeof HlsType> | null = null;
 function loadHlsLight(): Promise<typeof HlsType> {
@@ -252,6 +257,22 @@ const BASE_CHANNELS: KooraChannel[] = [
         url: 'http://185.9.2.18/chid_218/index.m3u8',
         kind: 'hls',
         sourceSiteLabel: 'iptv-org.github.io',
+        sourceSiteUrl: IPTV_ORG_MA,
+      },
+      {
+        id: '2m-s4',
+        label: 'Server 4',
+        url: 'https://d2qh3gh0k5vp3v.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-n6pess5lwbghr/2M_ES.m3u8',
+        kind: 'hls',
+        sourceSiteLabel: 'cloudfront.net',
+        sourceSiteUrl: IPTV_ORG_MA,
+      },
+      {
+        id: '2m-s5',
+        label: 'Server 5',
+        url: 'https://n-2-2.eu.cdn-redge.media/livehls/oeu/mt/live/2m_monde/live.livx/playlist.m3u8?bitrate=1192000&audioId=1&videoId=12',
+        kind: 'hls',
+        sourceSiteLabel: 'cdn-redge.media',
         sourceSiteUrl: IPTV_ORG_MA,
       },
     ],
@@ -928,7 +949,7 @@ const PUBLIC_M3U_PLAYLISTS: Array<{ url: string; siteLabel: string; siteUrl: str
   { url: IPTV_ORG_SPORTS, siteLabel: 'iptv-org.github.io', siteUrl: IPTV_ORG_SPORTS },
 ];
 
-const SKIPPED_SYNC_HOSTS = ['edge02.cdn.omxx.net', '2M_ES.m3u8'];
+const SKIPPED_SYNC_HOSTS = ['edge02.cdn.omxx.net'];
 
 interface ParsedStreamUrl {
   url: string;
@@ -1783,7 +1804,7 @@ function formatLiveStatusLabel(clock?: string, statusDetail?: string): string {
 }
 
 const BROADCAST_BRAND_NUM_RE =
-  /\b(be\s*in(?:\s*sports?)?|ad\s*sports?|abu\s*dhabi(?:\s*sports?)?|al\s*kass|sky\s*sports?(?:\s*premier\s*league|\s*football|\s*main\s*event)?|tnt\s*sports?|canal\s*plus|canal|dazn|espn|movistar(?:\s*laliga)?|arryadia|ssc(?:\s*extra)?|rmc\s*sport)(?:\s+(?:hd|4k|uhd|max|xtra|extra|premium|english|en|fr|ar|arabic|mena))*\s*(\d{1,2})\b/gi;
+  /\b(be\s*in(?:\s*sports?)?|ad\s*sports?|abu\s*dhabi(?:\s*sports?)?|al\s*kass|sky\s*sports?(?:\s*premier\s*league|\s*football|\s*main\s*event)?|tnt\s*sports?|canal\s*plus|canal|dazn|espn|eurosport|bahrain\s*sports?|movistar(?:\s*laliga)?|arryadia|ssc(?:\s*extra)?|rmc\s*sport|irib(?:\s*tv)?|tennis\s*channel)(?:\s+(?:hd|4k|uhd|max|xtra|extra|premium|english|en|fr|ar|arabic|mena))*\s*(\d{1,2})\b/gi;
 
 // 365Scores exact MENA broadcaster resolver (direct public CORS API, zero auth)
 interface S365GameLite {
@@ -1978,6 +1999,10 @@ function extractBroadcasterTokens(rawNames: string[]): Array<{ brand: string; nu
       else if (bRaw.startsWith('movistar')) brand = 'movistar';
       else if (bRaw.startsWith('rmc')) brand = 'rmc';
       else if (bRaw.startsWith('ssc')) brand = 'ssc';
+      else if (bRaw.startsWith('eurosport')) brand = 'eurosport';
+      else if (bRaw.startsWith('bahrain')) brand = 'bahrainsports';
+      else if (bRaw.startsWith('irib')) brand = 'irib';
+      else if (bRaw.startsWith('tennis')) brand = 'tennischannel';
       const num = m[2];
       const key = `${brand}:${num}`;
       if (!seen.has(key)) {
@@ -2173,15 +2198,15 @@ function buildMatchServers(
     if (exactMatched && primaryPairs.length > 0) {
       // Strictly exclude any different channel number of the same broadcaster network
       const extraPairs = extractBroadcasterTokens([extraCh.name, ...(extraCh.matchTokens || [])]);
-      const conflictsNumber = extraPairs.some((ep) =>
-        primaryPairs.some((pp) => pp.brand === ep.brand && pp.num !== ep.num)
+      const sameBrand = extraPairs.some((ep) =>
+        primaryPairs.some((pp) => pp.brand === ep.brand)
       );
-      if (conflictsNumber) continue;
-      // Only include exact matching alternate feeds (e.g., same beIN 3 across playlists)
-      const sameFeed = extraPairs.some((ep) =>
-        primaryPairs.some((pp) => pp.brand === ep.brand && pp.num === ep.num)
-      );
-      if (!sameFeed) continue;
+      if (sameBrand) {
+        const sameFeed = extraPairs.some((ep) =>
+          primaryPairs.some((pp) => pp.brand === ep.brand && pp.num === ep.num)
+        );
+        if (!sameFeed) continue;
+      }
     }
     appendChannelServers(extraCh, extraCh.isCustom ? 2 : 2);
   }
@@ -2255,7 +2280,10 @@ function readLastChannelId(customs: KooraChannel[]): string {
     const saved = localStorage.getItem(LAST_CHANNEL_KEY);
     if (
       saved &&
-      (BASE_CHANNELS.some((c) => c.id === saved) || customs.some((c) => c.id === saved))
+      (BASE_CHANNELS.some((c) => c.id === saved) ||
+        BUILTIN_BEIN_CHANNELS.some((c) => c.id === saved) ||
+        BUILTIN_POPULAR_SPORTS_CHANNELS.some((c) => c.id === saved) ||
+        customs.some((c) => c.id === saved))
     ) {
       return saved;
     }
@@ -2743,6 +2771,10 @@ const ChannelLogoBadge: React.FC<{
   const moroccoKey = resolveMoroccoChannelKey(channelId, name);
   if (moroccoKey) {
     return <MoroccoChannelEmblem channelKey={moroccoKey} size={size} />;
+  }
+
+  if (channelId && hasSportsChannelEmblem(channelId)) {
+    return <SportsChannelEmblem channelId={channelId} size={size} />;
   }
 
   if (logoUrl && !failed) {
@@ -3873,7 +3905,10 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     };
 
     const mergedMorocco = BASE_CHANNELS.filter((c) => c.category === 'morocco').map(mergeChannelServers);
-    const mergedSports = BASE_CHANNELS.filter((c) => c.category !== 'morocco').map(mergeChannelServers);
+    const mergedSports = [
+      ...BASE_CHANNELS.filter((c) => c.category !== 'morocco'),
+      ...BUILTIN_POPULAR_SPORTS_CHANNELS,
+    ].map(mergeChannelServers);
 
     // Exact default All-tab ordering: Morocco (1-9) -> BeIN Sports -> Sports FTA -> Custom
     const combined: KooraChannel[] = [
@@ -8194,6 +8229,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                         if (maKey) {
                           return <MoroccoChannelEmblem channelKey={maKey} size="lg" />;
                         }
+                        if (activeChannel && hasSportsChannelEmblem(activeChannel.id)) {
+                          return <SportsChannelEmblem channelId={activeChannel.id} size="lg" />;
+                        }
                         if (activeChannel?.logoUrl && !watermarkImgError) {
                           return (
                             <img
@@ -8303,6 +8341,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                         }
                         if (maKey) {
                           return <MoroccoChannelEmblem channelKey={maKey} size="sm" />;
+                        }
+                        if (activeChannel && hasSportsChannelEmblem(activeChannel.id)) {
+                          return <SportsChannelEmblem channelId={activeChannel.id} size="sm" />;
                         }
                         if (activeChannel?.logoUrl && !watermarkImgError) {
                           return (
