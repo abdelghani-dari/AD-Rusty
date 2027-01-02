@@ -1469,16 +1469,49 @@ async function startServer() {
     return out.join('\n');
   };
 
+  type TrProxyPayload = { url: string; referer?: string; ua?: string };
+  const getTrProxyKey = (): Buffer | null => {
+    const secret = String(process.env.TR_PROXY_SECRET || '').trim();
+    return secret ? crypto.createHash('sha256').update(secret).digest() : null;
+  };
+  const encryptTrProxyTarget = (payload: TrProxyPayload): string => {
+    const key = getTrProxyKey();
+    if (!key) throw new Error('TR proxy secret is not configured');
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+    return [iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), encrypted.toString('base64url')].join('.');
+  };
+  const decryptTrProxyTarget = (token: string): TrProxyPayload | null => {
+    try {
+      const key = getTrProxyKey();
+      if (!key || token.length > 8192) return null;
+      const [iv, tag, data] = token.split('.');
+      if (!iv || !tag || !data) return null;
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'));
+      decipher.setAuthTag(Buffer.from(tag, 'base64url'));
+      const payload = JSON.parse(Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8')) as TrProxyPayload;
+      const parsed = new URL(payload.url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      return { url: parsed.toString(), referer: payload.referer, ua: payload.ua };
+    } catch { return null; }
+  };
+
   const rewriteHlsManifest = (
     rawManifest: string,
     baseUrl: string,
-    extraQuery = ''
+    extraQuery = '',
+    secureTrHeaders?: { referer?: string; ua?: string }
   ): string => {
     const manifest = trimLiveHlsWindow(rawManifest);
     const wrap = (ref: string): string => {
       try {
         const abs = new URL(ref, baseUrl);
         if (abs.protocol !== 'http:' && abs.protocol !== 'https:') return ref;
+        if (secureTrHeaders) {
+          const token = encryptTrProxyTarget({ url: abs.toString(), ...secureTrHeaders });
+          return `/api/koora/proxy?tr=${encodeURIComponent(token)}`;
+        }
         return `/api/koora/proxy?url=${encodeURIComponent(abs.toString())}${extraQuery}`;
       } catch {
         return ref;
@@ -1665,10 +1698,116 @@ async function startServer() {
     });
   };
 
+  let trPlaylistCache: { expiresAt: number; channels: any[] } | null = null;
+
+  app.get('/api/koora/tr-channels', async (_req, res) => {
+    const source = String(process.env.TR_PLAYLIST_URL || '').trim();
+    if (!source || !getTrProxyKey()) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(503).json({ ok: false, error: 'TR playlist is not configured on the server' });
+      return;
+    }
+    if (trPlaylistCache && trPlaylistCache.expiresAt > Date.now()) {
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      res.json({ ok: true, channels: trPlaylistCache.channels });
+      return;
+    }
+    try {
+      const safeSource = await validatePublicStreamUrl(source);
+      if (!safeSource) { res.status(400).json({ ok: false, error: 'Invalid TR playlist source' }); return; }
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      let upstream: globalThis.Response;
+      try {
+        upstream = await fetch(safeSource.toString(), { signal: controller.signal, headers: { Accept: 'application/vnd.mpegurl, audio/x-mpegurl, text/plain, */*' } });
+      } finally { clearTimeout(timeout); }
+      if (!upstream.ok) { res.status(502).json({ ok: false, error: 'TR playlist source is unavailable' }); return; }
+      if (Number(upstream.headers.get('content-length') || 0) > 12 * 1024 * 1024) { res.status(413).json({ ok: false, error: 'TR playlist is too large' }); return; }
+      const raw = await upstream.text();
+      if (Buffer.byteLength(raw, 'utf8') > 12 * 1024 * 1024 || !raw.trimStart().startsWith('#EXTM3U')) {
+        res.status(400).json({ ok: false, error: 'Invalid M3U playlist' }); return;
+      }
+      type TrBucket = { name: string; group: string; servers: Array<{ id: string; label: string; url: string; kind: 'hls'; sourceSiteLabel: string; languageCode: string }> };
+      const buckets = new Map<string, TrBucket>();
+      let pending: { name: string; group: string } | null = null;
+      for (const rawLine of raw.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (line.startsWith('#EXTINF')) {
+          const comma = line.indexOf(',');
+          const attrs = comma >= 0 ? line.slice(0, comma) : line;
+          const group = attrs.match(/group-title="([^"]*)"/i)?.[1]?.trim() || '';
+          const name = comma >= 0 ? line.slice(comma + 1).trim() : '';
+          pending = name && (/TURKISH/i.test(group) || /\bVIP\b/i.test(group)) ? { name, group } : null;
+          continue;
+        }
+        if (line.startsWith('#') || !pending) continue;
+        const [rawUrl, ...headerParts] = line.split('|');
+        let streamUrl: URL;
+        try {
+          streamUrl = new URL(rawUrl.trim());
+          if (streamUrl.protocol !== 'http:' && streamUrl.protocol !== 'https:') { pending = null; continue; }
+        } catch { pending = null; continue; }
+        let referer: string | undefined;
+        let ua: string | undefined;
+        for (const part of headerParts.join('&').split('&')) {
+          const eq = part.indexOf('=');
+          if (eq < 1) continue;
+          const key = part.slice(0, eq).trim().toLowerCase();
+          let value = part.slice(eq + 1).trim();
+          try { value = decodeURIComponent(value); } catch { /* keep original */ }
+          if (key === 'referer' || key === 'http-referer' || key === 'http-referrer') referer = value;
+          if (key === 'user-agent' || key === 'http-user-agent') ua = value;
+        }
+        const key = pending.name.toLowerCase().replace(/\s+/g, ' ').trim();
+        let bucket = buckets.get(key);
+        if (!bucket) { bucket = { name: pending.name, group: pending.group, servers: [] }; buckets.set(key, bucket); }
+        if (bucket.servers.length < 8) {
+          const token = encryptTrProxyTarget({ url: streamUrl.toString(), referer, ua });
+          bucket.servers.push({
+            id: `tr-srv-${crypto.createHash('sha1').update(key + token).digest('hex').slice(0, 10)}`,
+            label: `Server ${bucket.servers.length + 1}`,
+            url: `/api/koora/proxy?tr=${encodeURIComponent(token)}`,
+            kind: 'hls', sourceSiteLabel: 'TR playlist', languageCode: 'TR',
+          });
+        }
+        pending = null;
+      }
+      const priority = (b: TrBucket): number => {
+        if (/\bbein\b/i.test(b.name)) return -1;
+        if (/\bVIP\b/i.test(b.group)) return 0;
+        if (/TURKISH.*SPOR/i.test(b.group)) return 1;
+        if (/TURKISH.*ULUSAL/i.test(b.group)) return 2;
+        if (/TURKISH.*DIGER/i.test(b.group)) return 3;
+        if (/TURKISH.*SINEMA/i.test(b.group)) return 4;
+        return 5;
+      };
+      const channels = [...buckets.values()].filter((b) => b.servers.length > 0)
+        .sort((a, b) => priority(a) - priority(b) || a.name.localeCompare(b.name, 'tr'))
+        .map((b) => ({
+          id: `tr-${crypto.createHash('sha1').update(b.group + ':' + b.name.toLowerCase()).digest('hex').slice(0, 12)}`,
+          name: b.name, shortCode: b.name.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 4).toUpperCase() || 'TR',
+          subtitle: b.group, category: 'tr', region: 'Turkey', logoUrl: '', accent: '#E11D48',
+          servers: b.servers, playlistId: 'tr', playlistName: 'TR', languageCode: 'TR',
+        }));
+      trPlaylistCache = { expiresAt: Date.now() + 60000, channels };
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      res.json({ ok: true, channels });
+    } catch {
+      res.status(502).json({ ok: false, error: 'Unable to load TR playlist' });
+    }
+  });
+
   app.get('/api/koora/proxy', async (req, res) => {
-    const rawTarget = String(req.query.url || '').trim();
-    const safeReferer = validateSafeReferer(String(req.query.referer || ''));
-    const safeUa = sanitizeHeaderValue(String(req.query.ua || ''), 256);
+    const trToken = String(req.query.tr || '').trim();
+    const trPayload = trToken ? decryptTrProxyTarget(trToken) : null;
+    if (trToken && !trPayload) {
+      sendProxyError(res, 400, 'Invalid TR stream token', 'The encrypted stream token is invalid', '', 400);
+      return;
+    }
+    const rawTarget = trPayload?.url || String(req.query.url || '').trim();
+    const safeReferer = validateSafeReferer(trPayload?.referer || String(req.query.referer || ''));
+    const safeUa = sanitizeHeaderValue(trPayload?.ua || String(req.query.ua || ''), 256);
     const byteRange = sanitizeByteRangeHeader(
       typeof req.headers.range === 'string' ? req.headers.range : undefined
     );
@@ -1824,7 +1963,7 @@ async function startServer() {
         const buf = Buffer.from(await upstream.arrayBuffer());
         const text = buf.toString('utf8');
         if (!explicitlyTs && text.replace(/^\uFEFF/, '').trimStart().startsWith('#EXTM3U')) {
-          const rewritten = rewriteHlsManifest(text.replace(/^\uFEFF/, ''), currentUrl.toString(), extraQuery);
+          const rewritten = rewriteHlsManifest(text.replace(/^\uFEFF/, ''), currentUrl.toString(), extraQuery, trPayload ? { referer: safeReferer?.toString(), ua: safeUa || undefined } : undefined);
           res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
           res.send(rewritten);
           return;
@@ -1874,7 +2013,7 @@ async function startServer() {
         const buf = Buffer.concat(chunks);
         const text = buf.toString('utf8').replace(/^\uFEFF/, '');
         if (text.trimStart().startsWith('#EXTM3U')) {
-          const rewritten = rewriteHlsManifest(text, currentUrl.toString(), extraQuery);
+          const rewritten = rewriteHlsManifest(text, currentUrl.toString(), extraQuery, trPayload ? { referer: safeReferer?.toString(), ua: safeUa || undefined } : undefined);
           res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
           res.send(rewritten);
           return;
