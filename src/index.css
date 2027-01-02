@@ -1830,26 +1830,14 @@ html[data-koora-fullscreen="true"] .will-change-transform {
 }
 
 
-/* Native horizontal scrollbar for playlist tabs: visible and draggable with a mouse. */
+/* Playlist tabs remain horizontally scrollable, but never show a desktop scrollbar. */
 .koora-playlist-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: var(--text-muted) transparent;
-  scrollbar-gutter: stable;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  scrollbar-gutter: auto;
 }
 .koora-playlist-scrollbar::-webkit-scrollbar {
-  height: 7px;
-}
-.koora-playlist-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-  border-radius: 999px;
-}
-.koora-playlist-scrollbar::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--text-muted) 58%, transparent);
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background-clip: padding-box;
-}
-.koora-playlist-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: var(--text-secondary);
-  background-clip: padding-box;
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
