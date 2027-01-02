@@ -6308,7 +6308,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       userAgent: trCompatibleUserAgent,
     });
     const baseStreamUrlLow = splitStreamUrlWithHeaders(activeServer.url).url.toLowerCase();
-    const isTsStream = isLikelyMpegTsStream(activeServer.url);
+    // The bundled TR provider endpoints are opaque URLs that return non-HLS media (the diagnostics show HTTP 200 without #EXTM3U). Use the same MPEG-TS player path as the working TV channels first.
+    const isTsStream =
+      isLikelyMpegTsStream(activeServer.url) || activeChannel?.id.startsWith('tr-') === true;
     const isHlsUrl =
       !isTsStream &&
       (baseStreamUrlLow.includes('.m3u8') ||
