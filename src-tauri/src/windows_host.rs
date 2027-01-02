@@ -26,6 +26,10 @@ impl StreamAbortHandle {
             f();
         }
     }
+
+    pub fn disarm(&mut self) {
+        self.on_abort = None;
+    }
 }
 
 impl Drop for StreamAbortHandle {
