@@ -76,6 +76,7 @@ import {
   SportsChannelEmblem,
   hasSportsChannelEmblem,
 } from '../components/SportsChannelEmblem';
+import { TurkishChannelEmblem } from '../components/TurkishChannelEmblem';
 
 let hlsLightPromise: Promise<typeof HlsType> | null = null;
 function loadHlsLight(): Promise<typeof HlsType> {
@@ -2776,6 +2777,7 @@ const ChannelLogoBadge: React.FC<{
   if (channelId && hasSportsChannelEmblem(channelId)) {
     return <SportsChannelEmblem channelId={channelId} size={size} />;
   }
+  if (channelId?.startsWith('tr-')) return <TurkishChannelEmblem channelId={channelId} name={name} size={size} />;
 
   if (logoUrl && !failed) {
     return (
@@ -3266,6 +3268,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   }, [selfRole]);
 
   const [customChannels, setCustomChannels] = useState<KooraChannel[]>(() => readCustomChannels());
+  const [trChannels, setTrChannels] = useState<KooraChannel[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/koora/tr-channels', { headers: { Accept: 'application/json' } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload) => { if (!cancelled && Array.isArray(payload?.channels)) setTrChannels(payload.channels as KooraChannel[]); })
+      .catch(() => { /* TR playlist is optional until configured on the server. */ });
+    return () => { cancelled = true; };
+  }, []);
   const [hiddenChannelIds, setHiddenChannelIds] = useState<string[]>(() =>
     readStringArrayStorage(HIDDEN_CHANNELS_KEY)
   );
@@ -3914,6 +3926,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     const combined: KooraChannel[] = [
       ...mergedMorocco,
       ...BUILTIN_BEIN_CHANNELS,
+      ...trChannels,
       ...mergedSports,
       ...customChannels,
     ];
@@ -3942,6 +3955,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     dynamicServers,
     youtubeLiveServers,
     customChannels,
+    trChannels,
     hiddenChannelSet,
     hiddenPlaylistSet,
     effectiveChannelOrder,
@@ -4318,9 +4332,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   // Dynamic Playlist Tabs: All, Morocco (flag), BeIN Sports, Sports FTA (AD Sports / Al Kass), plus imported M3U playlists
   const playlistTabs = useMemo<
-    Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' | 'sports' }>
+    Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' | 'sports' | 'turkey' }>
   >(() => {
-    const tabs: Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' | 'sports' }> = [];
+    const tabs: Array<{ id: string; label: string; deletable: boolean; icon?: 'bein' | 'morocco' | 'sports' | 'turkey' }> = [];
     if (prioritizeMorocco && !hiddenPlaylistSet.has('morocco')) {
       tabs.push({ id: 'morocco', label: 'Morocco', deletable: true, icon: 'morocco' });
     }
@@ -4330,6 +4344,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     }
     if (!hiddenPlaylistSet.has('bein')) {
       tabs.push({ id: 'bein', label: 'BeIN Sports', deletable: true, icon: 'bein' });
+    }
+    if (trChannels.length > 0 && !hiddenPlaylistSet.has('tr')) {
+      tabs.push({ id: 'tr', label: 'TR', deletable: false, icon: 'turkey' });
     }
     if (!hiddenPlaylistSet.has('sports')) {
       tabs.push({ id: 'sports', label: 'Sports FTA', deletable: true, icon: 'sports' });
@@ -4351,7 +4368,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       tabs.push({ id: 'my-streams', label: 'My Streams', deletable: true });
     }
     return tabs;
-  }, [customChannels, hiddenPlaylistSet, prioritizeMorocco]);
+  }, [customChannels, trChannels, hiddenPlaylistSet, prioritizeMorocco]);
 
   useEffect(() => {
     if (!playlistTabs.some((t) => t.id === category)) {
@@ -8232,6 +8249,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                         if (activeChannel && hasSportsChannelEmblem(activeChannel.id)) {
                           return <SportsChannelEmblem channelId={activeChannel.id} size="lg" />;
                         }
+                        if (activeChannel?.id.startsWith('tr-')) return <TurkishChannelEmblem channelId={activeChannel.id} name={activeChannel.name} size="lg" />;
                         if (activeChannel?.logoUrl && !watermarkImgError) {
                           return (
                             <img
@@ -8345,6 +8363,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                         if (activeChannel && hasSportsChannelEmblem(activeChannel.id)) {
                           return <SportsChannelEmblem channelId={activeChannel.id} size="sm" />;
                         }
+                        if (activeChannel?.id.startsWith('tr-')) return <TurkishChannelEmblem channelId={activeChannel.id} name={activeChannel.name} size="sm" />;
                         if (activeChannel?.logoUrl && !watermarkImgError) {
                           return (
                             <img
@@ -9063,6 +9082,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                             {tab.icon === 'bein' && <BeinTabMiniLogo />}
                             {tab.icon === 'morocco' && <MoroccoTabMiniFlag />}
                             {tab.icon === 'sports' && <SportsFtaTabMiniIcon />}
+                            {tab.icon === 'turkey' && <span aria-hidden="true">🇹🇷</span>}
                             <span className="max-w-[110px] truncate">{tab.label}</span>
                           </button>
                           {playlistDeleteMode && tab.deletable && (
