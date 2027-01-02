@@ -3283,6 +3283,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         isCustom: false,
         playlistId: undefined,
         playlistName: undefined,
+        servers: channel.servers.map((server) => ({
+          ...server,
+          // The original M3U entries contain no VLCOPT headers. VLC itself is the
+          // working reference client, so use its UA for opaque provider stream paths.
+          url: `${server.url}${server.url.includes('|') ? '&' : '|'}User-Agent=${encodeURIComponent('VLC/3.0.20 LibVLC/3.0.20')}`,
+          languageCode: 'TR',
+        })),
       }));
       setTrChannels(bundled);
     } catch (error) {
@@ -3360,14 +3367,8 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     ready: boolean;
   }>({ left: 12, placement: 'bottom', ready: false });
 
-  // Horizontal playlist tabs slider + desktop mouse click-and-drag scrolling
+  // Native horizontal scrollbar keeps playlist tabs directly draggable with a mouse or touchpad.
   const playlistTabsScrollRef = useRef<HTMLDivElement | null>(null);
-  const playlistDragRef = useRef<{
-    active: boolean;
-    startX: number;
-    startScrollLeft: number;
-    dragged: boolean;
-  }>({ active: false, startX: 0, startScrollLeft: 0, dragged: false });
   const [canScrollTabsLeft, setCanScrollTabsLeft] = useState(false);
   const [canScrollTabsRight, setCanScrollTabsRight] = useState(false);
 
@@ -4413,44 +4414,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     const el = playlistTabsScrollRef.current;
     if (!el) return;
     el.scrollBy({ left: deltaX, behavior: 'smooth' });
-  };
-
-  const handlePlaylistTabsPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== 'mouse' || e.button !== 0) return;
-    const el = playlistTabsScrollRef.current;
-    if (!el || el.scrollWidth <= el.clientWidth + 2) return;
-    playlistDragRef.current = {
-      active: true,
-      startX: e.clientX,
-      startScrollLeft: el.scrollLeft,
-      dragged: false,
-    };
-  };
-
-  const handlePlaylistTabsPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const st = playlistDragRef.current;
-    if (!st.active) return;
-    const el = playlistTabsScrollRef.current;
-    if (!el) return;
-    const dx = e.clientX - st.startX;
-    if (!st.dragged && Math.abs(dx) > 5) {
-      st.dragged = true;
-    }
-    if (st.dragged) {
-      el.scrollLeft = st.startScrollLeft - dx;
-      syncPlaylistTabsOverflow();
-    }
-  };
-
-  const handlePlaylistTabsPointerUp = () => {
-    const st = playlistDragRef.current;
-    if (!st.active) return;
-    st.active = false;
-    if (st.dragged) {
-      window.setTimeout(() => {
-        playlistDragRef.current.dragged = false;
-      }, 60);
-    }
   };
 
   const filteredChannels = useMemo(() => {
@@ -6347,7 +6310,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
         return;
       }
 
-      if (isHlsUrl) {
+      // Many TR provider URLs have opaque paths (no .m3u8/.ts suffix). Probe them
+      // with HLS first; a raw MPEG-TS response falls through to the TS engine.
+      if (isHlsUrl || activeChannel?.id.startsWith('tr-')) {
         const startedHls = await startHlsEngine(playableUrl);
         if (startedHls || cancelled) return;
       }
@@ -9063,12 +9028,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   <div
                     ref={playlistTabsScrollRef}
                     onScroll={syncPlaylistTabsOverflow}
-                    onPointerDown={handlePlaylistTabsPointerDown}
-                    onPointerMove={handlePlaylistTabsPointerMove}
-                    onPointerUp={handlePlaylistTabsPointerUp}
-                    onPointerCancel={handlePlaylistTabsPointerUp}
-                    onPointerLeave={handlePlaylistTabsPointerUp}
-                    className="w-full flex items-center gap-1 overflow-x-auto no-scrollbar select-none cursor-grab active:cursor-grabbing"
+                    className="w-full flex items-center gap-1 overflow-x-auto koora-playlist-scrollbar select-none"
                   >
                     {playlistTabs.map((tab) => {
                       const active = category === tab.id;
@@ -9085,7 +9045,6 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              if (playlistDragRef.current.dragged) return;
                               setCategory(tab.id);
                             }}
                             className={`h-7 ${
