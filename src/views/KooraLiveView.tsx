@@ -1328,10 +1328,28 @@ function parseM3uEntries(raw: string, siteLabel: string, siteUrl: string): Parse
   return entries;
 }
 
+function stripTrailingPromoPipe(rawName: string): string {
+  const parts = rawName.split('|');
+  if (parts.length <= 1) return rawName;
+  const kept: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const seg = parts[i].trim();
+    if (!seg) continue;
+    // Only strip trailing promo/emoji segments (keep country prefixes like "AR | beIN Sports 1")
+    if (
+      i > 0 &&
+      /(free\s*iptv|iptv\s*world|t\.me\/|telegram|whatsapp|🌟|⭐|🔥)/i.test(seg)
+    ) {
+      continue;
+    }
+    kept.push(seg);
+  }
+  return kept.join(' | ');
+}
+
 function normalizeImportedChannelName(rawName: string): string {
-  // Strip everything from the first pipe `|` onward (removes repeating promo suffixes like `| 🌟 FREE IPTV WORLD 🌟`)
-  const beforePipe = rawName.split('|')[0] ?? rawName;
-  return beforePipe
+  const cleanedPipe = stripTrailingPromoPipe(rawName);
+  return cleanedPipe
     .replace(/#+/g, ' ')
     .replace(/^[\s┃[\](•·\-–—]+(?:AR|EN|FR|ES|US|UK|MA|VIP|HD|4K|FHD|HEVC)?[\s┃[\])•·:\-–—]+/i, '')
     .replace(
@@ -1343,8 +1361,8 @@ function normalizeImportedChannelName(rawName: string): string {
 }
 
 function isSectionDividerEntryName(rawName: string): boolean {
-  const beforePipe = (rawName.split('|')[0] ?? rawName).trim();
-  return /^#{2,}|#{2,}$/.test(beforePipe);
+  const cleanedPipe = stripTrailingPromoPipe(rawName).trim();
+  return /^#{2,}|#{2,}$/.test(cleanedPipe);
 }
 
 function buildShortCode(name: string): string {
