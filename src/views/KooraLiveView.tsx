@@ -1036,6 +1036,26 @@ function inferServerKind(rawUrl: string): StreamServerKind {
   return 'hls';
 }
 
+function isXtreamLiveUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(splitStreamUrlWithHeaders(rawUrl).url);
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    if (parts.length === 3 && /^\d+$/.test(parts[2])) {
+      return true;
+    }
+    if (
+      parts.length === 4 &&
+      parts[0].toLowerCase() === 'live' &&
+      /^\d+(?:\.ts)?$/i.test(parts[3])
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function isLikelyMpegTsStream(rawUrl: string): boolean {
   const low = splitStreamUrlWithHeaders(rawUrl).url.toLowerCase();
   if (low.includes('.m3u8') || low.includes('playlist') || low.includes('manifest') || low.includes('chunklist')) {
@@ -1048,7 +1068,8 @@ function isLikelyMpegTsStream(rawUrl: string): boolean {
     /\.ts(\?|$)/i.test(low) ||
     low.includes('extension=ts') ||
     low.includes('output=ts') ||
-    low.includes('/live/')
+    low.includes('/live/') ||
+    isXtreamLiveUrl(rawUrl)
   );
 }
 
@@ -1144,9 +1165,31 @@ function isSingleConnectionMacUrl(rawUrl: string): boolean {
 
 function buildM3u8VariantUrl(rawUrl: string): string | null {
   const { url, referer, userAgent } = splitStreamUrlWithHeaders(rawUrl);
-  if (!/extension=ts/i.test(url)) return null;
-  const swapped = url.replace(/extension=ts/i, 'extension=m3u8');
-  if (swapped === url) return null;
+  let swapped: string | null = null;
+  if (/extension=ts/i.test(url)) {
+    swapped = url.replace(/extension=ts/i, 'extension=m3u8');
+  } else if (/output=ts/i.test(url)) {
+    swapped = url.replace(/output=ts/i, 'output=m3u8');
+  } else {
+    try {
+      const parsed = new URL(url);
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (parts.length === 3 && /^\d+$/.test(parts[2])) {
+        parsed.pathname = `/live/${parts[0]}/${parts[1]}/${parts[2]}.m3u8`;
+        swapped = parsed.toString();
+      } else if (
+        parts.length === 4 &&
+        parts[0].toLowerCase() === 'live' &&
+        /^\d+(?:\.ts)?$/i.test(parts[3])
+      ) {
+        parsed.pathname = `/live/${parts[1]}/${parts[2]}/${parts[3].replace(/\.ts$/i, '')}.m3u8`;
+        swapped = parsed.toString();
+      }
+    } catch {
+      swapped = null;
+    }
+  }
+  if (!swapped || swapped === url) return null;
   const headerParts: string[] = [];
   if (userAgent) headerParts.push(`User-Agent=${encodeURIComponent(userAgent)}`);
   if (referer) headerParts.push(`Referer=${encodeURIComponent(referer)}`);

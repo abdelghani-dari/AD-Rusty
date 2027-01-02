@@ -5931,12 +5931,30 @@ fn inspect_mpegts_codecs(buf: &[u8]) -> (bool, &'static str, &'static str) {
     (true, video_codec, audio_codec)
 }
 
+fn is_xtream_live_url(url_str: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url_str) else {
+        return false;
+    };
+    let parts: Vec<&str> = parsed.path().split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() == 3 && !parts[2].is_empty() && parts[2].bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+    if parts.len() == 4 && parts[0].eq_ignore_ascii_case("live") {
+        let last = parts[3].strip_suffix(".ts").unwrap_or(parts[3]);
+        if !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) {
+            return true;
+        }
+    }
+    false
+}
+
 fn default_koora_ua_for_url(url_str: &str) -> &'static str {
     let lower = url_str.to_ascii_lowercase();
     if lower.contains("extension=ts")
         || lower.contains("output=ts")
         || lower.contains("play/live.php")
         || lower.ends_with(".ts")
+        || is_xtream_live_url(url_str)
     {
         "VLC/3.0.20 LibVLC/3.0.20"
     } else {

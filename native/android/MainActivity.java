@@ -4760,12 +4760,36 @@ public class MainActivity extends BridgeActivity {
             return (running && boundPort > 0) ? ("http://127.0.0.1:" + boundPort) : "";
         }
 
+        private static boolean isXtreamLiveUrl(String urlStr) {
+            try {
+                URI uri = URI.create(urlStr);
+                String path = uri.getPath();
+                if (path == null) return false;
+                String[] rawParts = path.split("/");
+                java.util.List<String> parts = new java.util.ArrayList<>();
+                for (String p : rawParts) {
+                    if (p != null && !p.isEmpty()) parts.add(p);
+                }
+                if (parts.size() == 3 && parts.get(2).matches("\\d+")) {
+                    return true;
+                }
+                if (parts.size() == 4 && "live".equalsIgnoreCase(parts.get(0))) {
+                    String last = parts.get(3).replaceAll("(?i)\\.ts$", "");
+                    return last.matches("\\d+");
+                }
+                return false;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
         private static String defaultUaForUrl(String urlStr) {
             String lower = urlStr.toLowerCase(Locale.ROOT);
             if (lower.contains("extension=ts")
                     || lower.contains("output=ts")
                     || lower.contains("play/live.php")
-                    || lower.endsWith(".ts")) {
+                    || lower.endsWith(".ts")
+                    || isXtreamLiveUrl(urlStr)) {
                 return "VLC/3.0.20 LibVLC/3.0.20";
             }
             return "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
