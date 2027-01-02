@@ -442,7 +442,7 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
 
     const trackRect = track.getBoundingClientRect();
     const trackHeight = trackRect.height;
-    const thumbHeight = thumbRect.height;
+    const thumbHeight = thumb.getBoundingClientRect().height;
     const maxTravel = Math.max(1, trackHeight - thumbHeight);
     const currentThumbTop = (viewport.scrollTop / Math.max(1, viewport.scrollHeight - viewport.clientHeight)) * maxTravel;
     const pointerY = e.clientY - trackRect.top;
