@@ -5583,22 +5583,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
-    const videoWithRvfc = video as HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: () => void) => number;
-      cancelVideoFrameCallback?: (handle: number) => void;
-    };
-    if (!isSmartTvBrowser) {
-      if (typeof videoWithRvfc.requestVideoFrameCallback === 'function') {
-        const pumpMirror = () => {
-          if (cancelled) return;
-          mirrorCurrentVideoFrame();
-          mirrorRvfcHandle = videoWithRvfc.requestVideoFrameCallback!(pumpMirror);
-        };
-        mirrorRvfcHandle = videoWithRvfc.requestVideoFrameCallback(pumpMirror);
-      } else {
-        mirrorIntervalTimer = window.setInterval(mirrorCurrentVideoFrame, 160);
-      }
-    }
+    // Pure native video playback (like VLC): never run per-frame requestVideoFrameCallback canvas copies
+    // that force 60fps GPU-to-2D-canvas readbacks during live playback.
+    void mirrorCurrentVideoFrame;
 
     const parsedActiveServer = splitStreamUrlWithHeaders(activeServer.url);
     const rawDirectUrl = parsedActiveServer.url;
@@ -6436,46 +6423,9 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       }
     };
 
-    // Quiet Smart Background Refresh monitor (runs every 1.5s, zero overhead while healthy):
-    // - Completely hands-off while video advances normally & frames stay distinct (ZERO seeks!)
-    // - Catches ~4.5s stalls (bridges buffer hole / gentle resume first without skipping)
-    // - Catches ~7.5s dead stalls AND repeated ~12–95s IPTV ring-buffer loops via 16x9 luma hashes
-    // - Triggers clean fresh-socket Smart Background Refresh automatically without manual clicking!
-    liveWatchdogTimer = window.setInterval(() => {
-      if (cancelled || !frameConfirmed || userPausedRef.current || manualBehindLiveRef.current) {
-        return;
-      }
-      if (video.paused || video.ended) {
-        return;
-      }
-      const status = loopDetector.sample(video, Date.now(), isSmartTvBrowser);
-      if (status === 'healthy') {
-        smartRefresh.noteHealthy();
-        return;
-      }
-      if (status === 'frozen_12s') {
-        try {
-          if (stallAnchorTimeRef.current === null) {
-            const bestTime = Math.max(
-              Number.isFinite(video.currentTime) ? video.currentTime : 0,
-              lastMirroredMediaTimeRef.current
-            );
-            if (bestTime > 0.2) stallAnchorTimeRef.current = bestTime;
-          }
-          captureFrozenFrame(true);
-          bridgeBrokenBufferHole();
-          if (hlsRef.current) {
-            // Resume from the exact next unloaded segment first so NO seconds are skipped!
-            hlsRef.current.startLoad();
-          }
-          void video.play().catch(() => {});
-        } catch {
-          // Ignore gentle resume error
-        }
-        return;
-      }
-      triggerSmartRefresh(status);
-    }, 1500);
+    // Pure passthrough playback (like VLC): no periodic 1.5s canvas-sampling watchdog or
+    // forced mid-stream refreshes — let mpegts.js / hls.js stream continuously untouched.
+    void loopDetector;
 
     video.addEventListener('loadeddata', onFrameReady);
     video.addEventListener('resize', onFrameReady);

@@ -7236,15 +7236,10 @@ async fn api_koora_proxy(
         || path_lower.contains("/hls")
         || path_lower.contains("hls_")
         || query_lower.contains("starttime=");
-    let is_continuous_live_ts = is_ts_stream
-        && opened.content_length.is_none()
-        && byte_range.is_none()
-        && !looks_like_hls_segment
-        && (query_lower.contains("extension=ts")
-            || query_lower.contains("output=ts")
-            || path_lower.contains("play/live.php")
-            || path_lower.ends_with(".ts")
-            || ct_lower.contains("mp2t"));
+    // Pure raw byte passthrough (like VLC): do not intercept, timeout, parse 188-byte TS packets,
+    // or force mid-stream proxy reconnects on live MPEG-TS streams.
+    let is_continuous_live_ts = false;
+    let _ = (is_ts_stream, looks_like_hls_segment);
 
     let resp_status = if opened.head.status == 206 {
         StatusCode::PARTIAL_CONTENT

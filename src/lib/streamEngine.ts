@@ -276,18 +276,14 @@ export function getMpegTsProfileConfig(profile: StreamProfile, isAndroidNative: 
   }
   return {
     enableStashBuffer: true,
-    // Fast live-edge start (384KB Android / 512KB Desktop) + gentle live-latency chasing
-    // so live sports channels stay genuinely live instead of drifting 20-45s behind.
     stashInitialSize: isAndroidNative ? 384 * 1024 : 512 * 1024,
     lazyLoad: false,
     autoCleanupSourceBuffer: true,
-    autoCleanupMaxBackwardDuration: 45,
-    autoCleanupMinBackwardDuration: 20,
+    autoCleanupMaxBackwardDuration: 60,
+    autoCleanupMinBackwardDuration: 30,
     fixAudioTimestampGap: true,
     isLive: true,
-    liveBufferLatencyChasing: true,
-    liveBufferLatencyMaxLatency: 12,
-    liveBufferLatencyMinRemain: 3.5,
+    liveBufferLatencyChasing: false,
   };
 }
 
@@ -314,14 +310,14 @@ export function getHlsProfileConfig(profile: StreamProfile) {
   return {
     enableWorker: true,
     lowLatencyMode: false,
-    // Keep live sports synced near the live edge with gentle 1.08x catchup (no harsh skips)
+    // Pure uninterrupted live playback (no forced playback-rate speedup or forward seeks)
     liveSyncDurationCount: 3,
-    liveMaxLatencyDurationCount: 8,
-    maxLiveSyncPlaybackRate: 1.08,
+    liveMaxLatencyDurationCount: Infinity,
+    maxLiveSyncPlaybackRate: 1.0,
     liveDurationInfinity: true,
-    backBufferLength: 60,
-    maxBufferLength: 30,
-    maxMaxBufferLength: 60,
+    backBufferLength: 90,
+    maxBufferLength: 45,
+    maxMaxBufferLength: 90,
     maxBufferHole: 0.8,
     nudgeMaxRetry: 10,
     fragLoadingMaxRetry: 6,
