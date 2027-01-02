@@ -46,6 +46,13 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
   const viewportRef = externalRef ?? internalRef;
   const contentBounceRef = useRef<HTMLDivElement | null>(null);
   const thumbRef = useRef<HTMLDivElement | null>(null);
+  const thumbDragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    offsetY: number;
+    trackHeight: number;
+    thumbHeight: number;
+  } | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
 
@@ -428,6 +435,65 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
     };
   }, [stopInertiaLoop]);
 
+  const handleThumbPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const viewport = viewportRef.current;
+    const track = e.currentTarget;
+    const thumb = thumbRef.current;
+    if (!viewport || !thumb || viewport.scrollHeight <= viewport.clientHeight + 2) return;
+
+    const trackRect = track.getBoundingClientRect();
+    const thumbRect = thumb.getBoundingClientRect();
+    const trackHeight = trackRect.height;
+    const thumbHeight = thumbRect.height;
+    const maxTravel = Math.max(1, trackHeight - thumbHeight);
+    const currentThumbTop = (viewport.scrollTop / Math.max(1, viewport.scrollHeight - viewport.clientHeight)) * maxTravel;
+    const pointerY = e.clientY - trackRect.top;
+    const onThumb = pointerY >= currentThumbTop && pointerY <= currentThumbTop + thumbHeight;
+    const offsetY = onThumb ? pointerY - currentThumbTop : thumbHeight / 2;
+
+    if (!onThumb) {
+      const targetTop = Math.max(0, Math.min(maxTravel, pointerY - offsetY));
+      viewport.scrollTop = (targetTop / maxTravel) * (viewport.scrollHeight - viewport.clientHeight);
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+    track.setPointerCapture(e.pointerId);
+    thumbDragRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      offsetY,
+      trackHeight,
+      thumbHeight,
+    };
+    setIsScrolling(true);
+    syncThumbGeometry();
+  };
+
+  const handleThumbPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = thumbDragRef.current;
+    const viewport = viewportRef.current;
+    if (!drag || !viewport || drag.pointerId !== e.pointerId) return;
+    const track = e.currentTarget;
+    const trackRect = track.getBoundingClientRect();
+    const maxTravel = Math.max(1, drag.trackHeight - drag.thumbHeight);
+    const thumbTop = Math.max(0, Math.min(maxTravel, e.clientY - trackRect.top - drag.offsetY));
+    const ratio = thumbTop / maxTravel;
+    viewport.scrollTop = ratio * Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    syncThumbGeometry();
+  };
+
+  const handleThumbPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (thumbDragRef.current?.pointerId !== e.pointerId) return;
+    thumbDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Pointer capture may already have been released by the browser.
+    }
+    bumpScrollIndicator();
+  };
+
   const handleMouseEnter = () => {
     syncThumbGeometry();
     setIsHovering(true);
@@ -471,12 +537,16 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
 
       {/* Zero-displacement external floating vertical thumb outside the card column width */}
       <div
-        aria-hidden="true"
-        className={`${desktopOnly ? 'hidden lg:block' : ''} pointer-events-none absolute top-1.5 bottom-1.5 ${thumbRightClass} w-[4px] z-30 transition-opacity duration-300 ease-out ${thumbOpacityClass}`}
+        aria-label="Drag to scroll channel list"
+        onPointerDown={handleThumbPointerDown}
+        onPointerMove={handleThumbPointerMove}
+        onPointerUp={handleThumbPointerUp}
+        onPointerCancel={handleThumbPointerUp}
+        className={`${desktopOnly ? 'hidden lg:block' : ''} absolute top-1.5 bottom-1.5 ${thumbRightClass} w-[12px] z-30 transition-opacity duration-300 ease-out ${thumbOpacityClass} cursor-ns-resize touch-none`}
       >
         <div
           ref={thumbRef}
-          className="w-full rounded-full bg-[var(--text-secondary)] will-change-transform"
+          className="w-[4px] mx-auto rounded-full bg-[var(--text-secondary)] hover:bg-[var(--text-primary)] shadow-[0_0_3px_rgba(0,0,0,0.18)] will-change-transform"
           style={{ height: 30, transform: 'translate3d(0, 0, 0)' }}
         />
       </div>
