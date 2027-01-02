@@ -86,6 +86,7 @@ import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -4899,6 +4900,19 @@ public class MainActivity extends BridgeActivity {
             return conn;
         }
 
+        private static boolean looksLikeMpegTs(byte[] data, int length) {
+            if (data == null || length <= 0) return false;
+            int scanLimit = Math.min(length, 4096);
+            for (int i = 0; i < scanLimit; i++) {
+                if ((data[i] & 0xff) == 0x47
+                        && (i + 188 >= length || (data[i + 188] & 0xff) == 0x47)
+                        && (i + 376 >= length || (data[i + 376] & 0xff) == 0x47)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static InputStream openDecodedStream(HttpURLConnection conn) throws Exception {
             InputStream raw = conn.getInputStream();
             String enc = conn.getContentEncoding();
@@ -5525,7 +5539,20 @@ public class MainActivity extends BridgeActivity {
                         || pathLower.endsWith(".m3u8")
                         || pathLower.endsWith(".m3u"));
 
-                InputStream is = openDecodedStream(activeConn);
+                // Opaque provider URLs often return HLS or MPEG-TS despite having no
+                // .m3u8/.ts suffix. Sniff the first bytes before choosing the relay MIME type.
+                InputStream is = new BufferedInputStream(openDecodedStream(activeConn), 32768);
+                byte[] sniffBuffer = new byte[16384];
+                is.mark(sniffBuffer.length);
+                int sniffLength = is.read(sniffBuffer);
+                is.reset();
+                String sniffText = sniffLength > 0
+                        ? new String(sniffBuffer, 0, sniffLength, StandardCharsets.UTF_8).replace("\uFEFF", "").trim()
+                        : "";
+                boolean sniffedPlaylist = sniffText.startsWith("#EXTM3U");
+                boolean sniffedTs = looksLikeMpegTs(sniffBuffer, sniffLength);
+                if (sniffedPlaylist) looksLikePlaylist = true;
+
                 if (looksLikePlaylist) {
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
                     byte[] buf = new byte[16384];
@@ -5552,7 +5579,12 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 String finalCt = ct;
-                if (finalCt.isEmpty() || (explicitlyTs && ctLower.contains("octet-stream"))) {
+                boolean genericContentType = finalCt.isEmpty()
+                        || ctLower.contains("octet-stream")
+                        || ctLower.startsWith("text/plain");
+                if (genericContentType && (explicitlyTs || sniffedTs)) {
+                    finalCt = "video/mp2t";
+                } else if (finalCt.isEmpty() || (explicitlyTs && ctLower.contains("octet-stream"))) {
                     if (pathLower.endsWith(".m4s") || pathLower.endsWith(".mp4")) finalCt = "video/mp4";
                     else if (pathLower.endsWith(".aac")) finalCt = "audio/aac";
                     else finalCt = "video/mp2t";
