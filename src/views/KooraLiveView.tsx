@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { decodeTrPlaylist } from '../data/trPlaylist';
 import { createPortal } from 'react-dom';
 import type HlsType from 'hls.js';
 import type mpegtsType from 'mpegts.js';
@@ -1354,7 +1355,7 @@ function isSportsChannelCandidate(ch: KooraChannel): boolean {
   );
 }
 
-function parseImportedM3uToChannels(rawText: string, fileName: string): KooraChannel[] {
+function parseImportedM3uToChannels(rawText: string, fileName: string, maxChannels = 250): KooraChannel[] {
   const cleanFileName = (fileName || 'playlist.m3u').trim();
   const entries = parseM3uEntries(rawText, cleanFileName, '');
   if (entries.length === 0) return [];
@@ -1383,7 +1384,7 @@ function parseImportedM3uToChannels(rawText: string, fileName: string): KooraCha
 
     let bucket = grouped.get(key);
     if (!bucket) {
-      if (grouped.size >= 250) break;
+      if (grouped.size >= maxChannels) break;
       bucket = {
         name: cleanName,
         logo: entry.logo || '',
@@ -3271,12 +3272,23 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   const [trChannels, setTrChannels] = useState<KooraChannel[]>([]);
 
   useEffect(() => {
-    let cancelled = false;
-    fetch('/api/koora/tr-channels', { headers: { Accept: 'application/json' } })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((payload) => { if (!cancelled && Array.isArray(payload?.channels)) setTrChannels(payload.channels as KooraChannel[]); })
-      .catch(() => { /* TR playlist is optional until configured on the server. */ });
-    return () => { cancelled = true; };
+    try {
+      const parsed = parseImportedM3uToChannels(decodeTrPlaylist(), 'TR.m3u', 600);
+      const bundled = parsed.map((channel, index): KooraChannel => ({
+        ...channel,
+        id: `tr-${index + 1}`,
+        category: 'tr',
+        region: 'Turkey',
+        accent: '#E30A17',
+        isCustom: false,
+        playlistId: undefined,
+        playlistName: undefined,
+      }));
+      setTrChannels(bundled);
+    } catch (error) {
+      console.error('Unable to load bundled TR playlist', error);
+      setTrChannels([]);
+    }
   }, []);
   const [hiddenChannelIds, setHiddenChannelIds] = useState<string[]>(() =>
     readStringArrayStorage(HIDDEN_CHANNELS_KEY)
@@ -3935,6 +3947,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (!ch.isCustom && ch.category === 'bein' && hiddenPlaylistSet.has('bein')) return false;
       if (!ch.isCustom && ch.category === 'morocco' && hiddenPlaylistSet.has('morocco')) return false;
       if (!ch.isCustom && ch.category === 'sports' && hiddenPlaylistSet.has('sports')) return false;
+      if (!ch.isCustom && ch.category === 'tr' && hiddenPlaylistSet.has('tr')) return false;
       if (ch.isCustom && !ch.playlistId && hiddenPlaylistSet.has('my-streams')) return false;
       if (ch.playlistId && hiddenPlaylistSet.has(ch.playlistId)) return false;
       return true;
