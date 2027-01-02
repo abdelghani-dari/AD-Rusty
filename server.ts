@@ -1977,6 +1977,12 @@ async function startServer() {
       const firstRead = await activeReader.read();
       let pendingFirstChunk: Uint8Array | null =
         !firstRead.done && firstRead.value && firstRead.value.byteLength > 0 ? firstRead.value : null;
+      // Some IPTV providers expose raw MPEG-TS on opaque URLs with no .ts suffix
+      // and a generic content type. Sniff the transport stream sync packets so
+      // browsers receive the correct MIME type and continuous-stream handling.
+      const sniffedMpegTs = pendingFirstChunk
+        ? inspectMpegTsCodecs(Buffer.from(pendingFirstChunk.subarray(0, Math.min(65_536, pendingFirstChunk.byteLength)))).validTs
+        : false;
 
       if (!looksLikePlaylist && !explicitlyTs && pendingFirstChunk) {
         const headSample = Buffer.from(
@@ -2023,7 +2029,7 @@ async function startServer() {
         return;
       }
 
-      const isTsStream = explicitlyTs || contentType.includes('mp2t') || pathname.includes('/live/');
+      const isTsStream = explicitlyTs || contentType.includes('mp2t') || pathname.includes('/live/') || sniffedMpegTs;
       const fallbackType = isTsStream
         ? 'video/mp2t'
         : pathname.endsWith('.m4s') || pathname.endsWith('.mp4')
