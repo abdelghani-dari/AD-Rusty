@@ -2336,10 +2336,10 @@ function readCustomChannels(): KooraChannel[] {
       .map((c) => {
         const lang = c.languageCode || detectChannelLanguageCode(c.name, c.subtitle, c.playlistName);
         const normalizedName = normalizeImportedChannelName(c.name);
+        // Older app versions stripped the leading "AR |" marker during import.
+        // Restore the AR label for saved imported beIN channels as well as fresh imports.
         const migratedArabicBeinName =
-          !isArabicBeinChannel(normalizedName) &&
-          lang === 'AR' &&
-          /\bbein\b/i.test(normalizedName)
+          !isArabicBeinChannel(normalizedName) && /\bbein\b/i.test(normalizedName)
             ? `AR · ${normalizedName}`
             : normalizedName;
         const arabicBein = isArabicBeinChannel(migratedArabicBeinName);
