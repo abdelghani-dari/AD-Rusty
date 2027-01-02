@@ -1347,17 +1347,25 @@ function stripTrailingPromoPipe(rawName: string): string {
   return kept.join(' | ');
 }
 
+function isArabicBeinChannel(name: string): boolean {
+  return /^AR\s*[·|]\s*be\s*IN\s*(?:sports?)?\b/i.test(name.trim());
+}
+
 function normalizeImportedChannelName(rawName: string): string {
-  const cleanedPipe = stripTrailingPromoPipe(rawName);
-  return cleanedPipe
-    .replace(/#+/g, ' ')
-    .replace(/^[\s┃[\](•·\-–—]+(?:AR|EN|FR|ES|US|UK|MA|VIP|HD|4K|FHD|HEVC)?[\s┃[\])•·:\-–—]+/i, '')
+  const cleanedPipe = stripTrailingPromoPipe(rawName)
+    .replace(/[ⓧ✕✖]/g, ' ')
+    .replace(/#+/g, ' ');
+  const arabicBein = cleanedPipe.match(/^\s*AR\s*\|\s*(be\s*IN\b.*)$/i);
+  const sourceName = arabicBein ? arabicBein[1] : cleanedPipe;
+  const normalized = sourceName
+    .replace(/^[\s┃[\](•·\-–—]+(?:EN|FR|ES|US|UK|MA|VIP|HD|4K|FHD|HEVC)?[\s┃[\])•·:\-–—]+/i, '')
     .replace(
       /(?:\s*[-–|]?\s*(?:\bS\d+\b|\bServer\s*\d+\b|\bBackup\s*\d*\b|\bLink\s*\d+\b|\bMirror\s*\d+\b))+$/i,
       ''
     )
     .replace(/\s+/g, ' ')
     .trim();
+  return arabicBein && normalized ? `AR · ${normalized}` : normalized;
 }
 
 function isSectionDividerEntryName(rawName: string): boolean {
@@ -1497,10 +1505,10 @@ function parseImportedM3uToChannels(rawText: string, fileName: string, maxChanne
       name: bucket.name,
       shortCode: buildShortCode(bucket.name),
       subtitle: bucket.group || cleanFileName,
-      category: playlistSlug,
+      category: isArabicBeinChannel(bucket.name) ? 'bein' : playlistSlug,
       region: playlistDisplayName,
       logoUrl: bucket.logo,
-      accent: '#EA580C',
+      accent: isArabicBeinChannel(bucket.name) ? '#32105F' : '#EA580C',
       servers: bucket.servers,
       isCustom: true,
       playlistId: playlistSlug,
@@ -2717,11 +2725,19 @@ function parseBeinMeta(name: string): { primary: string; quality: string; isNumb
 }
 
 /* Reversed split two-tone beIN badge: crisp white top with purple "beIN" + deep purple bottom with white channel ID & matched-size low-opacity quality tag */
-const BeinVectorEmblem: React.FC<{ name: string; size?: 'sm' | 'md' | 'lg' }> = ({
+const BeinVectorEmblem: React.FC<{
+  name: string;
+  size?: 'sm' | 'md' | 'lg';
+  variant?: 'default' | 'arabic';
+}> = ({
   name,
   size = 'md',
+  variant = 'default',
 }) => {
   const { primary, quality, isNumber } = parseBeinMeta(name);
+  const topInk = variant === 'arabic' ? '#3B176D' : '#5B21B6';
+  const bottomFill = variant === 'arabic' ? '#32105F' : '#5B21B6';
+  const bottomAccent = variant === 'arabic' ? '#6D28D9' : '#7C3AED';
   const boxClass =
     size === 'lg'
       ? 'w-20 h-20 rounded-[16px]'
@@ -2763,13 +2779,13 @@ const BeinVectorEmblem: React.FC<{ name: string; size?: 'sm' | 'md' | 'lg' }> = 
     >
       {/* Top half: Clean White with deep beIN purple "beIN" ("be" lighter, "IN" bolder) */}
       <div className="h-[50%] w-full bg-white flex items-center justify-center px-0.5 leading-none">
-        <span className={`${beinTextClass} font-display text-[#5B21B6] tracking-[-0.04em] leading-none`}>
+        <span className={`${beinTextClass} font-display tracking-[-0.04em] leading-none`} style={{ color: topInk }}>
           <span className="font-normal">be</span>
           <span className="font-black">IN</span>
         </span>
       </div>
       {/* Bottom half: Official beIN Purple with white channel ID + matched-size lower-opacity quality tag */}
-      <div className="h-[50%] w-full bg-[#5B21B6] flex items-center justify-center gap-[2px] px-0.5 leading-none">
+      <div className="h-[50%] w-full flex items-center justify-center gap-[2px] px-0.5 leading-none" style={{ background: `linear-gradient(145deg, ${bottomAccent} 0%, ${bottomFill} 72%)` }}>
         <span
           className={`${bottomWordClass} font-display font-black text-white tracking-[-0.03em] tabular-nums leading-none`}
         >
@@ -2855,7 +2871,7 @@ const ChannelLogoBadge: React.FC<{
   const boxClass = size === 'sm' ? 'w-9 h-9 rounded-[8px]' : 'w-10 h-10 rounded-[9px]';
 
   if (/\bbein\b/i.test(name)) {
-    return <BeinVectorEmblem name={name} size={size} />;
+    return <BeinVectorEmblem name={name} size={size} variant={isArabicBeinChannel(name) ? 'arabic' : 'default'} />;
   }
 
   const moroccoKey = resolveMoroccoChannelKey(channelId, name);
@@ -4041,7 +4057,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     ];
     const visible = combined.filter((ch) => {
       if (hiddenChannelSet.has(ch.id)) return false;
-      if (!ch.isCustom && ch.category === 'bein' && hiddenPlaylistSet.has('bein')) return false;
+      if (ch.category === 'bein' && hiddenPlaylistSet.has('bein')) return false;
       if (!ch.isCustom && ch.category === 'morocco' && hiddenPlaylistSet.has('morocco')) return false;
       if (!ch.isCustom && ch.category === 'sports' && hiddenPlaylistSet.has('sports')) return false;
       if (!ch.isCustom && ch.category === 'tr' && hiddenPlaylistSet.has('tr')) return false;
@@ -4464,6 +4480,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     const seenImported = new Set<string>();
     let hasLooseCustom = false;
     for (const ch of customChannels) {
+      if (isArabicBeinChannel(ch.name)) continue;
       if (ch.playlistId && ch.playlistName) {
         if (hiddenPlaylistSet.has(ch.playlistId)) continue;
         if (!seenImported.has(ch.playlistId)) {
@@ -4588,7 +4605,11 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           if (!ch.isCustom || ch.playlistId) return false;
         } else if (category.startsWith('pl:')) {
           if (ch.playlistId !== category && ch.category !== category) return false;
-        } else if (ch.category !== category) {
+        } else if (
+          category === 'bein'
+            ? ch.category !== 'bein' && !isArabicBeinChannel(ch.name)
+            : ch.category !== category
+        ) {
           return false;
         }
       }
@@ -8403,7 +8424,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           ? resolveMoroccoChannelKey(activeChannel.id, activeChannel.name)
                           : null;
                         if (activeChannel && /\bbein\b/i.test(activeChannel.name)) {
-                          return <BeinVectorEmblem name={activeChannel.name} size="lg" />;
+                          return <BeinVectorEmblem name={activeChannel.name} size="lg" variant={isArabicBeinChannel(activeChannel.name) ? 'arabic' : 'default'} />;
                         }
                         if (maKey) {
                           return <MoroccoChannelEmblem channelKey={maKey} size="lg" />;
@@ -8517,7 +8538,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                           ? resolveMoroccoChannelKey(activeChannel.id, activeChannel.name)
                           : null;
                         if (activeChannel && /\bbein\b/i.test(activeChannel.name)) {
-                          return <BeinVectorEmblem name={activeChannel.name} size="sm" />;
+                          return <BeinVectorEmblem name={activeChannel.name} size="sm" variant={isArabicBeinChannel(activeChannel.name) ? 'arabic' : 'default'} />;
                         }
                         if (maKey) {
                           return <MoroccoChannelEmblem channelKey={maKey} size="sm" />;
