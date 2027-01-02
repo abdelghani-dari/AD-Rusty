@@ -6391,6 +6391,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
   }, [
     showStage,
     activeEntityKey,
+    activeChannel?.id,
     activeServer?.id,
     activeServer?.url,
     activeServer?.kind,
