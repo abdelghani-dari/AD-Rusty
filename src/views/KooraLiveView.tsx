@@ -2335,8 +2335,19 @@ function readCustomChannels(): KooraChannel[] {
       )
       .map((c) => {
         const lang = c.languageCode || detectChannelLanguageCode(c.name, c.subtitle, c.playlistName);
+        const normalizedName = normalizeImportedChannelName(c.name);
+        const migratedArabicBeinName =
+          !isArabicBeinChannel(normalizedName) &&
+          lang === 'AR' &&
+          /\bbein\b/i.test(normalizedName)
+            ? `AR · ${normalizedName}`
+            : normalizedName;
+        const arabicBein = isArabicBeinChannel(migratedArabicBeinName);
         return {
           ...c,
+          name: migratedArabicBeinName || c.name,
+          category: arabicBein ? 'bein' : c.category,
+          accent: arabicBein ? '#32105F' : c.accent,
           shortCode: c.shortCode || c.name.slice(0, 3).toUpperCase(),
           logoUrl: c.logoUrl || '',
           languageCode: lang,
@@ -7962,7 +7973,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     const targetId = mergedMap.get(firstImported.name.trim().toLowerCase())?.id ?? firstImported.id;
     manualServerLockRef.current = false;
     autoTriedRef.current.clear();
-    setCategory(firstImported.playlistId || 'all');
+    setCategory(isArabicBeinChannel(firstImported.name) ? 'bein' : firstImported.playlistId || 'all');
     setSelectedId(targetId);
     setServerIdx(0);
     setM3uRawText('');
