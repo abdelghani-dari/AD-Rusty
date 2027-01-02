@@ -6172,14 +6172,14 @@ impl MpegTsStitchState {
             if self.catching_up {
                 self.catchup_packets_seen = self.catchup_packets_seen.saturating_add(1);
                 let timed_out = self.catchup_started_at.elapsed()
-                    > std::time::Duration::from_millis(3200)
-                    || self.catchup_packets_seen > 24_000;
+                    > std::time::Duration::from_millis(8500)
+                    || self.catchup_packets_seen > 180_000;
 
                 if let (Some(pts), Some(high)) = (maybe_pts, self.highest_pts) {
                     let diff = pts_diff_signed(pts, high);
                     // Resume immediately once the reconnected stream passes our exact last emitted PTS,
-                    // OR if the server jumped to a brand-new PTS epoch (> 95s away).
-                    if diff > 900 || diff.abs() > 95 * 90_000 {
+                    // OR if the server jumped to a brand-new PTS epoch (> 180s away).
+                    if diff > 900 || diff.abs() > 180 * 90_000 {
                         self.catching_up = false;
                         self.highest_pts = Some(pts);
                         out.extend_from_slice(pkt);

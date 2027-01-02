@@ -1329,14 +1329,22 @@ function parseM3uEntries(raw: string, siteLabel: string, siteUrl: string): Parse
 }
 
 function normalizeImportedChannelName(rawName: string): string {
-  return rawName
-    .replace(/^[\s┃|[\](•·\-]+(?:AR|EN|FR|ES|US|UK|MA|VIP|HD|4K|FHD|HEVC)?[\s┃|[\])•·:\-]+/i, '')
+  // Strip everything from the first pipe `|` onward (removes repeating promo suffixes like `| 🌟 FREE IPTV WORLD 🌟`)
+  const beforePipe = rawName.split('|')[0] ?? rawName;
+  return beforePipe
+    .replace(/#+/g, ' ')
+    .replace(/^[\s┃[\](•·\-–—]+(?:AR|EN|FR|ES|US|UK|MA|VIP|HD|4K|FHD|HEVC)?[\s┃[\])•·:\-–—]+/i, '')
     .replace(
       /(?:\s*[-–|]?\s*(?:\bS\d+\b|\bServer\s*\d+\b|\bBackup\s*\d*\b|\bLink\s*\d+\b|\bMirror\s*\d+\b))+$/i,
       ''
     )
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function isSectionDividerEntryName(rawName: string): boolean {
+  const beforePipe = (rawName.split('|')[0] ?? rawName).trim();
+  return /^#{2,}|#{2,}$/.test(beforePipe);
 }
 
 function buildShortCode(name: string): string {
@@ -1421,7 +1429,8 @@ function parseImportedM3uToChannels(rawText: string, fileName: string, maxChanne
   const playlistSlug = `pl:${playlistDisplayName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || stamp}`;
 
   for (const entry of entries) {
-    const cleanName = normalizeImportedChannelName(entry.name) || entry.name.trim();
+    if (isSectionDividerEntryName(entry.name)) continue;
+    const cleanName = normalizeImportedChannelName(entry.name);
     if (!cleanName) continue;
     const key = cleanName.toLowerCase();
     const detectedLang = detectChannelLanguageCode(cleanName, entry.group, playlistDisplayName);
@@ -3430,6 +3439,14 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
 
   // Native horizontal scrollbar keeps playlist tabs directly draggable with a mouse or touchpad.
   const playlistTabsScrollRef = useRef<HTMLDivElement | null>(null);
+  const playlistDragRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startScrollLeft: number;
+    moved: boolean;
+  }>({ active: false, pointerId: -1, startX: 0, startScrollLeft: 0, moved: false });
+  const suppressNextPlaylistClickRef = useRef(false);
   const [canScrollTabsLeft, setCanScrollTabsLeft] = useState(false);
   const [canScrollTabsRight, setCanScrollTabsRight] = useState(false);
 
@@ -4475,6 +4492,74 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     const el = playlistTabsScrollRef.current;
     if (!el) return;
     el.scrollBy({ left: deltaX, behavior: 'smooth' });
+  };
+
+  const handlePlaylistTabsPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const el = playlistTabsScrollRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+    playlistDragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startScrollLeft: el.scrollLeft,
+      moved: false,
+    };
+    suppressNextPlaylistClickRef.current = false;
+  };
+
+  const handlePlaylistTabsPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = playlistDragRef.current;
+    const el = playlistTabsScrollRef.current;
+    if (!drag.active || !el || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    if (!drag.moved && Math.abs(dx) >= 5) {
+      drag.moved = true;
+      suppressNextPlaylistClickRef.current = true;
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+    }
+    if (drag.moved) {
+      el.scrollLeft = drag.startScrollLeft - dx;
+      syncPlaylistTabsOverflow();
+    }
+  };
+
+  const handlePlaylistTabsPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = playlistDragRef.current;
+    const el = playlistTabsScrollRef.current;
+    if (!drag.active || drag.pointerId !== e.pointerId) return;
+    const didMove = drag.moved;
+    drag.active = false;
+    drag.pointerId = -1;
+    drag.moved = false;
+    if (el) {
+      try {
+        if (el.hasPointerCapture(e.pointerId)) {
+          el.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+    }
+    if (didMove) {
+      window.setTimeout(() => {
+        suppressNextPlaylistClickRef.current = false;
+      }, 60);
+    }
+  };
+
+  const handlePlaylistTabsWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const el = playlistTabsScrollRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      el.scrollLeft += e.deltaY;
+      syncPlaylistTabsOverflow();
+      e.preventDefault();
+    }
   };
 
   const filteredChannels = useMemo(() => {
@@ -9159,7 +9244,19 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                   <div
                     ref={playlistTabsScrollRef}
                     onScroll={syncPlaylistTabsOverflow}
-                    className="w-full flex items-center gap-1 overflow-x-auto koora-playlist-scrollbar select-none"
+                    onPointerDown={handlePlaylistTabsPointerDown}
+                    onPointerMove={handlePlaylistTabsPointerMove}
+                    onPointerUp={handlePlaylistTabsPointerEnd}
+                    onPointerCancel={handlePlaylistTabsPointerEnd}
+                    onWheel={handlePlaylistTabsWheel}
+                    onClickCapture={(e) => {
+                      if (suppressNextPlaylistClickRef.current) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        suppressNextPlaylistClickRef.current = false;
+                      }
+                    }}
+                    className="w-full flex items-center gap-1 overflow-x-auto koora-playlist-scrollbar select-none cursor-grab active:cursor-grabbing"
                   >
                     {playlistTabs.map((tab) => {
                       const active = category === tab.id;

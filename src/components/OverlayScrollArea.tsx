@@ -539,7 +539,7 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
         onPointerMove={handleThumbPointerMove}
         onPointerUp={handleThumbPointerUp}
         onPointerCancel={handleThumbPointerUp}
-        className={`${desktopOnly ? 'hidden lg:block' : ''} absolute top-1.5 bottom-1.5 ${thumbRightClass} w-[12px] z-30 transition-opacity duration-300 ease-out ${thumbOpacityClass} cursor-ns-resize touch-none`}
+        className={`${desktopOnly ? 'hidden lg:block' : ''} absolute top-1.5 bottom-1.5 ${thumbRightClass} w-[12px] z-30 transition-opacity duration-300 ease-out ${thumbOpacityClass} cursor-default touch-none`}
       >
         <div
           ref={thumbRef}
