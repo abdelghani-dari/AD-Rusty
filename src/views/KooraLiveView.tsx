@@ -5503,25 +5503,47 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           const upstreamStatus = res.headers.get('x-koora-upstream-status') || undefined;
           const transport = res.headers.get('x-koora-transport') || undefined;
           let detail = fallbackDetail;
+          let payloadHint = '';
           if (!res.ok) {
             try {
               const text = (await res.text()).slice(0, 260);
               const parsed = JSON.parse(text) as { detail?: string; error?: string };
               if (parsed?.detail) detail = parsed.detail;
               else if (parsed?.error) detail = parsed.error;
+              else detail = text || detail;
             } catch {
               // Keep fallback detail
             }
           } else {
-            ac.abort();
+            const contentType = res.headers.get('content-type') || 'unknown content-type';
+            try {
+              const reader = res.body?.getReader();
+              if (reader) {
+                const first = await reader.read();
+                const bytes = first.value ? Array.from(first.value.slice(0, 16)) : [];
+                const hex = bytes.map((b) => b.toString(16).padStart(2, '0')).join(' ');
+                const ascii = bytes.map((b) => (b >= 32 && b <= 126 ? String.fromCharCode(b) : '.')).join('');
+                const isHls = ascii.includes('#EXTM3U');
+                const isTs = bytes.length > 0 && bytes[0] === 0x47;
+                const isHtml = ascii.toLowerCase().includes('<!doctype') || ascii.toLowerCase().includes('<html');
+                payloadHint = `content-type=${contentType}; payload=${isHls ? 'HLS' : isTs ? 'MPEG-TS-like' : isHtml ? 'HTML' : 'unknown'}; first-bytes=${hex}`;
+                await reader.cancel().catch(() => {});
+              } else {
+                payloadHint = `content-type=${contentType}; response body unavailable`;
+              }
+            } catch (probeError) {
+              payloadHint = `content-type=${contentType}; payload probe failed: ${probeError instanceof Error ? probeError.message : String(probeError)}`;
+            }
           }
+          ac.abort();
+          const diagnosticDetail = [detail, transport ? `transport=${transport}` : '', payloadHint].filter(Boolean).join(' | ');
           streamDiagnostics.record({
             level: 'error',
             channelName: activeChannelTitle,
             serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
             engine: 'mpegts',
             code: fallbackCode,
-            detail: transport ? `${detail} [${transport}]` : detail,
+            detail: diagnosticDetail,
             httpStatus: upstreamStatus ? Number(upstreamStatus) || res.status : res.status,
             proxyError: proxyErr,
             url: targetUrl,
@@ -6061,6 +6083,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     const runTsFallbackChain = (reason: string) => {
       if (cancelled || frameConfirmed) return;
       destroyEngines();
+      streamDiagnostics.record({
+        level: 'warn',
+        channelName: activeChannelTitle,
+        serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+        engine: 'mpegts',
+        code: 'mpegts_fallback',
+        detail: `MPEG-TS fallback route failed or timed out: ${reason}`,
+        url: activeServer.url,
+      });
       const lowReason = reason.toLowerCase();
       const isFormatUnsupported =
         lowReason.includes('formatunsupported') ||
@@ -6149,6 +6180,15 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
           setSwitchingServerLabel(null);
           setHasVideoFrame(true);
         } else if (isTsStream && (!triedTranscode || !triedM3u8)) {
+          streamDiagnostics.record({
+            level: 'error',
+            channelName: activeChannelTitle,
+            serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+            engine: 'mpegts',
+            code: 'mpegts_no_video_frame',
+            detail: `No decoded video frame within ${timeoutMs}ms; worker=${!triedNoWorker ? 'initial' : 'inline'}, transcode-tried=${triedTranscode}, m3u8-tried=${triedM3u8}`,
+            url: activeServer.url,
+          });
           runTsFallbackChain('timeout_no_video_frame');
         } else {
           failOrAutoAdvance();
@@ -6160,7 +6200,19 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
       if (cancelled) return false;
       try {
         const mpegts = await loadMpegTs();
-        if (cancelled || !mpegts.isSupported()) return false;
+        if (cancelled) return false;
+        if (!mpegts.isSupported()) {
+          streamDiagnostics.record({
+            level: 'error',
+            channelName: activeChannelTitle,
+            serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+            engine: 'mpegts',
+            code: 'mpegts_not_supported',
+            detail: 'mpegts.js reports Media Source Extensions are unsupported in this WebView.',
+            url: targetUrl,
+          });
+          return false;
+        }
         destroyEngines();
         const isAndroidNative = Boolean(getNativeAndroidStreamProxyOrigin());
         const effectiveWorker = isAndroidNative ? false : useWorker;
@@ -6245,7 +6297,16 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
             : 12000;
         tryAutoPlay(waitMs);
         return true;
-      } catch {
+      } catch (error) {
+        streamDiagnostics.record({
+          level: 'error',
+          channelName: activeChannelTitle,
+          serverLabel: activeServer.label || `Server ${safeServerIdx + 1}`,
+          engine: 'mpegts',
+          code: 'mpegts_init_exception',
+          detail: error instanceof Error ? error.message : String(error),
+          url: targetUrl,
+        });
         return false;
       }
     };
