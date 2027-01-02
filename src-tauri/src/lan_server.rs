@@ -1381,13 +1381,25 @@ async fn api_updates_check() -> Response {
                 .unwrap_or(current_ver.as_str())
                 .trim_start_matches(['v', 'V'])
                 .to_string();
-            let notes = parsed
+            let raw_body = parsed
                 .get("body")
                 .and_then(|v| v.as_str())
-                .unwrap_or("")
+                .unwrap_or("");
+            let notes = raw_body
                 .chars()
                 .take(1600)
                 .collect::<String>();
+            // Prefer exact per-platform Windows asset version from release metadata so Android-only releases never trigger an infinite desktop update loop
+            let win_tag = raw_body
+                .find("ad-rusty-versions:")
+                .and_then(|idx| raw_body[idx..].split("-->").next())
+                .and_then(|meta| {
+                    meta.split_whitespace()
+                        .find_map(|tok| tok.strip_prefix("win="))
+                        .map(|v| v.trim_start_matches(['v', 'V']).to_string())
+                })
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| tag.clone());
             let published_at = parsed
                 .get("published_at")
                 .and_then(|v| v.as_str())
@@ -1423,7 +1435,7 @@ async fn api_updates_check() -> Response {
                 "ok": true,
                 "currentVersion": current_ver,
                 "nativeBinaryVersion": env!("CARGO_PKG_VERSION"),
-                "latestVersion": tag,
+                "latestVersion": win_tag,
                 "releaseNotes": notes,
                 "publishedAt": published_at,
                 "releaseUrl": html_url,

@@ -2589,20 +2589,17 @@ const BeinTabMiniLogo: React.FC = () => (
 const TurkishTabMiniLogo: React.FC = () => (
   <svg
     viewBox="0 0 24 24"
-    className="w-[18px] h-[18px] rounded-[4px] shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.28)]"
+    className="w-[18px] h-[18px] rounded-[4px] shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.25)]"
     aria-hidden="true"
   >
-    <defs>
-      <linearGradient id="tr-tab-bg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stopColor="#202638" />
-        <stop offset="1" stopColor="#090D17" />
-      </linearGradient>
-    </defs>
-    <rect width="24" height="24" rx="4" fill="url(#tr-tab-bg)" />
-    <path d="M3.2 8.1c3.1-4.5 8.8-5.8 13.3-3.3-3.6-.8-7.1.8-8.8 3.7-1.4 2.4-1.1 5.1.2 7.2-4.3-1.2-6.8-4.5-4.7-7.6Z" fill="#E11D36" />
-    <circle cx="16.9" cy="7.4" r="2.2" fill="#E11D36" />
-    <text x="12" y="17.8" textAnchor="middle" fill="#FFFFFF" fontFamily="Arial,sans-serif" fontSize="8.4" fontWeight="900" letterSpacing=".1">TR</text>
-    <path d="M4 20.2h16" stroke="#E11D36" strokeWidth="1.4" strokeLinecap="round" />
+    <rect width="24" height="24" fill="#E30A17" />
+    <circle cx="10.2" cy="12" r="5.1" fill="#FFFFFF" />
+    <circle cx="11.65" cy="12" r="4.1" fill="#E30A17" />
+    <polygon
+      points="16.8,9.1 17.55,11.15 19.75,11.15 17.98,12.42 18.68,14.5 16.8,13.2 14.92,14.5 15.62,12.42 13.85,11.15 16.05,11.15"
+      fill="#FFFFFF"
+      transform="rotate(-18 16.8 12)"
+    />
   </svg>
 );
 

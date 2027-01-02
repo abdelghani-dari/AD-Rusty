@@ -315,7 +315,12 @@ export function useAppUpdater(
         assets?: Array<{ name?: string; browser_download_url?: string }>;
       };
       const isLite = isLiteAppVariant();
-      const latest = String(data.tag_name || currentVersion).replace(/^v/i, '');
+      const rawBody = String(data.body || '');
+      const tagFallback = String(data.tag_name || currentVersion).replace(/^v/i, '');
+      const targetKey = isLite ? 'lite' : isAndroidNative ? 'android' : 'win';
+      const metaBlock = rawBody.match(/ad-rusty-versions:([^\n>-]+)/i)?.[1] || '';
+      const platformVerMatch = metaBlock.match(new RegExp(`\\b${targetKey}=v?([0-9]+\\.[0-9]+\\.[0-9]+)`, 'i'));
+      const latest = (platformVerMatch?.[1] || tagFallback).replace(/^v/i, '');
       let windowsExeUrl = `https://github.com/${repo}/releases/latest/download/AD-Rusty-Setup.exe`;
       let androidApkUrl = `https://github.com/${repo}/releases/latest/download/${isLite ? 'AD-Lite.apk' : 'AD-Rusty.apk'}`;
       let foundLiteApk = false;
