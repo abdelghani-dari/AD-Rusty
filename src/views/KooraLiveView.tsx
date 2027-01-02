@@ -1175,13 +1175,14 @@ function browserSupportsHevcMse(): boolean {
 function resolvePlayableHlsUrl(
   rawUrl: string,
   apiBase: string,
-  opts?: { transcodeH264?: boolean; cacheBust?: number }
+  opts?: { transcodeH264?: boolean; cacheBust?: number; userAgent?: string }
 ): string {
   const { url, referer, userAgent } = splitStreamUrlWithHeaders(rawUrl);
   const params = new URLSearchParams();
   params.set('url', url);
   if (referer) params.set('referer', referer);
-  if (userAgent) params.set('ua', userAgent);
+  const effectiveUserAgent = opts?.userAgent || userAgent;
+  if (effectiveUserAgent) params.set('ua', effectiveUserAgent);
   if (opts?.transcodeH264) params.set('transcode', 'h264');
   if (opts?.cacheBust) params.set('_cb', String(opts.cacheBust));
 
@@ -2539,6 +2540,26 @@ const BeinTabMiniLogo: React.FC = () => (
     >
       SPORTS
     </text>
+  </svg>
+);
+
+const TurkishTabMiniLogo: React.FC = () => (
+  <svg
+    viewBox="0 0 24 24"
+    className="w-[18px] h-[18px] rounded-[4px] shrink-0 select-none shadow-[0_1px_2px_rgba(0,0,0,0.28)]"
+    aria-hidden="true"
+  >
+    <defs>
+      <linearGradient id="tr-tab-bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stopColor="#202638" />
+        <stop offset="1" stopColor="#090D17" />
+      </linearGradient>
+    </defs>
+    <rect width="24" height="24" rx="4" fill="url(#tr-tab-bg)" />
+    <path d="M3.2 8.1c3.1-4.5 8.8-5.8 13.3-3.3-3.6-.8-7.1.8-8.8 3.7-1.4 2.4-1.1 5.1.2 7.2-4.3-1.2-6.8-4.5-4.7-7.6Z" fill="#E11D36" />
+    <circle cx="16.9" cy="7.4" r="2.2" fill="#E11D36" />
+    <text x="12" y="17.8" textAnchor="middle" fill="#FFFFFF" fontFamily="Arial,sans-serif" fontSize="8.4" fontWeight="900" letterSpacing=".1">TR</text>
+    <path d="M4 20.2h16" stroke="#E11D36" strokeWidth="1.4" strokeLinecap="round" />
   </svg>
 );
 
@@ -5996,6 +6017,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
               void startMpegTsEngine(
                 resolvePlayableHlsUrl(activeServer.url, apiBase, {
                   cacheBust: smartRefresh.nextSessionNonce(),
+                  userAgent: trCompatibleUserAgent,
                 }),
                 true
               ).then((ok) => {
@@ -6277,8 +6299,13 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
     video.addEventListener('stalled', onVideoWaiting);
     video.addEventListener('seeked', syncLiveBufferIndicators);
 
+    const isTurkishPlaylistChannel = activeChannel?.id.startsWith('tr-') === true;
+    const trCompatibleUserAgent = isTurkishPlaylistChannel
+      ? 'VLC/3.0.20 LibVLC/3.0.20'
+      : undefined;
     const playableUrl = resolvePlayableHlsUrl(activeServer.url, apiBase, {
       cacheBust: reloadNonce > 0 ? smartRefresh.nextSessionNonce() : undefined,
+      userAgent: trCompatibleUserAgent,
     });
     const baseStreamUrlLow = splitStreamUrlWithHeaders(activeServer.url).url.toLowerCase();
     const isTsStream = isLikelyMpegTsStream(activeServer.url);
@@ -9055,7 +9082,7 @@ export const KooraLiveView: React.FC<KooraLiveViewProps> = ({
                             {tab.icon === 'bein' && <BeinTabMiniLogo />}
                             {tab.icon === 'morocco' && <MoroccoTabMiniFlag />}
                             {tab.icon === 'sports' && <SportsFtaTabMiniIcon />}
-                            {tab.icon === 'turkey' && <span aria-hidden="true">🇹🇷</span>}
+                            {tab.icon === 'turkey' && <TurkishTabMiniLogo />}
                             <span className="max-w-[110px] truncate">{tab.label}</span>
                           </button>
                           {playlistDeleteMode && tab.deletable && (
