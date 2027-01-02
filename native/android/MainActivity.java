@@ -4762,7 +4762,7 @@ public class MainActivity extends BridgeActivity {
 
         private static boolean isXtreamLiveUrl(String urlStr) {
             try {
-                URI uri = URI.create(urlStr);
+                java.net.URI uri = java.net.URI.create(urlStr);
                 String path = uri.getPath();
                 if (path == null) return false;
                 String[] rawParts = path.split("/");
