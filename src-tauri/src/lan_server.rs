@@ -5836,13 +5836,18 @@ async fn release_mac_slot_before_open(slot_key: Option<&str>) {
     }
 }
 
-fn register_mac_slot_handle(slot_key: Option<&str>, abort: windows_host::StreamAbortHandle) {
+fn register_mac_slot_handle(slot_key: Option<&str>, mut abort: windows_host::StreamAbortHandle) {
     let Some(key) = slot_key else {
+        abort.disarm();
         return;
     };
     let map = ACTIVE_MAC_STREAMS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     if let Ok(mut g) = map.lock() {
-        g.insert(key.to_string(), abort);
+        if let Some(mut old) = g.insert(key.to_string(), abort) {
+            old.disarm();
+        }
+    } else {
+        abort.disarm();
     }
 }
 
