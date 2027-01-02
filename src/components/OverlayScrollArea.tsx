@@ -48,7 +48,6 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
   const thumbRef = useRef<HTMLDivElement | null>(null);
   const thumbDragRef = useRef<{
     pointerId: number;
-    startY: number;
     offsetY: number;
     trackHeight: number;
     thumbHeight: number;
@@ -442,7 +441,6 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
     if (!viewport || !thumb || viewport.scrollHeight <= viewport.clientHeight + 2) return;
 
     const trackRect = track.getBoundingClientRect();
-    const thumbRect = thumb.getBoundingClientRect();
     const trackHeight = trackRect.height;
     const thumbHeight = thumbRect.height;
     const maxTravel = Math.max(1, trackHeight - thumbHeight);
@@ -461,7 +459,6 @@ export const OverlayScrollArea: React.FC<OverlayScrollAreaProps> = ({
     track.setPointerCapture(e.pointerId);
     thumbDragRef.current = {
       pointerId: e.pointerId,
-      startY: e.clientY,
       offsetY,
       trackHeight,
       thumbHeight,
